@@ -39,6 +39,7 @@ class FakeSocket {
       if (holdAttach) { releaseAttach = reply; return; }
       return reply();
     }
+    if (command.type === "set_service_tier") return ok({ serviceTier: "default" });
     if (command.type === "get_messages") {
       releaseOlder = () => ok({ messages: [{ role: "user", content: "old" }], more: false });
       return;
@@ -50,7 +51,8 @@ vi.stubGlobal("WebSocket", FakeSocket);
 
 import { wire } from "../wire";
 import { resolveSessionId } from "../wire/sessionIds";
-import { attachSession, handleFrame, loadOlder, reconnectSession, useChat } from "./store";
+import { attachSession, handleFrame, loadOlder, reconnectSession, setServiceTier, useChat } from "./store";
+import { useToasts } from "../panels/toasts";
 
 const creates = () => received.filter((c) => c.type === "create").map((c) => c.sessionPath);
 
@@ -103,6 +105,22 @@ describe("a daemon restart", () => {
     known = new Set();
     await expect(wire.call({ type: "kill", activeSessionId: "other-id" })).rejects.toThrow(/Unknown active session/);
     expect(creates()).toEqual([]);
+  });
+});
+
+describe("service tier settings", () => {
+  it("sends explicit default and warns when the effective tier differs", async () => {
+    known = new Set(["tier-id"]);
+    wire.connect();
+    await vi.waitFor(() => expect(wire.status).toBe("ready"));
+    await attachSession("tier-id");
+    received.length = 0;
+    useToasts.setState({ toasts: [] });
+    await setServiceTier("default");
+    expect(received.find((c) => c.type === "set_service_tier")).toEqual({ type: "set_service_tier", activeSessionId: "tier-id", serviceTier: "default" });
+    expect(useToasts.getState().toasts).toEqual([]);
+    await setServiceTier("flex");
+    expect(useToasts.getState().toasts).toMatchObject([{ tone: "warning", text: "Service tier flex is not supported by this model; using default" }]);
   });
 });
 

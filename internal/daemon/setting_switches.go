@@ -218,7 +218,7 @@ func (w *Worker) HandleSetServiceTier(payload json.RawMessage) DaemonResponse {
 		settings := core.NewSettingsManager(core.NewFileSettingsStorage(cwd, w.Config.AgentDir))
 		_ = settings.SetDefaultServiceTierValue(*req.ServiceTier)
 	}
-	return responseSuccess(nil, command, nil)
+	return responseSuccess(nil, command, map[string]any{"serviceTier": effective})
 }
 
 // HandleCycleModel rotates through the current scope or authenticated model catalog.

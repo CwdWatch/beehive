@@ -1,1 +1,1 @@
-- Enabled Go daemon workers so spawned sessions can handle prompts and `/goal`, show current activity, and list agent families and completed sub-agents.
+- Fixed Go daemon goal persistence, agent activity and family lists, completed sub-agent status, and explicit Default service-tier selection.

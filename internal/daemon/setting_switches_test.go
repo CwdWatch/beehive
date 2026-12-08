@@ -164,6 +164,26 @@ func TestCycleModelIndexUsesFirstCandidateWhenCurrentIsMissing(t *testing.T) {
 	}
 }
 
+func TestSetServiceTierReportsEffectiveTier(t *testing.T) {
+	dir := t.TempDir()
+	w := NewWorker(WorkerConfig{AgentDir: dir, ActiveSessionID: "active"}, nil)
+	w.Core.Created, w.Core.CWD = true, dir
+	w.Core.Store = NewSessionFile(dir, nil, 0)
+	for _, tc := range []struct{ requested, effective string }{{"default", "default"}, {"flex", "default"}, {"priority", "default"}, {"default", "default"}} {
+		response := w.HandleSetServiceTier(json.RawMessage(`{"serviceTier":"` + tc.requested + `"}`))
+		if !response.Success {
+			t.Fatal(responseError(response))
+		}
+		var reply struct{ Data struct{ ServiceTier string } }
+		if err := json.Unmarshal(marshalDaemonResponse(response), &reply); err != nil {
+			t.Fatal(err)
+		}
+		if reply.Data.ServiceTier != tc.effective || *w.Core.ServiceTier != tc.requested || *w.Core.ActiveServiceTier != tc.effective {
+			t.Fatalf("requested %s: response=%+v preference=%v active=%v", tc.requested, reply.Data, *w.Core.ServiceTier, *w.Core.ActiveServiceTier)
+		}
+	}
+}
+
 func TestSetServiceTierRejectsInvalidTier(t *testing.T) {
 	w := NewWorker(WorkerConfig{ActiveSessionID: "active"}, nil)
 	w.Core.Created = true

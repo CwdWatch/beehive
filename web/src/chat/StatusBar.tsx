@@ -12,8 +12,8 @@ function compactNow(running: boolean): Promise<unknown> {
 }
 
 const LEVELS = ["off", "minimal", "low", "medium", "high", "xhigh", "max"];
-const TIERS: { value: string | null; label: string }[] = [
-  { value: null, label: "Default" },
+const TIERS: { value: string; label: string }[] = [
+  { value: "default", label: "Default" },
   { value: "auto", label: "Auto" },
   { value: "flex", label: "Flex" },
   { value: "priority", label: "Priority (fast)" },
@@ -72,7 +72,7 @@ export function StatusBar() {
           </Menu>
         ) : null}
         <Menu hideOnMobile label="Service tier" button={<span>tier: {state.serviceTier ?? "default"}</span>}>
-          {(close) => TIERS.map((t) => <Item key={t.label} active={(t.value ?? "default") === (state.serviceTier ?? "default") || (t.value === null && state.serviceTier === "auto" && false)} onClick={() => { void setServiceTier(t.value); close(); }}>{t.label}</Item>)}
+          {(close) => TIERS.map((t) => <Item key={t.label} active={t.value === (state.serviceTier ?? "default")} onClick={() => { void setServiceTier(t.value); close(); }}>{t.label}</Item>)}
         </Menu>
         {reasoning ? <span className="px-1 sm:hidden" title="Thinking level">{state.thinkingLevel ?? "off"}</span> : null}
         <button type="button" className="rounded px-1.5 py-0.5 hover:bg-selected max-sm:hidden" title="This session's settings" onClick={() => setOptions(true)}>session settings</button>
@@ -99,7 +99,7 @@ export function StatusBar() {
                 ) : null}
                 <div>
                   <div className="mb-1 text-dim">Service tier</div>
-                  <div className="flex flex-wrap gap-1">{TIERS.map((tier) => <button key={tier.label} type="button" className={`bh-btn !min-h-6 !px-1.5 !py-0 ${(tier.value ?? "default") === (state.serviceTier ?? "default") ? "!border-primary text-primary" : ""}`} onClick={() => { void setServiceTier(tier.value); close(); }}>{tier.label}</button>)}</div>
+                  <div className="flex flex-wrap gap-1">{TIERS.map((tier) => <button key={tier.label} type="button" className={`bh-btn !min-h-6 !px-1.5 !py-0 ${tier.value === (state.serviceTier ?? "default") ? "!border-primary text-primary" : ""}`} onClick={() => { void setServiceTier(tier.value); close(); }}>{tier.label}</button>)}</div>
                 </div>
                 <div className="text-dim">{formatCount(totals.input)} in · {formatCount(totals.output)} out · {formatCost(totals.cost)}</div>
                 {state.goal?.status === "active" ? <div className="text-success">◎ goal active</div> : null}

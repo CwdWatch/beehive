@@ -441,8 +441,11 @@ export async function cycleThinking(): Promise<void> {
   refreshState();
 }
 
-export async function setServiceTier(tier: string | null): Promise<void> {
-  await command("set_service_tier", { serviceTier: tier });
+export async function setServiceTier(tier: string): Promise<void> {
+  const result = await command("set_service_tier", { serviceTier: tier });
+  if (result?.serviceTier && result.serviceTier !== tier) {
+    toast(`Service tier ${tier} is not supported by this model; using ${result.serviceTier}`, "warning");
+  }
   refreshState();
 }
 
