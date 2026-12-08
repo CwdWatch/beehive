@@ -150,11 +150,12 @@ func (c *SessionCore) PersistGoalState(goal any) {
 	if c.Store == nil {
 		return
 	}
-	fields := map[string]json.RawMessage{}
-	custom, err := json.Marshal(map[string]any{"customType": "goal_state", "data": goal})
+	data, err := json.Marshal(goal)
 	if err == nil {
-		fields["customType"] = json.RawMessage(`"goal_state"`)
-		fields["data"] = json.RawMessage(custom)
+		fields := map[string]json.RawMessage{
+			"customType": mustJSON(GoalStateCustomType),
+			"data":       data,
+		}
 		_, err = c.Store.PersistEntry("custom", fields, "")
 	}
 	if err != nil {

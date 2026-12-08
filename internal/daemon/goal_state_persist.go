@@ -10,7 +10,7 @@ import (
 	"github.com/csmoke66/beehive/internal/types"
 )
 
-const GoalStateCustomType = "thread_goal_state"
+const GoalStateCustomType = core.GoalStateCustomType
 
 // PersistedGoalEntry is the custom-entry shape needed to recover goal state from a session branch.
 type PersistedGoalEntry struct {

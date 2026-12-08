@@ -160,6 +160,35 @@ func (e *AgentSessionEngine) runPromptInner(ctx context.Context, admission TurnA
 		return errors.New("session not built")
 	}
 	live := handles.Session.Session
+	if admission == FreshPrompt && len(request.CustomMessage) == 0 && len(request.Batch) == 0 {
+		command := live.ClassifySessionCommand(request.Message)
+		if command != nil && command.Name == "goal" {
+			images := make([]agent.ImageContent, 0, len(request.Images))
+			for _, raw := range request.Images {
+				var image agent.ImageContent
+				if err := json.Unmarshal(raw, &image); err != nil {
+					return err
+				}
+				images = append(images, image)
+			}
+			continuation, err := executeWorkerGoalCommand(ctx, handles.Session, *command, images, emit)
+			if err != nil {
+				return err
+			}
+			if emit != nil && !e.GoalUpdateIfChanged(emit, true) {
+				return context.Canceled
+			}
+			if continuation == nil {
+				return nil
+			}
+			request.CustomMessage, err = json.Marshal(continuation)
+			if err != nil {
+				return err
+			}
+			request.Message = ""
+			request.Images = nil
+		}
+	}
 	effectiveThinking := e.EffectiveThinkingLevel()
 	e.serviceTierMu.RLock()
 	serviceTier := e.serviceTier

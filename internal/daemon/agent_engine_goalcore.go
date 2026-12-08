@@ -215,9 +215,9 @@ func (e *AgentSessionEngine) GoalUpdateIfChanged(emit func(EngineEvent) bool, wa
 	if goal.Status != types.GoalStatusActive || replaced {
 		e.CancelGoalBackoffWake()
 	}
-	payload, err := json.Marshal(goal)
+	payload, err := json.Marshal(map[string]any{"goal": goal})
 	if err != nil {
-		payload = []byte("null")
+		return false
 	}
 	return emit(EngineEvent{Type: "goal_update", Payload: payload})
 }
