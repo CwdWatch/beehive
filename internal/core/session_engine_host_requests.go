@@ -129,7 +129,7 @@ func HandleRlmHeartbeatHostRequest(requestType string, payload map[string]any, s
 		}
 		source := "rlm_heartbeat"
 		input := CreateAgentCronJobInput{ActiveSessionID: activeSessionID, SessionID: binding.SessionID, SessionFile: binding.SessionFile, Cwd: binding.Cwd, Prompt: instruction, ScheduleText: *interval, Label: label, Source: &source, DeliveryMode: mode, Now: &now}
-		job, e := store.Create(input)
+		job, e := store.CreateRlmHeartbeat(input)
 		if e != nil {
 			return RlmHeartbeatHostOutcome{}, e
 		}
