@@ -249,9 +249,6 @@ func runCodexSSE(model Model, input Context, options StreamOptions, reasoning *M
 	if options.Temperature != nil {
 		paramsOpts["temperature"] = *options.Temperature
 	}
-	if options.ServiceTier != nil {
-		paramsOpts["service_tier"] = string(*options.ServiceTier)
-	}
 	requestInput := ConvertResponsesMessagesForModel(model, input, openAIResponsesToolCallProviders(), cacheableGuidance)
 	if cacheableGuidance && len(requestInput) > 0 {
 		if first, ok := requestInput[0].(map[string]any); ok && first["role"] == "system" {
@@ -396,7 +393,7 @@ func runCodexSSE(model Model, input Context, options StreamOptions, reasoning *M
 					message.ResponseID = &id
 				}
 				if usage, ok := resp["usage"].(map[string]any); ok {
-					message.Usage = codexProjectedUsage(usage, resp, model, options.ServiceTier)
+					message.Usage = codexProjectedUsage(usage, resp, model)
 				}
 				if content := codexResponseContent(resp); len(message.Content) == 0 && len(content) > 0 {
 					message.Content = content
@@ -552,7 +549,7 @@ func runCodexWebsocketAttempt(ctx context.Context, model Model, options StreamOp
 		message.ResponseID = &id
 	}
 	if usage, ok := response["usage"].(map[string]any); ok {
-		message.Usage = codexProjectedUsage(usage, response, model, options.ServiceTier)
+		message.Usage = codexProjectedUsage(usage, response, model)
 	}
 	if status, _ := response["status"].(string); status == "incomplete" {
 		message.StopReason = shared.StopReasonLength
@@ -586,21 +583,17 @@ func codexTransportFailureMessage(failure *CodexStreamError) string {
 	return "WebSocket request failed"
 }
 
-func codexProjectedUsage(usage, response map[string]any, model Model, requestTier *ServiceTier) shared.Usage {
+func codexProjectedUsage(usage, response map[string]any, model Model) shared.Usage {
 	input := responseUint(usage["input_tokens"])
 	details, _ := usage["input_tokens_details"].(map[string]any)
 	cached := responseUint(details["cached_tokens"])
 	u := shared.Usage{Input: input - min(input, cached), Output: responseUint(usage["output_tokens"]), CacheRead: cached, TotalTokens: responseUint(usage["total_tokens"])}
 	CalculateCost(&model, &u, nil)
-	var responseTier, requested *string
+	var responseTier *string
 	if tier, ok := response["service_tier"].(string); ok {
 		responseTier = &tier
 	}
-	if requestTier != nil {
-		tier := string(*requestTier)
-		requested = &tier
-	}
-	ApplyCodexServiceTierPricing(&u, ResolveCodexServiceTier(responseTier, requested), model.ID)
+	ApplyCodexServiceTierPricing(&u, responseTier, model.ID)
 	return u
 }
 func emitCodexFailure(writer *AssistantMessageEventWriter, model Model, message string) {

@@ -186,7 +186,7 @@ func TestCodexWebsocketUsagePreservesLargeCounters(t *testing.T) {
 	case event := <-events:
 		response, _ := event.Event["response"].(map[string]any)
 		usage, _ := response["usage"].(map[string]any)
-		got := codexProjectedUsage(usage, response, Model{}, nil)
+		got := codexProjectedUsage(usage, response, Model{})
 		want := types.Usage{Input: 2, Output: 9007199254740995, CacheRead: 9007199254740991, TotalTokens: 18014398509481989}
 		if got != want {
 			t.Fatalf("usage = %#v, want %#v", got, want)

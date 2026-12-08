@@ -944,14 +944,6 @@ func runOpenAIResponses(model Model, input Context, options StreamOptions, reaso
 	if options.MaxTokens != nil {
 		apiOptions["max_tokens"] = *options.MaxTokens
 	}
-	if options.ServiceTier != nil {
-		apiOptions["service_tier"] = string(*options.ServiceTier)
-	}
-	var requestTier *string
-	if options.ServiceTier != nil {
-		v := string(*options.ServiceTier)
-		requestTier = &v
-	}
 	if reasoning != nil {
 		effort := string(*reasoning)
 		if mapped, ok := model.ThinkingLevelMap[*reasoning]; ok && mapped != nil {
@@ -969,7 +961,7 @@ func runOpenAIResponses(model Model, input Context, options StreamOptions, reaso
 	for _, h := range BuildOpenAIResponsesHeaders(model.Provider, key, model.Headers, options.Headers, cacheSessionID, options.SessionID, apiCompat.SendSessionIDHeader) {
 		headers[h[0]] = h[1]
 	}
-	req := ResponsesRequest{URL: ResponsesAPIBaseURL(model.BaseURL), Headers: headers, Params: params, Hooks: ResponsesStreamHooks{RequestServiceTier: requestTier}}
+	req := ResponsesRequest{URL: ResponsesAPIBaseURL(model.BaseURL), Headers: headers, Params: params}
 	_, err := StreamResponsesRequest(model, options, req, writer)
 	if err != nil && !writer.IsDone() {
 		p := NewResponsesStreamProcessor(model, writer)

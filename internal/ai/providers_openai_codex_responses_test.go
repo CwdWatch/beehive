@@ -234,17 +234,22 @@ func TestCodexSSEUsagePreservesLargeCounters(t *testing.T) {
 	}
 }
 
-func TestCodexSSEUsageAndTierPricing(t *testing.T) {
+func TestCodexSSEOmitsServiceTierAndPricesResponseTier(t *testing.T) {
+	var body map[string]any
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_ = json.NewDecoder(r.Body).Decode(&body)
 		_, _ = io.WriteString(w, `data: {"type":"response.completed","response":{"id":"resp_1","status":"completed","service_tier":"default","output":[],"usage":{"input_tokens":1000000,"output_tokens":1000000,"total_tokens":2000000,"input_tokens_details":{"cached_tokens":250000,"cache_write_tokens":49000}}}}`+"\n\n")
 	}))
 	defer server.Close()
 	token := openAICodexTestToken("acct")
 	transport := Transport("sse")
-	tier := ServiceTier("priority")
+	tier := ServiceTier("auto")
 	model := Model{ID: "gpt-5.5", Api: APIOpenAICodexResponses, Provider: "openai-codex", BaseURL: server.URL, Cost: types.ModelCost{Input: 4, Output: 8, CacheRead: 2}}
 	_, message := streamEvents(t, (OpenAICodexResponsesProvider{}).Stream(model, Context{}, &StreamOptions{APIKey: &token, Transport: &transport, ServiceTier: &tier}))
-	want := types.Usage{Input: 750000, Output: 1000000, CacheRead: 250000, TotalTokens: 2000000, Cost: types.UsageCost{Input: 7.5, Output: 20, CacheRead: 1.25, Total: 28.75}}
+	if _, ok := body["service_tier"]; ok {
+		t.Fatalf("codex request sent service_tier: %v", body["service_tier"])
+	}
+	want := types.Usage{Input: 750000, Output: 1000000, CacheRead: 250000, TotalTokens: 2000000, Cost: types.UsageCost{Input: 3, Output: 8, CacheRead: 0.5, Total: 11.5}}
 	if message == nil || message.Usage != want {
 		t.Fatalf("usage = %#v, want %#v", message, want)
 	}

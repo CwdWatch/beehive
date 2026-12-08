@@ -102,9 +102,6 @@ func compactOpenAIRemote(model *Model, input *Context, options StreamOptions) (R
 	if options.Temperature != nil {
 		apiOptions["temperature"] = *options.Temperature
 	}
-	if options.ServiceTier != nil {
-		apiOptions["service_tier"] = string(*options.ServiceTier)
-	}
 	retention := ResolveResponsesCacheRetention(options.CacheRetention)
 	compat := GetOpenAIResponsesCompatibilityForModel(*model)
 	body := BuildOpenAIResponsesParamsForModel(*model, *input, apiOptions, retention, compat)
@@ -154,9 +151,6 @@ func compactCodexRemote(model *Model, input *Context, options StreamOptions) (Re
 	}
 	if options.Temperature != nil {
 		params["temperature"] = *options.Temperature
-	}
-	if options.ServiceTier != nil {
-		params["service_tier"] = string(*options.ServiceTier)
 	}
 	var systemPrompt string
 	includeGuidance := input.SystemPrompt != nil && SupportsMessageCacheBreakpoints(model.ID)
