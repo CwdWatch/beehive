@@ -69,3 +69,23 @@ func TestRlmHeartbeatUpdateDuplicatePersistedIDs(t *testing.T) {
 		t.Fatalf("persisted jobs: %+v", jobs)
 	}
 }
+
+func TestRlmHeartbeatEditAfterClockRollback(t *testing.T) {
+	const now uint64 = 1_700_000_000_000
+	store := NewAgentCronJobStore(t.TempDir() + "/jobs.json")
+	job, err := store.CreateRlmHeartbeat(CreateAgentCronJobInput{
+		ActiveSessionID: "live", SessionID: "session", SessionFile: "/work/session.jsonl", Cwd: "/work",
+		Prompt: "check", ScheduleText: "every 10m", Now: ptrUint64(now),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = store.UpdateRlmHeartbeat("live", job.ID, RlmHeartbeatUpdate{Status: statusPtr(RlmHeartbeatPause), Now: ptrUint64(now - 1)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	jobs, err := store.ListRlmHeartbeats("live", false)
+	if err != nil || len(jobs) != 1 || jobs[0].Status != JobStatusPaused || jobs[0].NextRunAt != nil {
+		t.Fatalf("paused heartbeat not persisted: %+v, %v", jobs, err)
+	}
+}

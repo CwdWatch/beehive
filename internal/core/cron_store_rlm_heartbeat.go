@@ -2,6 +2,7 @@ package core
 
 import (
 	"fmt"
+	"slices"
 	"sort"
 	"strings"
 )
@@ -36,116 +37,127 @@ func (s *AgentCronJobStore) UpdateRlmHeartbeat(activeSessionID, id string, updat
 	nowISO := IsoFromMillis(now)
 	var updated *AgentCronJob
 	matched := false
-	jobs := s.readJobs()
-	for i := range jobs {
-		job := jobs[i]
-		if job.ID != id || job.ActiveSessionID != activeSessionID || job.Source == nil || *job.Source != "rlm_heartbeat" {
-			continue
-		}
-		matched = true
-		if job.Status == JobStatusCancelled || job.Status == JobStatusCompleted {
-			continue
-		}
-		next := job
-		if update.Label != nil {
-			next.Label = normalizeCronLabel(update.Label)
-		}
-		if update.DeliveryMode != nil {
-			next.DeliveryMode = update.DeliveryMode
-		}
-		if update.Prompt != nil {
-			prompt := strings.TrimSpace(*update.Prompt)
-			if prompt == "" {
+	_, err := s.mutateStates(func(state *CronJobsState) []AgentCronDispatch {
+		last := -1
+		for i := range state.Jobs {
+			job := state.Jobs[i]
+			if job.ID != id || job.ActiveSessionID != activeSessionID || job.Source == nil || *job.Source != "rlm_heartbeat" {
 				continue
 			}
-			next.Prompt = prompt
-		}
-		if update.ScheduleText != nil {
-			schedule, nextAt, err := ParseAgentCronSchedule(*update.ScheduleText, now)
-			if err != nil || schedule.Kind == ScheduleKindOnce {
+			matched = true
+			if job.Status == JobStatusCancelled || job.Status == JobStatusCompleted {
 				continue
 			}
-			next.Schedule = schedule
-			if next.Status == JobStatusPaused {
-				next.NextRunAt = nil
-			} else {
-				next.NextRunAt = stringPtr(IsoFromMillis(nextAt))
+			next := job
+			if update.Label != nil {
+				next.Label = normalizeCronLabel(update.Label)
 			}
-		}
-		if update.Status != nil {
-			switch *update.Status {
-			case RlmHeartbeatPause:
-				next.Status = JobStatusPaused
-				next.NextRunAt = nil
-			case RlmHeartbeatResume:
-				next.Status = JobStatusActive
-				nextAt, err := NextRunAtForSchedule(next.Schedule, now)
-				if err == nil && nextAt != nil {
-					next.NextRunAt = stringPtr(IsoFromMillis(*nextAt))
-				} else {
-					next.NextRunAt = nil
+			if update.DeliveryMode != nil {
+				next.DeliveryMode = update.DeliveryMode
+			}
+			if update.Prompt != nil {
+				prompt := strings.TrimSpace(*update.Prompt)
+				if prompt == "" {
+					continue
 				}
-			default:
-				continue
+				next.Prompt = prompt
+			}
+			if update.ScheduleText != nil {
+				schedule, nextAt, err := ParseAgentCronSchedule(*update.ScheduleText, now)
+				if err != nil || schedule.Kind == ScheduleKindOnce {
+					continue
+				}
+				next.Schedule = schedule
+				if next.Status == JobStatusPaused {
+					next.NextRunAt = nil
+				} else {
+					next.NextRunAt = stringPtr(IsoFromMillis(nextAt))
+				}
+			}
+			if update.Status != nil {
+				switch *update.Status {
+				case RlmHeartbeatPause:
+					next.Status = JobStatusPaused
+					next.NextRunAt = nil
+				case RlmHeartbeatResume:
+					next.Status = JobStatusActive
+					nextAt, err := NextRunAtForSchedule(next.Schedule, now)
+					if err == nil && nextAt != nil {
+						next.NextRunAt = stringPtr(IsoFromMillis(*nextAt))
+					} else {
+						next.NextRunAt = nil
+					}
+				default:
+					continue
+				}
+			}
+			next.UpdatedAt = nowISO
+			state.Jobs[i] = next
+			last = i
+			copy := next
+			updated = &copy
+		}
+		if last >= 0 {
+			// A legacy state can contain duplicate rows for the same heartbeat.
+			for i := last - 1; i >= 0; i-- {
+				job := state.Jobs[i]
+				if job.ID == id && job.ActiveSessionID == activeSessionID && job.Source != nil && *job.Source == "rlm_heartbeat" {
+					state.Jobs = slices.Delete(state.Jobs, i, i+1)
+				}
 			}
 		}
-		next.UpdatedAt = nowISO
-		jobs[i] = next
-		copy := next
-		updated = &copy
+		return nil
+	})
+	if err != nil {
+		return nil, err
 	}
 	if matched && updated == nil {
 		return nil, fmt.Errorf("RLM heartbeat update rejected (empty instruction or non-recurring schedule)")
 	}
-	if !matched {
-		return nil, nil
-	}
-	if err := s.writeJobs(jobs); err != nil {
-		return nil, err
-	}
 	return updated, nil
 }
+
 func (s *AgentCronJobStore) DeleteRlmHeartbeat(activeSessionID, id string, now uint64) (*AgentCronJob, error) {
 	nowISO := IsoFromMillis(now)
-	jobs := s.readJobs()
 	var deleted *AgentCronJob
-	for i := range jobs {
-		job := &jobs[i]
-		if job.ID != id || job.ActiveSessionID != activeSessionID || job.Source == nil || *job.Source != "rlm_heartbeat" {
-			continue
+	_, err := s.mutateStates(func(state *CronJobsState) []AgentCronDispatch {
+		for i := range state.Jobs {
+			job := &state.Jobs[i]
+			if job.ID != id || job.ActiveSessionID != activeSessionID || job.Source == nil || *job.Source != "rlm_heartbeat" {
+				continue
+			}
+			job.Status = JobStatusCancelled
+			job.NextRunAt = nil
+			job.UpdatedAt = nowISO
+			copy := *job
+			deleted = &copy
+			break
 		}
-		job.Status = JobStatusCancelled
-		job.NextRunAt = nil
-		job.UpdatedAt = nowISO
-		copy := *job
-		deleted = &copy
-		break
-	}
-	if deleted != nil {
-		if err := s.writeJobs(jobs); err != nil {
-			return nil, err
-		}
+		return nil
+	})
+	if err != nil {
+		return nil, err
 	}
 	return deleted, nil
 }
 func (s *AgentCronJobStore) CancelRlmHeartbeatsForSession(activeSessionID string, now uint64) ([]AgentCronJob, error) {
 	nowISO := IsoFromMillis(now)
-	jobs := s.readJobs()
 	cancelled := make([]AgentCronJob, 0)
-	for i := range jobs {
-		job := &jobs[i]
-		if job.ActiveSessionID != activeSessionID || job.Source == nil || *job.Source != "rlm_heartbeat" || (job.Status != JobStatusActive && job.Status != JobStatusPaused) {
-			continue
+	_, err := s.mutateStates(func(state *CronJobsState) []AgentCronDispatch {
+		for i := range state.Jobs {
+			job := &state.Jobs[i]
+			if job.ActiveSessionID != activeSessionID || job.Source == nil || *job.Source != "rlm_heartbeat" || (job.Status != JobStatusActive && job.Status != JobStatusPaused) {
+				continue
+			}
+			job.Status = JobStatusCancelled
+			job.NextRunAt = nil
+			job.UpdatedAt = nowISO
+			cancelled = append(cancelled, *job)
 		}
-		job.Status = JobStatusCancelled
-		job.NextRunAt = nil
-		job.UpdatedAt = nowISO
-		cancelled = append(cancelled, *job)
-	}
-	if len(cancelled) > 0 {
-		if err := s.writeJobs(jobs); err != nil {
-			return nil, err
-		}
+		return nil
+	})
+	if err != nil {
+		return nil, err
 	}
 	return cancelled, nil
 }
