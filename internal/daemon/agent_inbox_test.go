@@ -249,3 +249,19 @@ func TestInboxReadPublishesReconciledQueue(t *testing.T) {
 		worker.Mu.Unlock()
 	}
 }
+
+// A session that ended its turn to wait for a bash completion, after earlier wakes it ignored,
+// never woke when the completion arrived: the pause held every background wake forever.
+func TestNewBashCompletionWakesPausedSession(t *testing.T) {
+	engine := &AgentSessionEngine{}
+	inbox := core.NewMemorySessionInbox()
+	engine.SetInbox(inbox)
+	worker := NewWorker(WorkerConfig{}, engine)
+	worker.Core.IgnoredBackgroundWakes = ignoredWakeLimit
+	if _, err := worker.AdmitInboxNotice(inbox, engine, core.InboxNotice{Class: core.InboxClassBashDone, Text: "[bash-done pid:1 exit:0]"}, LaneFollowUp, nil); err != nil {
+		t.Fatal(err)
+	}
+	if worker.Core.BackgroundWakesPaused() || worker.Core.HoldsBackgroundWakes() {
+		t.Fatalf("new bash completion stayed held: ignored=%d queue=%v", worker.Core.IgnoredBackgroundWakes, worker.Core.FollowUp)
+	}
+}

@@ -21,8 +21,7 @@ Usage:
 assets (models.bundled.json + mcp-services.bundled.json); the packer
 hard-fails without VALIDATED assets (version gates + the transport-tuple
 and service minimums — see scripts/release/bundle_catalog.py, the catalog
-spec §3.2 no-cold-start layer 2), exactly like assemble_artifacts. The
-caller supplies the assets. Offline runs use `bundle_catalog.py generate
+spec §3.2 no-cold-start layer 2). The caller supplies the assets. Offline runs use `bundle_catalog.py generate
 --fixture`. The current tag release workflow does not run this assembler or
 publish its source archive.
 
@@ -38,19 +37,18 @@ Also written into --out-dir:
 
 Determinism: the archive is packed through Python's tarfile with member
 metadata pinned (mtime 0, uid/gid 0, uname/gname root, dirs 0755, plain
-files 0644 or 0755 by the git tree's exec bit) and gzip mtime 0, the same
-discipline as assemble_artifacts.pack_tarball, so two assemblies of the
-same commit produce byte-identical archives. The staged content is the
+files 0644 or 0755 by the git tree's exec bit) and gzip mtime 0. Two
+assemblies of the same commit produce byte-identical archives. The staged content is the
 committed tree (`git archive`), so a dirty worktree never leaks into the
 tarball, and the packed modes derive from the git tree's exec bits — a host
-umask (extraction or catalog-asset copy) cannot shift them. Legacy Rust
-workspace inputs are excluded from the Go source archive.
+umask (extraction or catalog-asset copy) cannot shift them.
 """
 
 from __future__ import annotations
 
 import argparse
 import gzip
+import hashlib
 import io
 import json
 import os
@@ -61,31 +59,14 @@ import tarfile
 import tempfile
 from pathlib import Path
 
-# The same release-scripts directory: the helpers this assembler reuses
-# (fail/sha256_file) and the bundled-catalog gate, exactly the way
-# assemble_artifacts.py imports bundle_catalog.
-from assemble_artifacts import (
-    BUNDLED_CATALOG_FILES,
-    fail,
-    sha256_file,
-    validate_bundled_catalog_dir,
-)
+from bundle_catalog import BUNDLED_CATALOG_FILES, fail, validate_bundled_catalog_dir
 from go_assets import GO_LICENSE_FILES
 
-# A BARE stable semver only. assemble_artifacts.VERSION_RE accepts the
-# prerelease/continuous suffixes the binary packer stamps (beta tags,
-# continuous builds); the source tarball pins a stable release, so any
-# suffix hard-fails here regardless of how the script is invoked.
+# The source tarball pins a stable release.
 BARE_VERSION_RE = re.compile(r"^\d+\.\d+\.\d+$")
 
-# Legacy Rust workspace inputs are not part of the Go source release.
-RUST_TREE_ENTRIES = frozenset(
-    (".cargo", "Cargo.toml", "Cargo.lock", "crates", "deny.toml", "vendor")
-)
-
 # The tagged tree must contain the Go module, its embedded assets, and the
-# shipped payload installed beside the binary. Rust workspace files are not
-# build inputs for the Go release.
+# shipped payload installed beside the binary.
 REQUIRED_TREE_ENTRIES = (
     "go.mod",
     "go.sum",
@@ -147,8 +128,6 @@ def export_tree(repo_root: Path, staging: Path) -> None:
         for member in archive.getmembers():
             if member.name.startswith("/") or ".." in Path(member.name).parts:
                 fail(f"git archive carries an escaping member {member.name!r}")
-            if Path(member.name).parts[0] in RUST_TREE_ENTRIES:
-                continue
             target = staging / member.name
             if member.isdir():
                 target.mkdir(parents=True, exist_ok=True)
@@ -171,7 +150,7 @@ def export_tree(repo_root: Path, staging: Path) -> None:
 def stage_catalog_assets(staging: Path, catalog_assets: Path) -> dict:
     """Validate both bundled assets and copy them into the staging root.
 
-    The same release gate as assemble_artifacts.stage_tree: the packer
+    The packer
     FAILS without VALIDATED assets (spec §3.9), and the assets sit at the
     tarball root so the formula (and the binary payloads) resolve them
     beside the installed package.
@@ -199,8 +178,7 @@ def check_required_tree(staging: Path) -> None:
 def _deterministic_source_member(member: tarfile.TarInfo) -> tarfile.TarInfo:
     """tarfile `filter`: fixed mtime/owner, deterministic modes, no links.
 
-    The assemble_artifacts._deterministic_member discipline, except the
-    source tree keeps the git tree's exec bit (a source tarball must
+    The source tree keeps the git tree's exec bit (a source tarball must
     round-trip the tagged tree, and stripping the bit would mutate the
     test scripts and installers a formula patch or an auditor might run):
     directories 0755, executables 0755, everything else 0644. Deriving
@@ -227,8 +205,7 @@ def _deterministic_source_member(member: tarfile.TarInfo) -> tarfile.TarInfo:
 def pack_source_tarball(staging: Path, out_path: Path) -> None:
     """Deterministic tar.gz of the whole staging tree, files at the root.
 
-    The pack mirrors assemble_artifacts.pack_tarball over the staging
-    directory's full sorted top-level entry list (tarfile's recursive add
+    The pack uses the staging directory's full sorted top-level entry list (tarfile's recursive add
     walks each directory in sorted order): pinned member metadata, PAX
     format, gzip mtime 0, so two assemblies of the same commit are
     byte-identical.
@@ -265,7 +242,7 @@ def main() -> int:
         archive_name = f"beehive-{args.version}-src.tar.gz"
         archive_path = out_dir / archive_name
         pack_source_tarball(staging, archive_path)
-        archive_sha256 = sha256_file(archive_path)
+        archive_sha256 = hashlib.sha256(archive_path.read_bytes()).hexdigest()
     finally:
         shutil.rmtree(staging, ignore_errors=True)
 
