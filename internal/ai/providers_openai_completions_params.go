@@ -1,7 +1,6 @@
 package ai
 
 import (
-	"encoding/json"
 	"strings"
 
 	"github.com/csmoke66/beehive/internal/types"
@@ -20,20 +19,11 @@ func BuildOpenAICompletionHeaders(provider, apiKey string, modelHeaders, optionH
 	for k, v := range optionHeaders {
 		setCodexHeader(&headers, k, v)
 	}
-	var session *string
-	if conversationID != nil {
-		session = conversationID
-	}
-	ApplyOpenCodeHeaders(&headers, provider, session)
 	return headers
 }
 func OpenAICompletionReasoningParams(format, effort string, enabled *bool, supportsEffort bool) map[string]any {
 	p := map[string]any{}
-	if format == "zai" || format == "qwen" {
-		p["enable_thinking"] = effort != ""
-	} else if format == "qwen-chat-template" {
-		p["chat_template_kwargs"] = map[string]any{"enable_thinking": effort != "", "preserve_thinking": true}
-	} else if format == "deepseek" {
+	if format == "deepseek" {
 		kind := "disabled"
 		if effort != "" {
 			kind = "enabled"
@@ -129,9 +119,6 @@ func BuildOpenAICompletionParams(model *Model, context *Context, options *OpenAI
 	}
 	if context != nil && len(context.Tools) > 0 {
 		p["tools"] = ConvertOpenAICompletionTools(context.Tools, compat)
-		if compat.ZAIToolStream {
-			p["tool_stream"] = true
-		}
 	} else if context != nil && hasCompletionsToolHistory(context.Messages) {
 		p["tools"] = []any{}
 	}
@@ -170,20 +157,6 @@ func BuildOpenAICompletionParams(model *Model, context *Context, options *OpenAI
 	}
 	if strings.Contains(model.BaseURL, "openrouter.ai") && compat.OpenRouterRouting != nil {
 		p["provider"] = compat.OpenRouterRouting
-	}
-	if strings.Contains(model.BaseURL, "ai-gateway.vercel.sh") && compat.VercelGatewayRouting != nil {
-		b, _ := json.Marshal(compat.VercelGatewayRouting)
-		var route map[string]any
-		_ = json.Unmarshal(b, &route)
-		gateway := map[string]any{}
-		for _, k := range []string{"only", "order"} {
-			if v, ok := route[k]; ok {
-				gateway[k] = v
-			}
-		}
-		if len(gateway) > 0 {
-			p["providerOptions"] = map[string]any{"gateway": gateway}
-		}
 	}
 	if opt.Base.ServiceTier != nil && (model.Provider == "openai" || model.Provider == "openrouter") {
 		p["service_tier"] = *opt.Base.ServiceTier

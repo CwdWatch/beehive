@@ -560,6 +560,9 @@ func (s *Supervisor) routeClientCommand(request clientCommandContext) ClientDisp
 				descriptor := resolution.Worker.DescriptorSnapshot()
 				if WorkerProcessGone(ctx, descriptor.PID, descriptor.ProcessStartID) {
 					s.finishPlainKillStop(ctx, resolution.Worker, killRest)
+					if s.registry.Get(resolution.Worker.WorkerID) != nil {
+						return ClientDispatchResult{Frames: [][]byte{marshalClientFailure(envelope.ID, envelope.Type, "Failed to retire the deleted subagent worker")}}
+					}
 					return ClientDispatchResult{Frames: [][]byte{marshalClientResponse(envelope.ID, envelope.Type, true, nil, "")}}
 				}
 			}
@@ -569,9 +572,21 @@ func (s *Supervisor) routeClientCommand(request clientCommandContext) ClientDisp
 				}
 			}
 		}
-		workerReply, routeErr := s.RouteCommandReady(ctx, resolution.Worker, typeName, payload, time.Duration(ClientRouteTimeout(command))*time.Millisecond, admission)
+		routeTimeout := time.Duration(ClientRouteTimeout(command)) * time.Millisecond
+		if deleteReason != nil {
+			// A child can be stuck in an uninterruptible turn. Give it a chance to
+			// close its descendants, then let supervisor retirement stop it.
+			routeTimeout = 2 * time.Second
+		}
+		workerReply, routeErr := s.RouteCommandReady(ctx, resolution.Worker, typeName, payload, routeTimeout, admission)
 		if plainKill {
 			s.finishPlainKillStop(ctx, resolution.Worker, killRest)
+			if deleteReason != nil && s.registry.Get(resolution.Worker.WorkerID) != nil {
+				return ClientDispatchResult{Frames: [][]byte{marshalClientFailure(envelope.ID, envelope.Type, "Failed to retire the deleted subagent worker")}}
+			}
+			if deleteReason != nil && IsWorkerRouteError(routeErr, WorkerRouteTimedOut) {
+				return ClientDispatchResult{Frames: [][]byte{marshalClientResponse(envelope.ID, envelope.Type, true, nil, "")}}
+			}
 		}
 		if routeErr != nil {
 			return ClientDispatchResult{Frames: [][]byte{marshalClientFailure(envelope.ID, envelope.Type, routeErr.Error())}}

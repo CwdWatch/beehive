@@ -19,7 +19,11 @@ func TestRunWorkerRequiresWorkerRole(t *testing.T) {
 
 func TestWorkerEngineFromConfigSelectsScriptEngine(t *testing.T) {
 	fauxScript := json.RawMessage(`{"engine":"faux","responses":["hello"]}`)
-	fauxEngine, ok := workerEngineFromConfig(WorkerConfig{AgentDir: t.TempDir(), Script: fauxScript}, nil).(*AgentSessionEngine)
+	built, err := workerEngineFromConfig(WorkerConfig{AgentDir: t.TempDir(), Script: fauxScript}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	fauxEngine, ok := built.(*AgentSessionEngine)
 	if !ok {
 		t.Fatal("faux script did not select the agent engine")
 	}
@@ -27,7 +31,11 @@ func TestWorkerEngineFromConfigSelectsScriptEngine(t *testing.T) {
 		t.Fatalf("agent engine faux script = %v, want %s", fauxEngine.config.FauxScript, fauxScript)
 	}
 
-	scripted, ok := workerEngineFromConfig(WorkerConfig{Script: json.RawMessage(`{"responses":["hello"]}`)}, nil).(*ScriptedEngine)
+	builtScripted, err := workerEngineFromConfig(WorkerConfig{Script: json.RawMessage(`{"responses":["hello"]}`)}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	scripted, ok := builtScripted.(*ScriptedEngine)
 	if !ok || scripted == nil {
 		t.Fatal("non-faux script did not select the scripted engine")
 	}
@@ -148,5 +156,15 @@ func TestWorkerPromptBatchDoesNotRepeatAnchor(t *testing.T) {
 	}
 	if request.Message != "anchor" || len(request.Batch) != 1 || request.Batch[0].Text != "co-delivered" {
 		t.Fatalf("prompt duplicated or lost the anchor: message=%q batch=%+v", request.Message, request.Batch)
+	}
+}
+
+// A bad model configuration used to start a scripted engine that answered with fake replies.
+func TestWorkerEngineConfigErrorIsNotReplacedByScriptedEngine(t *testing.T) {
+	t.Setenv("BEEHIVE_MODEL_PROVIDER", "removed-provider")
+	t.Setenv("BEEHIVE_MODEL", "gone")
+	engine, err := workerEngineFromConfig(WorkerConfig{AgentDir: t.TempDir()}, nil)
+	if _, scripted := engine.(*ScriptedEngine); scripted {
+		t.Fatalf("config error produced a scripted engine (err=%v)", err)
 	}
 }

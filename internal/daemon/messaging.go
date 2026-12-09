@@ -127,6 +127,11 @@ func (s *Supervisor) HandleSendMessage(ctx context.Context, commandID, clientID 
 			if outcome.Kind == 0 {
 				outcome = s.wakeSavedTarget(ctx, err, input.TargetActiveSessionID, source, sourceSummary)
 			}
+			if outcome.Kind == WakeOutcomeUnknown {
+				if rosterOutcome, found := s.wakeRosterSession(ctx, input.TargetActiveSessionID); found {
+					outcome = rosterOutcome
+				}
+			}
 			switch outcome.Kind {
 			case WakeOutcomeWoken:
 				target = outcome.Resident
@@ -157,7 +162,9 @@ func (s *Supervisor) HandleSendMessage(ctx context.Context, commandID, clientID 
 		"targetActiveSessionId": target.WorkerID,
 		"message":               input.Message,
 		"sender":                sender,
-		"deliveryMode":          input.DeliveryMode,
+	}
+	if mode, exists := fields["deliveryMode"]; exists {
+		payloadFields["deliveryMode"] = mode
 	}
 	if input.Priority != nil {
 		payloadFields["priority"] = *input.Priority

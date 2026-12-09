@@ -29,12 +29,12 @@ func encodeWireEnum(value string, values ...string) ([]byte, error) {
 	return nil, fmt.Errorf("invalid AI enum value %q", value)
 }
 func (v *KnownApi) UnmarshalJSON(raw []byte) error {
-	x, e := decodeWireEnum(raw, string(KnownApiOpenaiCompletions), string(KnownApiMistralConversations), string(KnownApiOpenaiResponses), string(KnownApiAzureOpenaiResponses), string(KnownApiOpenaiCodexResponses), string(KnownApiAnthropicMessages), string(KnownApiBedrockConverseStream), string(KnownApiGoogleGenerativeAi), string(KnownApiGoogleVertex))
+	x, e := decodeWireEnum(raw, string(KnownApiOpenaiCompletions), string(KnownApiOpenaiResponses), string(KnownApiOpenaiCodexResponses), string(KnownApiAnthropicMessages))
 	*v = KnownApi(x)
 	return e
 }
 func (v KnownApi) MarshalJSON() ([]byte, error) {
-	return encodeWireEnum(string(v), string(KnownApiOpenaiCompletions), string(KnownApiMistralConversations), string(KnownApiOpenaiResponses), string(KnownApiAzureOpenaiResponses), string(KnownApiOpenaiCodexResponses), string(KnownApiAnthropicMessages), string(KnownApiBedrockConverseStream), string(KnownApiGoogleGenerativeAi), string(KnownApiGoogleVertex))
+	return encodeWireEnum(string(v), string(KnownApiOpenaiCompletions), string(KnownApiOpenaiResponses), string(KnownApiOpenaiCodexResponses), string(KnownApiAnthropicMessages))
 }
 func (v *KnownProvider) UnmarshalJSON(raw []byte) error {
 	x, e := decodeWireEnum(raw, providerEnumValues()...)
@@ -45,7 +45,7 @@ func (v KnownProvider) MarshalJSON() ([]byte, error) {
 	return encodeWireEnum(string(v), providerEnumValues()...)
 }
 func providerEnumValues() []string {
-	return []string{string(KnownProviderAmazonBedrock), string(KnownProviderAnthropic), string(KnownProviderGoogle), string(KnownProviderGoogleVertex), string(KnownProviderOpenai), string(KnownProviderAzureOpenaiResponses), string(KnownProviderOpenaiCodex), string(KnownProviderDeepseek), string(KnownProviderGithubCopilot), string(KnownProviderXai), string(KnownProviderGroq), string(KnownProviderCerebras), string(KnownProviderOpenrouter), string(KnownProviderOrcarouter), string(KnownProviderVercelAiGateway), string(KnownProviderZai), string(KnownProviderMistral), string(KnownProviderMinimax), string(KnownProviderMinimaxCn), string(KnownProviderMoonshotai), string(KnownProviderMoonshotaiCn), string(KnownProviderHuggingface), string(KnownProviderFireworks), string(KnownProviderOpencode), string(KnownProviderOpencodeGo), string(KnownProviderKimiCoding), string(KnownProviderCloudflareWorkersAi), string(KnownProviderCloudflareAiGateway), string(KnownProviderXiaomi), string(KnownProviderXiaomiTokenPlanCn), string(KnownProviderXiaomiTokenPlanAms), string(KnownProviderXiaomiTokenPlanSgp)}
+	return []string{string(KnownProviderAnthropic), string(KnownProviderOpenai), string(KnownProviderOpenaiCodex), string(KnownProviderDeepseek), string(KnownProviderOpenrouter), string(KnownProviderOrcarouter)}
 }
 func (v *ThinkingLevel) UnmarshalJSON(raw []byte) error {
 	x, e := decodeWireEnum(raw, "minimal", "low", "medium", "high", "xhigh", "max")

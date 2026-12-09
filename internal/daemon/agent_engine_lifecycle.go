@@ -674,6 +674,7 @@ func (e *AgentSessionEngine) registerExtraHostHandlers(handlers *core.HostReques
 			return nil, fmt.Errorf("unknown context op %v", data["op"])
 		}
 		result, err := e.link.RequestSuccess(command, 600*time.Second)
+
 		if err != nil {
 			return nil, err
 		}

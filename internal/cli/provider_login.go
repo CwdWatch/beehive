@@ -11,8 +11,8 @@ import (
 	"github.com/csmoke66/beehive/internal/web"
 )
 
-var subscriptionProviders = [][2]string{{"anthropic", "Anthropic (Claude Pro/Max)"}, {"github-copilot", "GitHub Copilot"}, {"openai-codex", "ChatGPT Plus/Pro (Codex Subscription)"}, {"xai", "xAI (Grok)"}}
-var builtInProviderDisplayNames = [][2]string{{"anthropic", "Anthropic"}, {"amazon-bedrock", "Amazon Bedrock"}, {"azure-openai-responses", "Azure OpenAI Responses"}, {"cerebras", "Cerebras"}, {"cloudflare-ai-gateway", "Cloudflare AI Gateway"}, {"cloudflare-workers-ai", "Cloudflare Workers AI"}, {"deepseek", "DeepSeek"}, {"fireworks", "Fireworks"}, {"google", "Google Gemini"}, {"google-vertex", "Google Vertex AI"}, {"groq", "Groq"}, {"huggingface", "Hugging Face"}, {"kimi-coding", "Kimi For Coding"}, {"mistral", "Mistral"}, {"minimax", "MiniMax"}, {"minimax-cn", "MiniMax (China)"}, {"moonshotai", "Moonshot AI"}, {"moonshotai-cn", "Moonshot AI (China)"}, {"opencode", "OpenCode Zen"}, {"opencode-go", "OpenCode Go"}, {"openai", "OpenAI"}, {"openrouter", "OpenRouter"}, {"orcarouter", "OrcaRouter"}, {"vercel-ai-gateway", "Vercel AI Gateway"}, {"xai", "xAI (Grok)"}, {"zai", "ZAI"}, {"xiaomi", "Xiaomi MiMo"}, {"xiaomi-token-plan-cn", "Xiaomi MiMo Token Plan (China)"}, {"xiaomi-token-plan-ams", "Xiaomi MiMo Token Plan (Amsterdam)"}, {"xiaomi-token-plan-sgp", "Xiaomi MiMo Token Plan (Singapore)"}}
+var subscriptionProviders = [][2]string{{"anthropic", "Anthropic (Claude Pro/Max)"}, {"openai-codex", "ChatGPT Plus/Pro (Codex Subscription)"}}
+var builtInProviderDisplayNames = [][2]string{{"anthropic", "Anthropic"}, {"deepseek", "DeepSeek"}, {"openai", "OpenAI"}, {"openrouter", "OpenRouter"}, {"orcarouter", "OrcaRouter"}}
 
 const anthropicSubscriptionAuthWarning = "Anthropic subscription auth is active. Usage draws from your plan limits, but Beehive identifies as Claude Code and this may violate Anthropic's terms — your account can be restricted or banned. An Anthropic API key avoids the risk. Manage usage at https://claude.ai/settings/usage."
 

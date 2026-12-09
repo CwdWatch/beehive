@@ -62,6 +62,7 @@ func (a AgentObserveActivity) String() string {
 type AgentObserveSummary struct {
 	ActiveSessionID       *string                  `json:"activeSessionId,omitempty"`
 	SessionID             string                   `json:"sessionId"`
+	SelectorAliases       []string                 `json:"-"`
 	SessionName           *string                  `json:"sessionName,omitempty"`
 	Relationship          *AgentFamilyRelationship `json:"-"`
 	RuntimeKind           *string                  `json:"runtimeKind,omitempty"`

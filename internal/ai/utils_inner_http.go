@@ -17,12 +17,50 @@ import (
 
 const providerReadTimeout = 600 * time.Second
 
+var providerHeaderTimeout = providerReadTimeout
+
 var (
 	providerHTTP1Once sync.Once
 	providerHTTP1     *http.Client
 	providerH2Once    sync.Once
 	providerH2        *http.Client
 )
+
+type cancelResponseBody struct {
+	io.ReadCloser
+	cancel context.CancelFunc
+}
+
+func (b *cancelResponseBody) Close() error {
+	err := b.ReadCloser.Close()
+	b.cancel()
+	return err
+}
+
+// doProviderRequest bounds the wait for response headers without limiting the stream lifetime.
+func doProviderRequest(request *http.Request) (*http.Response, error) {
+	ctx, cancel := context.WithCancel(request.Context())
+	timeoutDone := make(chan struct{})
+	timer := time.AfterFunc(providerHeaderTimeout, func() { cancel(); close(timeoutDone) })
+	response, err := http.DefaultClient.Do(request.WithContext(ctx))
+	timedOut := !timer.Stop()
+	if timedOut {
+		<-timeoutDone
+	}
+	if timedOut && request.Context().Err() == nil {
+		if response != nil {
+			_ = response.Body.Close()
+		}
+		cancel()
+		return nil, fmt.Errorf("provider response headers timed out after %s", providerHeaderTimeout)
+	}
+	if err != nil {
+		cancel()
+		return nil, err
+	}
+	response.Body = &cancelResponseBody{ReadCloser: response.Body, cancel: cancel}
+	return response, nil
+}
 
 type HTTPTransport uint8
 

@@ -183,6 +183,7 @@ func TestSelectHeadlessModelUsesAuthenticatedDefaults(t *testing.T) {
 		{name: "provider flag only", provider: new("Fixture"), wantModel: "selected"},
 		{name: "saved ID without provider", settings: `{"defaultModel":"FIXTURE/SELECTED"}`, wantModel: "selected"},
 		{name: "unavailable saved ID", settings: `{"defaultProvider":"fixture","defaultModel":"unavailable"}`, wantError: `Configured default model "unavailable" is unavailable. Check settings.json, models.json, and provider authentication.`},
+		{name: "removed saved provider", settings: `{"defaultProvider":"google"}`, wantError: `No available models for provider "google". Check models.json and provider authentication.`},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			storage := &core.InMemorySettingsStorage{}

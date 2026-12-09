@@ -95,13 +95,13 @@ func ReceiptFromWire(data map[string]any, input AgentMessageInput) (AgentMessage
 	if active != nil && *active != "" {
 		resolved = *active
 	}
-	status := "queued"
-	if s, _ := valueString(data["deliveryStatus"]); s == "delivered" {
-		status = "delivered"
+	status, ok := valueString(data["deliveryStatus"])
+	if !ok || (status != "queued" && status != "delivered") {
+		return AgentMessageReceipt{}, false
 	}
-	mode := "steer"
-	if s, _ := valueString(data["deliveryMode"]); s == "follow_up" {
-		mode = s
+	mode, ok := valueString(data["deliveryMode"])
+	if !ok || (mode != "steer" && mode != "follow_up") {
+		return AgentMessageReceipt{}, false
 	}
 	receiverRole := ""
 	if input.ReceiverRole != nil {
@@ -110,7 +110,7 @@ func ReceiptFromWire(data map[string]any, input AgentMessageInput) (AgentMessage
 	return AgentMessageReceipt{ID: id, Target: resolved, TargetSessionID: targetString(target, "sessionId"), TargetSessionName: targetString(target, "sessionName"), TargetRuntimeKind: targetString(target, "runtimeKind"), Message: input.Message, DeliveryStatus: status, DeliveryMode: mode, ReceiverRole: receiverRole, DeliveredAt: targetString(data, "deliveredAt"), QueuedAt: targetString(data, "queuedAt")}, true
 }
 func (c *LinkAgentMessageController) Family() ([]core.AgentFamilyMember, error) {
-	data, err := c.Link.RequestSuccess(map[string]any{"type": "list_agent_peers", "workerToken": c.WorkerToken}, 5*time.Second)
+	data, err := c.Link.RequestSuccess(map[string]any{"type": "list_agent_peers", "workerToken": c.WorkerToken, "view": "family_roster"}, 5*time.Second)
 	if err != nil {
 		return nil, err
 	}
@@ -118,7 +118,10 @@ func (c *LinkAgentMessageController) Family() ([]core.AgentFamilyMember, error) 
 	if !ok {
 		return nil, fmt.Errorf("Supervisor returned invalid agent peer roster")
 	}
-	sessions, _ := payload["peers"].([]any)
+	sessions, ok := payload["sessions"].([]any)
+	if !ok {
+		return nil, fmt.Errorf("Supervisor returned invalid agent family roster")
+	}
 	identity := c.identity()
 	children := []ChildRecord{}
 	if c.Children != nil {
@@ -129,20 +132,34 @@ func (c *LinkAgentMessageController) Family() ([]core.AgentFamilyMember, error) 
 	for _, value := range sessions {
 		row, ok := value.(map[string]any)
 		if !ok {
-			continue
+			return nil, fmt.Errorf("Supervisor returned invalid agent family roster row")
 		}
 		active := nonemptyString(row["activeSessionId"])
 		if active == "" {
 			active = nonemptyString(row["id"])
 		}
-		if active == "" || active == c.ActiveSessionID {
+		sessionID := nonemptyString(row["sessionId"])
+		if active == "" {
+			active = sessionID
+		}
+		if active == "" {
+			return nil, fmt.Errorf("Supervisor returned invalid agent family roster row")
+		}
+		if active == c.ActiveSessionID {
 			continue
 		}
-		sessionID := nonemptyString(row["sessionId"])
 		name := nonemptyString(row["sessionName"])
 		var memberName *string
 		if name != "" {
 			memberName = &name
+		}
+		aliases := []string{}
+		if values, ok := row["aliases"].([]any); ok {
+			for _, value := range values {
+				if alias := nonemptyString(value); alias != "" {
+					aliases = append(aliases, alias)
+				}
+			}
 		}
 		childAt := -1
 		for i, child := range children {
@@ -154,6 +171,9 @@ func (c *LinkAgentMessageController) Family() ([]core.AgentFamilyMember, error) 
 		if childAt >= 0 {
 			child := children[childAt]
 			children = append(children[:childAt], children[childAt+1:]...)
+			if memberName == nil && child.SessionName != "" {
+				memberName = &child.SessionName
+			}
 			id := child.ActiveSessionID
 			if id == "" {
 				id = child.ChildID
@@ -161,7 +181,7 @@ func (c *LinkAgentMessageController) Family() ([]core.AgentFamilyMember, error) 
 			if active != id {
 				id = active
 			}
-			aliases := []string{child.ChildID}
+			aliases = append(aliases, child.ChildID)
 			if child.SessionID != nil && *child.SessionID != "" {
 				aliases = append(aliases, *child.SessionID)
 			}
@@ -169,7 +189,6 @@ func (c *LinkAgentMessageController) Family() ([]core.AgentFamilyMember, error) 
 			continue
 		}
 		relationship := identity.relationshipToRow(row)
-		aliases := []string{}
 		if relationship == "child" {
 			if alias := nonemptyString(row["rlmChildId"]); alias != "" {
 				aliases = append(aliases, alias)

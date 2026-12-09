@@ -40,7 +40,10 @@ func RunWorker(ctx context.Context) error {
 		defer worker.Mu.Unlock()
 		return worker.Core != nil && len(worker.Core.Steering) != 0
 	}
-	engine := workerEngineFromConfig(config, queuedSteeringProbe)
+	engine, err := workerEngineFromConfig(config, queuedSteeringProbe)
+	if err != nil {
+		return fmt.Errorf("start session engine: %w", err)
+	}
 	worker = NewWorker(config, engine)
 	worker.SetRegistration(registration)
 	if agentEngine, ok := engine.(*AgentSessionEngine); ok {
@@ -84,7 +87,9 @@ func dumpGoroutinesOnSignal(ctx context.Context, out io.Writer) {
 	}
 }
 
-func workerEngineFromConfig(config WorkerConfig, queuedSteeringProbe func() bool) SessionEngine {
+// workerEngineFromConfig builds the worker's engine. A configuration error fails the worker; it
+// never falls back to a scripted engine, which would answer the user with fake replies.
+func workerEngineFromConfig(config WorkerConfig, queuedSteeringProbe func() bool) (SessionEngine, error) {
 	var scriptConfig struct {
 		Engine string `json:"engine"`
 	}
@@ -93,16 +98,12 @@ func workerEngineFromConfig(config WorkerConfig, queuedSteeringProbe func() bool
 		_ = json.Unmarshal(config.Script, &scriptConfig)
 	}
 	faux := scriptPresent && scriptConfig.Engine == "faux"
-	fallbackScriptedEngine := func() SessionEngine {
-		engine, _ := NewScriptedEngine(json.RawMessage(`{}`))
-		return engine
-	}
 	if scriptPresent && !faux {
 		engine, err := NewScriptedEngine(config.Script)
-		if err == nil {
-			return engine
+		if err != nil {
+			return nil, err
 		}
-		return fallbackScriptedEngine()
+		return engine, nil
 	}
 
 	cwd, err := os.Getwd()
@@ -133,10 +134,10 @@ func workerEngineFromConfig(config WorkerConfig, queuedSteeringProbe func() bool
 		CronStore:           &KernelCronWiring{Store: core.NewSessionArtifactCronJobStore()},
 		QueuedSteeringProbe: queuedSteeringProbe,
 	})
-	if err == nil {
-		return agentEngine
+	if err != nil {
+		return nil, err
 	}
-	return fallbackScriptedEngine()
+	return agentEngine, nil
 }
 
 func (w *Worker) serve(ctx context.Context) error {

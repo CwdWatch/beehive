@@ -169,7 +169,7 @@ func sameProcess(target ReapTarget) bool {
 		return bootReapProcessAlive(target.PID)
 	}
 	id, ok := processStartID(target.PID)
-	return ok && id == target.StartID
+	return ok && id == strings.TrimPrefix(target.StartID, "proc:")
 }
 func absProcessPath(pid uint32, value string) string {
 	if filepath.IsAbs(value) {

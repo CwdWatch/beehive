@@ -19,7 +19,6 @@ type ThinkingBudgets = shared.ThinkingBudgets
 type ModelInput = shared.ModelInput
 type ModelCost = shared.ModelCost
 type OpenRouterRouting = shared.OpenRouterRouting
-type VercelGatewayRouting = shared.VercelGatewayRouting
 type ModelCompat = shared.ModelCompat
 
 type ModelThinkingLevel = shared.ModelThinkingLevel

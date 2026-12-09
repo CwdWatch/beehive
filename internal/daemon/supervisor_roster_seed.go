@@ -122,6 +122,11 @@ func (s *Supervisor) SeedRosterFamilyEdges(ctx context.Context, root string) []A
 			parentByChild[CanonicalSessionPath(edge.Child)] = CanonicalSessionPath(edge.Parent)
 		}
 	}
+	// Include the resident's siblings when its parent is not resident.
+	familyRoot := root
+	if parent, ok := parentByChild[root]; ok {
+		familyRoot = parent
+	}
 	// Revalidate residency after the ledger read and before any roster writes.
 	roots = s.RosterSeedRoots(ctx)
 	if _, ok := roots[root]; !ok {
@@ -130,7 +135,7 @@ func (s *Supervisor) SeedRosterFamilyEdges(ctx context.Context, root string) []A
 	changed := make([]AgentRosterEntry, 0)
 	retry := make([]AgentRosterEntry, 0)
 	for _, edge := range edges {
-		if edge.Deleted || !ledger.EdgeIsLive(edge.ChildID, edge.Child) || !FamilyDescendsFrom(parentByChild, CanonicalSessionPath(edge.Parent), map[string]struct{}{root: {}}) {
+		if edge.Deleted || !ledger.EdgeIsLive(edge.ChildID, edge.Child) || !FamilyDescendsFrom(parentByChild, CanonicalSessionPath(edge.Parent), map[string]struct{}{familyRoot: {}}) {
 			continue
 		}
 		candidate := RlmLedgerEdge{ChildID: edge.ChildID, Parent: edge.Parent, Child: edge.Child, Depth: edge.Depth, Name: edge.Name}

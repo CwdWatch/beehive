@@ -1,10 +1,52 @@
 package core
 
 import (
+	"encoding/json"
 	"fmt"
 	"strings"
 	"testing"
 )
+
+func TestStaleProtocolReaderCannotDispatchHostRequest(t *testing.T) {
+	calls := make(chan struct{}, 1)
+	var handlers HostRequestHandlers
+	handlers.Register("fake", func(HostRequestPayload) (json.RawMessage, error) {
+		calls <- struct{}{}
+		return json.RawMessage(`{}`), nil
+	})
+	i := NewInner(KernelManagerOptions{HostHandlers: handlers})
+	i.guarded.lifecycle.transition(lifecycleStartingWith(NewMemoSlot()))
+	staleGeneration := i.currentGeneration()
+	i.guarded.lifecycle.transition(lifecycleStartingWith(NewMemoSlot()))
+	currentGeneration := i.currentGeneration()
+	replies := make(chan json.RawMessage, 2)
+	i.writeProtocolFrame = func(frame json.RawMessage) error { replies <- frame; return nil }
+	frame := "{\"event\":\"host_request\",\"id\":\"request\",\"data\":{\"type\":\"fake\"}}\n"
+	i.readProtocol(strings.NewReader(frame), staleGeneration)
+	i.hostRequests.Wait()
+	select {
+	case <-calls:
+		t.Fatal("stale request invoked current host handler")
+	default:
+	}
+	select {
+	case reply := <-replies:
+		t.Fatalf("stale request sent to replacement kernel: %s", reply)
+	default:
+	}
+	i.readProtocol(strings.NewReader(frame), currentGeneration)
+	i.hostRequests.Wait()
+	select {
+	case <-calls:
+	default:
+		t.Fatal("current request was not dispatched")
+	}
+	select {
+	case <-replies:
+	default:
+		t.Fatal("current request was not answered")
+	}
+}
 
 func TestStaleProtocolReaderCannotDeliverReplacementReady(t *testing.T) {
 	i := NewInner(KernelManagerOptions{})

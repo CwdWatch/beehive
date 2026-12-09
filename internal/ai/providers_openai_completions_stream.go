@@ -260,7 +260,7 @@ func StreamOpenAICompletions(model *Model, ctxInput *Context, options *OpenAICom
 		for _, header := range BuildOpenAICompletionHeaders(model.Provider, *apiKey, model.Headers, opt.Base.Headers, opt.Base.SessionID, opt.Base.SessionID, compat.SendSessionAffinityHeaders) {
 			req.Header.Set(header[0], header[1])
 		}
-		response, err := http.DefaultClient.Do(req)
+		response, err := doProviderRequest(req)
 		if err != nil {
 			failOpenAICompletionStream(writer, &output, model, err, ctx.Err())
 			return

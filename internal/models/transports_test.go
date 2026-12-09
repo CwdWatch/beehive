@@ -7,20 +7,8 @@ func TestCompiledModelsReturnsIndependentCopies(t *testing.T) {
 	if len(models) == 0 {
 		t.Fatal("compiled catalog is empty")
 	}
-	foundHeaders, foundCompat := false, false
+	foundCompat := false
 	for i, model := range models {
-		if !foundHeaders && len(model.Headers) > 0 {
-			for key, value := range model.Headers {
-				models[i].Headers[key] = "mutated"
-				for _, later := range CompiledModels() {
-					if later.Provider == model.Provider && later.ID == model.ID && later.Headers[key] != value {
-						t.Fatal("caller mutated shared catalog headers")
-					}
-				}
-				foundHeaders = true
-				break
-			}
-		}
 		if !foundCompat && model.Compat != nil && len(model.Compat.Raw.Values) > 0 {
 			for key, value := range model.Compat.Raw.Values {
 				models[i].Compat.Raw.Values[key] = []byte(`null`)
@@ -34,7 +22,13 @@ func TestCompiledModelsReturnsIndependentCopies(t *testing.T) {
 			}
 		}
 	}
-	if !foundHeaders || !foundCompat {
-		t.Fatalf("catalog copy coverage: headers=%v compat=%v", foundHeaders, foundCompat)
+	if !foundCompat {
+		t.Fatal("catalog copy coverage: no compatibility data")
+	}
+	source := []Model{{Headers: map[string]string{"X-Test": "original"}}}
+	copy := cloneModels(source)
+	copy[0].Headers["X-Test"] = "mutated"
+	if source[0].Headers["X-Test"] != "original" {
+		t.Fatal("caller mutated source headers")
 	}
 }

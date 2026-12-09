@@ -629,7 +629,11 @@ func (s *SupervisorChildSessions) ReseedFromLedger(ledger *RLMChildLedger) error
 	if parent == "" && identity.SessionID != nil {
 		parent, _ = ledger.ResolveLiveSessionPath(*identity.SessionID)
 	}
-	for _, record := range ledgerChildRecords(ledger, parent) {
+	records, err := ledgerChildRecords(ledger, parent)
+	if err != nil {
+		return err
+	}
+	for _, record := range records {
 		s.Register(record)
 	}
 	return nil

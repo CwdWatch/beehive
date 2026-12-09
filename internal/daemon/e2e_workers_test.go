@@ -86,7 +86,12 @@ func (f *e2eFixture) command(cmd map[string]any) map[string]any {
 }
 func TestE2EWorkersMessaging(t *testing.T) {
 	requests := make(chan string, 32)
-	var spawnOnce, blockOnce, goalOnce, slashBusyOnce, goalAPIOnce atomic.Bool
+	var spawnOnce, blockOnce, goalOnce, slashBusyOnce, goalAPIOnce, deleteOnce, nestedOnce, nestedChildOnce, siblingSetupOnce, siblingSendOnce, siblingPromptOnce, siblingAliasOnce atomic.Bool
+	deleteChildStarted := make(chan struct{}, 1)
+	releaseDeleteChild := make(chan struct{})
+	nestedChildStarted := make(chan struct{}, 1)
+	nestedGrandchildStarted := make(chan struct{}, 1)
+	releaseNested := make(chan struct{})
 	var goalAPITarget atomic.Value
 	goalChildStarted := make(chan struct{}, 1)
 	releaseGoalChild := make(chan struct{})
@@ -102,6 +107,54 @@ func TestE2EWorkersMessaging(t *testing.T) {
 		w.Header().Set("Content-Type", "text/event-stream")
 		if strings.Contains(string(body), "BLOCK_PARENT_TURN") && blockOnce.CompareAndSwap(false, true) {
 			<-r.Context().Done()
+			return
+		}
+		if strings.Contains(string(body), "NESTED_GRANDCHILD_BLOCK") && !strings.Contains(string(body), "NESTED_CHILD_SPAWN") {
+			nestedGrandchildStarted <- struct{}{}
+			select {
+			case <-releaseNested:
+			case <-r.Context().Done():
+			}
+			return
+		}
+		if strings.Contains(string(body), "NESTED_CHILD_BLOCK") {
+			nestedChildStarted <- struct{}{}
+			select {
+			case <-releaseNested:
+			case <-r.Context().Done():
+			}
+			return
+		}
+		if strings.Contains(string(body), "NESTED_CHILD_SPAWN") && !strings.Contains(string(body), "NESTED_PARENT_SPAWN") && nestedChildOnce.CompareAndSwap(false, true) {
+			code := `child = await rlm.spawn("NESTED_GRANDCHILD_BLOCK", name="nested-grandchild", model="openai/text")`
+			args, _ := json.Marshal(map[string]any{"code": code})
+			event, _ := json.Marshal(map[string]any{"id": "fixture", "choices": []any{map[string]any{"index": 0, "delta": map[string]any{"tool_calls": []any{map[string]any{"index": 0, "id": "call_nested_grandchild", "type": "function", "function": map[string]any{"name": "python_repl", "arguments": string(args)}}}}, "finish_reason": "tool_calls"}}})
+			fmt.Fprintf(w, "data: %s\n\ndata: [DONE]\n\n", event)
+			return
+		}
+		if strings.Contains(string(body), "NESTED_PARENT_SPAWN") && nestedOnce.CompareAndSwap(false, true) {
+			code := `child = await rlm.spawn("NESTED_CHILD_SPAWN", name="nested-child", model="openai/text")`
+			args, _ := json.Marshal(map[string]any{"code": code})
+			event, _ := json.Marshal(map[string]any{"id": "fixture", "choices": []any{map[string]any{"index": 0, "delta": map[string]any{"tool_calls": []any{map[string]any{"index": 0, "id": "call_nested_child", "type": "function", "function": map[string]any{"name": "python_repl", "arguments": string(args)}}}}, "finish_reason": "tool_calls"}}})
+			fmt.Fprintf(w, "data: %s\n\ndata: [DONE]\n\n", event)
+			return
+		}
+		if strings.Contains(string(body), "DELETE_CHILD_BLOCK") && !strings.Contains(string(body), "DELETE_SPAWN_FIXTURE") {
+			w.Header().Set("Content-Type", "text/event-stream")
+			fmt.Fprint(w, ": ready\n\n")
+			w.(http.Flusher).Flush()
+			deleteChildStarted <- struct{}{}
+			select {
+			case <-releaseDeleteChild:
+			case <-r.Context().Done():
+			}
+			return
+		}
+		if strings.Contains(string(body), "DELETE_SPAWN_FIXTURE") && deleteOnce.CompareAndSwap(false, true) {
+			code := `child = await rlm.spawn("DELETE_CHILD_BLOCK", name="delete-child", model="openai/text")`
+			args, _ := json.Marshal(map[string]any{"code": code})
+			event, _ := json.Marshal(map[string]any{"id": "fixture", "choices": []any{map[string]any{"index": 0, "delta": map[string]any{"tool_calls": []any{map[string]any{"index": 0, "id": "call_delete_spawn", "type": "function", "function": map[string]any{"name": "python_repl", "arguments": string(args)}}}}, "finish_reason": "tool_calls"}}})
+			fmt.Fprintf(w, "data: %s\n\ndata: [DONE]\n\n", event)
 			return
 		}
 		if strings.Contains(string(body), "GOAL_CHILD_BLOCK") && !strings.Contains(string(body), "GOAL_SPAWN_FIXTURE") {
@@ -135,7 +188,7 @@ print("PYGOAL" + "SUCCESS")
 			return
 		}
 		if strings.Contains(string(body), "GOAL_SPAWN_FIXTURE") && goalOnce.CompareAndSwap(false, true) {
-			code := `await goal.create("GOAL_OBJECTIVE_FIXTURE"); child = await rlm.spawn("GOAL_CHILD_BLOCK", name="goal-child", model="local/text")`
+			code := `await goal.create("GOAL_OBJECTIVE_FIXTURE"); child = await rlm.spawn("GOAL_CHILD_BLOCK", name="goal-child", model="openai/text")`
 			args, _ := json.Marshal(map[string]any{"code": code})
 			event, _ := json.Marshal(map[string]any{"id": "fixture", "choices": []any{map[string]any{"index": 0, "delta": map[string]any{"tool_calls": []any{map[string]any{"index": 0, "id": "call_goal", "type": "function", "function": map[string]any{"name": "python_repl", "arguments": string(args)}}}}, "finish_reason": "tool_calls"}}})
 			fmt.Fprintf(w, "data: %s\n\ndata: [DONE]\n\n", event)
@@ -147,8 +200,44 @@ print("PYGOAL" + "SUCCESS")
 			fmt.Fprintf(w, "data: %s\n\ndata: [DONE]\n\n", event)
 			return
 		}
+		if strings.Contains(string(body), "PASSIVE_SIBLING_SETUP") && siblingSetupOnce.CompareAndSwap(false, true) {
+			code := `await rlm.spawn("SIBLING_IDLE_1", name="sib-first", model="openai/text"); await rlm.spawn("SIBLING_IDLE_2", name="sib-second", model="openai/text")`
+			args, _ := json.Marshal(map[string]any{"code": code})
+			event, _ := json.Marshal(map[string]any{"id": "fixture", "choices": []any{map[string]any{"index": 0, "delta": map[string]any{"tool_calls": []any{map[string]any{"index": 0, "id": "call_siblings", "type": "function", "function": map[string]any{"name": "python_repl", "arguments": string(args)}}}}, "finish_reason": "tool_calls"}}})
+			fmt.Fprintf(w, "data: %s\n\ndata: [DONE]\n\n", event)
+			return
+		}
+		const aliasPrefix = "SIBLING_SEND_ALIAS_FIXTURE:"
+		if index := strings.Index(string(body), aliasPrefix); index >= 0 && siblingAliasOnce.CompareAndSwap(false, true) {
+			value := string(body)[index+len(aliasPrefix):]
+			end := strings.IndexFunc(value, func(r rune) bool {
+				return !(r >= '0' && r <= '9' || r >= 'a' && r <= 'z' || r >= 'A' && r <= 'Z' || r == '-')
+			})
+			if end >= 0 {
+				value = value[:end]
+			}
+			code := fmt.Sprintf(`await agent_message.send("OLD_ID_DELIVERED", receiver_role="sibling", receiver_name=%q, priority="high")`, value)
+			args, _ := json.Marshal(map[string]any{"code": code})
+			event, _ := json.Marshal(map[string]any{"id": "fixture", "choices": []any{map[string]any{"index": 0, "delta": map[string]any{"tool_calls": []any{map[string]any{"index": 0, "id": "call_sibling_alias", "type": "function", "function": map[string]any{"name": "python_repl", "arguments": string(args)}}}}, "finish_reason": "tool_calls"}}})
+			fmt.Fprintf(w, "data: %s\n\ndata: [DONE]\n\n", event)
+			return
+		}
+		if strings.Contains(string(body), "SIBLING_SESSION_PROMPT_FIXTURE") && siblingPromptOnce.CompareAndSwap(false, true) {
+			code := `await rlm.session.prompt("sib-second", "SESSION_NAME_DELIVERED")`
+			args, _ := json.Marshal(map[string]any{"code": code})
+			event, _ := json.Marshal(map[string]any{"id": "fixture", "choices": []any{map[string]any{"index": 0, "delta": map[string]any{"tool_calls": []any{map[string]any{"index": 0, "id": "call_sibling_prompt", "type": "function", "function": map[string]any{"name": "python_repl", "arguments": string(args)}}}}, "finish_reason": "tool_calls"}}})
+			fmt.Fprintf(w, "data: %s\n\ndata: [DONE]\n\n", event)
+			return
+		}
+		if strings.Contains(string(body), "SIBLING_SEND_FIXTURE") && siblingSendOnce.CompareAndSwap(false, true) {
+			code := `await agent_message.send("PASSIVE_SIBLING_DELIVERED", receiver_role="sibling", receiver_name="sib-second", priority="high")`
+			args, _ := json.Marshal(map[string]any{"code": code})
+			event, _ := json.Marshal(map[string]any{"id": "fixture", "choices": []any{map[string]any{"index": 0, "delta": map[string]any{"tool_calls": []any{map[string]any{"index": 0, "id": "call_sibling_send", "type": "function", "function": map[string]any{"name": "python_repl", "arguments": string(args)}}}}, "finish_reason": "tool_calls"}}})
+			fmt.Fprintf(w, "data: %s\n\ndata: [DONE]\n\n", event)
+			return
+		}
 		if strings.Contains(string(body), "SPAWN_FIXTURE_CHILD") && spawnOnce.CompareAndSwap(false, true) {
-			code := `child = await rlm.spawn("CHILD_PROMPT_FIXTURE", name="spawned-child", model="local/text")`
+			code := `child = await rlm.spawn("CHILD_PROMPT_FIXTURE", name="spawned-child", model="openai/text")`
 			args, _ := json.Marshal(map[string]any{"code": code})
 			event, _ := json.Marshal(map[string]any{"id": "fixture", "choices": []any{map[string]any{"index": 0, "delta": map[string]any{"tool_calls": []any{map[string]any{"index": 0, "id": "call_1", "type": "function", "function": map[string]any{"name": "python_repl", "arguments": string(args)}}}}, "finish_reason": "tool_calls"}}})
 			fmt.Fprintf(w, "data: %s\n\ndata: [DONE]\n\n", event)
@@ -164,11 +253,11 @@ print("PYGOAL" + "SUCCESS")
 	t.Cleanup(provider.Close)
 	dir := t.TempDir()
 	socket := filepath.Join(dir, "d.sock")
-	models := fmt.Sprintf(`{"providers":{"local":{"api":"openai-completions","baseUrl":%q,"apiKey":"fixture","models":[{"id":"text","name":"Text"}]}}}`, provider.URL+"/v1")
+	models := fmt.Sprintf(`{"providers":{"openai":{"api":"openai-completions","baseUrl":%q,"apiKey":"fixture","models":[{"id":"text","name":"Text"}]}}}`, provider.URL+"/v1")
 	if err := os.WriteFile(filepath.Join(dir, "models.json"), []byte(models), 0600); err != nil {
 		t.Fatal(err)
 	}
-	t.Setenv("BEEHIVE_MODEL_PROVIDER", "local")
+	t.Setenv("BEEHIVE_MODEL_PROVIDER", "openai")
 	t.Setenv("BEEHIVE_MODEL", "text")
 	supervisor, err := NewSupervisor(SupervisorOptions{AgentDir: dir, SocketPath: socket})
 	if err != nil {
@@ -231,7 +320,7 @@ print("PYGOAL" + "SUCCESS")
 		t.Fatal(err)
 	}
 	create := func(name string, parent map[string]any) map[string]any {
-		config := map[string]any{"cwd": dir, "provider": "local", "model": "text"}
+		config := map[string]any{"cwd": dir, "provider": "openai", "model": "text"}
 		command := map[string]any{"type": "create", "name": name, "config": config}
 		if parent != nil {
 			config["parentSessionPath"] = parent["sessionFile"]
@@ -269,6 +358,23 @@ print("PYGOAL" + "SUCCESS")
 			if count := strings.Count(body, marker); count != 1 {
 				t.Errorf("message %s appears %d times in its request", marker, count)
 			}
+		}
+	}
+	invalidID := "invalid-mode"
+	invalidCommand := map[string]any{"type": "send_message", "targetActiveSessionId": id(children[0]), "message": "invalid mode", "deliveryMode": ""}
+	if err := f.enc.Encode(map[string]any{"type": "command", "id": invalidID, "protocol": map[string]any{"name": "beehive.daemon", "version": 7}, "command": invalidCommand}); err != nil {
+		t.Fatal(err)
+	}
+	for {
+		var response map[string]any
+		if err := f.dec.Decode(&response); err != nil {
+			t.Fatal(err)
+		}
+		if response["id"] == invalidID {
+			if response["success"] == true {
+				t.Fatalf("empty delivery mode was accepted: %#v", response)
+			}
+			break
 		}
 	}
 	// Automatic child notices omit the priority; the supervisor once forwarded it as null and the
@@ -320,9 +426,178 @@ print("PYGOAL" + "SUCCESS")
 		<-done
 	}
 	reopen := func(path string) map[string]any {
-		row := f.command(map[string]any{"type": "create", "sessionPath": path, "config": map[string]any{"provider": "local", "model": "text"}})
+		row := f.command(map[string]any{"type": "create", "sessionPath": path, "config": map[string]any{"provider": "openai", "model": "text"}})
 		return row["data"].(map[string]any)
 	}
+	t.Run("delete running child retires worker", func(t *testing.T) {
+		f.t = t
+		defer close(releaseDeleteChild)
+		_ = f.conn.SetDeadline(time.Now().Add(90 * time.Second))
+		deleteParent := create("delete-parent", nil)
+		f.command(map[string]any{"type": "prompt_and_wait", "activeSessionId": id(deleteParent), "message": "DELETE_SPAWN_FIXTURE"})
+		select {
+		case <-deleteChildStarted:
+		case <-time.After(20 * time.Second):
+			t.Fatal("child did not start")
+		}
+		roster := f.command(map[string]any{"type": "get_rlm_children", "activeSessionId": id(deleteParent)})["data"]
+		encoded, _ := json.Marshal(roster)
+		if !strings.Contains(string(encoded), "delete-child") {
+			t.Fatalf("running child absent from roster: %s", encoded)
+		}
+		children := roster.(map[string]any)["children"].([]any)
+		child := children[0].(map[string]any)
+		childID := child["rlm_child_id"].(string)
+		childActiveID := child["active_session_id"].(string)
+		result := f.command(map[string]any{"type": "delete_rlm_subagent", "activeSessionId": id(deleteParent), "childId": childID})
+		if result["data"].(map[string]any)["deleted"] != true {
+			t.Fatalf("delete result = %#v", result)
+		}
+		roster = f.command(map[string]any{"type": "get_rlm_children", "activeSessionId": id(deleteParent)})["data"]
+		encoded, _ = json.Marshal(roster)
+		if strings.Contains(string(encoded), "delete-child") {
+			t.Fatalf("deleted child remains in roster: %s", encoded)
+		}
+		sessions := f.command(map[string]any{"type": "list"})["data"].(map[string]any)["sessions"].([]any)
+		for _, item := range sessions {
+			row := item.(map[string]any)
+			if row["activeSessionId"] == childActiveID {
+				t.Fatalf("deleted child remains in daemon list: %#v", row)
+			}
+		}
+	})
+	f.t = t
+	t.Run("delete running child closes grandchildren", func(t *testing.T) {
+		f.t = t
+		defer close(releaseNested)
+		_ = f.conn.SetDeadline(time.Now().Add(90 * time.Second))
+		parent := create("nested-parent", nil)
+		f.command(map[string]any{"type": "prompt_and_wait", "activeSessionId": id(parent), "message": "NESTED_PARENT_SPAWN"})
+		select {
+		case <-nestedGrandchildStarted:
+		case <-time.After(20 * time.Second):
+			t.Fatal("grandchild did not start")
+		}
+		roster := f.command(map[string]any{"type": "get_rlm_children", "activeSessionId": id(parent)})["data"].(map[string]any)["children"].([]any)
+		child := roster[0].(map[string]any)
+		childID := child["rlm_child_id"].(string)
+		childActiveID := child["active_session_id"].(string)
+		grandchildren := f.command(map[string]any{"type": "get_rlm_children", "activeSessionId": childActiveID})["data"].(map[string]any)["children"].([]any)
+		grandActiveID := grandchildren[0].(map[string]any)["active_session_id"].(string)
+		f.command(map[string]any{"type": "prompt", "activeSessionId": childActiveID, "message": "NESTED_CHILD_BLOCK"})
+		select {
+		case <-nestedChildStarted:
+		case <-time.After(20 * time.Second):
+			t.Fatal("child did not block")
+		}
+		result := f.command(map[string]any{"type": "delete_rlm_subagent", "activeSessionId": id(parent), "childId": childID})
+		if result["data"].(map[string]any)["deleted"] != true {
+			t.Fatalf("delete result: %#v", result)
+		}
+		sessions := f.command(map[string]any{"type": "list"})["data"].(map[string]any)["sessions"].([]any)
+		for _, item := range sessions {
+			row := item.(map[string]any)
+			if row["activeSessionId"] == childActiveID || row["activeSessionId"] == grandActiveID {
+				t.Fatalf("deleted family remains: %#v", row)
+			}
+		}
+	})
+	f.t = t
+	t.Run("passive sibling after restart", func(t *testing.T) {
+		f.t = t
+		owner := create("sibling-owner", nil)
+		f.command(map[string]any{"type": "prompt_and_wait", "activeSessionId": id(owner), "message": "PASSIVE_SIBLING_SETUP"})
+		rows := f.command(map[string]any{"type": "list"})
+		raw, _ := json.Marshal(rows)
+		var firstPath string
+		childrenByName := map[string]string{}
+		var findFirst func(any)
+		findFirst = func(v any) {
+			switch value := v.(type) {
+			case map[string]any:
+				if name, ok := value["sessionName"].(string); ok {
+					if active, ok := value["activeSessionId"].(string); ok {
+						childrenByName[name] = active
+					}
+					if name == "sib-first" {
+						firstPath, _ = value["sessionFile"].(string)
+					}
+				}
+				for _, nested := range value {
+					findFirst(nested)
+				}
+			case []any:
+				for _, nested := range value {
+					findFirst(nested)
+				}
+			}
+		}
+		findFirst(rows)
+		if firstPath == "" || childrenByName["sib-first"] == "" || childrenByName["sib-second"] == "" {
+			t.Fatalf("child identity missing: %s", raw)
+		}
+		for _, name := range []string{"sib-first", "sib-second"} {
+			f.command(map[string]any{"type": "wait_for_idle", "activeSessionId": childrenByName[name]})
+		}
+		oldSiblingID := childrenByName["sib-second"]
+		restart(t)
+		first := reopen(firstPath)
+		waitForRecipient := func(marker string) {
+			t.Helper()
+			deadline := time.NewTimer(15 * time.Second)
+			defer deadline.Stop()
+			var lastSender string
+			for {
+				select {
+				case request := <-requests:
+					var body struct {
+						Messages []struct {
+							Role    string          `json:"role"`
+							Content json.RawMessage `json:"content"`
+						} `json:"messages"`
+					}
+					if json.Unmarshal([]byte(request), &body) == nil {
+						for _, message := range body.Messages {
+							if message.Role == "user" && strings.Contains(string(message.Content), marker) {
+								return
+							}
+						}
+					}
+					if strings.Contains(request, "SIBLING_SEND_FIXTURE") {
+						lastSender = request
+					}
+				case <-deadline.C:
+					if len(lastSender) > 8000 {
+						lastSender = lastSender[len(lastSender)-8000:]
+					}
+					t.Fatalf("recipient did not receive %s; sender request tail: %s", marker, lastSender)
+				}
+			}
+		}
+		f.command(map[string]any{"type": "prompt_and_wait", "activeSessionId": id(first), "message": "SIBLING_SESSION_PROMPT_FIXTURE"})
+		waitForRecipient("SESSION_NAME_DELIVERED")
+		delete(childrenByName, "sib-second")
+		findFirst(f.command(map[string]any{"type": "list"}))
+		if childrenByName["sib-second"] == "" {
+			t.Fatal("prompted sibling missing from live roster")
+		}
+		f.command(map[string]any{"type": "wait_for_idle", "activeSessionId": childrenByName["sib-second"]})
+		restart(t)
+		first = reopen(firstPath)
+		f.command(map[string]any{"type": "prompt_and_wait", "activeSessionId": id(first), "message": "SIBLING_SEND_FIXTURE"})
+		waitForRecipient("PASSIVE_SIBLING_DELIVERED")
+		delete(childrenByName, "sib-second")
+		findFirst(f.command(map[string]any{"type": "list"}))
+		if childrenByName["sib-second"] == "" {
+			t.Fatal("messaged sibling missing from live roster")
+		}
+		f.command(map[string]any{"type": "wait_for_idle", "activeSessionId": childrenByName["sib-second"]})
+		restart(t)
+		first = reopen(firstPath)
+		f.command(map[string]any{"type": "prompt_and_wait", "activeSessionId": id(first), "message": "SIBLING_SEND_ALIAS_FIXTURE:" + oldSiblingID})
+		waitForRecipient("OLD_ID_DELIVERED")
+	})
+	f.t = t
 	t.Run("restart and messaging", func(t *testing.T) {
 		f.t = t
 		paths := []string{parent["sessionFile"].(string), children[0]["sessionFile"].(string), children[1]["sessionFile"].(string)}
@@ -589,7 +864,7 @@ print("PYGOAL" + "SUCCESS")
 			t.Fatalf("unaffected id = %s, want %s", got, originalID)
 		}
 		requestID := "open-invalid-descriptor"
-		if err := f.enc.Encode(map[string]any{"type": "command", "id": requestID, "protocol": map[string]any{"name": "beehive.daemon", "version": 7}, "command": map[string]any{"type": "create", "sessionPath": badPath, "config": map[string]any{"provider": "local", "model": "text"}}}); err != nil {
+		if err := f.enc.Encode(map[string]any{"type": "command", "id": requestID, "protocol": map[string]any{"name": "beehive.daemon", "version": 7}, "command": map[string]any{"type": "create", "sessionPath": badPath, "config": map[string]any{"provider": "openai", "model": "text"}}}); err != nil {
 			t.Fatal(err)
 		}
 		for {
@@ -667,7 +942,7 @@ print("PYGOAL" + "SUCCESS")
 			releaseAdoption = next.registry.AdoptionGuard(originalID)
 		})
 		requestID := "reopen-during-adoption"
-		if err := f.enc.Encode(map[string]any{"type": "command", "id": requestID, "protocol": map[string]any{"name": "beehive.daemon", "version": 7}, "command": map[string]any{"type": "create", "sessionPath": path, "config": map[string]any{"provider": "local", "model": "text"}}}); err != nil {
+		if err := f.enc.Encode(map[string]any{"type": "command", "id": requestID, "protocol": map[string]any{"name": "beehive.daemon", "version": 7}, "command": map[string]any{"type": "create", "sessionPath": path, "config": map[string]any{"provider": "openai", "model": "text"}}}); err != nil {
 			releaseAdoption()
 			t.Fatal(err)
 		}

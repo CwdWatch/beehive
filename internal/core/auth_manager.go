@@ -5,7 +5,6 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
-	"os"
 	"path/filepath"
 	"strings"
 	"sync"
@@ -62,7 +61,7 @@ func (processEnvCredentials) apiKey(provider string) *string {
 	return &v
 }
 func (processEnvCredentials) ambientIdentityMaterial(provider string) string {
-	return ambientAuthIdentity(provider)
+	return provider
 }
 
 type noEnvCredentials struct{}
@@ -108,38 +107,6 @@ func authSourceLabel(source AuthSource) string {
 
 func nowEpochMillis() int64                  { return time.Now().UnixMilli() }
 func authStringPointer(value string) *string { return &value }
-
-func ambientAuthIdentity(provider string) string {
-	env := os.Getenv
-	switch provider {
-	case "amazon-bedrock":
-		if value := env("AWS_PROFILE"); value != "" {
-			return "amazon-bedrock:profile:" + value
-		}
-		if value := env("AWS_ACCESS_KEY_ID"); value != "" {
-			return "amazon-bedrock:access-key:" + value + ":" + env("AWS_SECRET_ACCESS_KEY") + ":" + env("AWS_SESSION_TOKEN")
-		}
-		if value := env("AWS_BEARER_TOKEN_BEDROCK"); value != "" {
-			return "amazon-bedrock:bearer:" + value
-		}
-		for _, entry := range [][2]string{{"AWS_CONTAINER_CREDENTIALS_RELATIVE_URI", "ecs-relative"}, {"AWS_CONTAINER_CREDENTIALS_FULL_URI", "ecs-full"}, {"AWS_WEB_IDENTITY_TOKEN_FILE", "web-identity"}} {
-			if value := env(entry[0]); value != "" {
-				return "amazon-bedrock:" + entry[1] + ":" + value
-			}
-		}
-	case "google-vertex":
-		project := env("GOOGLE_CLOUD_PROJECT")
-		if project == "" {
-			project = env("GCLOUD_PROJECT")
-		}
-		credentials := env("GOOGLE_APPLICATION_CREDENTIALS")
-		if credentials == "" {
-			credentials = "application-default"
-		}
-		return "google-vertex:" + project + ":" + env("GOOGLE_CLOUD_LOCATION") + ":" + credentials
-	}
-	return provider
-}
 
 type AuthStorage struct {
 	mu             sync.Mutex

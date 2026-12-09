@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/tls"
 	"errors"
+	"io"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -12,6 +13,37 @@ import (
 	"testing"
 	"time"
 )
+
+func TestProviderHeaderTimeoutDoesNotLimitResponseBody(t *testing.T) {
+	previous := providerHeaderTimeout
+	providerHeaderTimeout = 50 * time.Millisecond
+	defer func() { providerHeaderTimeout = previous }()
+	release := make(chan struct{})
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusOK)
+		w.(http.Flusher).Flush()
+		<-release
+		_, _ = w.Write([]byte("ok"))
+	}))
+	defer server.Close()
+	request, err := http.NewRequest(http.MethodGet, server.URL, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	response, err := doProviderRequest(request)
+	if err != nil {
+		close(release)
+		t.Fatal(err)
+	}
+	defer response.Body.Close()
+	// The body must remain readable after the header timeout has passed.
+	<-time.After(2 * providerHeaderTimeout)
+	close(release)
+	body, err := io.ReadAll(response.Body)
+	if err != nil || string(body) != "ok" {
+		t.Fatalf("body = %q, %v", body, err)
+	}
+}
 
 func TestHttpResponseNextTextRejoinsSplitUTF8(t *testing.T) {
 	firstWritten := make(chan struct{})

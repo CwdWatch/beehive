@@ -160,7 +160,7 @@ func compactCodexRemote(model *Model, input *Context, options StreamOptions) (Re
 	if includeGuidance {
 		params["cacheable_guidance"] = true
 	}
-	messages := ConvertResponsesMessagesForModel(*model, *input, []string{"openai", "openai-codex", "opencode"}, includeGuidance)
+	messages := ConvertResponsesMessagesForModel(*model, *input, []string{"openai", "openai-codex"}, includeGuidance)
 	body := BuildCodexRequestBody(model.ID, systemPrompt, messages, params)
 	if len(input.Tools) > 0 {
 		body["tools"] = ConvertResponsesTools(input.Tools)

@@ -101,6 +101,23 @@ func TestResolveModelAcceptsQualifiedSelectorWithExplicitProvider(t *testing.T) 
 	}
 }
 
+func TestResolveModelRejectsRemovedDefaultProvider(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, "settings.json"), []byte(`{"defaultProvider":"google","defaultModel":"gemini"}`), 0600); err != nil {
+		t.Fatal(err)
+	}
+	model := types.Model{ID: "available", Provider: "openai"}
+	engine := &AgentSessionEngine{
+		config:         AgentEngineConfig{CWD: t.TempDir(), AgentDir: dir},
+		modelSelection: NewModelSelectionState(EngineModelSelection{}),
+		modelRegistry:  core.NewModelRegistry([]types.Model{model}, []string{"openai"}),
+	}
+	_, err := engine.ResolveModel()
+	if err == nil || !strings.Contains(err.Error(), "google") {
+		t.Fatalf("expected removed default provider error, got %v", err)
+	}
+}
+
 func TestResolveModelUsesConfiguredStartupScope(t *testing.T) {
 	models := []types.Model{
 		{ID: "first", Name: "First", Provider: "provider", Api: "openai-completions"},
@@ -268,7 +285,11 @@ func TestWorkerFauxPromptPersistsAssistantText(t *testing.T) {
 	dir := t.TempDir()
 	script := json.RawMessage(`{"engine":"faux","modelId":"daemon-engine-e2e","responses":[{"content":[{"type":"text","text":"hello from faux"}]}]}`)
 	config := WorkerConfig{AgentDir: dir, Script: script}
-	worker := NewWorker(config, workerEngineFromConfig(config, nil))
+	built, err := workerEngineFromConfig(config, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	worker := NewWorker(config, built)
 	if err := worker.Start(context.Background()); err != nil {
 		t.Fatal(err)
 	}
@@ -335,7 +356,11 @@ func TestWorkerFauxToolResultGetMessagesHasOneCorrectWireMessage(t *testing.T) {
 	t.Setenv("BEEHIVE_PACKAGE_DIR", filepath.Clean(filepath.Join(workingDir, "../..")))
 	script := json.RawMessage(`{"engine":"faux","modelId":"daemon-engine-tool-result-e2e","responses":[{"content":[{"type":"toolCall","id":"t1","name":"python_repl","arguments":{"code":"print(6*7)"}}],"stopReason":"toolUse"},"done"]}`)
 	config := WorkerConfig{AgentDir: dir, Script: script}
-	worker := NewWorker(config, workerEngineFromConfig(config, nil))
+	built, err := workerEngineFromConfig(config, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	worker := NewWorker(config, built)
 	if err := worker.Start(context.Background()); err != nil {
 		t.Fatal(err)
 	}

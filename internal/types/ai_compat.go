@@ -6,23 +6,21 @@ import (
 )
 
 type OpenAiCompletionsCompat struct {
-	SupportsStore                               *bool                 `json:"supportsStore,omitempty"`
-	SupportsDeveloperRole                       *bool                 `json:"supportsDeveloperRole,omitempty"`
-	SupportsReasoningEffort                     *bool                 `json:"supportsReasoningEffort,omitempty"`
-	SupportsUsageInStreaming                    *bool                 `json:"supportsUsageInStreaming,omitempty"`
-	MaxTokensField                              *MaxTokensField       `json:"maxTokensField,omitempty"`
-	RequiresToolResultName                      *bool                 `json:"requiresToolResultName,omitempty"`
-	RequiresAssistantAfterToolResult            *bool                 `json:"requiresAssistantAfterToolResult,omitempty"`
-	RequiresThinkingAsText                      *bool                 `json:"requiresThinkingAsText,omitempty"`
-	RequiresReasoningContentOnAssistantMessages *bool                 `json:"requiresReasoningContentOnAssistantMessages,omitempty"`
-	ThinkingFormat                              *ThinkingFormat       `json:"thinkingFormat,omitempty"`
-	OpenRouterRouting                           *OpenRouterRouting    `json:"openRouterRouting,omitempty"`
-	VercelGatewayRouting                        *VercelGatewayRouting `json:"vercelGatewayRouting,omitempty"`
-	ZaiToolStream                               *bool                 `json:"zaiToolStream,omitempty"`
-	SupportsStrictMode                          *bool                 `json:"supportsStrictMode,omitempty"`
-	CacheControlFormat                          *CacheControlFormat   `json:"cacheControlFormat,omitempty"`
-	SendSessionAffinityHeaders                  *bool                 `json:"sendSessionAffinityHeaders,omitempty"`
-	SupportsLongCacheRetention                  *bool                 `json:"supportsLongCacheRetention,omitempty"`
+	SupportsStore                               *bool               `json:"supportsStore,omitempty"`
+	SupportsDeveloperRole                       *bool               `json:"supportsDeveloperRole,omitempty"`
+	SupportsReasoningEffort                     *bool               `json:"supportsReasoningEffort,omitempty"`
+	SupportsUsageInStreaming                    *bool               `json:"supportsUsageInStreaming,omitempty"`
+	MaxTokensField                              *MaxTokensField     `json:"maxTokensField,omitempty"`
+	RequiresToolResultName                      *bool               `json:"requiresToolResultName,omitempty"`
+	RequiresAssistantAfterToolResult            *bool               `json:"requiresAssistantAfterToolResult,omitempty"`
+	RequiresThinkingAsText                      *bool               `json:"requiresThinkingAsText,omitempty"`
+	RequiresReasoningContentOnAssistantMessages *bool               `json:"requiresReasoningContentOnAssistantMessages,omitempty"`
+	ThinkingFormat                              *ThinkingFormat     `json:"thinkingFormat,omitempty"`
+	OpenRouterRouting                           *OpenRouterRouting  `json:"openRouterRouting,omitempty"`
+	SupportsStrictMode                          *bool               `json:"supportsStrictMode,omitempty"`
+	CacheControlFormat                          *CacheControlFormat `json:"cacheControlFormat,omitempty"`
+	SendSessionAffinityHeaders                  *bool               `json:"sendSessionAffinityHeaders,omitempty"`
+	SupportsLongCacheRetention                  *bool               `json:"supportsLongCacheRetention,omitempty"`
 }
 type MaxTokensField string
 
@@ -37,7 +35,6 @@ const (
 	ThinkingFormatOpenai           ThinkingFormat = "openai"
 	ThinkingFormatOpenrouter       ThinkingFormat = "openrouter"
 	ThinkingFormatDeepseek         ThinkingFormat = "deepseek"
-	ThinkingFormatZai              ThinkingFormat = "zai"
 	ThinkingFormatQwen             ThinkingFormat = "qwen"
 	ThinkingFormatQwenChatTemplate ThinkingFormat = "qwen-chat-template"
 )

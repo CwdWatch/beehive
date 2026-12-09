@@ -70,20 +70,3 @@ func TestModelRegistryResolvesAndMergesRequestAuth(t *testing.T) {
 		t.Fatalf("request headers were not merged in precedence order: %+v", resolved.Headers)
 	}
 }
-
-func TestSubscriptionModelAdaptations(t *testing.T) {
-	model := types.Model{Provider: XAI_PROVIDER_ID, ID: "grok-4.6"}
-	adapted := xaiSubscriptionModel(model)
-	if adapted.Api != "openai-responses" || adapted.BaseURL != "https://api.x.ai/v1" {
-		t.Fatalf("subscription API was not applied: %+v", adapted)
-	}
-	if adapted.ThinkingLevelMap[types.ThinkingLevelXhigh] == nil || *adapted.ThinkingLevelMap[types.ThinkingLevelXhigh] != "xhigh" {
-		t.Fatalf("subscription thinking map was not applied: %+v", adapted.ThinkingLevelMap)
-	}
-	if adapted.Compat == nil || string(adapted.Compat.Raw.Values["supportsLongCacheRetention"]) != "false" {
-		t.Fatalf("subscription compatibility was not applied: %+v", adapted.Compat)
-	}
-	if got := githubCopilotBaseURL("token proxy-ep=proxy.enterprise.example;other", nil); got != "https://api.enterprise.example" {
-		t.Fatalf("Copilot token endpoint was not resolved: %q", got)
-	}
-}
