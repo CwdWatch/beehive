@@ -234,10 +234,10 @@ export function Sidebar({ onNavigate, sessionDir }: { onNavigate?: () => void; s
             const isFolded = folded.has(section.key);
             return (
               <section key={section.key}>
-                {section.key !== "status:inactive" ? <button className="bh-section-title flex w-full items-center gap-1 px-2 pb-0.5 pt-2.5 text-left hover:text-muted" aria-expanded={!isFolded} onClick={() => toggle(folded, section.key, setFolded)}>
+                {!section.key.startsWith("status:") ? <button className="bh-section-title flex w-full items-center gap-1 px-2 pb-0.5 pt-2.5 text-left hover:text-muted" aria-expanded={!isFolded} onClick={() => toggle(folded, section.key, setFolded)}>
                   <span className="w-3 text-[10px]">{isFolded ? "▸" : "▾"}</span>{section.title}<span className="font-normal opacity-70">{section.roots.length}</span>
                 </button> : null}
-                {isFolded && section.key !== "status:inactive" ? null : <ul>{flatten(section.roots, collapsed).map((n) => row(n, false))}</ul>}
+                {isFolded && !section.key.startsWith("status:") ? null : <ul>{flatten(section.roots, collapsed).map((n) => row(n, false))}</ul>}
               </section>
             );
           })

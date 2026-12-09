@@ -63,7 +63,7 @@ function identityKeys(entry: RosterEntry): string[] {
 
 export function sessionTitle(entry: RosterEntry): string {
   const s = entry.summary;
-  return str(s.sessionName) || str(s.name) || oneLineFirst(s) || str(s.sessionId).slice(0, 8) || entry.agentId.slice(0, 8);
+  return str(s.sessionName) || str(s.name) || oneLineFirst(s) || "New session";
 }
 
 function oneLineFirst(s: Record<string, any>): string {

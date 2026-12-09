@@ -45,7 +45,7 @@ export function AuthPanel({ onboarding, onClose }: { onboarding?: boolean; onClo
   );
 
   return (
-    <Modal title={onboarding ? "Welcome to Beehive" : "Providers"} subtitle={onboarding ? "Connect a model provider to get started. You can change this later from Providers on the home page." : "Sign in with a subscription or add an API key."} size="md" onClose={onClose}>
+    <Modal title={onboarding ? "Welcome to Beehive" : "Providers"} subtitle={onboarding ? "Connect a model provider to get started. You can change this later: Ctrl K, then Providers." : "Sign in with a subscription or add an API key."} size="md" onClose={onClose}>
       <div className="flex flex-col gap-3">
         <SearchInput value={search} onChange={setSearch} placeholder="Search providers…" autoFocus />
         <ErrorLine>{providers.error}</ErrorLine>

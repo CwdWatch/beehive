@@ -394,7 +394,6 @@ export function Transcript() {
     }
   };
 
-  const empty = !data.messages.length && !data.live;
   return (
     <div className="relative min-h-0 flex-1">
       <div ref={ref} onScroll={onScroll} className="h-full overflow-y-auto overscroll-contain" role="log" aria-label="Conversation">
@@ -406,7 +405,6 @@ export function Transcript() {
               {loadingOlder ? "Loading earlier messages…" : "Load earlier messages"}
             </button>
           ) : null}
-          {empty ? <div className="py-16 text-center text-dim">Send a message to start.</div> : null}
           {groupToolRuns(data.messages.slice(hidden)).map((group, i) => {
             if (!group.steps) return group.messages.map((m) => <Row key={keyOf(m, hidden + i)} m={m} results={results} data={data} detail={detail} />);
             const running = [...group.messages].reverse().find((m) => toolIds(m).some((id) => data.tools[id]?.status === "running"));
