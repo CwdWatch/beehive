@@ -23,6 +23,23 @@ func TestInboxAdmissionRejectsDeliveryAfterMessagingPaused(t *testing.T) {
 	}
 }
 
+func TestHighPriorityInboxMessageInterruptsFollowUp(t *testing.T) {
+	engine := &AgentSessionEngine{}
+	inbox := core.NewMemorySessionInbox()
+	engine.SetInbox(inbox)
+	worker := NewWorker(WorkerConfig{ActiveSessionID: "active", RecoveryJournalPath: t.TempDir() + "/recovery.jsonl"}, engine)
+	worker.recoveryJournalReady = true
+	defer worker.closeRecoveryJournal()
+	worker.Core.Busy = true
+	notice := core.InboxNotice{Class: core.InboxClassAgentMessage, Text: "urgent", Meta: map[string]any{"priority": "high"}}
+	if _, err := worker.AdmitInboxNotice(inbox, engine, notice, LaneFollowUp, nil); err != nil {
+		t.Fatal(err)
+	}
+	if len(worker.Core.Steering) != 1 || len(worker.Core.FollowUp) != 0 || !strings.Contains(worker.Core.Steering[0].Message, "urgent") {
+		t.Fatalf("high priority must interrupt: steering=%+v follow-up=%+v", worker.Core.Steering, worker.Core.FollowUp)
+	}
+}
+
 func TestAgentInboxDeliveryResumesStoppedSession(t *testing.T) {
 	engine := &AgentSessionEngine{}
 	inbox := core.NewMemorySessionInbox()

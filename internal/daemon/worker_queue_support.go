@@ -199,6 +199,7 @@ func flushFullInbox(w *Worker, journal *WorkerRecoveryJournal, inbox *core.Sessi
 }
 
 // flushHighInbox checkpoints and delivers only high-priority unread bodies.
+// High priority interrupts the current turn even when the sender requested follow-up.
 func flushHighInbox(w *Worker, journal *WorkerRecoveryJournal, inbox *core.SessionInbox) bool {
 	accepted := false
 	if inbox == nil || journal == nil {
