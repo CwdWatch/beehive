@@ -24,11 +24,6 @@ func (v *OpenRouterMaxPrice) UnmarshalJSON(raw []byte) error {
 	return unmarshalRoutingObject(raw, (*alias)(v))
 }
 
-func (v *VercelGatewayRouting) UnmarshalJSON(raw []byte) error {
-	type alias VercelGatewayRouting
-	return unmarshalRoutingObject(raw, (*alias)(v))
-}
-
 func (v DataCollection) MarshalJSON() ([]byte, error) {
 	return encodeWireEnum(string(v), string(DataCollectionDeny), string(DataCollectionAllow))
 }

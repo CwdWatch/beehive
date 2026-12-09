@@ -71,7 +71,7 @@ func TestRoutingPreservesExplicitEmptyListsAndRejectsInvalidVariants(t *testing.
 }
 
 func TestRoutingStructsRejectNullAndAcceptWhitespaceAroundVariants(t *testing.T) {
-	for _, target := range []any{&OpenRouterRouting{}, &OpenRouterMaxPrice{}, &VercelGatewayRouting{}} {
+	for _, target := range []any{&OpenRouterRouting{}, &OpenRouterMaxPrice{}} {
 		if err := json.Unmarshal([]byte("null"), target); err == nil {
 			t.Fatalf("accepted null routing object into %T", target)
 		}
