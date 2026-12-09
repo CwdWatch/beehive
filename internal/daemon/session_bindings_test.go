@@ -1,6 +1,11 @@
 package daemon
 
-import "testing"
+import (
+	"context"
+	"os"
+	"path/filepath"
+	"testing"
+)
 
 func TestSessionBindingSupersede(t *testing.T) {
 	table := newSessionBindingTable()
@@ -35,6 +40,80 @@ func TestSessionBindingDoesNotSupersedeDifferentDurableIdentity(t *testing.T) {
 		t.Fatalf("foreign binding rewrote old id: %#v", got)
 	}
 }
+func TestSessionBindingPersistenceFailureReachesCallerAndCanRetry(t *testing.T) {
+	dir := t.TempDir()
+	supervisor, err := NewSupervisor(SupervisorOptions{AgentDir: dir, SocketPath: filepath.Join(dir, "daemon.sock")})
+	if err != nil {
+		t.Fatal(err)
+	}
+	config := supervisor.sessionBindings.configPath
+	original, err := os.ReadFile(config)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Remove(config); err != nil {
+		t.Fatal(err)
+	}
+	id, file := "session", filepath.Join(dir, "session.jsonl")
+	if err := supervisor.RecordSessionBinding("active", &id, &file); err == nil {
+		t.Fatal("missing config did not fail")
+	}
+	if err := os.WriteFile(config, original, 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := supervisor.RecordSessionBinding("active", &id, &file); err != nil {
+		t.Fatal(err)
+	}
+	loaded := LoadSupervisorConfig(config, supervisor.options.SocketPath)
+	if loaded == nil || loaded.Bindings["active"].SessionID == nil || *loaded.Bindings["active"].SessionID != id {
+		t.Fatal("retry did not persist binding")
+	}
+}
+
+func TestInvalidBindingConfigIsNotOverwritten(t *testing.T) {
+	dir := t.TempDir()
+	options := SupervisorOptions{AgentDir: dir, SocketPath: filepath.Join(dir, "daemon.sock")}
+	supervisor, err := NewSupervisor(options)
+	if err != nil {
+		t.Fatal(err)
+	}
+	config := supervisor.sessionBindings.configPath
+	if err := os.WriteFile(config, []byte("invalid"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := NewSupervisor(options); err == nil {
+		t.Fatal("invalid config was overwritten")
+	}
+}
+
+func TestStaleBindingCannotReviveDeletedChild(t *testing.T) {
+	dir := t.TempDir()
+	supervisor, err := NewSupervisor(SupervisorOptions{AgentDir: dir, SocketPath: filepath.Join(dir, "daemon.sock")})
+	if err != nil {
+		t.Fatal(err)
+	}
+	id := "child-session"
+	file := filepath.Join(dir, "child.jsonl")
+	header := `{"type":"session","version":3,"id":"child-session","timestamp":"2026-01-01T00:00:00.000Z","cwd":"/work","rlmDepth":1}` + "\n"
+	if err := os.WriteFile(file, []byte(header), 0600); err != nil {
+		t.Fatal(err)
+	}
+	ledger, err := supervisor.rlmSpawnLedgerFor(nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := ledger.AppendSpawn(RlmSpawnInput{ChildID: "child", Parent: filepath.Join(dir, "parent.jsonl"), Child: file, Depth: 1, Name: "child"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := ledger.AppendDelete("child", file, RlmLedgerDeleteUser); err != nil {
+		t.Fatal(err)
+	}
+	outcome := supervisor.wakeBoundSession(context.Background(), &sessionBinding{SessionID: &id, SessionFile: &file})
+	if outcome.Kind != WakeOutcomeFailed || outcome.Message != "saved child session has been deleted" {
+		t.Fatalf("outcome: %+v", outcome)
+	}
+}
+
 func TestSessionBindingRejectsMissingDurableFile(t *testing.T) {
 	table := newSessionBindingTable()
 	id := "session"

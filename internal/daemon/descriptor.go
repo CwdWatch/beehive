@@ -18,9 +18,10 @@ import (
 const SupervisorConfigFileName = "supervisor-config"
 
 type PersistedSupervisorConfig struct {
-	Version           uint32  `json:"version"`
-	SocketPath        string  `json:"socketPath"`
-	DefaultSessionDir *string `json:"defaultSessionDir,omitempty"`
+	Version           uint32                    `json:"version"`
+	SocketPath        string                    `json:"socketPath"`
+	DefaultSessionDir *string                   `json:"defaultSessionDir,omitempty"`
+	Bindings          map[string]sessionBinding `json:"sessionBindings,omitempty"`
 }
 type TempSync uint8
 

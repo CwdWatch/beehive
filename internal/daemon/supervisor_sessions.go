@@ -701,15 +701,40 @@ func (s *Supervisor) AssertSessionNameAvailable(ctx context.Context, name string
 func (s *Supervisor) sessionBindingTable() *sessionBindingTable { return s.sessionBindings }
 
 // RecordSessionBinding stores a durable session identity and publishes supersedes.
-func (s *Supervisor) RecordSessionBinding(active string, sessionID, sessionFile *string) {
-	previous, binding, changed := s.sessionBindingTable().record(active, sessionID, sessionFile)
+func (s *Supervisor) RecordSessionBinding(active string, sessionID, sessionFile *string) error {
+	table := s.sessionBindingTable()
+	table.persistMu.Lock()
+	defer table.persistMu.Unlock()
+	if current := table.bindingFor(active); !table.dirty && current != nil && current.ActiveSessionID == active && current.SessionID != nil && sessionID != nil && *current.SessionID == *sessionID && current.SessionFile != nil && sessionFile != nil && *current.SessionFile == canonicalBindingPath(*sessionFile) {
+		return nil
+	}
+	previous, binding, changed := table.record(active, sessionID, sessionFile)
+	if binding != nil && table.configPath != "" {
+		config := LoadSupervisorConfig(table.configPath, s.options.SocketPath)
+		if config == nil {
+			table.dirty = true
+			return fmt.Errorf("could not load supervisor config for session binding")
+		}
+		table.mu.Lock()
+		config.Bindings = make(map[string]sessionBinding, len(table.byActiveID))
+		for id, entry := range table.byActiveID {
+			config.Bindings[id] = *entry
+		}
+		table.mu.Unlock()
+		if err := PersistSupervisorConfig(table.configPath, *config); err != nil {
+			table.dirty = true
+			return fmt.Errorf("persist session binding: %w", err)
+		}
+		table.dirty = false
+	}
 	if !changed {
-		return
+		return nil
 	}
 	for _, old := range previous {
 		payload, _ := json.Marshal(map[string]any{"type": "session_binding", "previousActiveSessionId": old, "activeSessionId": binding.ActiveSessionID, "sessionId": binding.SessionID, "sessionFile": binding.SessionFile})
 		s.subscribers.Publish(old, payload)
 	}
+	return nil
 }
 
 // BindingTarget resolves a stale selector only to its matching connected, ready resident.

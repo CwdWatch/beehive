@@ -67,11 +67,15 @@ func NewSupervisor(options SupervisorOptions) (*Supervisor, error) {
 	if err := EnsureDir(options.AgentDir); err != nil {
 		return nil, fmt.Errorf("create agent directory: %w", err)
 	}
-	config := struct {
-		Version           int     `json:"version"`
-		SocketPath        string  `json:"socketPath"`
-		DefaultSessionDir *string `json:"defaultSessionDir"`
-	}{Version: 1, SocketPath: options.SocketPath}
+	config := PersistedSupervisorConfig{Version: 1, SocketPath: options.SocketPath}
+	configPath := filepath.Join(descriptorDir, SupervisorConfigFileName)
+	if previous := LoadSupervisorConfig(configPath, options.SocketPath); previous != nil {
+		config.Bindings = previous.Bindings
+	} else if _, err := os.Stat(configPath); err == nil {
+		return nil, fmt.Errorf("invalid supervisor config %s", configPath)
+	} else if !errors.Is(err, os.ErrNotExist) {
+		return nil, fmt.Errorf("read supervisor config: %w", err)
+	}
 	sessionsDir, err := SessionsDir(options.AgentDir)
 	if err != nil {
 		return nil, fmt.Errorf("resolve sessions directory: %w", err)
@@ -113,6 +117,15 @@ func NewSupervisor(options SupervisorOptions) (*Supervisor, error) {
 		lastPublishedRoster: make(map[string]json.RawMessage),
 		roster:              NewAgentRoster(),
 	}
+	s.sessionBindings.configPath = configPath
+	for active, binding := range config.Bindings {
+		copy := binding
+		s.sessionBindings.byActiveID[active] = &copy
+		if copy.SessionFile != nil {
+			s.sessionBindings.bySessionFile[*copy.SessionFile] = &copy
+		}
+	}
+	s.registry.bindings = s.sessionBindings
 	s.passiveCatalog = &PassiveCatalog{AgentDir: options.AgentDir, IsOwned: func(path, canonicalPath string) bool { return s.registry.FindBySessionFile(path) != nil }}
 	return s, nil
 }
