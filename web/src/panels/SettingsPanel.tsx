@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
-import { Modal } from "./ui/Modal";
+import { Sheet } from "./ui/Sheet";
+import { SettingRow as SettingsRow } from "./ui/SettingRow";
 import { Badge, ErrorLine, Spinner, Tabs, Toggle } from "./ui/bits";
 import { rest, type GlobalModels, type Settings } from "./api";
 import { useAsync } from "./useAsync";
@@ -52,7 +53,7 @@ export function SettingsPanel({ onClose }: { onClose: () => void }) {
   };
 
   return (
-    <Modal title="Settings" subtitle="Global settings; changes save immediately. A session's own settings: “session settings” in the bar below its chat." size="lg" fixedHeight onClose={onClose}>
+    <Sheet title="Settings" onClose={onClose}>
       <div className="flex flex-col gap-3">
         <div className="sticky -top-3 z-10 -mx-4 flex flex-col gap-3 bg-surface px-4 pt-3 pb-1">
         <input className="bh-input" type="search" aria-label="Search settings" placeholder="Search all settings…" value={query} onChange={(e) => setQuery(e.target.value)} />
@@ -69,20 +70,16 @@ export function SettingsPanel({ onClose }: { onClose: () => void }) {
               {visible.map(({ row, section }, i) => (
                 <li key={row.id}>
                   {section && section !== visible[i - 1]?.section ? <h3 className="bh-section-title mt-5 mb-1 first:mt-0">{section}</h3> : null}
-                  <div className="flex flex-wrap items-center gap-3 border-b border-line py-2.5">
-                    <div className="min-w-48 flex-1">
-                      <div className="flex items-center gap-2 text-sm font-medium">{row.label}{row.local ? <Badge>this browser</Badge> : null}</div>
-                      <p className="text-xs text-muted">{row.description}</p>
-                    </div>
+                  <SettingsRow label={<span>{row.label}{row.local ? <Badge>this browser</Badge> : null}</span>} hint={row.description}>
                     <RowControl row={row} settings={draft} onChange={(value) => void change(row, value)} />
-                  </div>
+                  </SettingsRow>
                 </li>
               ))}
             </ul>
           )
         )}
       </div>
-    </Modal>
+    </Sheet>
   );
 }
 

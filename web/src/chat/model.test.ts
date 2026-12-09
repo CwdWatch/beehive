@@ -1,5 +1,25 @@
 import { describe, expect, it } from "vitest";
-import { contextPercent, inboxReadAfter, formatCount, spellPathToken, applySessionEvent, emptySession, filterCommands, fromSnapshot, modelLabel, parseBang, parseSkillBlock, pathTokenAt, queueOf, sequenceVerdict, BUILTIN_COMMANDS } from "./model";
+import { groupToolRuns, contextPercent, inboxReadAfter, formatCount, spellPathToken, applySessionEvent, emptySession, filterCommands, fromSnapshot, modelLabel, parseBang, parseSkillBlock, pathTokenAt, queueOf, sequenceVerdict, BUILTIN_COMMANDS } from "./model";
+
+it("groups consecutive tool turns without hiding assistant text", () => {
+  const call = (id: string) => ({ role: "assistant", content: [{ type: "thinking", thinking: "hmm" }, { type: "toolCall", id }] });
+  const result = (id: string) => ({ role: "toolResult", toolCallId: id });
+  const messages = [call("1"), result("1"), call("2"), result("2"), { role: "assistant", content: [{ type: "text", text: "Done" }] }];
+  expect(groupToolRuns(messages)).toEqual([{ messages: messages.slice(0, 4), steps: 2 }, { messages: [messages[4]], steps: 0 }]);
+});
+
+it("keeps mixed assistant text visible while grouping its tool calls", () => {
+  const messages = [
+    { role: "assistant", content: [{ type: "thinking", thinking: "hmm" }, { type: "text", text: "Checking" }, { type: "toolCall", id: "1" }] },
+    { role: "toolResult", toolCallId: "1" },
+    { role: "assistant", content: [{ type: "thinking", thinking: "more" }, { type: "toolCall", id: "2" }] },
+    { role: "toolResult", toolCallId: "2" },
+    { role: "assistant", content: [{ type: "text", text: "Done" }] },
+  ];
+  const groups = groupToolRuns(messages);
+  expect(groups.map((g) => g.steps)).toEqual([0, 2, 0]);
+  expect(groups[0].messages[0].content).toEqual([{ type: "thinking", thinking: "hmm" }, { type: "text", text: "Checking" }]);
+});
 
 const assistant = (text: string) => ({ role: "assistant", content: [{ type: "text", text }] });
 

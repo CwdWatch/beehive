@@ -196,25 +196,15 @@ export function GoalBar() {
     </>
   );
   return (
-    <div className="border-b border-line/70 px-3 py-1 text-[11px]">
-      <div className="flex w-full items-center gap-2">
-        <button type="button" className={`flex shrink-0 items-center gap-1 font-medium ${tone}`} aria-expanded={open} title="Goal details" onClick={() => setOpen(!open)}>
-          <IconTarget /> goal · {String(goal.status).replace("_", " ")}
-        </button>
-        <span className="hidden min-w-0 flex-1 truncate text-muted sm:block" title={goal.objective}>{goal.objective}</span>
-        <span className="hidden shrink-0 text-dim sm:block">{usage}</span>
-        <span className="hidden shrink-0 items-center sm:flex">{actions}</span>
-        <span className="flex-1 sm:hidden" />
-        <button type="button" className="bh-ghost sm:hidden" aria-label="Goal details" onClick={() => setOpen(!open)}>{open ? "Hide" : "Details"}</button>
-      </div>
-      {open ? (
-        <div className="mt-1 space-y-1 sm:hidden">
-          <div className="text-muted">{goal.objective}</div>
-          <div className="text-dim">{usage}</div>
-          <div className="-ml-1 flex gap-1">{actions}</div>
-        </div>
-      ) : null}
-      {goal.lastError ? <div className="mt-1 w-full text-error">{goal.lastError}</div> : null}
+    <div className="relative flex min-w-0 items-center gap-2 border-b border-line/70 px-3 py-1 text-[11px]">
+      <span className={`flex shrink-0 items-center gap-1 font-medium ${tone}`}><IconTarget /> goal · {String(goal.status).replace("_", " ")}</span>
+      <span className="min-w-0 flex-1 truncate text-muted" title={goal.objective}>{goal.objective}</span>
+      <button type="button" className="bh-ghost" aria-label="Goal actions" aria-expanded={open} onClick={() => setOpen(!open)}>⋯</button>
+      {open ? <div className="absolute right-2 top-full z-30 min-w-48 rounded border border-line bg-surface p-2 shadow-xl">
+        <div className="text-dim">{usage}</div>
+        {goal.lastError ? <div className="text-error">{goal.lastError}</div> : null}
+        <div className="flex flex-col items-start">{actions}</div>
+      </div> : null}
     </div>
   );
 }

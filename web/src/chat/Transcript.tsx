@@ -3,7 +3,7 @@ import { fmtDuration } from "../panels/ui/format";
 import { Markdown } from "./markdown";
 import { AgentMail } from "./AgentMail";
 import { Images, ToolCard, resultView } from "./tools";
-import { formatCount, inboxReadAfter, assistantText, counterpartName, parseSkillBlock, resultsById, textOfContent, type Block, type Msg, type SessionData } from "./model";
+import { formatCount, groupToolRuns, inboxReadAfter, assistantText, counterpartName, parseSkillBlock, resultsById, textOfContent, type Block, type Msg, type SessionData } from "./model";
 import { abortRetry, loadOlder, useChat, type DetailLevel } from "./store";
 
 // Only the newest messages are rendered at first; scrolling up reveals more, so opening a long session stays fast.
@@ -33,9 +33,9 @@ function UserRow({ message }: { message: Msg }) {
   const text = textOfContent(blocks);
   const skill = parseSkillBlock(text);
   return (
-    <div className="mb-2 mt-4 rounded-md border border-line bg-user-msg">
+    <div className="mb-2 mt-4 ml-auto max-w-[85%] rounded-md bg-user-msg">
       <div className="flex gap-2 px-2.5 py-1.5">
-        <span className="select-none font-mono font-bold text-primary" aria-hidden>❯</span>
+        
         <div className="min-w-0 flex-1">
         {skill ? (
           <>
@@ -398,7 +398,7 @@ export function Transcript() {
   return (
     <div className="relative min-h-0 flex-1">
       <div ref={ref} onScroll={onScroll} className="h-full overflow-y-auto overscroll-contain" role="log" aria-label="Conversation">
-        <div className="w-full px-3 py-2">
+        <div className="mx-auto w-full max-w-[820px] px-3 py-2">
           {hidden > 0 ? (
             <button className="mx-auto mb-3 block text-xs text-dim hover:text-fg" onClick={reveal}>Show {Math.min(hidden, WINDOW)} earlier messages ({hidden} hidden)</button>
           ) : data.historyBeforeEntryId ? (
@@ -407,9 +407,19 @@ export function Transcript() {
             </button>
           ) : null}
           {empty ? <div className="py-16 text-center text-dim">Send a message to start.</div> : null}
-          {data.messages.slice(hidden).map((m, i) => (
-            <Row key={keyOf(m, hidden + i)} m={m} results={results} data={data} detail={detail} />
-          ))}
+          {groupToolRuns(data.messages.slice(hidden)).map((group, i) => {
+            if (!group.steps) return group.messages.map((m) => <Row key={keyOf(m, hidden + i)} m={m} results={results} data={data} detail={detail} />);
+            const running = [...group.messages].reverse().find((m) => toolIds(m).some((id) => data.tools[id]?.status === "running"));
+            const first = group.messages[0].timestamp;
+            const last = group.messages[group.messages.length - 1].timestamp;
+            const names = [...new Set(group.messages.flatMap((m) => Array.isArray(m.content) ? m.content.filter((b) => b.type === "toolCall" && b.name).map((b) => b.name!) : []))];
+            return <div key={keyOf(group.messages[0], hidden + i)} className="my-1.5 pl-[1.15rem]">
+              <Collapsible title={`${group.steps} ${group.steps === 1 ? "step" : "steps"}${names.length ? ` · ${names.join(", ")}` : ""}${typeof first === "number" && typeof last === "number" ? ` · ${fmtDuration(Math.max(0, last - first))}` : ""}`} open={false}>
+                {group.messages.filter((m) => m !== running).map((m, j) => <Row key={keyOf(m, j)} m={m} results={results} data={data} detail={detail} />)}
+              </Collapsible>
+              {running ? <Row m={running} results={results} data={data} detail={detail} /> : null}
+            </div>;
+          })}
           {data.live ? <AssistantBody message={data.live} results={results} data={data} detail={detail} streaming /> : null}
           <Working data={data} />
         </div>

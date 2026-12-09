@@ -1,7 +1,11 @@
 import { useEffect, useState, type ReactNode } from "react";
+import { createPortal } from "react-dom";
 import { wire } from "../wire";
 import { jsonBody, send } from "../wire/http";
 import { Modal } from "../panels/ui/Modal";
+import { Sheet } from "../panels/ui/Sheet";
+import { SettingRow as Row } from "../panels/ui/SettingRow";
+import { Disclosure } from "../panels/ui/Disclosure";
 import { Badge, ErrorLine, Spinner, Toggle } from "../panels/ui/bits";
 import { useAsync } from "../panels/useAsync";
 import { toast, errorText } from "../panels/toasts";
@@ -27,16 +31,6 @@ const Group = ({ title, children }: { title: string; children: ReactNode }) => (
   </section>
 );
 
-const Row = ({ label, hint, children }: { label: string; hint?: string; children: ReactNode }) => (
-  <div className="flex items-center justify-between gap-4 py-1.5 text-sm">
-    <div className="min-w-0">
-      <div>{label}</div>
-      {hint ? <div className="text-xs text-dim">{hint}</div> : null}
-    </div>
-    <div className="shrink-0">{children}</div>
-  </div>
-);
-
 const Select = ({ label, value, options, onChange }: { label: string; value: string; options: [string, string][]; onChange: (v: string) => void }) => (
   <select className="bh-input !w-auto min-w-40" aria-label={label} value={value} onChange={(e) => onChange(e.target.value)}>
     {options.map(([v, l]) => <option key={v} value={v}>{l}</option>)}
@@ -48,49 +42,38 @@ export function SessionSettings({ onClose, onPickModel }: { onClose: () => void;
   const activeSessionId = useChat((s) => s.activeSessionId) ?? "";
   const state = useChat((s) => s.data.state);
   const [segments, setSegments] = useState(false);
-  const thinkingOn = (state.thinkingLevel ?? "off") !== "off";
-  // Turning thinking back on restores the level it had before, else medium (or the highest offered).
-  const lastLevelKey = `bh.lastThinking.${String(state.sessionId ?? "")}`;
-  const setThinkingOn = (on: boolean) => {
-    if (!on) {
-      if (state.thinkingLevel && state.thinkingLevel !== "off") localStorage.setItem(lastLevelKey, state.thinkingLevel);
-      void setThinking("off");
-      return;
-    }
-    const remembered = localStorage.getItem(lastLevelKey);
-    const fallback = levels.includes("medium") ? "medium" : levels.filter((l) => l !== "off").pop();
-    const level = remembered && levels.includes(remembered) ? remembered : fallback;
-    if (level) void setThinking(level);
-  };
+  const [advancedTarget, setAdvancedTarget] = useState<HTMLDivElement | null>(null);
   const levels: string[] = Array.isArray(state.availableThinkingLevels) && state.availableThinkingLevels.length ? state.availableThinkingLevels : LEVELS;
-  const option = (command: Parameters<typeof setSessionOption>[0], payload: Record<string, unknown>) => void setSessionOption(command, payload);
+  const option = (command: Parameters<typeof setSessionOption>[0], payload: Record<string, unknown>) => setSessionOption(command, payload);
 
   return (
-    <Modal title="Session settings" subtitle="These apply to this session only. Global settings are under Settings at the bottom of the sidebar." size="lg" onClose={onClose}>
+    <Sheet title="Session settings" onClose={onClose}>
       <Group title="Model">
         <Row label="Model"><button className="bh-btn font-mono" onClick={() => { onClose(); onPickModel(); }}>{modelLabel(state)}</button></Row>
-        {levels.some((l) => l !== "off") ? (
-          <Row label="Thinking" hint="Turn the model's reasoning on or off for this session"><Toggle label="Thinking" checked={thinkingOn} onChange={setThinkingOn} /></Row>
-        ) : null}
-        <Row label="Thinking level"><Select label="Thinking level" value={state.thinkingLevel ?? "off"} options={levels.map((l) => [l, l])} onChange={(level) => void setThinking(level)} /></Row>
-        <Row label="Service tier" hint="Priority is the fast tier, when the model supports it"><Select label="Service tier" value={state.serviceTier ?? "default"} options={TIERS} onChange={(tier) => void setServiceTier(tier)} /></Row>
-        <Row label="Transport"><Select label="Transport" value={state.transport ?? "auto"} options={[["auto", "Auto"], ["sse", "SSE"], ["websocket", "WebSocket"], ["websocket-cached", "WebSocket (cached)"]]} onChange={(transport) => option("set_transport", { transport })} /></Row>
-      </Group>
-      <Group title="Prompt">
-        <Row label="System prompt" hint="The full text the model is told, part by part; edits stay in this session"><button className="bh-btn" onClick={() => setSegments(true)}>Open editor…</button></Row>
-      </Group>
-      <Group title="Messages">
-        <Row label="Steering delivery" hint="Messages sent while the agent works"><Select label="Steering delivery" value={state.steeringMode ?? "one-at-a-time"} options={[["one-at-a-time", "One at a time"], ["all", "All at once"]]} onChange={(mode) => option("set_steering_mode", { mode })} /></Row>
-        <Row label="Follow-up delivery" hint="Messages queued until the agent stops"><Select label="Follow-up delivery" value={state.followUpMode ?? "one-at-a-time"} options={[["one-at-a-time", "One at a time"], ["all", "All at once"]]} onChange={(mode) => option("set_follow_up_mode", { mode })} /></Row>
-        <Row label="Auto-compaction"><Toggle label="Auto-compaction" checked={!!state.autoCompactionEnabled} onChange={(enabled) => option("set_auto_compaction", { enabled })} /></Row>
-        <Row label="Auto-retry"><Toggle label="Auto-retry" checked={state.autoRetryEnabled !== false} onChange={(enabled) => option("set_auto_retry", { enabled })} /></Row>
+        <Row label="Thinking">{(save) => <Select label="Thinking" value={state.thinkingLevel ?? "off"} options={levels.map((l) => [l, l])} onChange={(level) => save(setThinking(level))} />}</Row>
+        <Row label="Service tier">{(save) => <Select label="Service tier" value={state.serviceTier ?? "default"} options={TIERS} onChange={(tier) => save(setServiceTier(tier))} />}</Row>
       </Group>
       <Group title="Subagents">
         <RlmDepth activeSessionId={activeSessionId} />
-        {state.sessionFile ? <ChildPolicyRows sessionFile={String(state.sessionFile)} levels={levels} /> : <p className="py-1.5 text-xs text-dim">Subagent policy is available once the session is saved.</p>}
+        {state.sessionFile ? <ChildPolicyRows sessionFile={String(state.sessionFile)} levels={levels} advancedTarget={advancedTarget} /> : null}
       </Group>
+      <Disclosure label="Advanced" storageKey="bh.sessionAdvanced">
+        <div ref={setAdvancedTarget} />
+        <Group title="Model">
+        <Row label="Transport">{(save) => <Select label="Transport" value={state.transport ?? "auto"} options={[["auto", "Auto"], ["sse", "SSE"], ["websocket", "WebSocket"], ["websocket-cached", "WebSocket (cached)"]]} onChange={(transport) => save(option("set_transport", { transport }))} />}</Row>
+      </Group>
+      <Group title="Prompt">
+        <Row label="System prompt"><button className="bh-btn" onClick={() => setSegments(true)}>Open editor…</button></Row>
+      </Group>
+      <Group title="Messages">
+        <Row label="Steering delivery">{(save) => <Select label="Steering delivery" value={state.steeringMode ?? "one-at-a-time"} options={[["one-at-a-time", "One at a time"], ["all", "All at once"]]} onChange={(mode) => save(option("set_steering_mode", { mode }))} />}</Row>
+        <Row label="Follow-up delivery">{(save) => <Select label="Follow-up delivery" value={state.followUpMode ?? "one-at-a-time"} options={[["one-at-a-time", "One at a time"], ["all", "All at once"]]} onChange={(mode) => save(option("set_follow_up_mode", { mode }))} />}</Row>
+        <Row label="Auto-compaction">{(save) => <Toggle label="Auto-compaction" checked={!!state.autoCompactionEnabled} onChange={(enabled) => save(option("set_auto_compaction", { enabled }))} />}</Row>
+        <Row label="Auto-retry">{(save) => <Toggle label="Auto-retry" checked={state.autoRetryEnabled !== false} onChange={(enabled) => save(option("set_auto_retry", { enabled }))} />}</Row>
+      </Group>
+      </Disclosure>
       {segments && <PromptSegmentsDialog activeSessionId={activeSessionId} onClose={() => setSegments(false)} />}
-    </Modal>
+    </Sheet>
   );
 }
 
@@ -100,27 +83,21 @@ function RlmDepth({ activeSessionId }: { activeSessionId: string }) {
   const [global, setGlobal] = useState(false);
   useEffect(() => setDepth(status.data?.maxDepth === undefined ? "" : String(status.data.maxDepth)), [status.data]);
   const save = async () => {
-    try {
-      await wire.call({ type: "set_rlm_max_depth", activeSessionId, maxDepth: Number(depth), global });
-      toast.success(global ? "Max depth set for this session and saved as the global default" : "Max depth set for this session");
-      status.reload();
-    } catch (reason) {
-      toast.error(errorText(reason));
-    }
+    await wire.call({ type: "set_rlm_max_depth", activeSessionId, maxDepth: Number(depth), global });
+    status.reload();
   };
   const changed = depth !== "" && depth !== String(status.data?.maxDepth ?? "");
   return (
-    <Row label="Max subagent depth" hint={status.data?.source ? `Currently from: ${status.data.source}` : "How deep subagents may nest"}>
-      <div className="flex items-center gap-2">
-        <label className="flex items-center gap-1 text-xs text-dim"><input type="checkbox" checked={global} onChange={(e) => setGlobal(e.target.checked)} /> also global default</label>
-        <input className="bh-input !w-16" type="number" min={0} aria-label="Max subagent depth" value={depth} onChange={(e) => setDepth(e.target.value)} />
-        <button className="bh-btn" disabled={!changed && !global} onClick={() => void save()}>Apply</button>
-      </div>
+    <Row label="Max subagent depth">{(saveRow) =>
+      <div className="flex flex-col items-end gap-1">
+        <div className="flex items-center gap-2"><input className="bh-input !w-16" type="number" min={0} aria-label="Max subagent depth" value={depth} onChange={(e) => setDepth(e.target.value)} onBlur={() => { if (changed) saveRow(save()); }} onKeyDown={(e) => { if (e.key === "Enter") e.currentTarget.blur(); }} /></div>
+        <label className="flex items-center gap-1 text-xs text-dim"><input type="checkbox" checked={global} onChange={(e) => { setGlobal(e.target.checked); if (e.target.checked && depth !== "") { saveRow(wire.call({ type: "set_rlm_max_depth", activeSessionId, maxDepth: Number(depth), global: true })); } }} /> Make default for new sessions</label>
+      </div>}
     </Row>
   );
 }
 
-function ChildPolicyRows({ sessionFile, levels }: { sessionFile: string; levels: string[] }) {
+function ChildPolicyRows({ sessionFile, levels, advancedTarget }: { sessionFile: string; levels: string[]; advancedTarget: HTMLDivElement | null }) {
   const [policy, setPolicy] = useState<ChildPolicy>();
   const [error, setError] = useState("");
   const [editing, setEditing] = useState(false);
@@ -159,7 +136,7 @@ function ChildPolicyRows({ sessionFile, levels }: { sessionFile: string; levels:
 
   return (
     <>
-      <Row label="Allowed subagent models" hint="Applies to this session and the subagents it spawns">
+      <Row label="Allowed subagent models">
         <div className="flex items-center gap-2"><Badge>{summary}</Badge><button className="bh-btn" onClick={() => (editing ? setEditing(false) : startEdit())}>{editing ? "Cancel" : "Edit…"}</button></div>
       </Row>
       {editing ? (
@@ -184,14 +161,14 @@ function ChildPolicyRows({ sessionFile, levels }: { sessionFile: string; levels:
           </div>
         </div>
       ) : null}
-      <Row label="Subagent thinking level" hint="For newly spawned subagents">
+      {advancedTarget ? createPortal(<Row label="Subagent thinking level">{(save) =>
         <Select
           label="Subagent thinking level"
           value={policy.effort ?? ""}
           options={[["", "Inherit"], ...levels.map((l): [string, string] => [l, l])]}
-          onChange={(effort) => void run("PUT", { effort: effort || null })}
-        />
-      </Row>
+          onChange={(effort) => save(run("PUT", { effort: effort || null }).then((result) => { if (!result) throw new Error("Could not save subagent thinking level"); }))}
+        />}
+      </Row>, advancedTarget) : null}
       <ErrorLine>{error}</ErrorLine>
     </>
   );

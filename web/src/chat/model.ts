@@ -6,6 +6,44 @@ export type Block = { type: string; text?: string; id?: string; name?: string; a
 /** A transcript message as the daemon sends it; other fields depend on `role` and are read where rendered. */
 export type Msg = { role: string; content?: string | Block[]; toolCallId?: string; timestamp?: number; usage?: any; [key: string]: any };
 
+/** Group tool-only assistant messages and their results until conversation text interrupts them. */
+export function groupToolRuns(messages: Msg[]): { messages: Msg[]; steps: number }[] {
+  const groups: { messages: Msg[]; steps: number }[] = [];
+  const parts = messages.flatMap((message, messageIndex) => {
+    if (message.role !== "assistant" || !Array.isArray(message.content)) return [message];
+    const chunks: Block[][] = [];
+    let current: Block[] = [];
+    let hasText = false;
+    let hasTool = false;
+    for (const block of message.content) {
+      const text = block.type === "text" && !!block.text?.trim();
+      if ((block.type === "toolCall" && hasText) || (text && hasTool)) {
+        chunks.push(current);
+        current = [];
+        hasText = false;
+        hasTool = false;
+      }
+      current.push(block);
+      hasText ||= text;
+      hasTool ||= block.type === "toolCall";
+    }
+    if (current.length) chunks.push(current);
+    if (chunks.length <= 1) return [message];
+    return chunks.map((content, index) => ({ ...message, key: `${message.key ?? message.timestamp ?? messageIndex}:part:${index}`, content }));
+  });
+  for (const message of parts) {
+    const blocks = Array.isArray(message.content) ? message.content : [];
+    const calls = message.role === "assistant" && !message.stopReason?.match(/error|aborted/) && blocks.every((b) => b.type === "toolCall" || b.type === "thinking") ? blocks.filter((b) => b.type === "toolCall").length : 0;
+    const last = groups[groups.length - 1];
+    if (calls) {
+      if (last?.steps) { last.messages.push(message); last.steps += calls; }
+      else groups.push({ messages: [message], steps: calls });
+    } else if (message.role === "toolResult" && last?.steps) last.messages.push(message);
+    else groups.push({ messages: [message], steps: 0 });
+  }
+  return groups;
+}
+
 /** Wire messages with a role; anything else the daemon sends in a message list is dropped. */
 export function parseMessages(list: unknown): Msg[] {
   return Array.isArray(list) ? list.filter((m): m is Msg => typeof m?.role === "string") : [];

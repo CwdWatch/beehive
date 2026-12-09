@@ -271,14 +271,16 @@ export function Composer() {
             </div>
           ) : null}
           <div className="flex items-end gap-1 p-1">
-            {!bash ? <span className="mb-1.5 ml-1 select-none font-mono font-bold text-primary" aria-hidden>❯</span> : null}
             {bash ? <span className="mb-1.5 ml-1 font-mono text-success" title={bash.excludeFromContext ? "Output excluded from context" : "Output joins the context"}>{bash.excludeFromContext ? "!!" : "!"}</span> : null}
+            <input ref={fileInput} type="file" accept="image/*" multiple hidden onChange={(e) => { if (e.target.files) void addFiles(e.target.files); e.target.value = ""; }} />
+            <button type="button" className="bh-btn !border-transparent !bg-transparent px-2" aria-label="Attach image" title="Attach image" onClick={() => fileInput.current?.click()}>📎</button>
             <textarea
               ref={area}
               value={text}
               rows={1}
               aria-label="Message"
-              placeholder={streaming ? "Steer…" : "Message · / · @ · !"}
+              placeholder={streaming ? "Steer…" : "Message…"}
+              title="Use / for commands, @ for files, or ! for shell. Alt+Enter queues."
               className="max-h-64 min-h-[1.75rem] flex-1 resize-none bg-transparent px-2 py-1 font-mono text-[13px] leading-5 outline-none placeholder:text-dim focus-visible:!outline-none"
               onChange={(e) => { setText(e.target.value); setCaret(e.target.selectionStart); setDismissed(false); if (historyIndex.current !== null && e.target.value !== loadHistory()[historyIndex.current]) historyIndex.current = null; }}
               onSelect={(e) => setCaret(e.currentTarget.selectionStart)}
@@ -288,15 +290,11 @@ export function Composer() {
                 if (files.length) { e.preventDefault(); void addFiles(files); }
               }}
             />
-            <input ref={fileInput} type="file" accept="image/*" multiple hidden onChange={(e) => { if (e.target.files) void addFiles(e.target.files); e.target.value = ""; }} />
-            <button type="button" className="bh-btn !border-transparent !bg-transparent px-2" aria-label="Attach image" title="Attach image" onClick={() => fileInput.current?.click()}>📎</button>
             {streaming ? (
-              <>
-                <button type="button" className="bh-btn" title="Queue as follow-up (Alt+Enter)" disabled={!text.trim()} onClick={() => void submit("followUp")}>Queue</button>
-                <button type="button" className="bh-btn bh-btn-danger" title="Interrupt (Esc)" onClick={() => void abort()}>■ Stop</button>
-              </>
-            ) : null}
-            <button type="button" className="bh-btn bh-btn-primary" disabled={!text.trim() && !images.length} onClick={() => void submit("steer")} aria-label="Send">{streaming ? "Steer" : "Send"}</button>
+              <button type="button" className="bh-btn" aria-label="Stop" title="Stop (Esc). Enter steers; Alt+Enter queues." onClick={() => void abort()}>■</button>
+            ) : (
+              <button type="button" className="bh-btn bh-btn-primary" disabled={!text.trim() && !images.length} onClick={() => void submit("steer")} aria-label="Send" title="Send">↑</button>
+            )}
           </div>
         </div>
       </div>

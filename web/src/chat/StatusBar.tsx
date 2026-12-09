@@ -1,17 +1,11 @@
 import { lazy, Suspense, useEffect, useRef, useState, type ReactNode } from "react";
-import { formatCount, contextPercent, formatCost, formatTokens, modelLabel, usageTotals } from "./model";
-import { IconMore } from "../app/icons";
+import { formatCount, contextPercent, formatCost, modelLabel, usageTotals } from "./model";
 import { ModelPicker } from "./panels";
-import { abortCompaction, compactNow, cycleDetail, setServiceTier, setThinking, useChat } from "./store";
+import { abortCompaction, compactNow, cycleDetail, setThinking, useChat } from "./store";
 const SessionSettings = lazy(() => import("./SessionSettings").then((m) => ({ default: m.SessionSettings })));
 
 const LEVELS = ["off", "minimal", "low", "medium", "high", "xhigh", "max"];
-const TIERS: { value: string; label: string }[] = [
-  { value: "default", label: "Default" },
-  { value: "auto", label: "Auto" },
-  { value: "flex", label: "Flex" },
-  { value: "priority", label: "Priority (fast)" },
-];
+
 
 function Menu({ label, button, children, hideOnMobile }: { label: string; button: ReactNode; hideOnMobile?: boolean; children: (close: () => void) => ReactNode }) {
   const [open, setOpen] = useState(false);
@@ -61,51 +55,25 @@ export function StatusBar() {
       <div className="@container relative z-20 flex min-w-0 items-center gap-x-0.5 whitespace-nowrap border-t border-line bg-bg px-1.5 py-0.5 font-mono text-[11px] text-muted">
         <button type="button" className="min-w-16 max-w-[14rem] shrink truncate rounded px-1.5 py-0.5 font-medium text-fg hover:bg-selected" title="Select model (Ctrl+L)" onClick={() => setPicker(true)}>{modelLabel(state, data.messages)}</button>
         {reasoning ? (
-          <Menu hideOnMobile label="Thinking level" button={<span>thinking: <b className="font-medium text-fg">{state.thinkingLevel ?? "off"}</b></span>}>
+          <Menu hideOnMobile label="Thinking level" button={<span>Thinking <b className="font-medium text-fg">{state.thinkingLevel ?? "off"}</b></span>}>
             {(close) => levels.map((level) => <Item key={level} active={level === state.thinkingLevel} onClick={() => { void setThinking(level); close(); }}>{level}</Item>)}
           </Menu>
         ) : null}
-        <Menu hideOnMobile label="Service tier" button={<span>tier: {state.serviceTier ?? "default"}</span>}>
-          {(close) => TIERS.map((t) => <Item key={t.label} active={t.value === (state.serviceTier ?? "default")} onClick={() => { void setServiceTier(t.value); close(); }}>{t.label}</Item>)}
-        </Menu>
-        {reasoning ? <span className="px-1 sm:hidden" title="Thinking level">{state.thinkingLevel ?? "off"}</span> : null}
-        <button type="button" className="rounded px-1.5 py-0.5 hover:bg-selected max-sm:hidden" title="This session's settings" onClick={() => setOptions(true)}>session settings</button>
         <span className="flex-1" />
-        {state.isCompacting ? <button className="bh-btn !px-2 !py-0.5" onClick={() => void abortCompaction()}>Stop compaction</button> : null}
-        <span className={`px-1 ${pctTone}`} title={state.contextUsage ? `${formatCount(state.contextUsage.tokens)} / ${formatCount(state.contextUsage.contextWindow)} tokens` : "Context usage unknown"}>
+        <span className={`px-1 ${pctTone}`} title={`${state.contextUsage ? `${formatCount(state.contextUsage.tokens)} / ${formatCount(state.contextUsage.contextWindow)} tokens` : "Context usage unknown"} · ${formatCost(totals.cost)} · tier ${state.serviceTier ?? "default"}`}>
           ctx {pct === null ? "–" : `${pct.toFixed(0)}%`}
         </span>
-        <span className="whitespace-nowrap px-1 max-sm:hidden @max-[44rem]:hidden" title={`in ${formatCount(totals.input)} · out ${formatCount(totals.output)} · cache r/w ${formatCount(totals.cacheRead)}/${formatCount(totals.cacheWrite)} (loaded transcript)`}>
-          ↑{formatTokens(totals.input)} ↓{formatTokens(totals.output)} · {formatCost(totals.cost)}
-        </span>
-        <span className="px-1 sm:hidden" title="Session cost">{formatCost(totals.cost)}</span>
-        <button type="button" className="rounded px-1.5 py-0.5 hover:bg-selected max-sm:hidden" title={state.isStreaming ? "Compact at the agent's next step" : "Compact the context"} disabled={!!state.isCompacting} onClick={() => void compactNow()}>compact</button>
-        <button type="button" className="rounded px-1.5 py-0.5 hover:bg-selected max-sm:hidden" title="Conversation detail (Ctrl+O)" onClick={cycleDetail}>detail {["▫", "◪", "▣"][detail]}</button>
-        <div className="sm:hidden">
-          <Menu label="Session details" button={<IconMore />}>
-            {(close) => (
-              <div className="w-56 space-y-2 p-2 text-[12px]">
-                {reasoning ? (
-                  <div>
-                    <div className="mb-1 text-dim">Thinking</div>
-                    <div className="flex flex-wrap gap-1">{levels.map((level) => <button key={level} type="button" className={`bh-btn !min-h-6 !px-1.5 !py-0 ${level === state.thinkingLevel ? "!border-primary text-primary" : ""}`} onClick={() => { void setThinking(level); close(); }}>{level}</button>)}</div>
-                  </div>
-                ) : null}
-                <div>
-                  <div className="mb-1 text-dim">Service tier</div>
-                  <div className="flex flex-wrap gap-1">{TIERS.map((tier) => <button key={tier.label} type="button" className={`bh-btn !min-h-6 !px-1.5 !py-0 ${tier.value === (state.serviceTier ?? "default") ? "!border-primary text-primary" : ""}`} onClick={() => { void setServiceTier(tier.value); close(); }}>{tier.label}</button>)}</div>
-                </div>
-                <div className="text-dim">{formatCount(totals.input)} in · {formatCount(totals.output)} out · {formatCost(totals.cost)}</div>
-                {state.goal?.status === "active" ? <div className="text-success">◎ goal active</div> : null}
-                <div className="flex flex-wrap gap-1 border-t border-line pt-2">
-                  <button type="button" className="bh-btn" disabled={!!state.isCompacting} onClick={() => { close(); void compactNow(); }}>Compact</button>
-                  <button type="button" className="bh-btn" onClick={cycleDetail}>Detail {["▫", "◪", "▣"][detail]}</button>
-                  <button type="button" className="bh-btn" onClick={() => { close(); setOptions(true); }}>Settings</button>
-                </div>
-              </div>
-            )}
-          </Menu>
-        </div>
+        <Menu label="Session settings and details" button={<span aria-hidden>⚙</span>}>
+          {(close) => (
+            <div className="w-56 space-y-2 p-2 text-[12px]">
+              {reasoning ? <div className="flex flex-wrap gap-1 sm:hidden">{levels.map((level) => <button key={level} type="button" className="bh-btn" onClick={() => { void setThinking(level); close(); }}>{level}</button>)}</div> : null}
+              <div className="text-dim">{formatCount(totals.input)} in · {formatCount(totals.output)} out · {formatCost(totals.cost)}</div>
+              <button type="button" className="bh-btn" onClick={() => { close(); setOptions(true); }}>Session settings</button>
+              {state.isCompacting ? <button type="button" className="bh-btn" onClick={() => { close(); void abortCompaction(); }}>Stop compaction</button> : <button type="button" className="bh-btn" onClick={() => { close(); void compactNow(); }}>Compact</button>}
+              <button type="button" className="bh-btn" onClick={cycleDetail}>Detail {["▫", "◪", "▣"][detail]}</button>
+            </div>
+          )}
+        </Menu>
       </div>
       {picker ? <ModelPicker onClose={() => setPicker(false)} /> : null}
       {options ? <Suspense fallback={null}><SessionSettings onClose={() => setOptions(false)} onPickModel={() => setPicker(true)} /></Suspense> : null}
