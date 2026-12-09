@@ -148,7 +148,7 @@ func TestRefusedGoalMintSchedulesBackoffWake(t *testing.T) {
 			}
 			loop.SetMessages([]agent.AgentMessage{{Role: "assistant", Assistant: &agent.AssistantMessage{
 				StopReason: agent.StopReasonStop, Timestamp: int64(*wake),
-				Content: []agent.AssistantContent{{Text: &agent.TextContent{Text: "made progress"}}},
+				Content: []agent.AssistantContent{{Text: &agent.TextContent{Text: "made progress"}}, {ToolCall: &agent.ToolCall{ID: "call-1", Name: "python_repl"}}},
 			}}})
 			if row, err := engine.mintGoalContinuation(context.Background(), tc.trigger, core.GoalContinuationBlockers{}); row == nil || err != nil {
 				t.Fatalf("productive turn did not mint: %v, %v", row, err)
