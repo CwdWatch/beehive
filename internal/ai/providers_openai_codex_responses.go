@@ -220,7 +220,11 @@ func runCodexSSE(model Model, input Context, options StreamOptions, reasoning *M
 		_ = json.Unmarshal(raw, &verbosity)
 	}
 	cacheableGuidance := input.SystemPrompt != nil && SupportsMessageCacheBreakpoints(model.ID)
-	paramsOpts := map[string]any{"text_verbosity": verbosity, "tail_context": stringValue(options.TailContext), "cacheable_guidance": cacheableGuidance}
+	tailContext := ""
+	if options.TailContext != nil {
+		tailContext = *options.TailContext
+	}
+	paramsOpts := map[string]any{"text_verbosity": verbosity, "tail_context": tailContext, "cacheable_guidance": cacheableGuidance}
 	if reasoningName != "" {
 		effort := reasoningName
 		level := ModelThinkingLevel(reasoningName)

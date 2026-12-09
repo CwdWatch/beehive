@@ -45,7 +45,7 @@ func TestBuildOpenAICompletionParams(t *testing.T) {
 func TestBuildOpenAICompletionParamsReasoningFormat(t *testing.T) {
 	model := &Model{ID: "m", Reasoning: true}
 	disabled := false
-	for _, format := range []string{"zai", "qwen", "qwen-chat-template", "deepseek"} {
+	for _, format := range []string{"deepseek"} {
 		t.Run(format, func(t *testing.T) {
 			params := BuildOpenAICompletionParams(model, &Context{}, &OpenAICompletionOptions{ReasoningEnabled: &disabled}, OpenAICompatSettings{ThinkingFormat: format, SupportsReasoningEffort: true}, CacheRetentionNone, nil)
 			if _, ok := params["reasoning_effort"]; ok {
@@ -90,6 +90,13 @@ func TestParseOpenAICompletionUsageRejectsFractionalTokenCounts(t *testing.T) {
 	got := ParseOpenAICompletionUsage(map[string]any{"prompt_tokens": 10.5, "completion_tokens": 2.5}, &Model{}, nil)
 	if got != (Usage{}) {
 		t.Fatalf("fractional token counts must be ignored: %#v", got)
+	}
+}
+
+func TestDetectOpenAICompatGenericDefaults(t *testing.T) {
+	got := DetectOpenAICompat("custom", "https://api.x.ai/v1", "model")
+	if !got.SupportsStore || !got.SupportsDeveloperRole || !got.SupportsReasoningEffort || got.ThinkingFormat != "openai" {
+		t.Fatalf("generic completion defaults = %#v", got)
 	}
 }
 

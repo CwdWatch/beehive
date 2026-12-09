@@ -14,7 +14,7 @@ func TestConvertResponsesMessagesPreservesRichBlocksAndIDs(t *testing.T) {
 		{Role: "assistant", Assistant: &AssistantMessage{Provider: "openai", Api: "openai-responses", Model: "gpt-5.5", Content: []AssistantContentBlock{{Type: "text", Text: &TextContent{Text: "answer", TextSignature: &sig}}, {Type: "toolCall", ToolCall: &ToolCall{ID: "call-a|fc_a", Name: "run", Arguments: mustOrdered(`{"x":1}`)}}}}},
 		{Role: "toolResult", ToolResult: &ToolResultMessage{ToolCallID: "call-a|fc_a", Content: []UserContentBlock{{Type: "text", Text: "done"}}}},
 	}}
-	got := ConvertResponsesMessagesForModel(Model{ID: "gpt-5.5", Provider: "openai", Api: "openai-responses", Input: []ModelInput{ModelInput("image")}}, input, []string{"openai", "openai-codex", "opencode"}, true)
+	got := ConvertResponsesMessagesForModel(Model{ID: "gpt-5.5", Provider: "openai", Api: "openai-responses", Input: []ModelInput{ModelInput("image")}}, input, []string{"openai", "openai-codex"}, true)
 	if len(got) != 5 {
 		t.Fatalf("got %d items: %#v", len(got), got)
 	}
@@ -52,7 +52,7 @@ func TestConvertResponsesMessagesForModelReplaysProviderData(t *testing.T) {
 		{Role: "assistant", Assistant: &AssistantMessage{Provider: "openai", Api: "openai-responses", Model: "gpt-5.6", Content: []AssistantContentBlock{{Type: "thinking", Thinking: &ThinkingContent{ThinkingSignature: &reasoning}}, {Type: "toolCall", ToolCall: &ToolCall{ID: "call-a|item-a", Name: "run", Arguments: mustOrdered(`{"a":2}`)}}}}},
 		{Role: "toolResult", ToolResult: &ToolResultMessage{ToolCallID: "call-a|item-a", Content: []UserContentBlock{{Type: "image", Data: "YQ==", MimeType: "image/png"}}}},
 	}}
-	got := ConvertResponsesMessagesForModel(model, input, []string{"openai", "openai-codex", "opencode"}, true)
+	got := ConvertResponsesMessagesForModel(model, input, []string{"openai", "openai-codex"}, true)
 	if got[0].(map[string]any)["role"] != "developer" {
 		t.Fatalf("system role: %#v", got[0])
 	}

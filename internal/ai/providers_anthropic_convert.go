@@ -298,13 +298,13 @@ func ConvertTools(tools []Tool, isOAuth, eager bool, cache *CacheControl) []any 
 func mapStopReason(reason string) (StopReason, error) {
 	switch reason {
 	case "end_turn", "pause_turn", "stop_sequence":
-		return StopReasonStop, nil
+		return shared.StopReasonStop, nil
 	case "max_tokens":
-		return StopReasonLength, nil
+		return shared.StopReasonLength, nil
 	case "tool_use":
-		return StopReasonToolUse, nil
+		return shared.StopReasonToolUse, nil
 	case "refusal", "sensitive":
-		return StopReasonError, nil
+		return shared.StopReasonError, nil
 	default:
 		return "", fmt.Errorf("Unhandled stop reason: %s", reason)
 	}
