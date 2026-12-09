@@ -21,7 +21,7 @@ func sendChildTurnNotice(ctx context.Context, link *SupervisorLink, from, parent
 	chunkSize := core.DefaultAgentMessageMaxChars - 128
 	parts := (len(runes) + chunkSize - 1) / chunkSize
 	for i := 0; i < parts; i++ {
-		part := string(runes[i*chunkSize:min((i+1)*chunkSize, len(runes))])
+		part := string(runes[i*chunkSize : min((i+1)*chunkSize, len(runes))])
 		if parts > 1 {
 			part = fmt.Sprintf("Child turn-end notice, part %d/%d:\n%s\n[end of part]", i+1, parts, part)
 		}
