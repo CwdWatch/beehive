@@ -86,7 +86,9 @@ func (f *e2eFixture) command(cmd map[string]any) map[string]any {
 }
 func TestE2EWorkersMessaging(t *testing.T) {
 	requests := make(chan string, 32)
-	var spawnOnce, blockOnce, goalOnce, slashBusyOnce, goalAPIOnce atomic.Bool
+	var spawnOnce, blockOnce, goalOnce, slashBusyOnce, goalAPIOnce, deleteOnce atomic.Bool
+	deleteChildStarted := make(chan struct{}, 1)
+	releaseDeleteChild := make(chan struct{})
 	var goalAPITarget atomic.Value
 	goalChildStarted := make(chan struct{}, 1)
 	releaseGoalChild := make(chan struct{})
@@ -102,6 +104,24 @@ func TestE2EWorkersMessaging(t *testing.T) {
 		w.Header().Set("Content-Type", "text/event-stream")
 		if strings.Contains(string(body), "BLOCK_PARENT_TURN") && blockOnce.CompareAndSwap(false, true) {
 			<-r.Context().Done()
+			return
+		}
+		if strings.Contains(string(body), "DELETE_CHILD_BLOCK") && !strings.Contains(string(body), "DELETE_SPAWN_FIXTURE") {
+			w.Header().Set("Content-Type", "text/event-stream")
+			fmt.Fprint(w, ": ready\n\n")
+			w.(http.Flusher).Flush()
+			deleteChildStarted <- struct{}{}
+			select {
+			case <-releaseDeleteChild:
+			case <-r.Context().Done():
+			}
+			return
+		}
+		if strings.Contains(string(body), "DELETE_SPAWN_FIXTURE") && deleteOnce.CompareAndSwap(false, true) {
+			code := `child = await rlm.spawn("DELETE_CHILD_BLOCK", name="delete-child", model="local/text")`
+			args, _ := json.Marshal(map[string]any{"code": code})
+			event, _ := json.Marshal(map[string]any{"id": "fixture", "choices": []any{map[string]any{"index": 0, "delta": map[string]any{"tool_calls": []any{map[string]any{"index": 0, "id": "call_delete_spawn", "type": "function", "function": map[string]any{"name": "python_repl", "arguments": string(args)}}}}, "finish_reason": "tool_calls"}}})
+			fmt.Fprintf(w, "data: %s\n\ndata: [DONE]\n\n", event)
 			return
 		}
 		if strings.Contains(string(body), "GOAL_CHILD_BLOCK") && !strings.Contains(string(body), "GOAL_SPAWN_FIXTURE") {
@@ -324,6 +344,44 @@ print("PYGOAL" + "SUCCESS")
 		row := f.command(map[string]any{"type": "create", "sessionPath": path, "config": map[string]any{"provider": "local", "model": "text"}})
 		return row["data"].(map[string]any)
 	}
+	t.Run("delete running child retires worker", func(t *testing.T) {
+		f.t = t
+		defer close(releaseDeleteChild)
+		_ = f.conn.SetDeadline(time.Now().Add(90 * time.Second))
+		deleteParent := create("delete-parent", nil)
+		f.command(map[string]any{"type": "prompt_and_wait", "activeSessionId": id(deleteParent), "message": "DELETE_SPAWN_FIXTURE"})
+		select {
+		case <-deleteChildStarted:
+		case <-time.After(20 * time.Second):
+			t.Fatal("child did not start")
+		}
+		roster := f.command(map[string]any{"type": "get_rlm_children", "activeSessionId": id(deleteParent)})["data"]
+		encoded, _ := json.Marshal(roster)
+		if !strings.Contains(string(encoded), "delete-child") {
+			t.Fatalf("running child absent from roster: %s", encoded)
+		}
+		children := roster.(map[string]any)["children"].([]any)
+		child := children[0].(map[string]any)
+		childID := child["rlm_child_id"].(string)
+		childActiveID := child["active_session_id"].(string)
+		result := f.command(map[string]any{"type": "delete_rlm_subagent", "activeSessionId": id(deleteParent), "childId": childID})
+		if result["data"].(map[string]any)["deleted"] != true {
+			t.Fatalf("delete result = %#v", result)
+		}
+		roster = f.command(map[string]any{"type": "get_rlm_children", "activeSessionId": id(deleteParent)})["data"]
+		encoded, _ = json.Marshal(roster)
+		if strings.Contains(string(encoded), "delete-child") {
+			t.Fatalf("deleted child remains in roster: %s", encoded)
+		}
+		sessions := f.command(map[string]any{"type": "list"})["data"].(map[string]any)["sessions"].([]any)
+		for _, item := range sessions {
+			row := item.(map[string]any)
+			if row["activeSessionId"] == childActiveID {
+				t.Fatalf("deleted child remains in daemon list: %#v", row)
+			}
+		}
+	})
+	f.t = t
 	t.Run("restart and messaging", func(t *testing.T) {
 		f.t = t
 		paths := []string{parent["sessionFile"].(string), children[0]["sessionFile"].(string), children[1]["sessionFile"].(string)}
