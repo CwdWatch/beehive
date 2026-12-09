@@ -506,17 +506,22 @@ func (s *AgentCronJobStore) mutateStatesForPath(mutator func(string, *CronJobsSt
 		defer s.mu.Unlock()
 		paths := s.statePathsLocked()
 		err = s.withFileLocks(paths, func() error {
-			for _, path := range paths {
+			states := make([]CronJobsState, len(paths))
+			for i, path := range paths {
 				state, e := readCronState(path)
 				if e != nil {
 					return e
 				}
+				states[i] = state
+			}
+			for i, path := range paths {
+				state := states[i]
 				before, _ := json.Marshal(state)
 				result = append(result, mutator(path, &state)...)
 				after, _ := json.Marshal(state)
 				if string(before) != string(after) {
-					if e = WriteJobsState(path, state); e != nil {
-						return e
+					if err := WriteJobsState(path, state); err != nil {
+						return err
 					}
 				}
 			}

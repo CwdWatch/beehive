@@ -42,6 +42,28 @@ func TestCronInvalidSchemaDoesNotLoseJobs(t *testing.T) {
 	}
 }
 
+func TestCronMutationRejectsCorruptPartitionBeforeWritingOthers(t *testing.T) {
+	root := t.TempDir()
+	store := NewSessionArtifactCronJobStore()
+	store.RegisterSessionArtifact("first", filepath.Join(root, "a"))
+	store.RegisterSessionArtifact("second", filepath.Join(root, "b"))
+	first := filepath.Join(root, "a", SessionScheduledJobsFilename)
+	second := filepath.Join(root, "b", SessionScheduledJobsFilename)
+	if err := os.MkdirAll(filepath.Dir(second), 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(second, []byte(`{"jobs":[false],"dispatches":[]}`), 0600); err != nil {
+		t.Fatal(err)
+	}
+	_, err := store.CreateRlmHeartbeat(CreateAgentCronJobInput{ActiveSessionID: "live", SessionID: "first", SessionFile: "/s", Cwd: "/", Prompt: "check", ScheduleText: "every 10m"})
+	if err == nil {
+		t.Fatal("corrupt partition should reject mutation")
+	}
+	if _, err := os.Stat(first); !os.IsNotExist(err) {
+		t.Fatalf("other partition was modified despite rejection: %v", err)
+	}
+}
+
 func TestCronLegacyStoreWithoutDispatchesRemainsReadable(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "jobs.json")
 	if err := os.WriteFile(path, []byte(`{"jobs":[]}`), 0600); err != nil {
