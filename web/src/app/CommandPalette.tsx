@@ -51,7 +51,8 @@ export function CommandPalette() {
       { id: "nav-new", group: "Go to", label: "New session", run: close(() => void newSession()) },
       { id: "nav-new-folder", group: "Go to", label: "New session in folder…", run: close(() => openPanel("new")) },
       { id: "nav-settings", group: "Go to", label: "Settings", run: close(() => openPanel("settings", { activeSessionId })) },
-      { id: "nav-providers", group: "Go to", label: "Providers", keywords: "login logout sign in api key", run: close(() => openPanel("providers")) },
+      { id: "nav-providers", group: "Go to", label: "Providers", keywords: "login logout sign in api key add provider", run: close(() => openPanel("providers")) },
+      { id: "nav-usage", group: "Go to", label: "Usage", keywords: "balance quota limits credits providers", run: close(() => openPanel("usage")) },
     ];
     const sessions: Item[] = roster
       .filter((e) => e.summary.activeSessionId && !isSubagent(e) && !isUnnamedEmpty(e))

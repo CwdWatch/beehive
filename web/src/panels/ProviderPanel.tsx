@@ -16,7 +16,7 @@ const load = (refresh: boolean): Promise<Loaded> =>
     ),
   ]).then(([status, names]) => ({ providers: status.providers, names }));
 
-/** The home page's right half: every signed-in provider with what is known about its account. Loads after first paint. */
+/** Every signed-in provider with what is known about its account: balance, plan limits, and usage. */
 export function ProviderPanel() {
   const refetch = useRef(false);
   const state = useAsync(() => {
@@ -26,9 +26,9 @@ export function ProviderPanel() {
   }, []);
   const cards = (state.data?.providers ?? []).map((p) => cardModel(p, state.data?.names ?? {}));
   return (
-    <section className="flex h-full min-h-0 flex-col gap-3 overflow-auto p-6" aria-label="Signed-in providers">
+    <section className="flex min-h-0 flex-col gap-3" aria-label="Signed-in providers">
       <header className="flex items-center gap-2">
-        <h2 className="flex-1 text-sm font-semibold tracking-tight text-fg">Signed-in providers</h2>
+        <span className="flex-1" />
         <button className="bh-btn" disabled={state.loading} onClick={() => { refetch.current = true; state.reload(); }}>Refresh</button>
       </header>
       <ErrorLine>{state.error}</ErrorLine>

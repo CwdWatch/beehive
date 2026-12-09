@@ -4,3 +4,4 @@
 - Fixed a message sent while the agent is working not showing in the queue until it was delivered.
 - Added a moving bee-striped border on focused message boxes, flying bees with colorful trails on the home screen, and a home message box that widens when selected.
 - Fixed deleted sessions staying in the session list, and made the chat box taller while it is selected.
+- Restored provider usage (balances and plan limits) as a Usage window, with Providers and Usage links on the home screen.

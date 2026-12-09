@@ -18,6 +18,7 @@ import { useAsync } from "./useAsync";
 const NewSessionDialog = lazy(() => import("./NewSessionDialog").then((m) => ({ default: m.NewSessionDialog })));
 const TreePanel = lazy(() => import("./SessionTree").then((m) => ({ default: m.TreePanel })));
 const ForkPanel = lazy(() => import("./SessionTree").then((m) => ({ default: m.ForkPanel })));
+const ProviderPanel = lazy(() => import("./ProviderPanel").then((m) => ({ default: m.ProviderPanel })));
 const SettingsPanel = lazy(() => import("./SettingsPanel").then((m) => ({ default: m.SettingsPanel })));
 const McpPanel = lazy(() => import("./McpPanel").then((m) => ({ default: m.McpPanel })));
 const HarnessPanel = lazy(() => import("./HarnessPanel").then((m) => ({ default: m.HarnessPanel })));
@@ -185,6 +186,7 @@ function ActivePanel({ name, args, activeSessionId, onClose }: { name: PanelName
       return session ? <McpPanel activeSessionId={session} initialSearch={name === "plugins" ? args : ""} onClose={onClose} /> : <NeedsSession onClose={onClose} />;
     case "harness": return <HarnessHost activeSessionId={activeSessionId} onClose={onClose} />;
     case "providers": return <AuthPanel onClose={onClose} />;
+    case "usage": return <Modal title="Usage" size="md" onClose={onClose}><ProviderPanel /></Modal>;
     case "hotkeys": return <HotkeysPanel onClose={onClose} />;
     case "changelog": return <ChangelogPanel onClose={onClose} />;
     case "logs": return <LogsPanel onClose={onClose} />;
