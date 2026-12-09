@@ -1,0 +1,349 @@
+package daemon
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"io"
+	"net"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"strings"
+	"sync"
+	"sync/atomic"
+	"testing"
+	"time"
+)
+
+func TestMain(m *testing.M) {
+	if len(os.Args) > 1 && os.Args[1] == "worker" {
+		if err := RunWorker(context.Background()); err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			os.Exit(1)
+		}
+		os.Exit(0)
+	}
+	os.Exit(m.Run())
+}
+
+type e2eFixture struct {
+	t          *testing.T
+	conn       net.Conn
+	enc        *json.Encoder
+	dec        *json.Decoder
+	requests   chan string
+	cancel     context.CancelFunc
+	done       chan error
+	supervisor *Supervisor
+}
+
+func (f *e2eFixture) command(cmd map[string]any) map[string]any {
+	f.t.Helper()
+	id := fmt.Sprintf("cmd-%d", time.Now().UnixNano())
+	if err := f.enc.Encode(map[string]any{"type": "command", "id": id, "protocol": map[string]any{"name": "beehive.daemon", "version": 7}, "command": cmd}); err != nil {
+		f.t.Fatal(err)
+	}
+	for {
+		var row map[string]any
+		if err := f.dec.Decode(&row); err != nil {
+			f.t.Fatal(err)
+		}
+		if row["id"] == id {
+			if row["success"] != true {
+				f.t.Fatalf("%s failed: %#v", cmd["type"], row)
+			}
+			return row
+		}
+	}
+}
+func TestE2EWorkersMessaging(t *testing.T) {
+	requests := make(chan string, 32)
+	var spawnOnce, blockOnce, goalOnce atomic.Bool
+	goalChildStarted := make(chan struct{}, 1)
+	releaseGoalChild := make(chan struct{})
+	var releaseGoal sync.Once
+	defer releaseGoal.Do(func() { close(releaseGoalChild) })
+	provider := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		body, _ := io.ReadAll(r.Body)
+		requests <- string(body)
+		w.Header().Set("Content-Type", "text/event-stream")
+		if strings.Contains(string(body), "BLOCK_PARENT_TURN") && blockOnce.CompareAndSwap(false, true) {
+			<-r.Context().Done()
+			return
+		}
+		if strings.Contains(string(body), "GOAL_CHILD_BLOCK") && !strings.Contains(string(body), "GOAL_SPAWN_FIXTURE") {
+			goalChildStarted <- struct{}{}
+			select {
+			case <-releaseGoalChild:
+			case <-r.Context().Done():
+				return
+			}
+		}
+		if strings.Contains(string(body), "GOAL_SPAWN_FIXTURE") && goalOnce.CompareAndSwap(false, true) {
+			code := `await goal.create("GOAL_OBJECTIVE_FIXTURE"); child = await rlm.spawn("GOAL_CHILD_BLOCK", name="goal-child", model="local/text")`
+			args, _ := json.Marshal(map[string]any{"code": code})
+			event, _ := json.Marshal(map[string]any{"id": "fixture", "choices": []any{map[string]any{"index": 0, "delta": map[string]any{"tool_calls": []any{map[string]any{"index": 0, "id": "call_goal", "type": "function", "function": map[string]any{"name": "python_repl", "arguments": string(args)}}}}, "finish_reason": "tool_calls"}}})
+			fmt.Fprintf(w, "data: %s\n\ndata: [DONE]\n\n", event)
+			return
+		}
+		if strings.Contains(string(body), "SPAWN_FIXTURE_CHILD") && spawnOnce.CompareAndSwap(false, true) {
+			code := `child = await rlm.spawn("CHILD_PROMPT_FIXTURE", name="spawned-child", model="local/text")`
+			args, _ := json.Marshal(map[string]any{"code": code})
+			event, _ := json.Marshal(map[string]any{"id": "fixture", "choices": []any{map[string]any{"index": 0, "delta": map[string]any{"tool_calls": []any{map[string]any{"index": 0, "id": "call_1", "type": "function", "function": map[string]any{"name": "python_repl", "arguments": string(args)}}}}, "finish_reason": "tool_calls"}}})
+			fmt.Fprintf(w, "data: %s\n\ndata: [DONE]\n\n", event)
+			return
+		}
+		text := "fixture reply"
+		if strings.Contains(string(body), "CHILD_PROMPT_FIXTURE") && !strings.Contains(string(body), "SPAWN_FIXTURE_CHILD") {
+			text = "CHILD_FINISHED_TEXT"
+		}
+		event, _ := json.Marshal(map[string]any{"id": "fixture", "choices": []any{map[string]any{"index": 0, "delta": map[string]any{"content": text}, "finish_reason": "stop"}}})
+		fmt.Fprintf(w, "data: %s\n\ndata: [DONE]\n\n", event)
+	}))
+	defer provider.Close()
+	dir := t.TempDir()
+	socket := filepath.Join(dir, "d.sock")
+	models := fmt.Sprintf(`{"providers":{"local":{"api":"openai-completions","baseUrl":%q,"apiKey":"fixture","models":[{"id":"text","name":"Text"}]}}}`, provider.URL+"/v1")
+	if err := os.WriteFile(filepath.Join(dir, "models.json"), []byte(models), 0600); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("BEEHIVE_MODEL_PROVIDER", "local")
+	t.Setenv("BEEHIVE_MODEL", "text")
+	t.Setenv("DO_NOT_TRACK", "1")
+	supervisor, err := NewSupervisor(SupervisorOptions{AgentDir: dir, SocketPath: socket})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan error, 1)
+	go func() { done <- supervisor.Run(ctx) }()
+	stop := func() {
+		supervisor.shuttingDown.Store(true)
+		for _, w := range supervisor.registry.List() {
+			w.mu.Lock()
+			owned := w.ownedProcess
+			w.mu.Unlock()
+			if owned != nil {
+				_ = owned.child.Kill()
+				if process, ok := owned.child.Child.(*operatingSystemWorker); ok {
+					<-process.Done()
+				}
+			}
+		}
+		cancel()
+		<-done
+	}
+	t.Cleanup(func() { stop() })
+	var conn net.Conn
+	deadline := time.After(10 * time.Second)
+	for conn == nil {
+		conn, err = net.Dial("unix", socket)
+		if err != nil {
+			select {
+			case <-deadline:
+				t.Fatal(err)
+			case <-time.After(10 * time.Millisecond):
+			}
+		}
+	}
+	defer conn.Close()
+	_ = conn.SetDeadline(time.Now().Add(30 * time.Second))
+	f := e2eFixture{t: t, conn: conn, enc: json.NewEncoder(conn), dec: json.NewDecoder(conn), requests: requests, cancel: cancel, done: done, supervisor: supervisor}
+	var hello map[string]any
+	if err := f.dec.Decode(&hello); err != nil {
+		t.Fatal(err)
+	}
+	create := func(name string, parent map[string]any) map[string]any {
+		config := map[string]any{"cwd": dir, "provider": "local", "model": "text"}
+		command := map[string]any{"type": "create", "name": name, "config": config}
+		if parent != nil {
+			config["parentSessionPath"] = parent["sessionFile"]
+			config["rlmDepth"] = 1
+			command["runtimeMetadata"] = map[string]any{"kind": "subagent", "rlmChildId": name, "parentActiveSessionId": parent["activeSessionId"], "parentSessionId": parent["sessionId"], "parentSessionFile": parent["sessionFile"]}
+		}
+		row := f.command(command)
+		data, ok := row["data"].(map[string]any)
+		if !ok {
+			t.Fatal(row)
+		}
+		if parent != nil && data["runtimeKind"] != "subagent" {
+			t.Fatalf("child identity: %#v", data)
+		}
+		return data
+	}
+	parent := create("parent", nil)
+	children := []map[string]any{create("child-a", parent), create("child-b", parent)}
+	id := func(row map[string]any) string { return row["activeSessionId"].(string) }
+	for _, row := range append([]map[string]any{parent}, children...) {
+		marker := "initial-" + id(row)
+		f.command(map[string]any{"type": "prompt_and_wait", "activeSessionId": id(row), "message": marker})
+		select {
+		case body := <-requests:
+			if !strings.Contains(body, marker) {
+				t.Fatal(body)
+			}
+		case <-time.After(10 * time.Second):
+			t.Fatal("no initial model request")
+		}
+	}
+	for i, child := range children {
+		for _, pair := range [][2]map[string]any{{child, parent}, {parent, child}} {
+			marker := fmt.Sprintf("message-%d-%s", i, id(pair[0]))
+			f.command(map[string]any{"type": "send_message", "fromActiveSessionId": id(pair[0]), "targetActiveSessionId": id(pair[1]), "message": marker, "priority": "default"})
+			select {
+			case body := <-requests:
+				if count := strings.Count(body, marker); count != 1 {
+					t.Errorf("message %s appears %d times in next request", marker, count)
+				}
+			case <-time.After(10 * time.Second):
+				t.Fatalf("no model request for %s", marker)
+			}
+		}
+	}
+	t.Run("restart and messaging", func(t *testing.T) {
+		f.t = t
+		paths := []string{parent["sessionFile"].(string), children[0]["sessionFile"].(string), children[1]["sessionFile"].(string)}
+		_ = f.conn.Close()
+		stop()
+		supervisor, err = NewSupervisor(SupervisorOptions{AgentDir: dir, SocketPath: socket})
+		if err != nil {
+			t.Fatal(err)
+		}
+		ctx, cancel = context.WithCancel(context.Background())
+		done = make(chan error, 1)
+		go func() { done <- supervisor.Run(ctx) }()
+		var next net.Conn
+		deadline := time.After(10 * time.Second)
+		for next == nil {
+			next, err = net.Dial("unix", socket)
+			if err != nil {
+				select {
+				case <-deadline:
+					t.Fatal(err)
+				case <-time.After(10 * time.Millisecond):
+				}
+			}
+		}
+		_ = next.SetDeadline(time.Now().Add(60 * time.Second))
+		f.conn = next
+		f.enc = json.NewEncoder(next)
+		f.dec = json.NewDecoder(next)
+		var hello map[string]any
+		if err := f.dec.Decode(&hello); err != nil {
+			t.Fatal(err)
+		}
+		reopen := func(path string) map[string]any {
+			row := f.command(map[string]any{"type": "create", "sessionPath": path, "config": map[string]any{"provider": "local", "model": "text"}})
+			return row["data"].(map[string]any)
+		}
+		parent = reopen(paths[0])
+		roster := f.command(map[string]any{"type": "get_rlm_children", "activeSessionId": id(parent)})
+		rosterJSON, _ := json.Marshal(roster["data"])
+		for _, name := range []string{"child-a", "child-b"} {
+			if !strings.Contains(string(rosterJSON), name) {
+				t.Errorf("reseeded roster missing %s", name)
+			}
+		}
+		children = []map[string]any{reopen(paths[1]), reopen(paths[2])}
+		for i, child := range children {
+			for _, pair := range [][2]map[string]any{{child, parent}, {parent, child}} {
+				marker := fmt.Sprintf("restart-%d-%s", i, id(pair[0]))
+				f.command(map[string]any{"type": "send_message", "fromActiveSessionId": id(pair[0]), "targetActiveSessionId": id(pair[1]), "message": marker, "priority": "default"})
+				select {
+				case body := <-requests:
+					if count := strings.Count(body, marker); count != 1 {
+						t.Errorf("restarted message %s appears %d times", marker, count)
+					}
+				case <-time.After(10 * time.Second):
+					t.Fatalf("no restarted message request for %s", marker)
+				}
+			}
+		}
+	})
+	f.t = t
+	t.Run("message after abort", func(t *testing.T) {
+		f.t = t
+		f.command(map[string]any{"type": "prompt", "activeSessionId": id(parent), "message": "BLOCK_PARENT_TURN"})
+		select {
+		case body := <-requests:
+			if !strings.Contains(body, "BLOCK_PARENT_TURN") {
+				t.Fatal("unexpected request before abort")
+			}
+		case <-time.After(10 * time.Second):
+			t.Fatal("blocking request did not start")
+		}
+		f.command(map[string]any{"type": "abort", "activeSessionId": id(parent)})
+		f.command(map[string]any{"type": "wait_for_idle", "activeSessionId": id(parent)})
+		f.command(map[string]any{"type": "send_message", "fromActiveSessionId": id(children[0]), "targetActiveSessionId": id(parent), "message": "MESSAGE_AFTER_ABORT", "priority": "high"})
+		select {
+		case body := <-requests:
+			if strings.Count(body, "MESSAGE_AFTER_ABORT") != 1 {
+				t.Fatal("message after abort missing from next request")
+			}
+		case <-time.After(10 * time.Second):
+			t.Fatal("message after abort did not start turn")
+		}
+	})
+	f.t = t
+	t.Run("child plain-text completion", func(t *testing.T) {
+		f.t = t
+		f.command(map[string]any{"type": "prompt_and_wait", "activeSessionId": id(parent), "message": "SPAWN_FIXTURE_CHILD", "streamingBehavior": "followUp"})
+		timer := time.NewTimer(15 * time.Second)
+		defer timer.Stop()
+		sawChild := false
+		for {
+			select {
+			case body := <-requests:
+				if strings.Contains(body, "CHILD_PROMPT_FIXTURE") && !strings.Contains(body, "SPAWN_FIXTURE_CHILD") {
+					sawChild = true
+				}
+				if strings.Contains(body, "SPAWN_FIXTURE_CHILD") && strings.Contains(body, "CHILD_FINISHED_TEXT") {
+					if !sawChild {
+						t.Fatal("child model did not receive its prompt")
+					}
+					return
+				}
+			case <-timer.C:
+				t.Fatalf("parent did not receive child's plain-text completion; child request observed=%v; children=%v", sawChild, f.command(map[string]any{"type": "get_rlm_children", "activeSessionId": id(parent)}))
+			}
+		}
+	})
+	f.t = t
+	t.Run("goal waits for child", func(t *testing.T) {
+		f.t = t
+		defer releaseGoal.Do(func() { close(releaseGoalChild) })
+		goalParent := create("goal-parent", nil)
+		f.command(map[string]any{"type": "prompt_and_wait", "activeSessionId": id(goalParent), "message": "GOAL_SPAWN_FIXTURE"})
+		select {
+		case <-goalChildStarted:
+		case <-time.After(10 * time.Second):
+			t.Fatal("goal child did not start")
+		}
+		for len(requests) > 0 {
+			<-requests
+		}
+		select {
+		case body := <-requests:
+			if strings.Contains(body, "GOAL_SPAWN_FIXTURE") {
+				t.Error("goal parent prompted while child works")
+			}
+		case <-time.After(time.Second):
+		}
+		releaseGoal.Do(func() { close(releaseGoalChild) })
+		timer := time.NewTimer(10 * time.Second)
+		defer timer.Stop()
+		for {
+			select {
+			case body := <-requests:
+				if strings.Contains(body, "Continue the full goal across turns.") && strings.Contains(body, "GOAL_OBJECTIVE_FIXTURE") {
+					return
+				}
+			case <-timer.C:
+				t.Fatal("goal parent did not receive continuation after child completed")
+			}
+		}
+	})
+	f.t = t
+}
