@@ -23,11 +23,11 @@ func TestHeadlessBuildRegistersSemanticEdge(t *testing.T) {
 		t.Setenv("BEEHIVE_KERNEL_PYTHON", filepath.Join(dir, "unused-python"))
 		manager := core.Persisted(dir, filepath.Join(dir, "sessions"))
 		t.Setenv("BEEHIVE_SEMANTIC_FIXTURE_KEY", "fixture-key")
-		const models = `{"providers":{"fixture":{"baseUrl":"https://example.invalid","apiKey":"BEEHIVE_SEMANTIC_FIXTURE_KEY","api":"openai-completions","models":[{"id":"one","name":"Fixture","contextWindow":10000,"maxTokens":1000}]}}}`
+		const models = `{"providers":{"openai":{"baseUrl":"https://example.invalid","apiKey":"BEEHIVE_SEMANTIC_FIXTURE_KEY","api":"openai-completions","models":[{"id":"one","name":"Fixture","contextWindow":10000,"maxTokens":1000}]}}}`
 		if err := os.WriteFile(filepath.Join(dir, "models.json"), []byte(models), 0o600); err != nil {
 			t.Fatal(err)
 		}
-		options := &RunOptions{Config: RuntimeConfig{Cwd: dir, AgentDir: dir, Provider: new("fixture"), Model: new("one")}}
+		options := &RunOptions{Config: RuntimeConfig{Cwd: dir, AgentDir: dir, Provider: new("openai"), Model: new("one")}}
 		headless, err := buildEngine(t.Context(), options, nil, manager, "print", HeadlessEmbedding{Kind: kind})
 		if err != nil {
 			t.Fatal(err)
