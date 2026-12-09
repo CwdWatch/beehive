@@ -1,0 +1,298 @@
+package core
+
+import (
+	"bufio"
+	"crypto/rand"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"os"
+	"path/filepath"
+	"time"
+)
+
+// Input is one durable input to a session. Message contains custom message JSON.
+type Input struct {
+	ID        string          `json:"id"`
+	Kind      string          `json:"kind"`
+	Lane      string          `json:"lane,omitempty"`
+	Priority  string          `json:"priority,omitempty"`
+	Text      string          `json:"text,omitempty"`
+	Message   json.RawMessage `json:"message,omitempty"`
+	Images    json.RawMessage `json:"images,omitempty"`
+	Sender    string          `json:"sender,omitempty"`
+	CreatedAt time.Time       `json:"created_at,omitempty"`
+}
+
+type mailboxRecord struct {
+	Action string `json:"action"`
+	Input  *Input `json:"input,omitempty"`
+	ID     string `json:"id,omitempty"`
+}
+type mailboxLine struct {
+	Record   json.RawMessage `json:"record"`
+	Checksum string          `json:"checksum"`
+}
+
+// Mailbox is a durable single-writer input log. It is not goroutine-safe.
+type Mailbox struct {
+	path     string
+	file     *os.File
+	order    []string
+	pending  map[string]Input
+	seen     map[string]bool
+	failed   error
+	write    func(*os.File, []byte) (int, error)
+	syncFile func(*os.File) error
+	rename   func(string, string) error
+	syncDir  func(string) error
+}
+
+func syncMailboxDir(path string) error {
+	d, err := os.Open(path)
+	if err != nil {
+		return err
+	}
+	defer d.Close()
+	return d.Sync()
+}
+
+// OpenMailbox opens or creates a mailbox, recovering its pending inputs.
+func OpenMailbox(path string) (*Mailbox, error) {
+	f, err := os.OpenFile(path, os.O_RDWR|os.O_CREATE|os.O_EXCL, 0600)
+	if errors.Is(err, os.ErrExist) {
+		f, err = os.OpenFile(path, os.O_RDWR, 0600)
+	}
+	if err != nil {
+		return nil, err
+	}
+	m := &Mailbox{path: path, file: f, pending: map[string]Input{}, seen: map[string]bool{}, write: (*os.File).Write, syncFile: (*os.File).Sync, rename: os.Rename, syncDir: syncMailboxDir}
+	// Sync even for an existing file: a previous create may have failed its directory sync.
+	if err = m.syncDir(filepath.Dir(path)); err != nil {
+		f.Close()
+		return nil, err
+	}
+	if err = m.load(); err != nil {
+		f.Close()
+		return nil, err
+	}
+	return m, nil
+}
+
+func (m *Mailbox) load() error {
+	r := bufio.NewReader(m.file)
+	var offset int64
+	for {
+		line, err := r.ReadBytes('\n')
+		if err != nil && err != io.EOF {
+			return err
+		}
+		if err == io.EOF {
+			if len(line) > 0 {
+				if e := m.file.Truncate(offset); e != nil {
+					return e
+				}
+				if e := m.file.Sync(); e != nil {
+					return e
+				}
+			}
+			break
+		}
+		var envelope mailboxLine
+		if e := json.Unmarshal(line, &envelope); e != nil {
+			return fmt.Errorf("mailbox at %d: %w", offset, e)
+		}
+		sum := sha256.Sum256(envelope.Record)
+		if hex.EncodeToString(sum[:]) != envelope.Checksum {
+			return fmt.Errorf("mailbox at %d: checksum mismatch", offset)
+		}
+		var record mailboxRecord
+		if e := json.Unmarshal(envelope.Record, &record); e != nil {
+			return fmt.Errorf("mailbox at %d: %w", offset, e)
+		}
+		if e := m.apply(record); e != nil {
+			return fmt.Errorf("mailbox at %d: %w", offset, e)
+		}
+		offset += int64(len(line))
+	}
+	_, err := m.file.Seek(0, io.SeekEnd)
+	return err
+}
+
+func (m *Mailbox) apply(r mailboxRecord) error {
+	switch r.Action {
+	case "accepted":
+		if r.Input == nil || r.Input.ID == "" || m.seen[r.Input.ID] {
+			return errors.New("invalid or duplicate accepted id")
+		}
+		m.seen[r.Input.ID] = true
+		m.pending[r.Input.ID] = *r.Input
+		m.order = append(m.order, r.Input.ID)
+	case "withdrawn", "delivered":
+		if !m.seen[r.ID] {
+			return errors.New("unknown settled id")
+		}
+		delete(m.pending, r.ID)
+	default:
+		return errors.New("invalid mailbox action")
+	}
+	return nil
+}
+
+func encodeMailboxRecord(r mailboxRecord) ([]byte, error) {
+	b, err := json.Marshal(r)
+	if err != nil {
+		return nil, err
+	}
+	sum := sha256.Sum256(b)
+	line, err := json.Marshal(mailboxLine{Record: b, Checksum: hex.EncodeToString(sum[:])})
+	if err != nil {
+		return nil, err
+	}
+	return append(line, '\n'), nil
+}
+func (m *Mailbox) append(r mailboxRecord) error {
+	if m.failed != nil {
+		return fmt.Errorf("mailbox requires reopening: %w", m.failed)
+	}
+	b, err := encodeMailboxRecord(r)
+	if err != nil {
+		return err
+	}
+	n, err := m.write(m.file, b)
+	if err == nil && n != len(b) {
+		err = io.ErrShortWrite
+	}
+	if err == nil {
+		err = m.syncFile(m.file)
+	}
+	if err != nil {
+		m.failed = err
+		return err
+	}
+	return m.apply(r)
+}
+
+// Accept assigns an ID when absent and durably accepts an input.
+func (m *Mailbox) Accept(item *Input) error {
+	if item == nil {
+		return errors.New("nil input")
+	}
+	if item.ID == "" {
+		var b [16]byte
+		if _, err := rand.Read(b[:]); err != nil {
+			return err
+		}
+		item.ID = hex.EncodeToString(b[:])
+	}
+	if m.seen[item.ID] {
+		return fmt.Errorf("duplicate input id %q", item.ID)
+	}
+	// Copy variable-length JSON so callers cannot mutate the mailbox state.
+	copyItem := *item
+	copyItem.Message = append(json.RawMessage(nil), item.Message...)
+	copyItem.Images = append(json.RawMessage(nil), item.Images...)
+	return m.append(mailboxRecord{Action: "accepted", Input: &copyItem})
+}
+
+// Withdraw durably removes a pending input. Settling an already settled ID is idempotent.
+func (m *Mailbox) Withdraw(id string) error { return m.settle(id, "withdrawn") }
+
+// Delivered durably marks a pending input as delivered.
+func (m *Mailbox) Delivered(id string) error { return m.settle(id, "delivered") }
+func (m *Mailbox) settle(id, action string) error {
+	if !m.seen[id] {
+		return fmt.Errorf("unknown input id %q", id)
+	}
+	if _, ok := m.pending[id]; !ok {
+		return nil
+	}
+	return m.append(mailboxRecord{Action: action, ID: id})
+}
+
+// Pending returns inputs in admission order.
+func (m *Mailbox) Pending() []Input {
+	out := make([]Input, 0, len(m.pending))
+	for _, id := range m.order {
+		if item, ok := m.pending[id]; ok {
+			item.Message = append(json.RawMessage(nil), item.Message...)
+			item.Images = append(json.RawMessage(nil), item.Images...)
+			out = append(out, item)
+		}
+	}
+	return out
+}
+
+// Recover settles inputs already recorded in the transcript.
+func (m *Mailbox) Recover(transcriptHasID func(string) bool) error {
+	for _, item := range m.Pending() {
+		if transcriptHasID(item.ID) {
+			if err := m.Delivered(item.ID); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
+}
+
+// Compact atomically replaces the log with its pending inputs.
+func (m *Mailbox) Compact() error {
+	if m.failed != nil {
+		return fmt.Errorf("mailbox requires reopening: %w", m.failed)
+	}
+	dir := filepath.Dir(m.path)
+	f, err := os.CreateTemp(dir, ".mailbox-*")
+	if err != nil {
+		return err
+	}
+	name := f.Name()
+	defer os.Remove(name)
+	for _, item := range m.Pending() {
+		b, e := encodeMailboxRecord(mailboxRecord{Action: "accepted", Input: &item})
+		if e != nil {
+			f.Close()
+			return e
+		}
+		n, e := m.write(f, b)
+		if e == nil && n != len(b) {
+			e = io.ErrShortWrite
+		}
+		if e != nil {
+			f.Close()
+			return e
+		}
+	}
+	if err = m.syncFile(f); err != nil {
+		f.Close()
+		return err
+	}
+	if err = f.Close(); err != nil {
+		return err
+	}
+	if err = m.rename(name, m.path); err != nil {
+		return err
+	}
+	// After rename any failure requires reopening, never append to the old inode.
+	m.failed = errors.New("compaction interrupted after rename")
+	if err = m.syncDir(dir); err != nil {
+		return err
+	}
+	newFile, err := os.OpenFile(m.path, os.O_RDWR|os.O_APPEND, 0600)
+	if err != nil {
+		return err
+	}
+	if err = m.file.Close(); err != nil {
+		newFile.Close()
+		return err
+	}
+	m.file = newFile
+	m.failed = nil
+	// Keep settled IDs reserved until the next open; compacted logs intentionally discard them.
+	return nil
+}
+
+// Close closes the mailbox file.
+func (m *Mailbox) Close() error { return m.file.Close() }
