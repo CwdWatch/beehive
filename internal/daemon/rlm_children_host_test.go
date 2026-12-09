@@ -186,6 +186,52 @@ func TestListSubagentsShowsStreamingFollowUp(t *testing.T) {
 	}
 }
 
+func TestSettleNoticeIncludesFullAnswer(t *testing.T) {
+	listener, err := net.Listen("unix", filepath.Join(t.TempDir(), "supervisor.sock"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer listener.Close()
+	commands := make(chan ParsedDaemonCommand, 1)
+	go func() {
+		conn, err := listener.Accept()
+		if err != nil {
+			return
+		}
+		defer conn.Close()
+		fmt.Fprintln(conn, `{"type":"daemon_hello"}`)
+		line, _ := bufio.NewReader(conn).ReadString('\n')
+		command, err := ParseDaemonCommandLine(line)
+		if err == nil {
+			commands <- command
+		}
+		fmt.Fprintln(conn, `{"id":"link-1","success":true}`)
+	}()
+	answer := strings.Repeat("full answer ", 6000)
+	path := filepath.Join(t.TempDir(), "child.jsonl")
+	data, err := json.Marshal(map[string]any{"type": "message", "message": map[string]any{"role": "assistant", "content": answer}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, append(data, '\n'), 0600); err != nil {
+		t.Fatal(err)
+	}
+	preview := CompactRLMText(answer)
+	host := NewSupervisorChildSessions(NewSupervisorLink(listener.Addr().String()), "", "parent", "token")
+	host.Register(ChildRecord{ChildID: "child", SessionFile: &path, AnswerPreview: &preview, State: ReseededRunState(RunVerdict{Kind: "done"})})
+	if !host.deliverSettleNotice(host.Find("child")) {
+		t.Fatal("notice failed")
+	}
+	command := <-commands
+	var payload map[string]any
+	if err := json.Unmarshal(command.Command, &payload); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(payload["message"].(string), answer) {
+		t.Fatal("notice omitted full answer")
+	}
+}
+
 func TestSettleNoticeRetriesFailedDelivery(t *testing.T) {
 	listener, err := net.Listen("unix", filepath.Join(t.TempDir(), "supervisor.sock"))
 	if err != nil {
