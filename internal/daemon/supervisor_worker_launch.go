@@ -11,7 +11,6 @@ import (
 	"path/filepath"
 	"runtime"
 	"sort"
-	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -376,11 +375,11 @@ func writeWorkerDescriptorAtomic(path string, content []byte, syncFile bool) err
 	if err := os.MkdirAll(dir, 0700); err != nil {
 		return fmt.Errorf("create descriptor directory: %w", err)
 	}
-	temp := strings.TrimSuffix(path, filepath.Ext(path)) + ".tmp-" + strconv.Itoa(os.Getpid())
-	file, err := os.OpenFile(temp, os.O_CREATE|os.O_TRUNC|os.O_WRONLY, 0600)
+	file, err := os.CreateTemp(dir, filepath.Base(path)+".tmp-*")
 	if err != nil {
-		return fmt.Errorf("create %s: %w", temp, err)
+		return fmt.Errorf("create descriptor temp: %w", err)
 	}
+	temp := file.Name()
 	_, writeErr := file.Write(content)
 	if writeErr == nil && syncFile {
 		writeErr = file.Sync()
