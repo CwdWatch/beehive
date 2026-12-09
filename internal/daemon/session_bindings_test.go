@@ -4,7 +4,9 @@ import (
 	"context"
 	"os"
 	"path/filepath"
+	"sync/atomic"
 	"testing"
+	"time"
 )
 
 func TestSessionBindingSupersede(t *testing.T) {
@@ -119,5 +121,40 @@ func TestSessionBindingRejectsMissingDurableFile(t *testing.T) {
 	id := "session"
 	if _, _, ok := table.record("worker", &id, nil); ok || table.bindingFor("worker") != nil {
 		t.Fatal("in-memory session entered durable table")
+	}
+}
+
+// Several descriptors could exist for one session file; boot adopted whichever came first, so the
+// session came back under an old active id after every restart.
+func TestBootKeepsNewestDescriptorPerSessionFile(t *testing.T) {
+	dir := t.TempDir()
+	supervisor, err := NewSupervisor(SupervisorOptions{AgentDir: dir, SocketPath: filepath.Join(dir, "daemon.sock")})
+	if err != nil {
+		t.Fatal(err)
+	}
+	file, sessionID := filepath.Join(dir, "session.jsonl"), "session"
+	const deadPID = 1 << 30
+	old := WorkerDescriptor{WorkerID: "old", PID: deadPID, SessionFile: file, RootSessionID: &sessionID}
+	current := WorkerDescriptor{WorkerID: "current", PID: deadPID, SessionFile: file, RootSessionID: &sessionID}
+	for i, descriptor := range []WorkerDescriptor{old, current} {
+		path := filepath.Join(supervisor.descriptorDir, descriptor.WorkerID+".json")
+		if err := PersistWorker(path, descriptor); err != nil {
+			t.Fatal(err)
+		}
+		at := time.Now().Add(time.Duration(i-2) * time.Minute)
+		if err := os.Chtimes(path, at, at); err != nil {
+			t.Fatal(err)
+		}
+	}
+	var counts [5]atomic.Uint64
+	kept := supervisor.retireSupersededDescriptors([]WorkerDescriptor{old, current}, &counts)
+	if len(kept) != 1 || kept[0].WorkerID != "current" {
+		t.Fatalf("kept %#v", kept)
+	}
+	if _, err := os.Stat(filepath.Join(supervisor.descriptorDir, "old.json")); !os.IsNotExist(err) {
+		t.Fatalf("superseded descriptor not removed: %v", err)
+	}
+	if binding := supervisor.sessionBindings.bindingFor("old"); binding == nil || binding.SessionID == nil || *binding.SessionID != sessionID {
+		t.Fatalf("old id lost its session: %#v", binding)
 	}
 }

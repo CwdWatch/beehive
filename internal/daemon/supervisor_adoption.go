@@ -60,6 +60,7 @@ func (s *Supervisor) AdoptPersistedWorkers(ctx context.Context) error {
 		return err
 	}
 	var counts [5]atomic.Uint64
+	descriptors = s.retireSupersededDescriptors(descriptors, &counts)
 	jobs := make([]func(), 0, len(descriptors))
 	for _, descriptor := range descriptors {
 		descriptor := descriptor
@@ -87,6 +88,44 @@ func (s *Supervisor) AdoptPersistedWorkers(ctx context.Context) error {
 	s.SpawnRosterBootSeed(ctx)
 	s.logLine(fmt.Sprintf("boot adoption settled: %d adopted, %d revived, %d idle, %d stopped, %d failed", counts[AdoptionAdoptedLive].Load(), counts[AdoptionRevived].Load(), counts[AdoptionSkippedIdle].Load(), counts[AdoptionStopped].Load(), counts[AdoptionFailed].Load()))
 	return nil
+}
+
+// retireSupersededDescriptors keeps one descriptor per session file: the most recently written.
+// Older descriptors of the same session are left from earlier workers; adopting one of them gave
+// the session an old active id at every restart. Their ids stay bound to the session so callers
+// holding them still reach it, and dead ones are removed.
+func (s *Supervisor) retireSupersededDescriptors(descriptors []WorkerDescriptor, counts *[5]atomic.Uint64) []WorkerDescriptor {
+	newest := map[string]int{}
+	modified := make([]time.Time, len(descriptors))
+	for i, descriptor := range descriptors {
+		if info, err := os.Stat(filepath.Join(s.descriptorDir, descriptor.WorkerID+".json")); err == nil {
+			modified[i] = info.ModTime()
+		}
+		if descriptor.SessionFile == "" {
+			continue
+		}
+		key := canonicalBindingPath(descriptor.SessionFile)
+		if j, ok := newest[key]; !ok || modified[i].After(modified[j]) {
+			newest[key] = i
+		}
+	}
+	kept := make([]WorkerDescriptor, 0, len(descriptors))
+	for i, descriptor := range descriptors {
+		if descriptor.SessionFile == "" || newest[canonicalBindingPath(descriptor.SessionFile)] == i || s.recordedWorkerIsLive(context.Background(), descriptor) {
+			kept = append(kept, descriptor)
+			continue
+		}
+		file := descriptor.SessionFile
+		if err := s.RecordSessionBinding(descriptor.WorkerID, descriptor.RootSessionID, &file); err != nil {
+			s.logLine(err.Error())
+		}
+		path := filepath.Join(s.descriptorDir, descriptor.WorkerID+".json")
+		if err := os.Remove(path); err != nil && !os.IsNotExist(err) {
+			s.logLine(fmt.Sprintf("could not retire superseded descriptor %s: %v", path, err))
+		}
+		counts[AdoptionSkippedIdle].Add(1)
+	}
+	return kept
 }
 
 type persistedWorkerDescriptor struct {

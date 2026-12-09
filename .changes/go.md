@@ -20,3 +20,4 @@
 - Stopped subagents flooding their parent with empty "finished its turn" notices while they wait for background work.
 - Fixed the heartbeat list showing "0 runs · next now" after a heartbeat ran; it now refreshes with the run count and next run time.
 - Workers keep the previous run's stderr log after a relaunch and print every goroutine stack on SIGUSR1, so a hung session can be diagnosed without killing it.
+- Fixed sessions coming back under an older active id after a daemon restart when several worker records existed for the same session; the newest is kept and older ids still reach the session.
