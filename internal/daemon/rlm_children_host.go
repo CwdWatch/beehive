@@ -262,7 +262,9 @@ func (s *SupervisorChildSessions) Spawn(request core.RlmSpawnRequest) (core.RlmS
 	rowData, err := json.Marshal(row)
 	if err != nil {
 		_ = s.killChild(context.Background(), created.activeSessionID, ChildCloseKilled)
-		s.settleFailed(childID, err.Error())
+		if !s.settleFailed(childID, err.Error()) {
+			go s.watchChildSettle(context.Background(), childID)
+		}
 		return core.RlmSpawnHandle{}, err
 	}
 	go func() {
@@ -276,7 +278,9 @@ func (s *SupervisorChildSessions) Spawn(request core.RlmSpawnRequest) (core.RlmS
 		if err := s.promptChild(context.Background(), created.activeSessionID, prompt, rowArgument); err != nil && !sessionFileCarriesSpawnKickoff(created.sessionFile, "spawn:"+childID) {
 			if retryErr := s.promptChild(context.Background(), created.activeSessionID, prompt, rowArgument); retryErr != nil {
 				_ = s.killChild(context.Background(), created.activeSessionID, ChildCloseKilled)
-				s.settleFailed(childID, fmt.Sprintf("%v; retry failed: %v", err, retryErr))
+				if !s.settleFailed(childID, fmt.Sprintf("%v; retry failed: %v", err, retryErr)) {
+					go s.watchChildSettle(context.Background(), childID)
+				}
 				return
 			}
 		}

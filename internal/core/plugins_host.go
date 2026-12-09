@@ -56,7 +56,7 @@ type PluginHost struct {
 }
 
 func NewPluginHost(projectCwd *string) *PluginHost {
-	return &PluginHost{python: pluginPython(), dirs: PluginDirs(projectCwd)}
+	return &PluginHost{python: PluginPython(), dirs: PluginDirs(projectCwd)}
 }
 func NewPluginHostWithPython(python string, dirs, env []string) *PluginHost {
 	return &PluginHost{python: python, dirs: dirs, env: env}
@@ -94,6 +94,9 @@ func (h *PluginHost) exchangeGate() chan struct{} {
 }
 
 func (h *PluginHost) call(parent context.Context, method string, params any, label string, timeout time.Duration) (json.RawMessage, error) {
+	return h.callWithUsage(parent, method, params, label, timeout, nil)
+}
+func (h *PluginHost) callWithUsage(parent context.Context, method string, params any, label string, timeout time.Duration, usage *PlanUsageSource) (json.RawMessage, error) {
 	ctx, cancel := context.WithTimeout(parent, timeout)
 	defer cancel()
 	contextError := func() error {
@@ -140,23 +143,55 @@ func (h *PluginHost) call(parent context.Context, method string, params any, lab
 			ch <- result{err: err}
 			return
 		}
-		line, err := lines.ReadBytes('\n')
-		if err != nil {
-			ch <- result{err: err}
+		for {
+			line, err := lines.ReadBytes('\n')
+			if err != nil {
+				ch <- result{err: err}
+				return
+			}
+			var reply struct {
+				ID     json.RawMessage `json:"id"`
+				Method string          `json:"method"`
+				Params struct {
+					Provider string `json:"provider"`
+				} `json:"params"`
+				Result json.RawMessage `json:"result"`
+				Error  *struct {
+					Message string `json:"message"`
+					Plugin  string `json:"plugin"`
+				} `json:"error"`
+			}
+			if err = json.Unmarshal(line, &reply); err != nil {
+				ch <- result{err: err}
+				return
+			}
+			if reply.Method == "usage" {
+				var value *PlanUsage
+				if usage != nil {
+					value, err = usage.Usage(reply.Params.Provider)
+				}
+				response := map[string]any{"id": reply.ID, "result": value}
+				if err != nil {
+					delete(response, "result")
+					response["error"] = err.Error()
+				}
+				encoded, marshalErr := json.Marshal(response)
+				if marshalErr == nil {
+					_, marshalErr = stdin.Write(append(encoded, '\n'))
+				}
+				if marshalErr != nil {
+					ch <- result{err: marshalErr}
+					return
+				}
+				continue
+			}
+			if reply.Error != nil {
+				err = fmt.Errorf("%s %s failed: %s", label, reply.Error.Plugin, reply.Error.Message)
+			}
+			ch <- result{value: reply.Result, err: err}
 			return
 		}
-		var reply struct {
-			Result json.RawMessage `json:"result"`
-			Error  *struct {
-				Message string `json:"message"`
-				Plugin  string `json:"plugin"`
-			} `json:"error"`
-		}
-		err = json.Unmarshal(line, &reply)
-		if err == nil && reply.Error != nil {
-			err = fmt.Errorf("%s %s failed: %s", label, reply.Error.Plugin, reply.Error.Message)
-		}
-		ch <- result{value: reply.Result, err: err}
+
 	}()
 	select {
 	case reply := <-ch:
@@ -205,7 +240,7 @@ func (h *PluginHost) Route(ctx context.Context, req RouteRequest, usage *PlanUsa
 	var r struct {
 		Model string `json:"model"`
 	}
-	b, e := h.call(ctx, "route", req, "router plugin", ROUTE_TIMEOUT)
+	b, e := h.callWithUsage(ctx, "route", req, "router plugin", ROUTE_TIMEOUT, usage)
 	if e != nil {
 		return "", e
 	}

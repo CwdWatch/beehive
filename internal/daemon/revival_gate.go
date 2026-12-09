@@ -2,7 +2,6 @@ package daemon
 
 import (
 	"fmt"
-	"os"
 	"time"
 
 	"github.com/csmoke66/beehive/internal/types"
@@ -81,14 +80,9 @@ func CheckRevival(in RevivalInput) *RevivalVeto {
 	return nil
 }
 
-// activeGoalRecentlyWorked reports a session with an active goal whose transcript changed within
-// the busy-evidence window, so an abandoned goal from days ago does not start running on boot.
-func activeGoalRecentlyWorked(sessionFile string, now time.Time) bool {
+// activeGoalPersisted reports whether the session still has an active goal.
+func activeGoalPersisted(sessionFile string) bool {
 	if sessionFile == "" {
-		return false
-	}
-	info, err := os.Stat(sessionFile)
-	if err != nil || !RevivalEvidenceFresh(info.ModTime(), now) {
 		return false
 	}
 	goal, err := PersistedGoalState(sessionFile)

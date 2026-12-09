@@ -7,16 +7,29 @@ import (
 	"os"
 	"strings"
 	"time"
+
+	"github.com/csmoke66/beehive/internal/core"
 )
 
 // sendChildTurnNotice uses the ordinary agent-message path so the parent is woken.
 func sendChildTurnNotice(ctx context.Context, link *SupervisorLink, from, parent, answer string) error {
 	message := "Automatic child turn-end notice: the child finished its turn without sending a message to its parent."
 	if answer != "" {
-		message += "\nFinal assistant text: " + CapText(answer, AnswerTextMaxChars)
+		message += "\nFinal assistant text: " + answer
 	}
-	_, err := link.RequestSuccessContext(ctx, map[string]any{"type": "send_message", "targetActiveSessionId": parent, "fromActiveSessionId": from, "message": message, "agentOrigin": true}, 30*time.Second)
-	return err
+	runes := []rune(message)
+	chunkSize := core.DefaultAgentMessageMaxChars - 128
+	parts := (len(runes) + chunkSize - 1) / chunkSize
+	for i := 0; i < parts; i++ {
+		part := string(runes[i*chunkSize:min((i+1)*chunkSize, len(runes))])
+		if parts > 1 {
+			part = fmt.Sprintf("Child turn-end notice, part %d/%d:\n%s\n[end of part]", i+1, parts, part)
+		}
+		if _, err := link.RequestSuccessContext(ctx, map[string]any{"type": "send_message", "targetActiveSessionId": parent, "fromActiveSessionId": from, "message": part, "agentOrigin": true}, 30*time.Second); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 func spawnTaskBatch(batch []QueuedItem) bool {

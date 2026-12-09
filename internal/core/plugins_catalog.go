@@ -76,15 +76,6 @@ func pluginFingerprint(dirs []string) string {
 	sort.Strings(entries)
 	return fmt.Sprint(entries)
 }
-func pluginPython() string {
-	if p := os.Getenv("BEEHIVE_PLUGIN_PYTHON"); p != "" {
-		return p
-	}
-	if p := os.Getenv("BEEHIVE_KERNEL_PYTHON"); p != "" {
-		return p
-	}
-	return "python3"
-}
 func RouterModels() *PluginListing {
 	dirs := PluginDirs(nil)
 	projectPluginMu.Lock()
@@ -106,7 +97,7 @@ func RouterModels() *PluginListing {
 	for _, d := range dirs {
 		args = append(args, "--dir", d)
 	}
-	cmd := exec.CommandContext(ctx, pluginPython(), args...)
+	cmd := exec.CommandContext(ctx, PluginPython(), args...)
 	out, e := cmd.Output()
 	l := &PluginListing{}
 	if e != nil {

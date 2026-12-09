@@ -3,6 +3,7 @@ package daemon
 import (
 	"context"
 	"encoding/json"
+	"log"
 
 	"github.com/csmoke66/beehive/internal/agent"
 	"github.com/csmoke66/beehive/internal/core"
@@ -45,6 +46,7 @@ func (e *AgentSessionEngine) RunAutoCompaction(ctx context.Context, route *core.
 		return AutoCompactionNotDue
 	}
 	live := handles.Session.Session
+	defer emitPluginFailureNotices(live.Plugins, emit)
 	thresholdModel := model
 	if route != nil {
 		thresholdModel = route.Model
@@ -122,4 +124,21 @@ func (e *AgentSessionEngine) runDueAutoCompaction(ctx context.Context, emit func
 	}
 	return AutoCompactionRan
 
+}
+
+func emitPluginFailureNotices(plugins *core.SessionPlugins, emit func(EngineEvent) bool) {
+	if plugins == nil || emit == nil {
+		return
+	}
+	for _, failure := range plugins.TakeFailureNotices() {
+		row := map[string]any{"role": "custom", "customType": "plugin_failure", "content": failure, "display": true, "timestamp": core.NowMillis()}
+		event, err := EngineEventValue("custom_message", map[string]any{"message": row})
+		if err != nil {
+			log.Printf("beehive: plugin failure notice encoding failed: %v", err)
+			continue
+		}
+		if !emit(event) {
+			log.Printf("beehive: plugin failure notice delivery rejected: %s", failure)
+		}
+	}
 }

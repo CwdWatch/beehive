@@ -186,6 +186,89 @@ func TestListSubagentsShowsStreamingFollowUp(t *testing.T) {
 	}
 }
 
+func TestSettleNoticeIncludesFullAnswer(t *testing.T) {
+	listener, err := net.Listen("unix", filepath.Join(t.TempDir(), "supervisor.sock"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer listener.Close()
+	commands := make(chan ParsedDaemonCommand, 1)
+	go func() {
+		conn, err := listener.Accept()
+		if err != nil {
+			return
+		}
+		defer conn.Close()
+		fmt.Fprintln(conn, `{"type":"daemon_hello"}`)
+		line, _ := bufio.NewReader(conn).ReadString('\n')
+		command, err := ParseDaemonCommandLine(line)
+		if err == nil {
+			commands <- command
+		}
+		fmt.Fprintln(conn, `{"id":"link-1","success":true}`)
+	}()
+	answer := strings.Repeat("full answer ", 6000)
+	path := filepath.Join(t.TempDir(), "child.jsonl")
+	data, err := json.Marshal(map[string]any{"type": "message", "message": map[string]any{"role": "assistant", "content": answer}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, append(data, '\n'), 0600); err != nil {
+		t.Fatal(err)
+	}
+	preview := CompactRLMText(answer)
+	host := NewSupervisorChildSessions(NewSupervisorLink(listener.Addr().String()), "", "parent", "token")
+	host.Register(ChildRecord{ChildID: "child", SessionFile: &path, AnswerPreview: &preview, State: ReseededRunState(RunVerdict{Kind: "done"})})
+	if !host.deliverSettleNotice(host.Find("child")) {
+		t.Fatal("notice failed")
+	}
+	command := <-commands
+	var payload map[string]any
+	if err := json.Unmarshal(command.Command, &payload); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(payload["message"].(string), answer) {
+		t.Fatal("notice omitted full answer")
+	}
+}
+
+func TestFailedChildNoticeRetriesAfterDeliveryFailure(t *testing.T) {
+	listener, err := net.Listen("unix", filepath.Join(t.TempDir(), "supervisor.sock"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer listener.Close()
+	go func() {
+		for _, success := range []bool{false, true} {
+			conn, err := listener.Accept()
+			if err != nil {
+				return
+			}
+			fmt.Fprintln(conn, `{"type":"daemon_hello"}`)
+			_, _ = bufio.NewReader(conn).ReadString('\n')
+			if success {
+				fmt.Fprintln(conn, `{"id":"link-1","success":true}`)
+			} else {
+				fmt.Fprintln(conn, `{"id":"link-1","success":false,"error":"unavailable"}`)
+			}
+			conn.Close()
+		}
+	}()
+	host := NewSupervisorChildSessions(NewSupervisorLink(listener.Addr().String()), "", "parent", "token")
+	preview := "answer"
+	host.Register(ChildRecord{ChildID: "child", AnswerPreview: &preview, State: RunningRunState(), rlmChildRecordExtra: rlmChildRecordExtra{answerCaptured: true}})
+	if host.settleFailed("child", "fixture failure") {
+		t.Fatal("failed delivery reported settled")
+	}
+	record := host.Find("child")
+	if record.noticeDelivered {
+		t.Fatal("failed notice marked delivered")
+	}
+	if !host.deliverSettleNotice(record) || !record.noticeDelivered {
+		t.Fatal("failed notice did not retry")
+	}
+}
+
 func TestSettleNoticeRetriesFailedDelivery(t *testing.T) {
 	listener, err := net.Listen("unix", filepath.Join(t.TempDir(), "supervisor.sock"))
 	if err != nil {
@@ -218,6 +301,51 @@ func TestSettleNoticeRetriesFailedDelivery(t *testing.T) {
 	host.deliverSettleNotice(record)
 	if !record.noticeDelivered {
 		t.Fatal("successful notice not marked delivered")
+	}
+}
+
+func TestChildTurnNoticePreservesLongAnswer(t *testing.T) {
+	listener, err := net.Listen("unix", filepath.Join(t.TempDir(), "supervisor.sock"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer listener.Close()
+	commands := make(chan ParsedDaemonCommand, 16)
+	go func() {
+		for {
+			conn, err := listener.Accept()
+			if err != nil {
+				return
+			}
+			fmt.Fprintln(conn, `{"type":"daemon_hello"}`)
+			line, _ := bufio.NewReader(conn).ReadString('\n')
+			command, err := ParseDaemonCommandLine(line)
+			if err == nil {
+				commands <- command
+			}
+			fmt.Fprintln(conn, `{"id":"link-1","success":true}`)
+			conn.Close()
+		}
+	}()
+	answer := strings.Repeat("界", core.DefaultAgentMessageMaxChars*2) + "END_OF_ANSWER"
+	if err := sendChildTurnNotice(context.Background(), NewSupervisorLink(listener.Addr().String()), "child", "parent", answer); err != nil {
+		t.Fatal(err)
+	}
+	var combined string
+	for len(commands) > 0 {
+		cmd := <-commands
+		var payload map[string]any
+		if err := json.Unmarshal(cmd.Command, &payload); err != nil {
+			t.Fatal(err)
+		}
+		text := payload["message"].(string)
+		if _, err := core.NormalizeAgentSessionMessage(text); err != nil {
+			t.Fatalf("invalid notice: %v", err)
+		}
+		combined += text
+	}
+	if strings.Count(combined, "界") != core.DefaultAgentMessageMaxChars*2 || !strings.Contains(combined, "END_OF_ANSWER") {
+		t.Fatal("notice did not preserve the complete answer")
 	}
 }
 

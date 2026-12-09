@@ -160,6 +160,7 @@ func (e *AgentSessionEngine) runPromptInner(ctx context.Context, admission TurnA
 		return errors.New("session not built")
 	}
 	live := handles.Session.Session
+	defer emitPluginFailureNotices(live.Plugins, emit)
 	if admission == FreshPrompt && len(request.CustomMessage) == 0 && len(request.Batch) == 0 {
 		command := live.ClassifySessionCommand(request.Message)
 		if command != nil && command.Name == "goal" {

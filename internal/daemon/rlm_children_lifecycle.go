@@ -510,7 +510,6 @@ func (s *SupervisorChildSessions) settleFailed(childID, failure string) bool {
 	if r.Retirement.ClosedByParent() || r.noticeDelivered || !r.State.IsRunning() {
 		return false
 	}
-	r.noticeDelivered = true
 	if exitText != nil && (!r.answerCaptured || r.AnswerPreview == nil) {
 		preview := CompactRLMText(*exitText)
 		r.AnswerPreview = &preview
@@ -523,7 +522,10 @@ func (s *SupervisorChildSessions) settleFailed(childID, failure string) bool {
 	s.EmitChildUpdate(childID)
 	s.recordChildReturn(r)
 	msg := core.CreateRlmChildFailureMessage(r.ChildID, r.SessionName, failure, uint64(time.Now().UnixMilli()))
-	s.deliverTerminalNotice(r, msg)
+	if !s.deliverTerminalNotice(r, msg) {
+		return false
+	}
+	r.noticeDelivered = true
 	s.SettleChild(childID)
 	return true
 }
@@ -559,6 +561,15 @@ func (s *SupervisorChildSessions) deliverSettleNotice(r *ChildRecord) bool {
 		message = core.CreateRlmChildFailureMessage(record.ChildID, record.SessionName, *verdict.Text, uint64(time.Now().UnixMilli()))
 	} else {
 		message = core.CreateRlmChildTerminalNotice(core.RlmChildTerminalNotice{Kind: core.RlmChildCompletedWithoutReply, ChildID: record.ChildID, SessionName: record.SessionName, LastAssistantTextPreview: record.AnswerPreview}, uint64(time.Now().UnixMilli()))
+		answer := record.answerText
+		if record.SessionFile != nil {
+			if full := lastAssistantTextFromFile(*record.SessionFile); full != nil {
+				answer = full
+			}
+		}
+		if answer != nil {
+			message.Content = types.UserContent{Text: fmt.Sprintf("[child-exited: no-reply child:%s]\n\nLast assistant text: %s", core.SanitizeMessageHeaderValue(record.SessionName), *answer)}
+		}
 	}
 	if s.deliverTerminalNotice(&record, message) {
 		s.mu.Lock()

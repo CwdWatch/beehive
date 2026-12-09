@@ -296,6 +296,9 @@ func TestE2EWorkersMessaging(t *testing.T) {
 	t.Run("restart and messaging", func(t *testing.T) {
 		f.t = t
 		paths := []string{parent["sessionFile"].(string), children[0]["sessionFile"].(string), children[1]["sessionFile"].(string)}
+		passiveContext := create("passive-context", parent)
+		passiveResume := create("passive-resume", parent)
+		passiveSetContext := create("passive-set-context", parent)
 		restart(t)
 		parent = reopen(paths[0])
 		roster := f.command(map[string]any{"type": "get_rlm_children", "activeSessionId": id(parent)})
@@ -303,6 +306,24 @@ func TestE2EWorkersMessaging(t *testing.T) {
 		for _, name := range []string{"child-a", "child-b"} {
 			if !strings.Contains(string(rosterJSON), name) {
 				t.Errorf("reseeded roster missing %s", name)
+			}
+		}
+		f.command(map[string]any{"type": "get_session_context", "activeSessionId": passiveContext["sessionId"]})
+		f.command(map[string]any{"type": "set_session_context", "activeSessionId": passiveSetContext["sessionId"], "messages": []any{}})
+		resumeID := "resume-passive-child"
+		if err := f.enc.Encode(map[string]any{"type": "command", "id": resumeID, "protocol": map[string]any{"name": "beehive.daemon", "version": 7}, "command": map[string]any{"type": "resume_queue", "activeSessionId": passiveResume["sessionId"]}}); err != nil {
+			t.Fatal(err)
+		}
+		for {
+			var reply map[string]any
+			if err := f.dec.Decode(&reply); err != nil {
+				t.Fatal(err)
+			}
+			if reply["id"] == resumeID {
+				if reply["success"] != false || reply["error"] != "No queued work to resume" {
+					t.Fatalf("resume passive child: %#v", reply)
+				}
+				break
 			}
 		}
 		children = []map[string]any{reopen(paths[1]), reopen(paths[2])}

@@ -133,7 +133,8 @@ func (s *Supervisor) ResolveClientRouteTarget(ctx context.Context, command json.
 	}
 	if kind == "prompt" || kind == "prompt_and_wait" || kind == "steer" ||
 		kind == "follow_up" || kind == "attach" || kind == "reattach" ||
-		kind == "rename" || kind == "wait_for_idle" {
+		kind == "rename" || kind == "wait_for_idle" || kind == "resume_queue" ||
+		kind == "get_session_context" || kind == "set_session_context" {
 		wake := s.WakeSavedSession(ctx, selector)
 		if wake.Woken == nil {
 			return ClientRouteResolution{Error: wake.Fallthrough}

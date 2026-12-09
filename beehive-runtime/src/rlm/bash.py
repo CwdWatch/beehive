@@ -300,12 +300,12 @@ class BashSnapshot:
 
     @property
     def exit_code(self) -> int | None:
-        result = self.handle._result if self.handle._done.is_set() else None
+        result = self.handle.poll() if self.handle._done.is_set() else None
         return None if result is None else result.exit_code
 
     @property
     def output(self) -> str:
-        result = self.handle._result if self.handle._done.is_set() else None
+        result = self.handle.poll() if self.handle._done.is_set() else None
         return self.handle._buffer.text() if result is None else result.output
 
     @property
@@ -1431,10 +1431,15 @@ def _spawn_persistent(command: str) -> PersistentBashHandle:
     shell = _shell()
     script = f'{{\n{_with_prefix(command)}\n}}\n__beehive_status=$?\nwait\nexit "$__beehive_status"\n'
     out_fd = os.open(_persistent_file(home, shell_id, "out"), os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+    argv = [shell, "-c", _PERSISTENT_WRAPPER, "beehive-persistent", shell, script,
+            _persistent_file(home, shell_id, "rc")]
+    systemd_run = shutil.which("systemd-run") if os.environ.get("INVOCATION_ID") else None
+    if systemd_run:
+        argv = [systemd_run, "--user", "--scope", "--quiet", "--collect",
+                "--unit", f"beehive-shell-{shell_id}", *argv]
     with open(out_fd, "wb") as out:
         proc = subprocess.Popen(
-            [shell, "-c", _PERSISTENT_WRAPPER, "beehive-persistent", shell, script,
-             _persistent_file(home, shell_id, "rc")],
+            argv,
             cwd=os.getcwd(),
             env=_child_env(),
             stdin=subprocess.PIPE,
@@ -1488,13 +1493,13 @@ def _rehydrate_persistent_shells() -> None:
         identity = _shell_identity(record["pid"], record["startId"])
         if identity is None:
             continue
-        if identity or os.path.exists(_persistent_file(home, record["id"], "rc")):
-            PersistentBashHandle(
-                record["command"], record["id"], record["pid"], record["startId"], record["startedAt"],
-                home, None, identity,
-            )
-        elif _reap_persistent_group(record["pid"], record["startId"]):
-            _remove_shell_files(home, record["id"])
+        # Even without an rc file, a shell may have produced useful output
+        # before it was killed while the kernel was down. Surface it once with
+        # the unknown exit status rather than silently deleting its record.
+        PersistentBashHandle(
+            record["command"], record["id"], record["pid"], record["startId"], record["startedAt"],
+            home, None, identity,
+        )
 
 
 def _reap_persistent_group(pid: int, start_id: str, leader_exit_witnessed: bool = False) -> bool:
