@@ -25,7 +25,7 @@ func IsModelCompat(api string, compat map[string]any) bool {
 	switch api {
 	case "openai-completions":
 		keys = openAICompletionsKeys
-	case "openai-responses", "openai-codex-responses", "azure-openai-responses":
+	case "openai-responses", "openai-codex-responses":
 		keys = openAIResponsesKeys
 	case "anthropic-messages":
 		keys = anthropicMessagesKeys
