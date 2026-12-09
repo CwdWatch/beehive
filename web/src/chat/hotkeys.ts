@@ -2,7 +2,7 @@ import { useEffect } from "react";
 import { loadKeybindings, matches } from "../app/keybindings";
 import { abort, closeSidePane, cycleDetail, cycleModel, cycleThinking, useChat } from "./store";
 
-/** Browser-safe chat shortcuts mirroring the TUI bindings (crates/bh-tui/src/hotkeys.rs). */
+/** Browser chat shortcuts. */
 export function useChatHotkeys(): void {
   useEffect(() => {
     void loadKeybindings();

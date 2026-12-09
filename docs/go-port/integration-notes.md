@@ -561,5 +561,5 @@ source and release policy. Record those separately against the same candidate.
 
 ## Suspected Rust bugs
 
-- `crates/bh-daemon/src/revival_gate.rs::revival_veto` returns no veto when `busy_recorded_at` is absent, despite the comment saying missing evidence cannot prove freshness. Rust journal records with no `recordedAt` are skipped, so the boot can still revive without busy evidence; the Go port preserves that behavior. Verify the intended policy before changing Rust and Go together.
-- `crates/bh-daemon/src/session_input_pause.rs::InputPauseTable::release` maps both wrong-client and wrong-session releases to `OwnedByAnotherClient`. The Go port now matches that wire outcome; verify whether the generic error is intentional before changing Rust diagnostics.
+- `crates/bh-daemon/src/revival_gate.rs::revival_veto` returns no veto when `busy_recorded_at` is absent, despite the comment saying missing evidence cannot prove freshness. Rust journal records with no `recordedAt` are skipped, so the boot can still revive without busy evidence; the Go port preserves that behavior. Verify the intended policy before changing the Go behavior.
+- `crates/bh-daemon/src/session_input_pause.rs::InputPauseTable::release` maps both wrong-client and wrong-session releases to `OwnedByAnotherClient`. The Go port now matches that wire outcome; verify whether the generic error is intentional before changing the diagnostic.

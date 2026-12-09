@@ -74,14 +74,11 @@ func (w *Worker) HandleSetRLMMaxDepth(payload json.RawMessage) DaemonResponse {
 	if err != nil {
 		return responseFailure(nil, command, err.Error(), nil)
 	}
-	engine, ok := w.Engine.(interface {
-		SetRLMMaxDepth(uint64, bool) *string
-		RLMDepth() uint32
-	})
+	engine, ok := w.Engine.(interface{ SetRLMMaxDepth(uint64, bool) *string })
 	if !ok {
 		return responseFailure(nil, command, "RLM max depth is unavailable", nil)
 	}
-	if engine.RLMDepth() > 0 {
+	if depth, ok := w.Engine.(interface{ RLMDepth() uint32 }); ok && depth.RLMDepth() > 0 {
 		return responseFailure(nil, command, "the subagent depth limit belongs to the root session; set it there", nil)
 	}
 	result := map[string]any{"maxDepth": input.MaxDepth, "source": "chat", "globalSaved": false}

@@ -48,7 +48,7 @@ func TestDescriptorBootReloadFromRustFixture(t *testing.T) {
 		t.Fatal(err)
 	}
 	loaded, err := LoadDescriptors(dir, "X")
-	if err != nil || len(loaded) != 0 {
+	if err == nil || len(loaded) != 0 {
 		t.Fatalf("zero-pid fixture must not pass boot validation: loaded=%#v err=%v", loaded, err)
 	}
 	// The Rust serialization fixture uses PID zero; boot validation requires a nonzero PID.
@@ -214,7 +214,7 @@ func TestDescriptorBootRejectsInvalidDurableFields(t *testing.T) {
 				t.Fatal(err)
 			}
 			loaded, err := LoadDescriptors(dir, "/s")
-			if err != nil || len(loaded) != 0 {
+			if err == nil || len(loaded) != 0 {
 				t.Fatalf("loaded=%#v err=%v", loaded, err)
 			}
 		})
@@ -228,7 +228,7 @@ func TestLoadDescriptorsRejectsUnknownLifecycle(t *testing.T) {
 		t.Fatal(err)
 	}
 	loaded, err := LoadDescriptors(dir, "/s")
-	if err != nil || len(loaded) != 0 {
+	if err == nil || len(loaded) != 0 {
 		t.Fatalf("loaded=%#v err=%v; unknown lifecycle must be rejected", loaded, err)
 	}
 }
