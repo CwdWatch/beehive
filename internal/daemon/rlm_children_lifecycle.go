@@ -550,7 +550,12 @@ func (s *SupervisorChildSessions) completeChildDisplay(r *ChildRecord) {
 
 func (s *SupervisorChildSessions) deliverSettleNotice(r *ChildRecord) bool {
 	s.mu.Lock()
-	if r == nil || s.records[r.ChildID] != r || r.noticeDelivered || r.repliedSinceTask {
+	if r == nil || s.records[r.ChildID] != r || r.noticeDelivered {
+		s.mu.Unlock()
+		return true
+	}
+	verdict, hasVerdict := r.State.Verdict()
+	if r.repliedSinceTask && (!hasVerdict || verdict.Kind != "error") {
 		s.mu.Unlock()
 		return true
 	}
