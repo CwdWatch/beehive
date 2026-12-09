@@ -230,7 +230,6 @@ func OpenSessionInbox(dir string) *SessionInbox {
 	if x.readable {
 		x.compact()
 	} else {
-		x.journal = ""
 		x.persistErr = filepath.Join(dir, InboxJournalFile) + ": unreadable"
 	}
 	return x
@@ -441,7 +440,7 @@ func inboxMessageRecord(m InboxMessage) any {
 }
 
 func (s *SessionInbox) append(v any) {
-	if s.journal == "" {
+	if s.journal == "" || !s.readable {
 		return
 	}
 	var encoded bytes.Buffer

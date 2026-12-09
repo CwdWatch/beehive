@@ -218,3 +218,16 @@ func TestInboxReadStrictFieldAndEmptyResponse(t *testing.T) {
 		t.Fatalf("response = %s", response)
 	}
 }
+
+func TestUnreadableInboxReusesMemoryQueue(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, InboxJournalFile), []byte("{bad json}\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	inbox := OpenSessionInbox(dir)
+	inbox.Push(InboxNotice{Class: "agent-message", Text: "retain in memory"}, 1)
+	reused := OpenOrReuseSessionInbox(inbox, dir)
+	if reused != inbox || len(reused.WaitingMessages()) != 1 || reused.WaitingMessages()[0].Text != "retain in memory" {
+		t.Fatalf("unreadable inbox reopened and lost memory-only messages: %#v", reused.WaitingMessages())
+	}
+}
