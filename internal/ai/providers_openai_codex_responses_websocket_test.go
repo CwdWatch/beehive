@@ -560,3 +560,38 @@ func assertCodexConnectFailure(t *testing.T, err error, want string) {
 		t.Fatalf("connection failure = %#v, want %q", err, want)
 	}
 }
+
+// After a transport failure the worker loop exited but its connection stayed usable for sends:
+// the next request sat in the command buffer and the session waited forever.
+func TestWebsocketRequestAfterWorkerExitFailsPromptly(t *testing.T) {
+	server := httptest.NewServer(testCodexWebsocketHandler(func(conn *websocket.Conn) {
+		var request string
+		_ = websocket.Message.Receive(conn, &request)
+	}))
+	defer server.Close()
+	ctx := context.Background()
+	connection, err := AcquireWebsocket(ctx, "ws"+strings.TrimPrefix(server.URL, "http"), nil, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer connection.Close()
+	first, err := connection.SendRequest(ctx, json.RawMessage(`{"model":"gpt"}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for range first {
+	}
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		if events, err := connection.SendRequest(ctx, json.RawMessage(`{"model":"gpt"}`)); err == nil {
+			for range events {
+			}
+		}
+	}()
+	select {
+	case <-done:
+	case <-time.After(5 * time.Second):
+		t.Fatal("request on a dead connection never finished")
+	}
+}

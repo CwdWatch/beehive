@@ -432,6 +432,19 @@ func (s *Supervisor) DispatchClientCommand(ctx context.Context, connection *clie
 }
 
 func (s *Supervisor) dispatchParsedClientCommand(ctx context.Context, connection *clientConnection, envelope ParsedDaemonCommand) ClientDispatchResult {
+	// Worker registration must remain available while boot adoption connects workers.
+	// All other session operations wait until the complete descriptor scan has settled.
+	switch envelope.Type {
+	case "worker_register", "worker_roster_delta", "worker_idle_passivation", "shutdown", "restart":
+	default:
+		if s.adoptionDone != nil {
+			select {
+			case <-ctx.Done():
+				return ClientDispatchResult{Frames: [][]byte{marshalClientFailure(envelope.ID, envelope.Type, ctx.Err().Error())}}
+			case <-s.adoptionDone:
+			}
+		}
+	}
 	if envelope.ClientID != nil {
 		connection.updateClientID(*envelope.ClientID)
 		s.mu.Lock()

@@ -1,5 +1,4 @@
-// Web-UI shortcuts plus the TUI bindings that keep their meaning in the browser (from
-// crates/bh-tui/src/keybindings/definitions.rs). Shown by `/hotkeys`.
+// Browser shortcuts shown by `/hotkeys`.
 import type { KeyAction } from "../app/keybindings";
 export type HotkeyGroup = { title: string; keys: { keys: string; action: string; id?: KeyAction }[] };
 

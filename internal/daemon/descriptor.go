@@ -335,31 +335,63 @@ func decodeWorkerDescriptor(data []byte) (WorkerDescriptor, error) {
 }
 
 func LoadDescriptors(dir, socketPath string) ([]WorkerDescriptor, error) {
+	return loadDescriptors(dir, socketPath, "")
+}
+
+// loadDescriptors scopes errors to a session when target is non-empty. A descriptor whose
+// damaged contents do not expose a session path is reported by the boot scan instead.
+func loadDescriptors(dir, socketPath, target string) ([]WorkerDescriptor, error) {
 	entries, err := os.ReadDir(dir)
 	if err != nil {
-		return nil, nil
+		return nil, fmt.Errorf("read worker descriptor directory %s: %w", dir, err)
 	}
 	out := make([]WorkerDescriptor, 0)
+	var failures []error
 	for _, entry := range entries {
 		name := entry.Name()
 		if name == SupervisorConfigFileName || filepath.Ext(name) != ".json" {
 			continue
 		}
-		data, e := os.ReadFile(filepath.Join(dir, name))
-		if e != nil {
+		path := filepath.Join(dir, name)
+		data, err := os.ReadFile(path)
+		if err != nil {
+			if target == "" {
+				failures = append(failures, fmt.Errorf("read worker descriptor %s: %w", path, err))
+			}
 			continue
+		}
+		if target != "" {
+			var identity struct {
+				SessionFile   string `json:"sessionFile"`
+				CreateCommand struct {
+					SessionPath *string `json:"sessionPath"`
+				} `json:"createCommand"`
+			}
+			_ = json.Unmarshal(data, &identity)
+			file := identity.SessionFile
+			if file == "" && identity.CreateCommand.SessionPath != nil {
+				file = *identity.CreateCommand.SessionPath
+			}
+			if _, pendingFile, _, ok := ReadIdentityPending(path); ok {
+				file = pendingFile
+			}
+			if file == "" || CanonicalSessionPath(file) != CanonicalSessionPath(target) {
+				continue
+			}
 		}
 		d, err := decodeWorkerDescriptor(data)
 		if err != nil {
+			failures = append(failures, fmt.Errorf("decode worker descriptor %s: %w", path, err))
 			continue
 		}
-		if ValidateDescriptor(d, socketPath) != nil {
+		if err := ValidateDescriptor(d, socketPath); err != nil {
+			failures = append(failures, fmt.Errorf("validate worker descriptor %s: %w", path, err))
 			continue
 		}
 		BackfillOrphanJournalPath(dir, &d)
 		out = append(out, d)
 	}
-	return out, nil
+	return out, errors.Join(failures...)
 }
 func descriptorValueString(p *string) string {
 	if p == nil {
