@@ -1,9 +1,7 @@
 #!/usr/bin/env python3
 """Generate and validate the bundled catalog assets for beehive releases.
 
-Port of the TS catalog asset tool (packages/coding-agent/scripts/catalog-assets.mjs
-on the TS client's `feat/catalog-client` line) for the Rust release pipeline.
-The two assets are the client's no-cold-start layer 2 (spec §3.2):
+The two catalog assets are the client's no-cold-start layer 2 (spec §3.2):
 
   models.bundled.json        byte-identical copy of the catalog repo's
                              models/catalog.v1.json ({schemaVersion, models})
@@ -73,8 +71,7 @@ def fail(message: str) -> None:
 
 
 # --------------------------------------------------------------------------
-# Validation (imported by the release packer: assemble_artifacts.py,
-# package_release.py, verify_release.py)
+# Validation is shared by the source and binary packers.
 # --------------------------------------------------------------------------
 
 # The runtime's strict model entry schema (CatalogModelSchema:
@@ -379,7 +376,7 @@ def validate_bundled_catalog_dir(directory, allow_small_fixture: bool = False) -
 # The compiled transport tuples of the shipped registry (43 distinct
 # (provider, api, baseUrl) triples across 32 providers, from the compiled
 # model catalog, now the hand-maintained fallback table
-# crates/bh-ai/src/models_generated.rs). Fixture models use real tuples so
+# the former Rust fallback catalog). Fixture models use real tuples so
 # they survive runtime transport pinning; nothing here can introduce a
 # transport the client does not implement.
 FIXTURE_TRANSPORT_TUPLES = [
