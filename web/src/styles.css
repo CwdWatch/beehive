@@ -72,6 +72,28 @@ body {
   -webkit-font-smoothing: antialiased;
   color-scheme: dark;
 }
+@keyframes bh-march { to { background-position: 45.25px 0; } }
+/* Bee-striped border that moves around a focused or hovered input box. */
+.bh-glow { position: relative; }
+.bh-glow::before {
+  content: "";
+  position: absolute;
+  inset: -1px;
+  padding: 2px;
+  border-radius: inherit;
+  background: repeating-linear-gradient(45deg, var(--bh-primary) 0 8px, #0a0a0a 8px 16px);
+  background-size: 45.25px 45.25px;
+  -webkit-mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0);
+  -webkit-mask-composite: xor;
+  mask-composite: exclude;
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 0.3s ease;
+  animation: bh-march 1.6s linear infinite;
+}
+.bh-glow:hover::before { opacity: 0.55; }
+.bh-glow:focus-within::before { opacity: 1; }
+@media (prefers-reduced-motion: reduce) { .bh-glow::before { animation: none; } }
 ::selection { background: color-mix(in srgb, var(--bh-primary) 30%, transparent); }
 * { scrollbar-width: thin; scrollbar-color: var(--bh-grid) transparent; }
 code, pre, kbd { font-family: var(--font-mono); }

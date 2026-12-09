@@ -2,6 +2,7 @@ import { useState } from "react";
 import { resumeSaved } from "../panels/sessionActions";
 import { errorText, toast } from "../panels/toasts";
 import { navigate, type Route } from "./router";
+import { BeeField } from "./BeeField";
 import { HomeComposer } from "./HomeComposer";
 import { useSavedSessions } from "../panels/savedSessions";
 import { relativeTime, shortPath } from "../panels/ui/format";
@@ -17,8 +18,9 @@ export function Home({ continuation }: { continuation?: Extract<Route, { name: "
     finally { setOpening(false); }
   };
   return (
-    <div className="flex h-full flex-col">
-      <div className="min-h-0 flex-1 overflow-y-auto px-6 pt-[min(12vh,96px)]">
+    <div className="relative flex h-full flex-col">
+      <BeeField />
+      <div className="relative min-h-0 flex-1 overflow-y-auto px-6 pt-[min(12vh,96px)]">
       <div className="mx-auto w-full max-w-[820px]">
         {recent.length ? <section><h2 className="mb-2 text-[11px] uppercase tracking-wide text-dim">Recent</h2>{recent.map(session => <button key={session.path} className="flex h-8 w-full items-center gap-3 rounded px-2 text-left text-[13px] hover:bg-selected" onClick={() => void resumeSaved(session).catch(error => toast.error(errorText(error)))}><span className="min-w-0 flex-1 truncate">{session.name || session.firstMessage || session.id}</span><span className="truncate text-xs text-dim">{shortPath(session.cwd, 2)}</span><span className="shrink-0 text-[11px] text-dim">{relativeTime(session.modified)}</span></button>)}</section> : null}
         {continuation ? (
@@ -30,7 +32,7 @@ export function Home({ continuation }: { continuation?: Extract<Route, { name: "
         ) : null}
       </div>
       </div>
-      <div className="mx-auto w-full max-w-[820px] px-3 pb-3"><HomeComposer /></div>
+      <div className="relative mx-auto w-full max-w-[820px] px-3 pb-3"><HomeComposer /></div>
     </div>
   );
 }

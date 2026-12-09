@@ -2,3 +2,4 @@
 - Simplified the web UI: the + button starts a session at once, home is a single message box with recent sessions, tool steps fold into one row, and session settings save on change behind an Advanced section. Session subagent depth, auto-compaction, model scope and working folder now survive daemon restarts.
 - Fixed large image attachments closing the web connection, the settings gear menu running off screen, and the transcript jumping while the agent works.
 - Fixed a message sent while the agent is working not showing in the queue until it was delivered.
+- Added a moving bee-striped border on focused message boxes, flying bees with colorful trails on the home screen, and a home message box that widens when selected.

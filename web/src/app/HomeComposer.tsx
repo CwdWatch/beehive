@@ -29,9 +29,9 @@ export function HomeComposer() {
       rememberCwd(cwd);
     } catch (error) { toast.error(errorText(error)); setBusy(false); }
   };
-  return <div className="w-full">
-    <form className="rounded-xl border border-line bg-surface p-3 focus-within:border-primary" onSubmit={event => { event.preventDefault(); void submit(); }}>
-      <textarea autoFocus className="min-h-12 w-full resize-none bg-transparent text-[13px] !outline-none focus-visible:!outline-none" placeholder="Start a new session…" value={text} onChange={event => setText(event.target.value)} onKeyDown={event => { if (event.key === "Enter" && !event.shiftKey && !event.nativeEvent.isComposing) { event.preventDefault(); void submit(); } }} />
+  return <div className={`group mx-auto w-full transition-[max-width] duration-300 ease-out focus-within:max-w-[820px] ${text ? "max-w-[820px]" : "max-w-[420px]"}`}>
+    <form className="bh-glow rounded-xl border border-line bg-surface p-3" onSubmit={event => { event.preventDefault(); void submit(); }}>
+      <textarea rows={1} className={`w-full resize-none bg-transparent text-[13px] transition-[min-height] duration-300 ease-out !outline-none focus-visible:!outline-none group-focus-within:min-h-16 ${text ? "min-h-16" : "min-h-5"}`} placeholder="Start a new session…" value={text} onChange={event => setText(event.target.value)} onKeyDown={event => { if (event.key === "Enter" && !event.shiftKey && !event.nativeEvent.isComposing) { event.preventDefault(); void submit(); } }} />
       <div className="flex justify-end"><button className="bh-btn bh-btn-primary" disabled={busy || !text.trim() || !cwd} type="submit" aria-label="Send">↑</button></div>
     </form>
     <div className="mt-2 flex items-center gap-1"><Chip title={cwd} onClick={() => setFolderOpen(true)}>{cwd ? shortPath(cwd, 2) : "Folder"}</Chip><select aria-label="Model" className="!w-auto max-w-36 rounded-md bg-transparent px-2 py-1 text-xs text-dim" value={model} onChange={event => setModel(event.target.value)}><option value="">Default model</option>{(catalog?.models ?? []).filter(m => catalog?.unrestricted || m.allowed).map(m => <option key={m.selector} value={m.selector}>{m.selector}</option>)}</select></div>
