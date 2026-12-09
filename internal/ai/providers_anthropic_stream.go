@@ -432,6 +432,9 @@ func handleAnthropicEvent(event map[string]json.RawMessage, out *AssistantMessag
 				out.ErrorMessage = stringPointer(StreamFailureFromStopReason(&stopReason, nil).Message)
 			}
 			if stopReason == "refusal" {
+				failure := StreamFailureFromStopReason(&stopReason, nil)
+				diagnostic, _ := json.Marshal(failure.Info)
+				AppendAssistantMessageDiagnostic(out, CreateAssistantMessageDiagnostic("provider_stream_failure", nil, diagnostic))
 				details := types.NewOrderedObject()
 				for key, value := range delta {
 					if key != "stop_reason" && key != "stop_sequence" {
