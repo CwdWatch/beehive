@@ -61,7 +61,7 @@ func ParseSlashCommand(text string) (string, string, bool) {
 }
 func MovedToSettings(n string) bool {
 	switch n {
-	case "model", "effort", "thinking", "subagent-settings", "fast", "tier", "factory", "telemetry", "rlm-max-depth", "speed", "autonomous":
+	case "model", "effort", "thinking", "subagent-settings", "fast", "tier", "factory", "rlm-max-depth", "speed", "autonomous":
 		return true
 	}
 	return false

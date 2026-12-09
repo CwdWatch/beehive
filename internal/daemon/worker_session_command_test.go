@@ -14,7 +14,7 @@ func TestWorkerSessionCommandsDoNotEnterModelTurn(t *testing.T) {
 	dir := t.TempDir()
 	t.Setenv("HOME", dir)
 	t.Setenv("BEEHIVE_CODING_AGENT_DIR", dir)
-	engine, err := NewAgentSessionEngine(AgentEngineConfig{CWD: dir, AgentDir: dir, TelemetryDisabled: new(true)})
+	engine, err := NewAgentSessionEngine(AgentEngineConfig{CWD: dir, AgentDir: dir})
 	if err != nil {
 		t.Fatal(err)
 	}

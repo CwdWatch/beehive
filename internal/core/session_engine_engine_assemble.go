@@ -2,7 +2,6 @@ package core
 
 import (
 	"context"
-	"encoding/json"
 	"fmt"
 	"os"
 	"strings"
@@ -89,7 +88,6 @@ func prepareMCP(ctx context.Context, config *SessionEngineConfig, settings *Sett
 type HostSetup struct {
 	Plugins                             *SessionPlugins
 	Handlers                            *HostRequestHandlers
-	SessionCounters                     *SessionCounters
 	TurnBoundary                        *TurnBoundaryRequests
 	SessionArtifactDir, LocalHarnessDir *string
 	AutoRefineAllowed                   bool
@@ -102,17 +100,6 @@ func registerHostHandlers(ctx context.Context, c *SessionEngineConfig, w *Sessio
 	if c.ExtraHostHandlers != nil {
 		handlers.Merge(*c.ExtraHostHandlers)
 	}
-	counters := &SessionCounters{}
-	if c.Telemetry != nil && c.Telemetry.TelemetryEnabled != nil {
-		counters.SetTelemetryEnabled(c.Telemetry.TelemetryEnabled.Enabled)
-	}
-	if c.Telemetry != nil {
-		m.SetUsageReport(func(string, string) { counters.NoteMCPConnectorUse() })
-	}
-	handlers.Register("harness.group_entry_created", func(HostRequestPayload) (json.RawMessage, error) {
-		counters.NoteGroupHarnessEntriesCreated(1)
-		return json.RawMessage("{}"), nil
-	})
 	m.RegisterHostHandlers(&handlers)
 	boundary := NewTurnBoundaryRequests()
 	boundary.SetRefinementSettings(s.RefinementSettings.Reopen())
@@ -136,7 +123,7 @@ func registerHostHandlers(ctx context.Context, c *SessionEngineConfig, w *Sessio
 	if local != "" {
 		localDir = &local
 	}
-	return HostSetup{plugins, &handlers, counters, boundary, artifact, localDir, allowed}, nil
+	return HostSetup{plugins, &handlers, boundary, artifact, localDir, allowed}, nil
 }
 func valueOrZero(v *uint32) uint32 {
 	if v == nil {
@@ -181,12 +168,6 @@ func startKernel(ctx context.Context, c *SessionEngineConfig, h *HostSetup, s Se
 		return KernelSetup{}, err
 	}
 	timeout := ArmCellTimeoutMS(c.Daemonless, s.PythonCellTimeoutMS)
-	var onBootstrapResult KernelBootstrapResultHandler
-	if c.Telemetry != nil {
-		onBootstrapResult = func(stats KernelBootstrapStats) {
-			h.SessionCounters.NoteKernelBootstrap(stats.Cold, stats.Outcome == KernelBootstrapReady, stats.DurationMS)
-		}
-	}
 	provisioner := NewIpythonKernelProvisioner(KernelProvisionerOptions{
 		SessionID:               id,
 		Handlers:                h.Handlers.Clone(),
@@ -201,7 +182,6 @@ func startKernel(ctx context.Context, c *SessionEngineConfig, h *HostSetup, s Se
 		OnRestore:               onRestore,
 		OnBackgroundWorkSettled: c.OnBackgroundWorkSettled,
 		OnUnavailableSkills:     onUnavailable,
-		OnBootstrapResult:       onBootstrapResult,
 		KernelReadyGate:         c.KernelReadyGate,
 	})
 	tools := append([]AgentTool(nil), c.Tools...)
@@ -357,7 +337,6 @@ type WireInputs struct {
 
 func wireSession(ctx context.Context, in WireInputs) (*AgentSession, *agent.Agent, error) {
 	c, w, r, s, h, k, a, streams := in.Config, in.Wiring, in.Resources, in.Snap, in.Host, in.Kernel, in.Agent, in.Streams
-	telemetryAgent := a
 	k.BashNoticeAgent.Bind(a)
 	if streams.SemanticRecorder != nil {
 		w.Rlm.SemanticSpawn.Set(SemanticSpawnAnchor{Agent: weak.Make(a), Recorder: streams.SemanticRecorder})
@@ -407,22 +386,11 @@ func wireSession(ctx context.Context, in WireInputs) (*AgentSession, *agent.Agen
 	session.AdoptNextTurnRows(bootRows)
 	h.TurnBoundary.BindRefinementsInFlight(session.RefinementsInFlight)
 	h.TurnBoundary.Bind(TurnBoundaryRuntime{Agent: a, Session: w.Session, ContextWindow: positiveWindow(in.ModelContextWindow), ModelInfo: in.ModelInfo})
-	return session, telemetryAgent, nil
+	return session, a, nil
 }
 func positiveWindow(v uint64) *uint64 {
 	if v == 0 {
 		return nil
 	}
 	return &v
-}
-func installTelemetry(c *SessionEngineConfig, w *SessionKernelWiring, h HostSetup, k KernelSetup, session *AgentSession, telemetryAgent *agent.Agent) *SessionTelemetry {
-	wiring := c.Telemetry
-	c.Telemetry = nil
-	if wiring == nil || valueOrZero(c.RlmDepth) != 0 {
-		return nil
-	}
-	telemetry := InstallSessionTelemetry(telemetryAgent, wiring, &SkillCounts{SkillCount: len(k.ModelVisibleSkills), PythonSkillCount: len(k.PythonSkills)}, h.SessionCounters)
-	session.SetSkillTelemetry(telemetry)
-	w.RlmUsage.SetTelemetry(telemetry)
-	return telemetry
 }

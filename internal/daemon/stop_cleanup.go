@@ -152,7 +152,6 @@ type StopCleanupCallbacks struct {
 	PersistDescriptor      func(*StopCleanupDescriptor) error
 	TransitionStop         func()
 	CaptureUsage           func(ledger *RlmSpawnLedger, sessionFile, childID string) *int
-	NoteUsageCaptured      func(source string, count int)
 	RemoveSessionArtifacts func(sessionFile string)
 	Log                    func(message string)
 }
@@ -192,18 +191,13 @@ func TombstonedChildAt(ledger *RlmSpawnLedger, sessionFile string) (string, bool
 
 // CaptureDeletedChildUsage resolves the ledger and asks the caller's blocking-work adapter to
 // snapshot the frozen transcript. Capture is best effort; failures leave the lazy ledger fallback.
-func CaptureDeletedChildUsage(callbacks StopCleanupCallbacks, sessionFile, childID, source string) {
+func CaptureDeletedChildUsage(callbacks StopCleanupCallbacks, sessionFile, childID string) {
 	ledger, err := callbacks.ResolveLedger()
 	if err != nil {
 		callbacks.Log("deleted-child capture: could not resolve the spawn ledger")
 		return
 	}
-	captured := callbacks.CaptureUsage(ledger, sessionFile, childID)
-	count := 0
-	if captured != nil {
-		count = *captured
-	}
-	callbacks.NoteUsageCaptured(source, count)
+	callbacks.CaptureUsage(ledger, sessionFile, childID)
 }
 
 func (s *Supervisor) captureDeletedChildUsage(ctx context.Context, sessionFile, childID, source string) {
@@ -211,12 +205,11 @@ func (s *Supervisor) captureDeletedChildUsage(ctx context.Context, sessionFile, 
 		return
 	}
 	callbacks := StopCleanupCallbacks{
-		ResolveLedger:     func() (*RlmSpawnLedger, error) { return s.rlmSpawnLedgerFor(nil) },
-		CaptureUsage:      appendDeletedChildUsageAmendments,
-		NoteUsageCaptured: s.noteDeletedChildUsageCaptured,
-		Log:               s.logLine,
+		ResolveLedger: func() (*RlmSpawnLedger, error) { return s.rlmSpawnLedgerFor(nil) },
+		CaptureUsage:  appendDeletedChildUsageAmendments,
+		Log:           s.logLine,
 	}
-	CaptureDeletedChildUsage(callbacks, sessionFile, childID, source)
+	CaptureDeletedChildUsage(callbacks, sessionFile, childID)
 }
 
 // PersistRootStopIntent durably records archive intent before the worker receives stop.
@@ -277,7 +270,7 @@ func FinalizeWorkerStop(callbacks StopCleanupCallbacks, sessionFile string, dele
 		childID, source = tombstonedID, "adoption"
 	}
 	if source != "" {
-		CaptureDeletedChildUsage(callbacks, sessionFile, childID, source)
+		CaptureDeletedChildUsage(callbacks, sessionFile, childID)
 		callbacks.RemoveSessionArtifacts(sessionFile)
 	}
 	return settled

@@ -235,40 +235,6 @@ func runDoctor(args []string) PublicCommandResult {
 	return handled()
 }
 
-func runTelemetry(args []string) PublicCommandResult {
-	usage := func() PublicCommandResult {
-		return fail(fmt.Sprintf("Usage: %s telemetry [status|on|off]", AppName), nil)
-	}
-	if len(args) > 1 {
-		return usage()
-	}
-	cwd, err := os.Getwd()
-	if err != nil {
-		cwd = "."
-	}
-	settings := NewCliClientSettings(cwd, GetAgentDir())
-	var report string
-	choice := ""
-	if len(args) > 0 {
-		choice = args[0]
-	}
-	switch choice {
-	case "", "status":
-		report = settings.TelemetryStatus()
-	case "on":
-		report, err = settings.SetTelemetryEnabledText(true)
-	case "off":
-		report, err = settings.SetTelemetryEnabledText(false)
-	default:
-		return usage()
-	}
-	if err != nil {
-		return fail(err.Error(), nil)
-	}
-	fmt.Println(report)
-	return handled()
-}
-
 func runShutdown(args []string) PublicCommandResult {
 	options, ok := parseBooleanOptions(args, []string{"--force", "--json"}, "shutdown")
 	if !ok {
@@ -446,8 +412,6 @@ func handlePublicCommand(args []string) PublicCommandResult {
 		return runStatus(rest)
 	case "doctor":
 		return runDoctor(rest)
-	case "telemetry":
-		return runTelemetry(rest)
 	case "incident":
 		return handledWithExit(RunIncident(rest))
 	case "shutdown":

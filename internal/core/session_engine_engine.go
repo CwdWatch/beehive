@@ -41,7 +41,6 @@ type SessionEngineConfig struct {
 	FactoryChild, Daemonless                                                bool
 	DeferInitialHarnessDigest                                               bool
 	ModelInfo                                                               *types.Model
-	Telemetry                                                               *TelemetryWiring
 	QueuedGoalContextPurge                                                  func()
 	QueuedSteeringProbe                                                     func() bool
 	ShouldStopAfterTurn                                                     ShouldStopAfterTurnFunc
@@ -68,7 +67,6 @@ type SessionEngine struct {
 	QueuedGoalContextPurge func()
 	MCPManager             *MCPManager
 	TurnBoundary           *TurnBoundaryRequests
-	Telemetry              *SessionTelemetry
 	RlmUsage               *RlmChildUsageAttributions
 	FactoryHost            *FactoryHost
 	RlmProgressNotes       *RlmProgressNotes
@@ -167,18 +165,17 @@ func CreateSession(ctx context.Context, config *SessionEngineConfig) (*SessionEn
 	if err != nil {
 		return nil, err
 	}
-	session, telemetryAgent, err := wireSession(ctx, WireInputs{Config: config, Wiring: wiring, Resources: resources, Snap: snap, Host: host, Kernel: kernel, Agent: agent, Streams: sessionStreams, SessionPrompt: sessionPrompt, DigestContext: digest, ModelInfo: modelInfo, ModelContextWindow: model.ContextWindow})
+	session, _, err := wireSession(ctx, WireInputs{Config: config, Wiring: wiring, Resources: resources, Snap: snap, Host: host, Kernel: kernel, Agent: agent, Streams: sessionStreams, SessionPrompt: sessionPrompt, DigestContext: digest, ModelInfo: modelInfo, ModelContextWindow: model.ContextWindow})
 	if err != nil {
 		return nil, err
 	}
-	telemetry := installTelemetry(config, wiring, host, kernel, session, telemetryAgent)
 	goal := wiring.Runtime.GoalDriver()
-	if err := ChargeBilledRowsTo(ctx, wiring.RlmUsage.Store(), goal, telemetry); err != nil {
+	if err := ChargeBilledRowsTo(ctx, wiring.RlmUsage.Store(), goal); err != nil {
 		return nil, err
 	}
 	factory := NewFactoryHost(FactoryHostConfig{AgentDir: config.AgentDir, GlobalHarnessDir: GetGlobalHarnessStateDir(config.AgentDir), LocalHarnessDir: host.LocalHarnessDir, Group: group, SessionModel: &factoryModel, AllowedModels: snap.FactoryAllowedModels})
 	published = true
-	return &SessionEngine{Session: session, Skills: resources.Skills, SkillDiagnostics: resources.SkillDiagnostics, PromptTemplates: resources.Prompts, AgentsFiles: resources.AgentsFiles, SystemPrompt: systemPrompt, GoalDriver: goal, QueuedGoalContextPurge: config.QueuedGoalContextPurge, MCPManager: mcp.Manager, TurnBoundary: host.TurnBoundary, Telemetry: telemetry, RlmUsage: wiring.RlmUsage, FactoryHost: factory, RlmProgressNotes: wiring.Rlm.Notes, Provisioner: kernel.Provisioner, ToolOutputStats: toolStats}, nil
+	return &SessionEngine{Session: session, Skills: resources.Skills, SkillDiagnostics: resources.SkillDiagnostics, PromptTemplates: resources.Prompts, AgentsFiles: resources.AgentsFiles, SystemPrompt: systemPrompt, GoalDriver: goal, QueuedGoalContextPurge: config.QueuedGoalContextPurge, MCPManager: mcp.Manager, TurnBoundary: host.TurnBoundary, RlmUsage: wiring.RlmUsage, FactoryHost: factory, RlmProgressNotes: wiring.Rlm.Notes, Provisioner: kernel.Provisioner, ToolOutputStats: toolStats}, nil
 }
 func activeToolNamesContain(values []string, want string) bool {
 	for _, value := range values {

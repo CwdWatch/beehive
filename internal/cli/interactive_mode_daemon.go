@@ -175,7 +175,7 @@ func spawnSupervisorDetached(exe, socket, cwd string) error {
 		case daemon.WorkerRoleEnv, daemon.WorkerTokenEnv, daemon.WorkerInstanceIDEnv,
 			daemon.WorkerActiveSessionIDEnv, daemon.WorkerCwdEnv, daemon.WorkerSupervisorSocketEnv,
 			daemon.WorkerRecoveryJournalEnv, daemon.WorkerScriptEnv, daemon.WorkerSocketEnv,
-			daemon.WorkerTelemetryDisabledEnv, "BEEHIVE_INTERNAL_SESSION_LEASE_OWNER_ID",
+			"BEEHIVE_INTERNAL_SESSION_LEASE_OWNER_ID",
 			"BEEHIVE_INTERNAL_ORPHAN_PROCESS_JOURNAL":
 			continue
 		}

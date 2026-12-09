@@ -6,7 +6,6 @@ import (
 	"errors"
 	"fmt"
 	"os"
-	"strings"
 	"sync"
 
 	"github.com/csmoke66/beehive/internal/agent"
@@ -160,52 +159,6 @@ func (e *AgentSessionEngine) restoredModelResolution(registry *core.ModelRegistr
 	return core.FindExactModelReferenceMatch(*decision.Provider+"/"+*decision.Model, registry.GetAll())
 }
 
-// SetModelRefusalTelemetry installs the privacy-safe model-refusal event sink.
-func (e *AgentSessionEngine) SetModelRefusalTelemetry(sink core.TelemetryEventSink) {
-	e.modelRegistryMu.Lock()
-	e.modelRefusalTelemetry = sink
-	e.modelRegistryMu.Unlock()
-	if e.children != nil {
-		e.children.SetModelRefusalTelemetry(sink)
-	}
-}
-
-func (e *AgentSessionEngine) modelRefusalTelemetrySink() core.TelemetryEventSink {
-	e.modelRegistryMu.Lock()
-	defer e.modelRegistryMu.Unlock()
-	if e.modelRefusalTelemetry == nil {
-		disabled := e.config.TelemetryDisabled != nil && *e.config.TelemetryDisabled
-		e.modelRefusalTelemetry = NewModelRefusalTelemetry(e.config.AgentDir, e.config.CWD, disabled)
-	}
-	return e.modelRefusalTelemetry
-}
-
-func (e *AgentSessionEngine) noteModelRefused(surface, selector string) {
-	sink := e.modelRefusalTelemetrySink()
-	if telemetry, ok := sink.(*ModelRefusalTelemetry); ok {
-		telemetry.noteRefused(surface, selector, e.config.CWD)
-		return
-	}
-	provider, model, ok := strings.Cut(selector, "/")
-	if !ok {
-		model = selector
-	}
-	core.TrackModelRefused(sink, surface, provider, model)
-}
-
-func (e *AgentSessionEngine) notePluginRouter(target *types.Model) {
-	sink := e.modelRefusalTelemetrySink()
-	if telemetry, ok := sink.(*ModelRefusalTelemetry); ok {
-		telemetry.notePluginRouter(target, e.config.CWD)
-		return
-	}
-	var provider, modelID *string
-	if target != nil {
-		provider, modelID = &target.Provider, &target.ID
-	}
-	core.TrackPluginRouterUsed(sink, provider, modelID)
-}
-
 func (e *AgentSessionEngine) childPolicyIdentity() ParentIdentity {
 	var selection EngineModelSelection
 	if e.modelSelection != nil {
@@ -245,7 +198,6 @@ func (e *AgentSessionEngine) syncChildModelPolicy() {
 	e.children.SetAgentDir(e.config.AgentDir)
 	e.children.SetIdentity(identity)
 	e.children.SetModelPolicy(registry, allowlist)
-	e.children.SetModelRefusalTelemetry(e.modelRefusalTelemetrySink())
 }
 
 // modelSelectionPolicy leaves root sessions unrestricted and applies the resolved family policy to children.
@@ -365,7 +317,6 @@ func (e *AgentSessionEngine) resolveRegistryModel() (types.Model, error) {
 	policy := e.modelSelectionPolicy()
 	selector := selected.Provider + "/" + selected.ID
 	if err := AssertModelAllowed(policy, selector); err != nil {
-		e.noteModelRefused("model-resolution", selector)
 		return types.Model{}, err
 	}
 	return *selected, nil

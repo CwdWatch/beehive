@@ -170,7 +170,6 @@ print("PYGOAL" + "SUCCESS")
 	}
 	t.Setenv("BEEHIVE_MODEL_PROVIDER", "local")
 	t.Setenv("BEEHIVE_MODEL", "text")
-	t.Setenv("DO_NOT_TRACK", "1")
 	supervisor, err := NewSupervisor(SupervisorOptions{AgentDir: dir, SocketPath: socket})
 	if err != nil {
 		t.Fatal(err)

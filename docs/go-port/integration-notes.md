@@ -4,7 +4,7 @@
 
 - The daemon initializes its child host with the global child model allowlist, separate from the root session's unrestricted model selection. Core assembly wires child semantic edges, and the daemon supplies child usage attribution and inbox delivery.
 - The worker captures the durable prompt leaf before admitting a prompt to a file-backed session. `TestWorkerCapturesPromptContextBoundaryOnlyForFileBackedStore` covers that ordering and the in-memory exception.
-- The worker counts background-wake pauses in session telemetry. RPC dispatches session commands and refinement, passes prompt cancellation into core admission, and uses the core HTML exporter.
+- RPC dispatches session commands and refinement, passes prompt cancellation into core admission, and uses the core HTML exporter.
 - The production prompt loop uses `RunTurnWithAutoRetry` and provider failover from `AgentSessionEngine.RunPrompt`. `RunTurnLoop`, `RunModelTurn`, and `RunTurnOnce` remain separate helpers without a production caller. Compare actual behavior before wiring them in; a second admission path could duplicate transcript rows.
 
 ## Go-only source rehearsal

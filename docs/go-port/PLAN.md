@@ -17,7 +17,6 @@ Module `github.com/csmoke66/beehive` (go.mod at the repo root, Go 1.27).
 | Rust crate | Go package |
 | --- | --- |
 | bh-types | `internal/types` |
-| bh-telemetry | `internal/telemetry` |
 | bh-agent | `internal/agent` |
 | bh-ai (incl. providers) | `internal/ai` |
 | bh-models | `internal/models` |
@@ -91,5 +90,5 @@ A Rust `mod.rs` becomes `<dir>.go`. Tests sit beside the file as `_test.go`.
 - Safety: never run anything against the user's live daemon (`/tmp/beehive-1000/daemon.sock`),
   never install, never touch `~/.beehive`, `~/.local/share/beehive`, systemd units, or other
   people's processes. Runtime checks only in a throwaway env:
-  `T=$(mktemp -d -p /dev/shm); env -i HOME=$T PATH=/usr/bin:/bin TMPDIR=$T BEEHIVE_CODING_AGENT_DIR=$T/agent DO_NOT_TRACK=1 <binary> ...`
+  `T=$(mktemp -d -p /dev/shm); env -i HOME=$T PATH=/usr/bin:/bin TMPDIR=$T BEEHIVE_CODING_AGENT_DIR=$T/agent <binary> ...`
   and delete `$T` afterwards. Use `/dev/shm` for scratch, never `/var/tmp`.

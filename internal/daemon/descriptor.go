@@ -49,9 +49,6 @@ func WorkerLaunchEnv(agentDir, supervisorSocket, instanceID string, d WorkerDesc
 	if d.SessionDir != "" {
 		env[SessionDirEnv] = d.SessionDir
 	}
-	if d.TelemetryDisabled != nil && *d.TelemetryDisabled {
-		env[WorkerTelemetryDisabledEnv] = "1"
-	}
 	return env
 }
 func CreateCommandPayload(d WorkerCreateCommand) map[string]any {
@@ -213,7 +210,7 @@ func workerProcessDescriptor(d WorkerDescriptor) WorkerProcessDescriptor {
 		v := d.SessionDir
 		sessDir = &v
 	}
-	return WorkerProcessDescriptor{Version: d.Version, WorkerID: d.WorkerID, PID: d.PID, ProcessStartID: d.ProcessStartID, SocketPath: d.SocketPath, RecoveryJournalPath: d.RecoveryJournalPath, OrphanProcessJournalPath: d.OrphanProcessJournalPath, SupervisorSocketPath: d.SupervisorSocketPath, AuthenticationToken: d.AuthenticationToken, WorkerInstanceID: d.WorkerInstanceID, RootActiveSessionID: d.RootActiveSessionID, OwnerClientID: d.OwnerClientID, RootSessionID: d.RootSessionID, SessionFile: sessFile, SessionDir: sessDir, TelemetryDisabled: d.TelemetryDisabled, CreatedAt: d.CreatedAt, UpdatedAt: d.UpdatedAt, Lifecycle: d.Lifecycle, CreateCommand: cc, ConsecutiveFailures: d.ConsecutiveFailures, StopRequestedAt: d.StopRequestedAt, ArchiveOnStop: d.ArchiveOnStop, LastFailureAt: d.LastFailureAt, LastError: d.LastError, Rest: rest}
+	return WorkerProcessDescriptor{Version: d.Version, WorkerID: d.WorkerID, PID: d.PID, ProcessStartID: d.ProcessStartID, SocketPath: d.SocketPath, RecoveryJournalPath: d.RecoveryJournalPath, OrphanProcessJournalPath: d.OrphanProcessJournalPath, SupervisorSocketPath: d.SupervisorSocketPath, AuthenticationToken: d.AuthenticationToken, WorkerInstanceID: d.WorkerInstanceID, RootActiveSessionID: d.RootActiveSessionID, OwnerClientID: d.OwnerClientID, RootSessionID: d.RootSessionID, SessionFile: sessFile, SessionDir: sessDir, CreatedAt: d.CreatedAt, UpdatedAt: d.UpdatedAt, Lifecycle: d.Lifecycle, CreateCommand: cc, ConsecutiveFailures: d.ConsecutiveFailures, StopRequestedAt: d.StopRequestedAt, ArchiveOnStop: d.ArchiveOnStop, LastFailureAt: d.LastFailureAt, LastError: d.LastError, Rest: rest}
 }
 func orderedKeys(m map[string]json.RawMessage) []string {
 	keys := make([]string, 0, len(m))
@@ -325,6 +322,7 @@ func decodeWorkerDescriptor(data []byte) (WorkerDescriptor, error) {
 					_ = json.Unmarshal(create.Values[k], &cc.SessionPath)
 				case "noSession":
 					_ = json.Unmarshal(create.Values[k], &cc.NoSession)
+				case "telemetryDisabled":
 				default:
 					cc.Rest[k] = create.Values[k]
 					cc.RestKeys = append(cc.RestKeys, k)
@@ -332,7 +330,7 @@ func decodeWorkerDescriptor(data []byte) (WorkerDescriptor, error) {
 			}
 		}
 	}
-	d := WorkerDescriptor{Version: p.Version, WorkerID: p.WorkerID, PID: p.PID, ProcessStartID: p.ProcessStartID, SocketPath: p.SocketPath, RecoveryJournalPath: p.RecoveryJournalPath, OrphanProcessJournalPath: p.OrphanProcessJournalPath, SupervisorSocketPath: p.SupervisorSocketPath, AuthenticationToken: p.AuthenticationToken, WorkerInstanceID: p.WorkerInstanceID, RootActiveSessionID: p.RootActiveSessionID, OwnerClientID: p.OwnerClientID, RootSessionID: p.RootSessionID, SessionFile: descriptorValueString(p.SessionFile), SessionDir: descriptorValueString(p.SessionDir), TelemetryDisabled: p.TelemetryDisabled, CreatedAt: p.CreatedAt, UpdatedAt: p.UpdatedAt, Lifecycle: p.Lifecycle, CreateCommand: cc, ConsecutiveFailures: p.ConsecutiveFailures, StopRequestedAt: p.StopRequestedAt, ArchiveOnStop: p.ArchiveOnStop, LastFailureAt: p.LastFailureAt, LastError: p.LastError, Rest: p.Rest.Values, RestKeys: p.Rest.Keys}
+	d := WorkerDescriptor{Version: p.Version, WorkerID: p.WorkerID, PID: p.PID, ProcessStartID: p.ProcessStartID, SocketPath: p.SocketPath, RecoveryJournalPath: p.RecoveryJournalPath, OrphanProcessJournalPath: p.OrphanProcessJournalPath, SupervisorSocketPath: p.SupervisorSocketPath, AuthenticationToken: p.AuthenticationToken, WorkerInstanceID: p.WorkerInstanceID, RootActiveSessionID: p.RootActiveSessionID, OwnerClientID: p.OwnerClientID, RootSessionID: p.RootSessionID, SessionFile: descriptorValueString(p.SessionFile), SessionDir: descriptorValueString(p.SessionDir), CreatedAt: p.CreatedAt, UpdatedAt: p.UpdatedAt, Lifecycle: p.Lifecycle, CreateCommand: cc, ConsecutiveFailures: p.ConsecutiveFailures, StopRequestedAt: p.StopRequestedAt, ArchiveOnStop: p.ArchiveOnStop, LastFailureAt: p.LastFailureAt, LastError: p.LastError, Rest: p.Rest.Values, RestKeys: p.Rest.Keys}
 	return d, nil
 }
 

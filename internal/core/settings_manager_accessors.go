@@ -171,25 +171,6 @@ func (m *SettingsManager) GetTransport() TransportSetting {
 	return TransportAuto
 }
 
-func (m *SettingsManager) GetTelemetryEnabled() bool {
-	for _, settings := range []Settings{m.global, m.project, m.runtimeOverrides} {
-		if settings.telemetry != nil && settings.telemetry.Enabled != nil && !*settings.telemetry.Enabled {
-			return false
-		}
-	}
-	return true
-}
-
-func (m *SettingsManager) TelemetryEnabledSetting() *bool {
-	for _, settings := range []Settings{m.global, m.project, m.runtimeOverrides} {
-		if settings.telemetry != nil && settings.telemetry.Enabled != nil {
-			enabled := m.GetTelemetryEnabled()
-			return &enabled
-		}
-	}
-	return nil
-}
-
 func (m *SettingsManager) GetRequestTiming() bool {
 	return m.merged.requestTiming != nil && *m.merged.requestTiming
 }

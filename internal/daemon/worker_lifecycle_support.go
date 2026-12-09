@@ -310,7 +310,7 @@ func (w *Worker) wakeQueuedInput() {
 
 // HandleKill closes a worker session in Rust lifecycle order: close admission,
 // cancel reason-specific jobs and child sessions, archive when applicable, then
-// abort/settle the turn before telemetry and kernel teardown.
+// abort/settle the turn before kernel teardown.
 func (w *Worker) HandleKill(ctx context.Context, payload json.RawMessage) DaemonResponse {
 	const command = "kill"
 	reason := KillCloseReasonFromPayload(payload)
@@ -359,9 +359,6 @@ func (w *Worker) HandleKill(ctx context.Context, payload json.RawMessage) Daemon
 	w.Engine.AbortInFlightTurn()
 	if err := w.WaitForSettled(ctx); err != nil {
 		return responseFailure(nil, command, err.Error(), nil)
-	}
-	if engine, ok := w.Engine.(interface{ ArchiveSessionTelemetry() }); ok {
-		engine.ArchiveSessionTelemetry()
 	}
 	if engine, ok := w.Engine.(interface{ DisposeKernel(context.Context) error }); ok {
 		if err := engine.DisposeKernel(ctx); err != nil {

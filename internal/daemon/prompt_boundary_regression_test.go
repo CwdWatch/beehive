@@ -18,7 +18,7 @@ func TestProductionPromptConsumesRequestedCompaction(t *testing.T) {
 	}))
 	defer provider.Close()
 	dir := t.TempDir()
-	engine, err := NewAgentSessionEngine(AgentEngineConfig{CWD: dir, AgentDir: dir, Provider: new("local"), Model: new("fixture"), APIKey: new("fixture"), TelemetryDisabled: new(true)})
+	engine, err := NewAgentSessionEngine(AgentEngineConfig{CWD: dir, AgentDir: dir, Provider: new("local"), Model: new("fixture"), APIKey: new("fixture")})
 	if err != nil {
 		t.Fatal(err)
 	}

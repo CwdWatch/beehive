@@ -200,10 +200,6 @@ type AgentInboxSettings struct {
 	Enabled            *bool   `json:"enabled,omitempty"`
 	ReminderIntervalMs *uint64 `json:"reminderIntervalMs,omitempty"`
 }
-type TelemetrySettings struct {
-	Enabled     *bool `json:"enabled,omitempty"`
-	LocalMirror *bool `json:"localMirror,omitempty"`
-}
 
 func unmarshalSettingEnum(data []byte, values ...string) (string, error) {
 	var value string

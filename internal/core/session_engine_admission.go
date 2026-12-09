@@ -6,7 +6,6 @@ import (
 	"fmt"
 
 	"github.com/csmoke66/beehive/internal/agent"
-	"github.com/csmoke66/beehive/internal/types"
 )
 
 // isBusySlotRefusal distinguishes the run-slot race from failures after a run
@@ -138,9 +137,9 @@ func (s *AgentSession) PromptWithImages(ctx context.Context, text string, images
 	if options.ExpandPromptTemplates != nil {
 		expand = *options.ExpandPromptTemplates
 	}
-	normalized, usedSkills := text, []Skill(nil)
+	normalized := text
 	if expand {
-		normalized, usedSkills = ExpandSkillCommand(text, s.Skills)
+		normalized, _ = ExpandSkillCommand(text, s.Skills)
 		normalized = ExpandPromptTemplate(normalized, s.PromptTemplates)
 	}
 	if command, ok := ParseSessionCommand(normalized, s.SlashCommands); ok {
@@ -148,10 +147,6 @@ func (s *AgentSession) PromptWithImages(ctx context.Context, text string, images
 	}
 	state := s.Agent.State()
 	busy := state.IsStreaming || s.Agent.HasActiveRun()
-	skillUsed := len(usedSkills) > 0 || types.ParseSkillBlock(normalized) != nil
-	if skillUsed && s.SkillTelemetry != nil {
-		s.SkillTelemetry.NoteSkillUsed()
-	}
 	if busy && options.StreamingBehavior == nil {
 		return PromptOutcome{}, agent.BusyContinueError("Agent is already processing. Specify streamingBehavior ('steer' or 'followUp') to queue the message.")
 	}

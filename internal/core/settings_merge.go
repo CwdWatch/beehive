@@ -135,22 +135,6 @@ func migrateSettingsDocument(document *types.OrderedObject) {
 			document.Set("retry", retryJSON)
 		}
 	}
-	if telemetry, ok := document.Values["telemetry"]; ok {
-		var decoded any
-		if json.Unmarshal(telemetry, &decoded) == nil {
-			if enabled, isBoolean := decoded.(bool); isBoolean {
-				value, _ := json.Marshal(struct {
-					Enabled bool `json:"enabled"`
-				}{Enabled: enabled})
-				document.Set("telemetry", value)
-			} else {
-				var object types.OrderedObject
-				if json.Unmarshal(telemetry, &object) != nil {
-					swapRemoveSettingsField(document, "telemetry")
-				}
-			}
-		}
-	}
 	if markdown, ok := document.Values["markdown"]; ok {
 		var object types.OrderedObject
 		if json.Unmarshal(markdown, &object) != nil {
