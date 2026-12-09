@@ -60,9 +60,16 @@ func removeJSONFieldAliases(fields map[string]json.RawMessage, canonicalNames ..
 }
 
 func ReadJobsState(path string) CronJobsState {
-	empty := CronJobsState{Jobs: []AgentCronJob{}, Dispatches: []AgentCronDispatchRecord{}}
 	raw, err := os.ReadFile(path)
-	if err != nil || !utf8.Valid(raw) {
+	if err != nil {
+		return CronJobsState{Jobs: []AgentCronJob{}, Dispatches: []AgentCronDispatchRecord{}}
+	}
+	return decodeJobsState(raw)
+}
+
+func decodeJobsState(raw []byte) CronJobsState {
+	empty := CronJobsState{Jobs: []AgentCronJob{}, Dispatches: []AgentCronDispatchRecord{}}
+	if !utf8.Valid(raw) {
 		return empty
 	}
 	var fields map[string]json.RawMessage
@@ -149,7 +156,10 @@ func ReadJobsState(path string) CronJobsState {
 	return state
 }
 func writeJobsFile(path string, jobs []AgentCronJob) error {
-	state := ReadJobsState(path)
+	state, err := readCronState(path)
+	if err != nil {
+		return err
+	}
 	state.Jobs = mergeFreshCronJobs(state.Jobs, jobs)
 	return WriteJobsState(path, state)
 }

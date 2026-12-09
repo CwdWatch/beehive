@@ -10,7 +10,6 @@ import (
 	"sync/atomic"
 	"time"
 
-	"github.com/csmoke66/beehive/internal/core"
 	"github.com/google/uuid"
 )
 
@@ -24,20 +23,6 @@ const (
 	AdoptionStopped
 	AdoptionFailed
 )
-
-func (s *Supervisor) noteWorkerAdoption(adoptedLive, revived, skippedIdle, stopped, failed uint64) {
-	if !s.telemetryRecordingOn() {
-		return
-	}
-	core.TrackWorkerAdoption(
-		s.telemetryEventSink(),
-		int(adoptedLive),
-		int(revived),
-		int(skippedIdle),
-		int(stopped),
-		int(failed),
-	)
-}
 
 func (s *Supervisor) refreshRosterEntry(ctx context.Context, resident *ResidentWorker) bool {
 	return s.RefreshRosterEntry(ctx, resident)
@@ -72,13 +57,6 @@ func (s *Supervisor) AdoptPersistedWorkers(ctx context.Context) error {
 		})
 	}
 	runBounded(jobs, adoptionConcurrency)
-	total := uint64(0)
-	for i := range counts {
-		total += counts[i].Load()
-	}
-	if total > 0 {
-		s.noteWorkerAdoption(counts[AdoptionAdoptedLive].Load(), counts[AdoptionRevived].Load(), counts[AdoptionSkippedIdle].Load(), counts[AdoptionStopped].Load(), counts[AdoptionFailed].Load())
-	}
 	for _, resident := range s.registry.List() {
 		s.scheduleOwnedWorkerCleanup(resident)
 	}

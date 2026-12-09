@@ -8,7 +8,10 @@ import (
 )
 
 func (s *AgentCronJobStore) ListRlmHeartbeats(activeSessionID string, includeInactive bool) ([]AgentCronJob, error) {
-	jobs := s.readJobs()
+	jobs, err := s.readJobsChecked()
+	if err != nil {
+		return nil, err
+	}
 	result := make([]AgentCronJob, 0)
 	for _, job := range jobs {
 		if job.ActiveSessionID != activeSessionID || job.Source == nil || *job.Source != "rlm_heartbeat" {
@@ -131,7 +134,6 @@ func (s *AgentCronJobStore) DeleteRlmHeartbeat(activeSessionID, id string, now u
 			job.UpdatedAt = nowISO
 			copy := *job
 			deleted = &copy
-			break
 		}
 		return nil
 	})

@@ -417,7 +417,7 @@ type refinementTaskResult struct {
 func (s *AgentSession) startRefinement(options RefineOptions, source RefinementSource, model types.Model, apiKey *string) <-chan refinementTaskResult {
 	result := make(chan refinementTaskResult, 1)
 	session, loop, flight, inFlight := s.Session, s.Agent, s.CompactionFlight, s.RefinementsInFlight
-	cancel, agentDir, auxiliary, usageStore, telemetry := s.RefinementSignal(), s.AgentDir, s.AuxiliaryModel, s.UsageStore, s.SkillTelemetry
+	cancel, agentDir, auxiliary, usageStore := s.RefinementSignal(), s.AgentDir, s.AuxiliaryModel, s.UsageStore
 	stores, err := s.RefinementStores()
 	if err != nil {
 		result <- refinementTaskResult{Err: err}
@@ -438,15 +438,6 @@ func (s *AgentSession) startRefinement(options RefineOptions, source RefinementS
 		}
 		refiner = RecordedRefinerCall(refiner, "refine", session, usageStore)
 		committed, err := RunRefinement(session, loop, flight, inFlight, cancel, agentDir, options, source, model, refiner, stores)
-		if err == nil && telemetry != nil && committed.Result.Scope != nil && *committed.Result.Scope == HarnessScopeGroup && committed.Result.RollbackOf == nil {
-			var created uint64
-			for _, edit := range committed.Result.AppliedEdits {
-				if edit.Applied && edit.Action == RefinementActionCreate {
-					created++
-				}
-			}
-			telemetry.NoteGroupHarnessEntriesCreated(created)
-		}
 		result <- refinementTaskResult{Value: committed, Err: err}
 	}()
 	return result

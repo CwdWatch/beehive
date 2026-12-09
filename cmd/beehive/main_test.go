@@ -8,7 +8,7 @@ import (
 )
 
 func TestLaunchEnvironment(t *testing.T) {
-	keys := []string{daemon.WorkerRoleEnv, daemon.WorkerTokenEnv, daemon.WorkerInstanceIDEnv, daemon.WorkerActiveSessionIDEnv, daemon.WorkerCwdEnv, daemon.WorkerSupervisorSocketEnv, daemon.WorkerSocketEnv, daemon.WorkerRecoveryJournalEnv, daemon.WorkerScriptEnv, daemon.WorkerTelemetryDisabledEnv, "BEEHIVE_INTERNAL_SESSION_LEASE_OWNER_ID", "BEEHIVE_INTERNAL_ORPHAN_PROCESS_JOURNAL"}
+	keys := []string{daemon.WorkerRoleEnv, daemon.WorkerTokenEnv, daemon.WorkerInstanceIDEnv, daemon.WorkerActiveSessionIDEnv, daemon.WorkerCwdEnv, daemon.WorkerSupervisorSocketEnv, daemon.WorkerSocketEnv, daemon.WorkerRecoveryJournalEnv, daemon.WorkerScriptEnv, "BEEHIVE_INTERNAL_SESSION_LEASE_OWNER_ID", "BEEHIVE_INTERNAL_ORPHAN_PROCESS_JOURNAL"}
 	for _, tc := range []struct {
 		name string
 		args []string

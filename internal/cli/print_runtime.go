@@ -359,11 +359,6 @@ func daemonAcpCreate(options *RunOptions) (string, types.DaemonCommand, error) {
 	if err := put(&command, "config", json.RawMessage(configRaw)); err != nil {
 		return "", types.DaemonCommand{}, fmt.Errorf("encode ACP create command: %w", err)
 	}
-	if disabled := CreateTelemetryDisabled(config); disabled != nil {
-		if err := put(&command, "telemetryDisabled", *disabled); err != nil {
-			return "", types.DaemonCommand{}, fmt.Errorf("encode ACP create command: %w", err)
-		}
-	}
 	if err := put(&command, "lifecycle", lifecycle); err != nil {
 		return "", types.DaemonCommand{}, fmt.Errorf("encode ACP create command: %w", err)
 	}
@@ -560,14 +555,6 @@ func buildHeadlessEngineWith(ctx context.Context, options *RunOptions, manager *
 	if fields.BashWake != nil {
 		bashWake = &fields.BashWake
 	}
-	mode := executionMode
-	if options.Config.ExecutionMode != nil {
-		mode = string(*options.Config.ExecutionMode)
-	}
-	var telemetry *core.TelemetryWiring
-	if !options.Config.TelemetryDisabled && (embedding.Kind == HeadlessEmbeddingRoot || embedding.Kind == HeadlessEmbeddingRPC) {
-		telemetry = &core.TelemetryWiring{Client: core.BuildTelemetryClient(settings, agentDir), ExecutionMode: &mode, TelemetryEnabled: core.TelemetryEnabledSwitch(cwd, agentDir)}
-	}
 	steering := agent.QueueAll
 	if settings.GetSteeringMode() == core.QueueModeOneAtATime {
 		steering = agent.QueueOneAtATime
@@ -581,7 +568,7 @@ func buildHeadlessEngineWith(ctx context.Context, options *RunOptions, manager *
 		StreamFn: streamFn, CustomSystemPrompt: options.Config.SystemPrompt, PromptGuidelines: options.Config.AppendSystemPrompt,
 		SessionManager: manager, ExtraHostHandlers: fields.ExtraHostHandlers, RlmSubagentHost: fields.RlmSubagentHost,
 		RlmDepth: fields.RlmDepth, FactoryChild: fields.FactoryChild, Daemonless: true, ModelInfo: &model,
-		Telemetry: telemetry, SteeringMode: &steering, FollowUpMode: &followUp, BashNoticeWake: bashWake,
+		SteeringMode: &steering, FollowUpMode: &followUp, BashNoticeWake: bashWake,
 		KernelReadyGate: fields.KernelReadyGate, OnLateSentAgentMessage: fields.OnLateSentAgentMessage,
 		AdditionalSkillPaths: options.Config.Skills, AdditionalPromptPaths: options.Config.PromptTemplates,
 		ImageModelRouter: imageRouter, SemanticEdges: headlessSemanticIdentity(manager, embedding),
@@ -1042,6 +1029,10 @@ func runPromptsAndEmit(ctx context.Context, engine *core.SessionEngine, model ty
 				continue
 			}
 			decision := engine.ConsultGoalContinuation(core.ContinuationTriggerOwedRetry, core.GoalContinuationBlockers{})
+			if decision.Err != nil {
+				runErr = decision.Err
+				break
+			}
 			switch decision.Kind {
 			case "minted":
 				goal.publishGoal(engine, false)

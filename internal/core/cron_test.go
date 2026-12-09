@@ -1,8 +1,20 @@
 package core
 
-import "testing"
+import (
+	"testing"
+	"time"
+)
 
 const cronBase uint64 = 1_700_000_000_000
+
+func TestCronMatchesEitherRestrictedDayField(t *testing.T) {
+	start := uint64(time.Date(2026, time.December, 2, 0, 0, 0, 0, time.UTC).UnixMilli())
+	got, err := nextCronRunAfter("0 0 1 * 1", start)
+	want := uint64(time.Date(2026, time.December, 7, 0, 0, 0, 0, time.UTC).UnixMilli())
+	if err != nil || got != want {
+		t.Fatalf("next run = %v, %v; want %v", time.UnixMilli(int64(got)), err, time.UnixMilli(int64(want)))
+	}
+}
 
 func TestCronScheduleParsingAndEvaluation(t *testing.T) {
 	s, next, err := ParseAgentCronSchedule("IN 2H", cronBase)

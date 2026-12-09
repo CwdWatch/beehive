@@ -127,7 +127,7 @@ def run_case(binary, root, trusted, key, cert, ca_cert, unrelated, observation):
     agent, sessions, cwd = root / 'agent', root / 'sessions', root / 'work'
     env = {key: os.environ[key] for key in ('PATH', 'LANG', 'LC_ALL', 'TZ',
            'BEEHIVE_KERNEL_PYTHON', 'PA_E2E_KERNEL_PYTHON') if key in os.environ}
-    env.update(HOME=str(root / 'home'), TMPDIR=str(root / 'tmp'), DO_NOT_TRACK='1',
+    env.update(HOME=str(root / 'home'), TMPDIR=str(root / 'tmp'),
                BEEHIVE_CODING_AGENT_DIR=str(agent),
                BEEHIVE_SESSION_DIR=str(sessions),
                XDG_CONFIG_HOME=str(root / 'config'), XDG_CACHE_HOME=str(root / 'cache'),
@@ -158,7 +158,7 @@ def run_case(binary, root, trusted, key, cert, ca_cert, unrelated, observation):
         created = client.call('create', name='custom-ca-fixture', config={
             'cwd': str(cwd), 'agentDir': str(agent), 'sessionDir': str(sessions),
             'provider': 'fixture', 'model': 'ca-fixture', 'noExtensions': True,
-            'noSkills': True, 'noTools': True, 'noContextFiles': True, 'telemetryDisabled': True})
+            'noSkills': True, 'noTools': True, 'noContextFiles': True})
         active = created.get('activeSessionId') or created.get('id')
         assert active, created
         client.call('attach', activeSessionId=active)

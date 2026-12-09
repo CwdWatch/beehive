@@ -822,10 +822,6 @@ class HarnessState:
             )
             self.entries[kind][entry_id] = entry
         self.save()
-        if not existing and self.scope == "group":
-            from . import repl
-
-            repl.notify_host({"type": "harness.group_entry_created"})
         return entry
 
     def get(

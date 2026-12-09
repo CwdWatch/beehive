@@ -22,7 +22,7 @@ func TestRuntimeConfigFromArgsResolvesSourcesAndCopiesCallerValues(t *testing.T)
 	skill := []string{"skills/local", "npm:remote"}
 	models := []string{"one"}
 	a := Args{Provider: &provider, Model: &model, Skills: skill, Models: &models, Print: true}
-	cfg := RuntimeConfigFromArgs(a, "/work", "/agent", nil, AppModePrint, false)
+	cfg := RuntimeConfigFromArgs(a, "/work", "/agent", nil, AppModePrint)
 	provider = "changed"
 	model = "changed"
 	skill[0] = "changed"

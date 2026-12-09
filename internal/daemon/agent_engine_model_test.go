@@ -340,7 +340,6 @@ func TestWorkerFauxToolResultGetMessagesHasOneCorrectWireMessage(t *testing.T) {
 	t.Setenv("HOME", home)
 	t.Setenv("TMPDIR", home)
 	t.Setenv("BEEHIVE_CODING_AGENT_DIR", filepath.Join(home, "agent"))
-	t.Setenv("DO_NOT_TRACK", "1")
 	t.Setenv("XDG_CONFIG_HOME", filepath.Join(home, ".config"))
 	t.Setenv("XDG_CACHE_HOME", filepath.Join(home, ".cache"))
 	t.Setenv("XDG_DATA_HOME", filepath.Join(home, ".local", "share"))

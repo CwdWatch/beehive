@@ -274,7 +274,7 @@ def run_case(binary, name, case, root, observation):
     agent, cwd = root / 'agent', root / 'work'
     env = {key: os.environ[key] for key in ('PATH', 'LANG', 'LC_ALL', 'TZ',
         'BEEHIVE_KERNEL_PYTHON', 'PA_E2E_KERNEL_PYTHON') if key in os.environ}
-    env.update(HOME=str(root / 'home'), TMPDIR=str(root / 'tmp'), DO_NOT_TRACK='1', BEEHIVE_CODING_AGENT_DIR=str(agent),
+    env.update(HOME=str(root / 'home'), TMPDIR=str(root / 'tmp'), BEEHIVE_CODING_AGENT_DIR=str(agent),
         BEEHIVE_SESSION_DIR=str(root / 'sessions'),
         XDG_CONFIG_HOME=str(root / 'config'), XDG_CACHE_HOME=str(root / 'cache'), XDG_DATA_HOME=str(root / 'data'))
     env['PA_KERNEL_ENV_FIXTURE_ID'] = str(root.resolve())
@@ -322,7 +322,7 @@ def run_case(binary, name, case, root, observation):
         created = client.call('create', name='kernel-env-' + name, config={
             'cwd': str(cwd), 'agentDir': str(agent), 'sessionDir': str(root / 'sessions'),
             'provider': 'fixture', 'model': 'env-fixture', 'noExtensions': True,
-            'noContextFiles': True, 'telemetryDisabled': True})
+            'noContextFiles': True})
         active = created.get('activeSessionId') or created.get('id')
         assert active, 'create omitted active identity'
         _, descriptor = worker_descriptor(agent, active, socket_path)

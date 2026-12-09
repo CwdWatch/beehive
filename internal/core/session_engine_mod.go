@@ -48,9 +48,6 @@ func (session *AgentSession) EditPromptSegments(edit *PromptSegmentEdit) ([]Sess
 		if session.Agent != nil {
 			session.Agent.SetSystemPrompt(session.PromptSegments.Effective())
 		}
-		if session.SkillTelemetry != nil {
-			session.SkillTelemetry.NotePromptSegmentEdit()
-		}
 	}
 	return session.PromptSegments.List(), nil
 }

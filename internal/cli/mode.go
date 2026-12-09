@@ -3,8 +3,6 @@ package cli
 import (
 	"path/filepath"
 	"strings"
-
-	"github.com/csmoke66/beehive/internal/core"
 )
 
 type AppMode string
@@ -55,7 +53,7 @@ type RuntimeConfig struct {
 	NoPromptTemplates, NoContextFiles     bool
 	Autonomous                            *AutonomousConfig
 	ExecutionMode                         *AppMode
-	TelemetryDisabled, SerializedRefine   bool
+	SerializedRefine                      bool
 	InitialGoal                           *InitialGoal
 }
 type SessionOptions struct {
@@ -134,7 +132,7 @@ func AutonomousConfigFromArgs(a Args) *AutonomousConfig {
 	}
 	return out
 }
-func RuntimeConfigFromArgs(a Args, cwd, agentDir string, sessionDir *string, mode AppMode, telemetryDisabled bool) RuntimeConfig {
+func RuntimeConfigFromArgs(a Args, cwd, agentDir string, sessionDir *string, mode AppMode) RuntimeConfig {
 	resolve := func(paths []string) []string {
 		out := make([]string, 0, len(paths))
 		for _, v := range paths {
@@ -167,21 +165,5 @@ func RuntimeConfigFromArgs(a Args, cwd, agentDir string, sessionDir *string, mod
 		values := append([]string(nil), (*a.Models)...)
 		models = &values
 	}
-	return RuntimeConfig{Cwd: cwd, AgentDir: agentDir, SessionDir: clonePtr(sessionDir), Provider: clonePtr(a.Provider), Model: clonePtr(a.Model), ApiKey: clonePtr(a.ApiKey), SystemPrompt: clonePtr(a.SystemPrompt), AppendSystemPrompt: append([]string(nil), a.AppendSystemPrompt...), Thinking: clonePtr(a.Thinking), Models: models, Skills: resolve(a.Skills), NoSkills: a.NoSkills, PromptTemplates: resolve(a.PromptTemplates), NoPromptTemplates: a.NoPromptTemplates, NoContextFiles: a.NoContextFiles, Autonomous: AutonomousConfigFromArgs(a), ExecutionMode: execution, TelemetryDisabled: telemetryDisabled, SerializedRefine: serialized, InitialGoal: initial}
-}
-
-// TelemetryDisabled resolves environment overrides before persisted settings.
-func TelemetryDisabled(settings *core.SettingsManager) bool {
-	return !core.ResolveTelemetrySwitch(settings.TelemetryEnabledSetting()).Enabled()
-}
-
-// CreateTelemetryDisabled reports only an environment opt-out to the daemon wire.
-func CreateTelemetryDisabled(config RuntimeConfig) *bool {
-	settings := core.NewSettingsManager(core.NewFileSettingsStorage(config.Cwd, config.AgentDir))
-	switchValue := core.ResolveTelemetrySwitch(settings.TelemetryEnabledSetting())
-	if switchValue.Kind == "env" && !switchValue.EnabledValue {
-		disabled := true
-		return &disabled
-	}
-	return nil
+	return RuntimeConfig{Cwd: cwd, AgentDir: agentDir, SessionDir: clonePtr(sessionDir), Provider: clonePtr(a.Provider), Model: clonePtr(a.Model), ApiKey: clonePtr(a.ApiKey), SystemPrompt: clonePtr(a.SystemPrompt), AppendSystemPrompt: append([]string(nil), a.AppendSystemPrompt...), Thinking: clonePtr(a.Thinking), Models: models, Skills: resolve(a.Skills), NoSkills: a.NoSkills, PromptTemplates: resolve(a.PromptTemplates), NoPromptTemplates: a.NoPromptTemplates, NoContextFiles: a.NoContextFiles, Autonomous: AutonomousConfigFromArgs(a), ExecutionMode: execution, SerializedRefine: serialized, InitialGoal: initial}
 }

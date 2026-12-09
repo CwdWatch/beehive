@@ -9,18 +9,16 @@ import (
 	"path/filepath"
 
 	"github.com/csmoke66/beehive/internal/core"
-	"github.com/csmoke66/beehive/internal/telemetry"
 	"github.com/csmoke66/beehive/internal/types"
 	"github.com/csmoke66/beehive/internal/web"
 )
 
 type CliWebHost struct {
-	CWD, AgentDir          string
-	telemetryClientFactory func(cwd, agentDir string) *telemetry.TelemetryClient
+	CWD, AgentDir string
 }
 
 func NewCliWebHost(cwd, agentDir string) *CliWebHost {
-	return &CliWebHost{CWD: cwd, AgentDir: agentDir, telemetryClientFactory: core.CliBridgeWebTelemetryClient}
+	return &CliWebHost{CWD: cwd, AgentDir: agentDir}
 }
 func (h *CliWebHost) SettingsPath() string { return filepath.Join(h.AgentDir, "settings.json") }
 func (h *CliWebHost) LoginURL(base, flow string) string {
@@ -41,9 +39,7 @@ func (h *CliWebHost) ProviderRows(_ context.Context, mode web.AuthMode) []web.Pr
 	return ProviderLoginRows(h.AgentDir)
 }
 func (h *CliWebHost) RunFlow(ctx context.Context, req web.FlowRequest, ui web.FlowUI) web.FlowOutcome {
-	outcome := h.runFlow(ctx, req, ui)
-	h.trackWebCredentialFlow(req.Kind, outcome)
-	return outcome
+	return h.runFlow(ctx, req, ui)
 }
 
 func (h *CliWebHost) runFlow(ctx context.Context, req web.FlowRequest, ui web.FlowUI) web.FlowOutcome {
@@ -185,53 +181,6 @@ func (h *CliWebHost) runFlow(ctx context.Context, req web.FlowRequest, ui web.Fl
 	}
 	return providerWebOutcome(result)
 }
-func webFlowTelemetryName(kind string) string {
-	switch kind {
-	case "providerKey":
-		return "provider_key"
-	case "providerLogin":
-		return "provider_login"
-	case "providerLogout":
-		return "provider_logout"
-	case "mcpLogin":
-		return "mcp_login"
-	case "mcpPaste":
-		return "mcp_paste"
-	case "mcpKey":
-		return "mcp_key"
-	case "mcpLogout":
-		return "mcp_logout"
-	default:
-		return ""
-	}
-}
-
-func (h *CliWebHost) trackWebCredentialFlow(kind string, outcome web.FlowOutcome) {
-	flow := webFlowTelemetryName(kind)
-	outcomeName := outcome.Kind
-	if flow == "" {
-		return
-	}
-	switch outcomeName {
-	case "status", "error", "cancelled":
-	default:
-		return
-	}
-	cwd, agentDir := h.CWD, h.AgentDir
-	factory := h.telemetryClientFactory
-	if factory == nil {
-		factory = core.CliBridgeWebTelemetryClient
-	}
-	go func() {
-		if !core.CliBridgeTelemetryEnabled(cwd, agentDir) {
-			return
-		}
-		client := factory(cwd, agentDir)
-		telemetry.WebCredentialFlowFinished{Flow: flow, Outcome: outcomeName}.Track(client)
-		_ = client.Shutdown(context.Background())
-	}()
-}
-
 func providerWebOutcome(r ProviderAuthResult) web.FlowOutcome {
 	return web.FlowOutcome{Kind: r.Kind, Message: r.Message}
 }

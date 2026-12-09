@@ -126,10 +126,6 @@ func (w *Worker) workerModelSwitch(e *AgentSessionEngine) *ModelSwitchController
 			if err == nil {
 				return "", false
 			}
-			var refusal *core.ModelAllowlistRefusal
-			if errors.As(err, &refusal) {
-				e.noteModelRefused(command, selector)
-			}
 			return err.Error(), true
 		},
 		SwitchModel: func(model types.Model) bool {

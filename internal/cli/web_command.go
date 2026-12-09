@@ -15,7 +15,6 @@ import (
 	"strings"
 
 	"github.com/csmoke66/beehive/internal/core"
-	"github.com/csmoke66/beehive/internal/telemetry"
 	"github.com/csmoke66/beehive/internal/web"
 )
 
@@ -210,7 +209,6 @@ func runWebCommandWith(args webCommandArgs) error {
 		if errors.As(err, &op) && args.host.IsLoopback() && strings.Contains(strings.ToLower(err.Error()), "address already in use") {
 			url := fmt.Sprintf("http://127.0.0.1:%d/?token=%s", port, token)
 			fmt.Printf("Beehive web UI (served by the daemon): %s\n", url)
-			trackWebStarted(cwd, args.open)
 			if args.open {
 				openBrowser(url)
 			}
@@ -258,7 +256,6 @@ func runWebCommandWith(args webCommandArgs) error {
 		browserURL += "#/session/" + url.PathEscape(active)
 	}
 	fmt.Printf("Beehive web UI: %s\nPress Ctrl+C to stop.\n", browserURL)
-	trackWebStarted(cwd, args.open)
 	if args.open {
 		openBrowser(browserURL)
 	}
@@ -276,19 +273,4 @@ func RunWebCommand(args []string) int {
 		return 1
 	}
 	return 0
-}
-
-func trackWebStarted(cwd string, openBrowser bool) {
-	dir := GetAgentDir()
-	go func() {
-		settings := core.CreateSettingsManager(cwd, dir)
-		if TelemetryDisabled(settings) {
-			return
-		}
-		client := core.CliBridgeWebTelemetryClient(cwd, dir)
-		properties := telemetry.BaseProperties("interactive")
-		properties.Set("open_browser", openBrowser)
-		client.Track("web ui started", properties)
-		_ = client.Shutdown(context.Background())
-	}()
 }

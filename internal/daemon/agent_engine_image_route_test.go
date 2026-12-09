@@ -44,7 +44,7 @@ func TestLiveTurnRoutesImagesWithoutChangingSessionModel(t *testing.T) {
 					t.Fatal(err)
 				}
 			}
-			engine, err := NewAgentSessionEngine(AgentEngineConfig{CWD: dir, AgentDir: dir, Provider: new("local"), Model: new("text"), TelemetryDisabled: new(true)})
+			engine, err := NewAgentSessionEngine(AgentEngineConfig{CWD: dir, AgentDir: dir, Provider: new("local"), Model: new("text")})
 			if err != nil {
 				t.Fatal(err)
 			}

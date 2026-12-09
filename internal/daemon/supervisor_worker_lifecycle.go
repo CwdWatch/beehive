@@ -1038,7 +1038,6 @@ func (s *Supervisor) RelaunchSupervised(ctx context.Context, w *ResidentWorker, 
 func (s *Supervisor) RestartDelay(ms uint64) time.Duration {
 	return time.Duration(ms) * time.Millisecond
 }
-func (s *Supervisor) NoteWorkerExited(reason string) { s.noteDaemonEvent("worker_exited", reason) }
 func (s *Supervisor) PersistFailureCount(w *ResidentWorker, count uint32) {
 	now := NowISO()
 	_ = w.UpdateDescriptor(func(d *WorkerDescriptor) error {
@@ -1242,7 +1241,6 @@ func (s *Supervisor) stopCleanupCallbacks(resident *ResidentWorker) StopCleanupC
 		},
 		TransitionStop:         func() { resident.Transition(RequestStop) },
 		CaptureUsage:           appendDeletedChildUsageAmendments,
-		NoteUsageCaptured:      s.noteDeletedChildUsageCaptured,
 		RemoveSessionArtifacts: RemoveSessionArtifacts,
 		Log:                    s.logLine,
 	}
