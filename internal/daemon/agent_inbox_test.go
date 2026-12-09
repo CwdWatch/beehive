@@ -8,6 +8,21 @@ import (
 	"github.com/csmoke66/beehive/internal/core"
 )
 
+func TestInboxAdmissionRejectsDeliveryAfterMessagingPaused(t *testing.T) {
+	engine := &AgentSessionEngine{}
+	inbox := core.NewMemorySessionInbox()
+	engine.SetInbox(inbox)
+	worker := NewWorker(WorkerConfig{}, engine)
+	worker.agentMessages.SetPaused(true)
+	_, err := worker.AdmitInboxNotice(inbox, engine, core.InboxNotice{Class: core.InboxClassAgentMessage, Text: "late"}, LaneSteering, nil)
+	if err == nil {
+		t.Fatal("paused agent message was admitted")
+	}
+	if count, _, _ := inbox.Count(); count != 0 {
+		t.Fatalf("paused message persisted: %d", count)
+	}
+}
+
 func TestAgentInboxDeliveryResumesStoppedSession(t *testing.T) {
 	engine := &AgentSessionEngine{}
 	inbox := core.NewMemorySessionInbox()

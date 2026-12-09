@@ -241,6 +241,9 @@ func (w *Worker) admitInboxNotice(engine *AgentSessionEngine, inbox *core.Sessio
 	if closed != nil && closed() {
 		return false, fmt.Errorf("Target session is closed")
 	}
+	if notice.Class == core.InboxClassAgentMessage && w.agentMessages.Paused() {
+		return false, fmt.Errorf("Agent messaging is paused")
+	}
 	if !engine.IsLiveInbox(inbox) {
 		return false, fmt.Errorf("Target session is closed")
 	}
@@ -350,6 +353,9 @@ func (w *Worker) AdmitClosedSessionInboxNotice(inbox *core.SessionInbox, engine 
 	defer w.recoveryMu.Unlock()
 	w.Mu.Lock()
 	defer w.Mu.Unlock()
+	if notice.Class == core.InboxClassAgentMessage && w.agentMessages.Paused() {
+		return false, fmt.Errorf("Agent messaging is paused")
+	}
 	engine.inboxMu.Lock()
 	defer engine.inboxMu.Unlock()
 	if engine.inbox != inbox || !engine.SessionIsClosed() {
