@@ -118,6 +118,7 @@ func (s *appState) bridge(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 }
+
 const maxWebSocketMessage = 100 << 20
 
 func readFrame(r io.Reader) (byte, bool, []byte, error) {

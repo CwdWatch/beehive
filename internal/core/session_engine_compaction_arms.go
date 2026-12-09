@@ -195,6 +195,7 @@ func (s *AgentSession) DropFailedGoalContinuation() {
 		*messages = result
 	})
 }
+
 // LastTurnActivity reports whether the assistant called a tool since the latest user message or
 // goal context row.
 func (s *AgentSession) LastTurnActivity() TurnActivity {
