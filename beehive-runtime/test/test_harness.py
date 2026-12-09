@@ -847,19 +847,25 @@ class HarnessStateTest(unittest.TestCase):
             with self.assertRaisesRegex(RuntimeError, "harness state corrupt"):
                 rlm.rlm.harness.create_memory("New", "Must not vanish")
 
+    def test_corrupt_state_is_not_overwritten_by_mutation(self) -> None:
+        with tempfile.TemporaryDirectory() as temp_dir:
+            state_path = Path(temp_dir) / "harness_state.json"
+            state = HarnessState(state_path)
+            damaged = '{"entries":{"memory":{"lost":'
+            state_path.write_text(damaged, encoding="utf-8")
+            with self.assertRaisesRegex(RuntimeError, "harness state"):
+                state.create_memory("New", "Must not replace damaged data")
+            self.assertEqual(state_path.read_text(encoding="utf-8"), damaged)
+
     def test_load_tolerates_corrupt_or_non_object_state(self) -> None:
         for payload in ("not json at all", "null", "[]", '"a string"', "123"):
             with tempfile.TemporaryDirectory() as temp_dir:
                 state_path = Path(temp_dir) / "harness_state.json"
                 state_path.write_text(payload, encoding="utf-8")
 
-                state = HarnessState(state_path)
-
-                self.assertEqual(state.list(), [])
-                self.assertEqual(state.refinements, [])
-                # The store must remain usable and self-heal on the next write.
-                created = state.create_memory("Recovered", "Works after corruption.", id="recovered")
-                self.assertEqual(HarnessState(state_path).get("memory", "recovered").content, created.content)
+                with self.assertRaisesRegex(RuntimeError, "harness state"):
+                    HarnessState(state_path)
+                self.assertEqual(state_path.read_text(encoding="utf-8"), payload)
 
     def test_update_skill_preserves_omitted_arguments(self) -> None:
         with tempfile.TemporaryDirectory() as temp_dir:

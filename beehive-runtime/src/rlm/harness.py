@@ -569,14 +569,10 @@ class HarnessState:
         try:
             with self.file_path.open("r", encoding="utf-8") as f:
                 data = json.load(f)
-        except (OSError, ValueError):
-            # A corrupt or unreadable state file must not crash the kernel or block
-            # refinement. Treat it as empty; the next save() rewrites it cleanly.
-            data = {}
-        # json.load returns non-dict types for valid JSON like `null`, `[]`, or a bare
-        # string; coerce those to an empty object before attribute access.
+        except (OSError, ValueError) as exc:
+            raise RuntimeError(f"cannot read harness state {self.file_path}: {exc}") from exc
         if not isinstance(data, dict):
-            data = {}
+            raise RuntimeError(f"invalid harness state {self.file_path}: expected an object")
 
         entries: dict[HarnessKind, dict[str, HarnessEntry]] = {kind: {} for kind in _KINDS}
         raw_entries = data.get("entries", {})
