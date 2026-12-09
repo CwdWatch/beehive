@@ -54,6 +54,12 @@ func (c *LinkAgentObserveController) rosterAndIdentity() ([]any, FamilyIdentity,
 	if !ok {
 		return nil, FamilyIdentity{}, fmt.Errorf("Supervisor returned invalid agent roster: missing sessions")
 	}
+	for _, value := range rows {
+		row, ok := value.(map[string]any)
+		if !ok || observeRowID(row) == "" {
+			return nil, FamilyIdentity{}, fmt.Errorf("Supervisor returned invalid agent roster row")
+		}
+	}
 	return rows, FamilyIdentityFromSummary(c.ownSummary(), c.ActiveSessionID), nil
 }
 func (c *LinkAgentObserveController) childActiveIDs() []string {

@@ -53,9 +53,11 @@ func observeFixture(t *testing.T, roster, messages any) *LinkAgentObserveControl
 }
 
 func TestObserveRejectsMissingRoster(t *testing.T) {
-	controller := observeFixture(t, map[string]any{}, nil)
-	if _, err := controller.ListAgents(core.AgentListNuclearFamily); err == nil {
-		t.Fatal("missing roster silently accepted")
+	for _, roster := range []map[string]any{{}, {"sessions": []any{"not a session"}}} {
+		controller := observeFixture(t, roster, nil)
+		if _, err := controller.ListAgents(core.AgentListNuclearFamily); err == nil {
+			t.Errorf("invalid roster silently accepted: %#v", roster)
+		}
 	}
 }
 
