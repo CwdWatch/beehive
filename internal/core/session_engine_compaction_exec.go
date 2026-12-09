@@ -37,10 +37,6 @@ type SummarySlice struct {
 }
 type SummaryDeltaSink func(string)
 
-type summaryRefusalError struct{ message string }
-
-func (e *summaryRefusalError) Error() string { return e.message }
-
 func BuildSummarizationPrompt(customInstructions, previousSummary *string) string {
 	base := SummarizationPrompt
 	if previousSummary != nil {
@@ -185,9 +181,6 @@ func CompleteSummaryCall(model *types.Model, sessionID string, apiKey *string, h
 		truncated = true
 	case types.StopReasonError:
 		message := stringValue(assistant.ErrorMessage, "Unknown error")
-		if assistant.StopReasonRaw != nil && *assistant.StopReasonRaw == "refusal" {
-			return SummarySlice{}, &summaryRefusalError{message: failure + ": " + message}
-		}
 		return SummarySlice{}, fmt.Errorf("%s: %s", failure, message)
 	default:
 		return SummarySlice{}, fmt.Errorf("%s: the summary stopped with reason %s", failure, assistant.StopReason)

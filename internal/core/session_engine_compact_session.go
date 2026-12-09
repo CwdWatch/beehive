@@ -2,7 +2,6 @@ package core
 
 import (
 	"encoding/json"
-	"errors"
 	"strings"
 	"sync"
 
@@ -310,21 +309,44 @@ func SummarizeAttempt(attempt CompactionAttempt, options CompactOptions, bill *S
 		}
 	}
 	if err != nil {
-		var refusal *summaryRefusalError
-		if !errors.As(err, &refusal) {
-			return PreparedCompaction{}, err
+		if abortErr := agent.ThrowIfAbortedSignal(options.Abort); abortErr != nil {
+			return PreparedCompaction{}, abortErr
+		}
+		originalError := err
+		messages := append(append([]AgentMessage(nil), attempt.History...), attempt.TurnPrefixMessages...)
+		if len(messages) > 1 {
+			mid := len(messages) / 2
+			previous := attempt.PreviousSummary
+			var slicedUsage types.Usage
+			for _, slice := range [][]AgentMessage{messages[:mid], messages[mid:]} {
+				request := BuildSummarizationRequest(slice, options.CustomInstructions, previous, attempt.RecentStateAnchor)
+				history, err = SummaryCallWithRetry(attempt.SemanticCompaction, bill, model, attempt.SessionID, apiKey, headers, historyMax, request, nil, options.Abort, "Sliced summarization failed")
+				if err != nil {
+					break
+				}
+				if history.Usage != nil {
+					addUsage(&slicedUsage, *history.Usage)
+				}
+				previous = &history.Summary
+			}
+			if err == nil {
+				history.Usage = &slicedUsage
+			}
 		}
 		if abortErr := agent.ThrowIfAbortedSignal(options.Abort); abortErr != nil {
 			return PreparedCompaction{}, abortErr
 		}
-		var fallback strings.Builder
-		fallback.WriteString("[Compaction summary request failed: " + err.Error() + ". The following is a truncated copy of the prior conversation, not a model-generated summary. Full history remains in the session transcript.]\n\n")
-		if attempt.PreviousSummary != nil {
-			fallback.WriteString("[Previous summary]: " + *attempt.PreviousSummary + "\n\n")
+		if err != nil {
+			var fallback strings.Builder
+			fallback.WriteString("[Compaction summary request failed: " + originalError.Error() + ". The following is a truncated copy of the prior conversation, not a model-generated summary. Full history remains in the session transcript.]\n\n")
+			if attempt.PreviousSummary != nil {
+				fallback.WriteString("[Previous summary]: " + *attempt.PreviousSummary + "\n\n")
+			}
+			fallback.WriteString(SerializeSummaryConversation(messages))
+			history = SummarySlice{Summary: truncateForSummary(fallback.String(), 48000)}
+		} else {
+			history.Summary = "[Initial compaction summary request failed: " + originalError.Error() + "; recovered using smaller slices.]\n\n" + history.Summary
 		}
-		fallback.WriteString(SerializeSummaryConversation(attempt.History))
-		fallback.WriteString("\n\n" + SerializeSummaryConversation(attempt.TurnPrefixMessages))
-		history = SummarySlice{Summary: truncateForSummary(fallback.String(), 48000)}
 		turnPrefix = nil
 		if options.SummaryDelta != nil {
 			options.SummaryDelta(history.Summary)
