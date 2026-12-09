@@ -50,7 +50,10 @@ func (c *LinkAgentObserveController) rosterAndIdentity() ([]any, FamilyIdentity,
 	if !ok {
 		return nil, FamilyIdentity{}, fmt.Errorf("Supervisor returned invalid agent roster")
 	}
-	rows, _ := payload["sessions"].([]any)
+	rows, ok := payload["sessions"].([]any)
+	if !ok {
+		return nil, FamilyIdentity{}, fmt.Errorf("Supervisor returned invalid agent roster: missing sessions")
+	}
 	return rows, FamilyIdentityFromSummary(c.ownSummary(), c.ActiveSessionID), nil
 }
 func (c *LinkAgentObserveController) childActiveIDs() []string {
