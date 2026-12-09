@@ -72,6 +72,10 @@ func heartbeatCatalogSignature(jobs []AgentCronJob) string {
 		Prompt          string            `json:"prompt"`
 		Schedule        AgentCronSchedule `json:"schedule"`
 		CreatedAt       string            `json:"createdAt"`
+		NextRunAt       *string           `json:"nextRunAt"`
+		LastRunAt       *string           `json:"lastRunAt"`
+		LastError       *string           `json:"lastError"`
+		RunCount        uint64            `json:"runCount"`
 	}
 	entries := make([]entry, 0)
 	for _, job := range jobs {
@@ -83,6 +87,7 @@ func heartbeatCatalogSignature(jobs []AgentCronJob) string {
 			DeliveryMode: job.DeliveryMode, ActiveSessionID: job.ActiveSessionID,
 			SessionID: job.SessionID, SessionFile: job.SessionFile, Cwd: job.Cwd,
 			Label: job.Label, Prompt: job.Prompt, Schedule: job.Schedule, CreatedAt: job.CreatedAt,
+			NextRunAt: job.NextRunAt, LastRunAt: job.LastRunAt, LastError: job.LastError, RunCount: job.RunCount,
 		})
 	}
 	sort.SliceStable(entries, func(i, j int) bool { return entries[i].ID < entries[j].ID })

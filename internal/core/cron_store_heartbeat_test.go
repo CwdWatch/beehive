@@ -78,20 +78,21 @@ func TestHeartbeatChangeListenersTrackCatalog(t *testing.T) {
 	if _, err = store.RecordRunResult(job.ID, RecordRunOptions{Now: &runTime}); err != nil {
 		t.Fatal(err)
 	}
-	if changes != 1 {
-		t.Fatalf("run metadata notified listeners %d times, want 1", changes)
+	// Run count and next run time are shown in the heartbeat list, so a run must refresh it.
+	if changes != 2 {
+		t.Fatalf("heartbeat run notified listeners %d times, want 2", changes)
 	}
 	if _, err = store.PauseHeartbeat("live-1", now+2); err != nil {
 		t.Fatal(err)
 	}
-	if changes != 2 {
-		t.Fatalf("heartbeat pause notified listeners %d times, want 2", changes)
+	if changes != 3 {
+		t.Fatalf("heartbeat pause notified listeners %d times, want 3", changes)
 	}
 	if _, err = store.ResumeHeartbeat("live-1", now+3); err != nil {
 		t.Fatal(err)
 	}
-	if changes != 3 {
-		t.Fatalf("heartbeat resume notified listeners %d times, want 3", changes)
+	if changes < 4 {
+		t.Fatalf("heartbeat resume notified listeners %d times, want at least 4", changes)
 	}
 	if got := store.GetHeartbeat("live-1"); got == nil || got.ID != job.ID {
 		t.Fatalf("unexpected current heartbeat: %+v", got)

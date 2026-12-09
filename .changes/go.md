@@ -18,3 +18,4 @@
 - Fixed a session with an active goal staying asleep after a daemon restart when it happened to be idle at the time.
 - Fixed a subagent failing to message its parent (`no parent agent matches receiver`) when the parent session was not running; the parent is now woken to receive it.
 - Stopped subagents flooding their parent with empty "finished its turn" notices while they wait for background work.
+- Fixed the heartbeat list showing "0 runs · next now" after a heartbeat ran; it now refreshes with the run count and next run time.

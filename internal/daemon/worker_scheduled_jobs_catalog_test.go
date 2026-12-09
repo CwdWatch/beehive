@@ -38,13 +38,14 @@ func TestWorkerCronStoreNotifiesOnlyHeartbeatCatalogChanges(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	if changes != 1 {
-		t.Fatalf("dispatch metadata: got %d notifications, want 1", changes)
+	// The heartbeat's claim and its run result change what the heartbeat list shows.
+	if changes != 3 {
+		t.Fatalf("dispatch metadata: got %d notifications, want 3", changes)
 	}
 	if _, err := store.ManageHeartbeat("live", heartbeat.ID, core.HeartbeatManagementPause, now+300002); err != nil {
 		t.Fatal(err)
 	}
-	if changes != 2 {
-		t.Fatalf("heartbeat pause: got %d notifications, want 2", changes)
+	if changes != 4 {
+		t.Fatalf("heartbeat pause: got %d notifications, want 4", changes)
 	}
 }
