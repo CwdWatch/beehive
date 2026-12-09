@@ -97,7 +97,6 @@ func (s *Supervisor) executeTransportClientCommand(request clientCommandContext)
 			policy = core.ProviderStatusRefetch
 		}
 		providers := core.ProviderStatuses(s.options.AgentDir, policy)
-		s.noteProviderStatusViewed(providers, policy)
 		return respond(map[string]any{"providers": providers}, nil), true
 	default:
 		return ClientDispatchResult{}, false

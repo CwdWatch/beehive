@@ -13,7 +13,7 @@ import (
 
 func TestWorkerGoalPromptEndToEnd(t *testing.T) {
 	dir := t.TempDir()
-	engine, err := NewAgentSessionEngine(AgentEngineConfig{CWD: dir, AgentDir: dir, TelemetryDisabled: new(true)})
+	engine, err := NewAgentSessionEngine(AgentEngineConfig{CWD: dir, AgentDir: dir})
 	if err != nil {
 		t.Fatal(err)
 	}

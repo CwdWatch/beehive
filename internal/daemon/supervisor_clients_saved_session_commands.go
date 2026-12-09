@@ -284,11 +284,9 @@ func (s *Supervisor) executeSavedSessionClientCommand(request clientCommandConte
 				if err != nil {
 					s.logLine("failed to append RLM ledger delete tombstone: " + err.Error())
 				} else {
-					captured, err := tombstoneSavedSessionDeleteCaptured(ledger, capture)
+					_, err := tombstoneSavedSessionDeleteCaptured(ledger, capture)
 					if err != nil {
 						s.logLine("failed to append RLM ledger delete tombstone: " + err.Error())
-					} else if captured > 0 {
-						s.noteDeletedChildUsageCaptured("saved_delete", captured)
 					}
 				}
 			}

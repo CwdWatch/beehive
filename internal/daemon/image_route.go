@@ -142,11 +142,9 @@ func (e *AgentSessionEngine) resolveImageEpisodeRoute(model types.Model, thinkin
 	}
 	selector := route.Model.Provider + "/" + route.Model.ID
 	if err := AssertModelAllowed(LoadModelAllowlist(cwd, e.config.AgentDir), selector); err != nil {
-		e.noteModelRefused("image_route", selector)
 		return nil, err
 	}
 	if err := AssertModelAllowed(e.modelSelectionPolicy(), selector); err != nil {
-		e.noteModelRefused("image_route", selector)
 		return nil, err
 	}
 	return &core.ResolvedImageModel{Model: *route.Model, ThinkingLevel: route.ThinkingLevel, ServiceTier: route.ServiceTier}, nil

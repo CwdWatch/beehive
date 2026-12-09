@@ -500,18 +500,6 @@ func (s *Supervisor) routeClientCommand(request clientCommandContext) ClientDisp
 			}
 			return ClientDispatchResult{Frames: [][]byte{marshalClientFailure(envelope.ID, envelope.Type, resolution.Error)}}
 		}
-		if command.Type == "attach" || command.Type == "reattach" {
-			var attach struct {
-				TelemetryDisabled *bool `json:"telemetryDisabled"`
-			}
-			_ = json.Unmarshal(envelope.Command, &attach)
-			if attach.TelemetryDisabled != nil && *attach.TelemetryDisabled {
-				descriptor := resolution.Worker.DescriptorSnapshot()
-				if descriptor.TelemetryDisabled == nil || !*descriptor.TelemetryDisabled {
-					return ClientDispatchResult{Frames: [][]byte{marshalClientFailure(envelope.ID, envelope.Type, "Cannot attach to this active agent while telemetry is disabled for the current invocation. Stop the agent and retry so it can restart without telemetry.")}}
-				}
-			}
-		}
 		typeName, payload, payloadErr := ClientCommandPayload(envelope.Command, clientID)
 		if payloadErr != nil {
 			return ClientDispatchResult{Frames: [][]byte{marshalClientFailure(envelope.ID, envelope.Type, payloadErr.Error())}}
@@ -669,7 +657,6 @@ func (s *Supervisor) routeClientCommand(request clientCommandContext) ClientDisp
 				}
 			}
 		} else if command.Type == "detach" && typed.Success {
-			s.noteDaemonEvent("detach", "")
 			connection.attached.Detach(s.subscribers, resolution.Worker.WorkerID)
 		} else if command.Type == "kill" && !plainKill && typed.Success {
 			if err := s.stopWorker(ctx, resolution.Worker); err != nil {

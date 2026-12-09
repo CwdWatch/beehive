@@ -205,7 +205,6 @@ func (r *TurnRunner) countIgnoredWake() {
 	if !paused {
 		return
 	}
-	engine.NoteBackgroundWakesPaused()
 	r.Worker.PushRosterDelta()
 }
 

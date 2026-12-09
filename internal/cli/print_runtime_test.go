@@ -27,7 +27,7 @@ func TestHeadlessBuildRegistersSemanticEdge(t *testing.T) {
 		if err := os.WriteFile(filepath.Join(dir, "models.json"), []byte(models), 0o600); err != nil {
 			t.Fatal(err)
 		}
-		options := &RunOptions{Config: RuntimeConfig{Cwd: dir, AgentDir: dir, Provider: new("fixture"), Model: new("one"), TelemetryDisabled: true}}
+		options := &RunOptions{Config: RuntimeConfig{Cwd: dir, AgentDir: dir, Provider: new("fixture"), Model: new("one")}}
 		headless, err := buildEngine(t.Context(), options, nil, manager, "print", HeadlessEmbedding{Kind: kind})
 		if err != nil {
 			t.Fatal(err)

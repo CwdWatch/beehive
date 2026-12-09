@@ -222,18 +222,6 @@ async def host_request(data: dict[str, Any]) -> dict[str, Any]:
         _pending_host.pop(rid, None)
 
 
-def notify_host(data: dict[str, Any]) -> None:
-    """Send one typed host request without awaiting its reply (adoption telemetry).
-
-    The host's reply finds no pending future and is dropped. Outside a serving
-    kernel there is nobody to tell, so this does nothing.
-    """
-    if _loop is None or _host_closed:
-        return
-    _check_payload("host_request", data)
-    _send({"event": "host_request", "id": uuid.uuid4().hex, "data": data})
-
-
 def _fail_pending_host_requests() -> None:
     """Loop-thread half of teardown: no host reply can arrive anymore, so every
     awaiting cell must unblock or the queued shutdown would never be served."""

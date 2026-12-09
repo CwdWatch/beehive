@@ -54,7 +54,7 @@ done
 	t.Setenv("BEEHIVE_PLUGIN_PYTHON", host)
 	t.Setenv("BEEHIVE_KERNEL_PYTHON", "/bin/false")
 	script := `{"responses":["fixture reply"]}`
-	engine, err := NewAgentSessionEngine(AgentEngineConfig{CWD: dir, AgentDir: dir, FauxScript: &script, TelemetryDisabled: new(true)})
+	engine, err := NewAgentSessionEngine(AgentEngineConfig{CWD: dir, AgentDir: dir, FauxScript: &script})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -129,7 +129,7 @@ done
 	t.Setenv("BEEHIVE_PLUGIN_PYTHON", host)
 	t.Setenv("BEEHIVE_KERNEL_PYTHON", "/bin/false")
 	script := `{"responses":[{"content":[{"type":"toolCall","id":"fixture","name":"fixture_echo","arguments":{}}],"stopReason":"toolUse"},"final answer"]}`
-	engine, err := NewAgentSessionEngine(AgentEngineConfig{CWD: dir, AgentDir: dir, FauxScript: &script, TelemetryDisabled: new(true)})
+	engine, err := NewAgentSessionEngine(AgentEngineConfig{CWD: dir, AgentDir: dir, FauxScript: &script})
 	if err != nil {
 		t.Fatal(err)
 	}

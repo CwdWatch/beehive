@@ -518,7 +518,6 @@ func (e *AgentSessionEngine) runPromptInner(ctx context.Context, admission TurnA
 				recorder.ClearTurnRetry()
 			}
 		}
-		handles.Session.Telemetry.NoteAutoRetryEvent(event)
 		if trackedEmit == nil {
 			return nil
 		}
@@ -1033,15 +1032,6 @@ func (e *AgentSessionEngine) ClearProgressNote() {
 	}
 }
 
-func (e *AgentSessionEngine) NoteBackgroundWakesPaused() {
-	e.buildMu.Lock()
-	session := e.session
-	e.buildMu.Unlock()
-	if engine, ok := session.(*core.SessionEngine); ok && engine.Telemetry != nil {
-		engine.Telemetry.NoteBackgroundWakesPaused()
-	}
-}
-
 func (e *AgentSessionEngine) beginChildTurn()            { e.childTurnReplied.Store(false) }
 func (e *AgentSessionEngine) noteParentMessage()         { e.childTurnReplied.Store(true) }
 func (e *AgentSessionEngine) childTurnNeedsNotice() bool { return !e.childTurnReplied.Load() }
@@ -1157,27 +1147,6 @@ func (e *AgentSessionEngine) AfterAutonomousTurn(ctx context.Context, stopReason
 	driver := e.autonomousDriver
 	e.autonomousDriverMu.RUnlock()
 	return driver.AfterTurn(ctx, &e.autonomousState, stopReason)
-}
-
-// EndTelemetry finalizes the live session's telemetry exactly once.
-func (e *AgentSessionEngine) EndTelemetry() {
-	e.buildMu.Lock()
-	session := e.session
-	e.buildMu.Unlock()
-	if engine, ok := session.(*core.SessionEngine); ok && engine.Telemetry != nil {
-		engine.Telemetry.EndWithoutWaiting()
-	}
-}
-
-// ArchiveSessionTelemetry reports `session archived`, then finalizes the telemetry.
-func (e *AgentSessionEngine) ArchiveSessionTelemetry() {
-	e.buildMu.Lock()
-	session := e.session
-	e.buildMu.Unlock()
-	if engine, ok := session.(*core.SessionEngine); ok && engine.Telemetry != nil {
-		engine.Telemetry.NoteArchived()
-		_ = engine.Telemetry.End(context.Background())
-	}
 }
 
 // TeardownForReplacement retires the current runtime so its next use rebuilds cold.

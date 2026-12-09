@@ -33,7 +33,7 @@ func TestFailoverModelChangeOrderAroundAssistant(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	engine, err := NewAgentSessionEngine(AgentEngineConfig{CWD: dir, AgentDir: dir, Provider: new("primary"), Model: new("shared"), TelemetryDisabled: new(true)})
+	engine, err := NewAgentSessionEngine(AgentEngineConfig{CWD: dir, AgentDir: dir, Provider: new("primary"), Model: new("shared")})
 	if err != nil {
 		t.Fatal(err)
 	}

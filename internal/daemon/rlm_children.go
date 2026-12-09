@@ -175,7 +175,6 @@ type rlmChildSessionsExtra struct {
 	runningChanged        chan struct{}
 	runningSubscribers    []chan bool
 	settleNotify          chan struct{}
-	modelRefusalTelemetry core.TelemetryEventSink
 	usageSinkMu           sync.RWMutex
 	usageSink             ChildUsageSink
 	semanticEdgesMu       sync.RWMutex
