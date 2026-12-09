@@ -1009,7 +1009,7 @@ print("PYGOAL" + "SUCCESS")
 	t.Run("concurrent wake and open serialize on session file", func(t *testing.T) {
 		path := filepath.Join(dir, "concurrent-wake-open.jsonl")
 		writeWorkerSavedSession(t, path, "concurrent-wake-open")
-		payload, err := json.Marshal(map[string]any{"sessionPath": path, "config": map[string]any{"provider": "local", "model": "text", "cwd": dir}})
+		payload, err := json.Marshal(map[string]any{"sessionPath": path, "config": map[string]any{"provider": "openai", "model": "text", "cwd": dir}})
 		if err != nil {
 			t.Fatal(err)
 		}
