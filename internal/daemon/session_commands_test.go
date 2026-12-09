@@ -7,12 +7,14 @@ import (
 )
 
 func TestParsePromptSessionCommand(t *testing.T) {
-	c := parsePromptSessionCommand("/goal status")
+	c := parsePromptSessionCommand("  /goal status")
 	if c == nil || c.Name != "goal" || c.Args != "status" {
 		t.Fatalf("command: %#v", c)
 	}
-	if parsePromptSessionCommand("/model") != nil || parsePromptSessionCommand("plain prompt") != nil {
-		t.Fatal("non-session command parsed")
+	for _, text := range []string{"/model", "plain prompt", "goal status", "refine this", "compact context"} {
+		if parsePromptSessionCommand(text) != nil {
+			t.Fatalf("non-session command parsed: %q", text)
+		}
 	}
 }
 func TestCustomMessageValue(t *testing.T) {

@@ -187,6 +187,17 @@ func (w *Worker) HandleWaitForIdle(ctx context.Context) DaemonResponse {
 // HandleCompaction runs one explicit compaction and preserves the wire result
 // shape used by the worker command protocol.
 func (w *Worker) HandleCompaction(ctx context.Context, payload json.RawMessage) DaemonResponse {
+	return w.handleCompaction(ctx, payload, compactionExternal)
+}
+
+type compactionAdmission uint8
+
+const (
+	compactionExternal compactionAdmission = iota
+	compactionQueued
+)
+
+func (w *Worker) handleCompaction(ctx context.Context, payload json.RawMessage, admission compactionAdmission) DaemonResponse {
 	const command = "compact"
 	if err := w.requireCreated(command); err != nil {
 		return responseFailure(nil, command, err.Error(), nil)
@@ -216,49 +227,51 @@ func (w *Worker) HandleCompaction(ctx context.Context, payload json.RawMessage) 
 		}
 		return responseSuccess(nil, command, map[string]any{"scheduled": engine.ScheduleBoundaryCompaction(customInstructions)})
 	}
-	w.recoveryMu.Lock()
-	w.Mu.Lock()
-	wasSuppressAbortedRow := w.Core.SuppressAbortedRow
-	if journal := w.recoveryJournal; journal != nil {
-		lanes := queueLanes(w.Core)
-		var sessionID string
-		var sessionFile *string
-		if w.Core.Store != nil {
-			sessionID, sessionFile = w.Core.Store.Header.ID, &w.Core.Store.Path
-		}
-		if err := journal.RecordQueueCheckpoint(w.Core.ActiveSessionID, sessionID, sessionFile, w.Core.Busy || len(lanes.Steering) != 0 || len(lanes.FollowUp) != 0, "queue_suspended", lanes.Steering, lanes.FollowUp, true); err != nil {
-			w.Mu.Unlock()
-			w.recoveryMu.Unlock()
-			return responseFailure(nil, command, "Could not persist queue suspension state", nil)
-		}
-	}
-	w.Core.QueuedInputSuspended = true
-	if busy {
-		w.Core.AbortRequested = true
-		w.Core.TurnCancelled = true
-		w.Core.SuppressAbortedRow = true
-	}
-	w.Mu.Unlock()
-	w.recoveryMu.Unlock()
-	defer func() {
+	if admission == compactionExternal {
+		w.recoveryMu.Lock()
 		w.Mu.Lock()
-		w.Core.SuppressAbortedRow = wasSuppressAbortedRow
+		wasSuppressAbortedRow := w.Core.SuppressAbortedRow
+		if journal := w.recoveryJournal; journal != nil {
+			lanes := queueLanes(w.Core)
+			var sessionID string
+			var sessionFile *string
+			if w.Core.Store != nil {
+				sessionID, sessionFile = w.Core.Store.Header.ID, &w.Core.Store.Path
+			}
+			if err := journal.RecordQueueCheckpoint(w.Core.ActiveSessionID, sessionID, sessionFile, w.Core.Busy || len(lanes.Steering) != 0 || len(lanes.FollowUp) != 0, "queue_suspended", lanes.Steering, lanes.FollowUp, true); err != nil {
+				w.Mu.Unlock()
+				w.recoveryMu.Unlock()
+				return responseFailure(nil, command, "Could not persist queue suspension state", nil)
+			}
+		}
+		w.Core.QueuedInputSuspended = true
+		if busy {
+			w.Core.AbortRequested = true
+			w.Core.TurnCancelled = true
+			w.Core.SuppressAbortedRow = true
+		}
 		w.Mu.Unlock()
-		w.signalStateChanged()
-	}()
-	if busy || compacting {
-		if engine, ok := w.Engine.(interface{ AbortCompaction() bool }); ok {
-			engine.AbortCompaction()
-		}
-		if busy && w.Engine != nil {
-			w.Engine.AbortInFlightTurn()
-		}
-		if err := w.WaitForIdle(ctx); err != nil {
-			return responseFailure(nil, command, err.Error(), nil)
-		}
-		if compacting {
-			if err := w.WaitForSettled(ctx); err != nil {
+		w.recoveryMu.Unlock()
+		defer func() {
+			w.Mu.Lock()
+			w.Core.SuppressAbortedRow = wasSuppressAbortedRow
+			w.Mu.Unlock()
+			w.signalStateChanged()
+		}()
+		if busy || compacting {
+			if engine, ok := w.Engine.(interface{ AbortCompaction() bool }); ok {
+				engine.AbortCompaction()
+			}
+			if busy && w.Engine != nil {
+				w.Engine.AbortInFlightTurn()
+			}
+			if err := w.WaitForIdle(ctx); err != nil {
 				return responseFailure(nil, command, err.Error(), nil)
+			}
+			if compacting {
+				if err := w.WaitForSettled(ctx); err != nil {
+					return responseFailure(nil, command, err.Error(), nil)
+				}
 			}
 		}
 	}
@@ -385,7 +398,9 @@ func (w *Worker) HandleCompaction(ctx context.Context, payload json.RawMessage) 
 					engine.ReleaseGoalContinuationHandle(continuation.PendingHandle)
 				}
 			}
-			w.resumeQueuedInput()
+			if admission == compactionExternal {
+				w.resumeQueuedInput()
+			}
 			goalContinueScheduled = true
 		}
 	}

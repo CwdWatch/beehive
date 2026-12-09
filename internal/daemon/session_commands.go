@@ -6,6 +6,8 @@ import (
 	"fmt"
 	"strings"
 	"time"
+
+	"github.com/csmoke66/beehive/internal/core"
 )
 
 // SessionSlashCommand is a parsed daemon-side command that never enters model completion.
@@ -13,20 +15,11 @@ type SessionSlashCommand struct{ Name, Args, Text string }
 
 // parsePromptSessionCommand parses the session commands handled before turn admission.
 func parsePromptSessionCommand(text string) *SessionSlashCommand {
-	nameEnd := strings.IndexFunc(text, func(r rune) bool { return r == ' ' || r == '\t' || r == '\n' || r == '\r' })
-	name, rest := text, ""
-	if nameEnd >= 0 {
-		name, rest = text[:nameEnd], text[nameEnd:]
-	}
-	if name == "/autonomous" {
-		return &SessionSlashCommand{Name: "autonomous", Args: strings.TrimSpace(rest), Text: text}
-	}
-	switch strings.TrimPrefix(name, "/") {
-	case "compact", "refine", "goal":
-		return &SessionSlashCommand{Name: strings.TrimPrefix(name, "/"), Args: strings.TrimSpace(rest), Text: text}
-	default:
+	command, ok := core.ParseSessionCommand(text, core.BuiltinSlashCommandRegistry())
+	if !ok {
 		return nil
 	}
+	return &SessionSlashCommand{Name: command.Name, Args: command.Args, Text: command.Text}
 }
 
 // customMessageValue returns the role-wrapped custom message row used on the worker wire.

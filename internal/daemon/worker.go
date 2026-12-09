@@ -240,6 +240,36 @@ func (w *Worker) executeTurn(ctx context.Context, lane Lane, batch []QueuedItem,
 	}
 	w.Mu.Unlock()
 	defer func() { turnCancel(); w.Mu.Lock(); w.turnCancel = nil; w.Mu.Unlock() }()
+	if len(batch) == 1 && len(batch[0].CustomMessage) == 0 {
+		command := parsePromptSessionCommand(batch[0].Message)
+		if command != nil && (command.Name == "refine" || command.Name == "autonomous") {
+			return sink.Finish(w.executeWorkerSessionCommand(turnCtx, command, sink))
+		}
+		if command != nil && command.Name == "compact" {
+			echo, err := EngineEventValue("custom_message", map[string]any{"message": customMessageValue(sessionCommandRow(command, sessionSlashCommandType, command.Text, false, "", ""))})
+			if err != nil || !sink.Emit(echo) {
+				return sink.Finish(err)
+			}
+			fields := map[string]any{}
+			if command.Args != "" {
+				fields["customInstructions"] = command.Args
+			}
+			payload, err := json.Marshal(fields)
+			if err != nil {
+				return sink.Finish(err)
+			}
+			response := w.handleCompaction(turnCtx, payload, compactionQueued)
+			if !response.Success && response.Error != nil {
+				row := sessionCommandFailureRow(command, fmt.Errorf("%s", *response.Error))
+				event, encodeErr := EngineEventValue("custom_message", map[string]any{"message": customMessageValue(row)})
+				if encodeErr != nil || !sink.Emit(event) {
+					return sink.Finish(encodeErr)
+				}
+				return sink.Finish(fmt.Errorf("%s", *response.Error))
+			}
+			return sink.Finish(nil)
+		}
+	}
 	if fileBacked {
 		if agentEngine, ok := w.Engine.(*AgentSessionEngine); ok {
 			agentEngine.CapturePromptContextBoundary(promptContextLeaf)
