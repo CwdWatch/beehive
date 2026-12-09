@@ -451,6 +451,7 @@ class HarnessState:
         # mtime of the file as of the last load/save, used to detect out-of-process
         # writes (e.g. the host `/refine` command) and avoid clobbering them.
         self._loaded_mtime: int | None = None
+        self._unreadable_records = False
         self._held_lock: tuple[Path, str] | None = None
         # The proxy's empty fallback must remain constructible for kernel API
         # introspection while disabled; every actual read/write still checks the gate.
@@ -551,6 +552,8 @@ class HarnessState:
             self._held_lock = (lock_path, self._acquire_lock_dir(lock_path))
         try:
             self._sync_from_disk()
+            if self._unreadable_records:
+                raise RuntimeError(f"harness state {self.file_path} contains unrecognized or unreadable records; refusing to overwrite it")
             yield
         finally:
             if self._held_lock is not None:
@@ -564,6 +567,7 @@ class HarnessState:
         _require_refinements_enabled()
         if self.file_path is None or not self.file_path.exists():
             self._loaded_mtime = None
+            self._unreadable_records = False
             return self
         mtime = self._disk_mtime()
         try:
@@ -576,62 +580,77 @@ class HarnessState:
 
         entries: dict[HarnessKind, dict[str, HarnessEntry]] = {kind: {} for kind in _KINDS}
         raw_entries = data.get("entries", {})
+        self._unreadable_records = not isinstance(raw_entries, dict)
         if isinstance(raw_entries, dict):
+            if any(kind not in _KINDS for kind in raw_entries):
+                self._unreadable_records = True
             for kind in _KINDS:
                 raw_kind_entries = raw_entries.get(kind, {})
                 if not isinstance(raw_kind_entries, dict):
+                    self._unreadable_records = True
                     continue
                 for entry_id, raw_entry in raw_kind_entries.items():
-                    if isinstance(raw_entry, dict):
-                        entry_data = {key: value for key, value in raw_entry.items() if key in _ENTRY_FIELDS}
-                        entry_data["id"] = str(entry_id)
-                        entry_data["kind"] = kind
-                        if not isinstance(entry_data.get("title"), str) or not isinstance(
-                            entry_data.get("content"), str
-                        ):
-                            continue
-                        if not isinstance(entry_data.get("path"), str):
-                            entry_data["path"] = "general"
-                        if entry_data.get("scope") not in ("local", "group", "global"):
-                            entry_data["scope"] = self.scope
-                        if not isinstance(entry_data.get("source"), str):
-                            entry_data["source"] = "agent"
-                        version = entry_data.get("version", 1)
-                        if isinstance(version, str):
-                            try:
-                                version = int(version)
-                            except ValueError:
-                                version = 1
-                        if not isinstance(version, int):
+                    if not isinstance(raw_entry, dict):
+                        self._unreadable_records = True
+                        continue
+                    if any(key not in _ENTRY_FIELDS for key in raw_entry):
+                        self._unreadable_records = True
+                    entry_data = {key: value for key, value in raw_entry.items() if key in _ENTRY_FIELDS}
+                    entry_data["id"] = str(entry_id)
+                    entry_data["kind"] = kind
+                    if not isinstance(entry_data.get("title"), str) or not isinstance(
+                        entry_data.get("content"), str
+                    ):
+                        self._unreadable_records = True
+                        continue
+                    if not isinstance(entry_data.get("path"), str):
+                        entry_data["path"] = "general"
+                    if entry_data.get("scope") not in ("local", "group", "global"):
+                        entry_data["scope"] = self.scope
+                    if not isinstance(entry_data.get("source"), str):
+                        entry_data["source"] = "agent"
+                    version = entry_data.get("version", 1)
+                    if isinstance(version, str):
+                        try:
+                            version = int(version)
+                        except ValueError:
                             version = 1
-                        entry_data["version"] = version
-                        if not isinstance(entry_data.get("reference"), dict):
-                            entry_data["reference"] = {}
-                        if not isinstance(entry_data.get("arguments"), dict):
-                            entry_data["arguments"] = {}
-                        if not isinstance(entry_data.get("metadata"), dict):
-                            entry_data["metadata"] = {}
-                        entries[kind][str(entry_id)] = HarnessEntry(**entry_data)
+                    if not isinstance(version, int):
+                        version = 1
+                    entry_data["version"] = version
+                    if not isinstance(entry_data.get("reference"), dict):
+                        entry_data["reference"] = {}
+                    if not isinstance(entry_data.get("arguments"), dict):
+                        entry_data["arguments"] = {}
+                    if not isinstance(entry_data.get("metadata"), dict):
+                        entry_data["metadata"] = {}
+                    entries[kind][str(entry_id)] = HarnessEntry(**entry_data)
         self.entries = entries
 
         self.refinements = []
         raw_refinements = data.get("refinements", [])
-        if isinstance(raw_refinements, list):
+        if not isinstance(raw_refinements, list):
+            self._unreadable_records = True
+        else:
             for raw_event in raw_refinements:
-                if isinstance(raw_event, dict):
-                    event_data = {key: value for key, value in raw_event.items() if key in _REFINEMENT_FIELDS}
-                    if not isinstance(event_data.get("id"), str) or not isinstance(
-                        event_data.get("trigger"), str
-                    ):
-                        continue
-                    changes = event_data.get("changes")
-                    if isinstance(changes, str):
-                        event_data["changes"] = [changes]
-                    elif isinstance(changes, list):
-                        event_data["changes"] = [str(change) for change in changes]
-                    elif not isinstance(changes, list):
-                        continue
-                    self.refinements.append(RefinementEvent(**event_data))
+                if not isinstance(raw_event, dict):
+                    self._unreadable_records = True
+                    continue
+                if any(key not in _REFINEMENT_FIELDS for key in raw_event):
+                    self._unreadable_records = True
+                event_data = {key: value for key, value in raw_event.items() if key in _REFINEMENT_FIELDS}
+                if not isinstance(event_data.get("id"), str) or not isinstance(event_data.get("trigger"), str):
+                    self._unreadable_records = True
+                    continue
+                changes = event_data.get("changes")
+                if isinstance(changes, str):
+                    event_data["changes"] = [changes]
+                elif isinstance(changes, list):
+                    event_data["changes"] = [str(change) for change in changes]
+                else:
+                    self._unreadable_records = True
+                    continue
+                self.refinements.append(RefinementEvent(**event_data))
         self._loaded_mtime = mtime
         return self
 
