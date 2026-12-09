@@ -351,12 +351,18 @@ print("PYGOAL" + "SUCCESS")
 		rows := f.command(map[string]any{"type": "list"})
 		raw, _ := json.Marshal(rows)
 		var firstPath string
+		childrenByName := map[string]string{}
 		var findFirst func(any)
 		findFirst = func(v any) {
 			switch value := v.(type) {
 			case map[string]any:
-				if value["sessionName"] == "sib-first" {
-					firstPath, _ = value["sessionFile"].(string)
+				if name, ok := value["sessionName"].(string); ok {
+					if active, ok := value["activeSessionId"].(string); ok {
+						childrenByName[name] = active
+					}
+					if name == "sib-first" {
+						firstPath, _ = value["sessionFile"].(string)
+					}
 				}
 				for _, nested := range value {
 					findFirst(nested)
@@ -368,8 +374,11 @@ print("PYGOAL" + "SUCCESS")
 			}
 		}
 		findFirst(rows)
-		if firstPath == "" {
-			t.Fatalf("first child path missing: %s", raw)
+		if firstPath == "" || childrenByName["sib-first"] == "" || childrenByName["sib-second"] == "" {
+			t.Fatalf("child identity missing: %s", raw)
+		}
+		for _, name := range []string{"sib-first", "sib-second"} {
+			f.command(map[string]any{"type": "wait_for_idle", "activeSessionId": childrenByName[name]})
 		}
 		restart(t)
 		first := reopen(firstPath)
@@ -407,6 +416,12 @@ print("PYGOAL" + "SUCCESS")
 		}
 		f.command(map[string]any{"type": "prompt_and_wait", "activeSessionId": id(first), "message": "SIBLING_SESSION_PROMPT_FIXTURE"})
 		waitForRecipient("SESSION_NAME_DELIVERED")
+		delete(childrenByName, "sib-second")
+		findFirst(f.command(map[string]any{"type": "list"}))
+		if childrenByName["sib-second"] == "" {
+			t.Fatal("prompted sibling missing from live roster")
+		}
+		f.command(map[string]any{"type": "wait_for_idle", "activeSessionId": childrenByName["sib-second"]})
 		restart(t)
 		first = reopen(firstPath)
 		f.command(map[string]any{"type": "prompt_and_wait", "activeSessionId": id(first), "message": "SIBLING_SEND_FIXTURE"})
