@@ -36,7 +36,7 @@ PLATFORM = $(shell $(GO) env GOOS)-$(if $(filter amd64,$(shell $(GO) env GOARCH)
 package:
 	mkdir -p "$(PACKAGE_OUT)"
 	CGO_ENABLED=0 GOFLAGS=$(GOFLAGS) $(GO) build -trimpath -ldflags "-X github.com/csmoke66/beehive/internal/cli.Version=$(VERSION)" -o "$(PACKAGE_OUT)/beehive" ./cmd/beehive
-	python3 -B scripts/package_release.py --go-binary --version "$(VERSION)" --platform "$(PLATFORM)" --binary "$(PACKAGE_OUT)/beehive" --out-dir "$(PACKAGE_OUT)"
+	python3 -B scripts/package_release.py --version "$(VERSION)" --platform "$(PLATFORM)" --binary "$(PACKAGE_OUT)/beehive" --out-dir "$(PACKAGE_OUT)"
 
 install-local: package
 	sh install-rust.sh --archive "$(PACKAGE_OUT)/beehive-$(VERSION)-$(PLATFORM).tar.gz"

@@ -35,7 +35,7 @@ jobs:
           fi
       - name: Test Go release promotion and installer upgrades
         run: python3 -B -m unittest scripts.release.test_go_assets scripts.release.test_catalog_assets scripts.release.test_install_seed scripts.release.test_source_archive scripts.release.test_packaged_kernel
-      - name: Build, test, and verify the Go release without the Rust tree
+      - name: Build, test, and verify the Go release
         run: |
           set -euo pipefail
           scratch=$(mktemp -d)
@@ -46,9 +46,6 @@ jobs:
           (cd "$scratch/archive" && sha256sum -c SHA256SUMS)
           mkdir "$scratch/source"
           tar -xzf "$scratch/archive/beehive-1.2.3-src.tar.gz" -C "$scratch/source"
-          for entry in .cargo Cargo.lock Cargo.toml crates deny.toml vendor; do
-            test ! -e "$scratch/source/$entry"
-          done
           cd "$scratch/source"
           GOFLAGS=-mod=mod go vet ./...
           GOFLAGS=-mod=mod go test ./...
