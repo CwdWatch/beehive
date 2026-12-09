@@ -2,10 +2,53 @@ package daemon
 
 import (
 	"encoding/json"
+	"strings"
 	"testing"
 
 	"github.com/csmoke66/beehive/internal/core"
 )
+
+func TestAgentInboxDeliveryResumesStoppedSession(t *testing.T) {
+	engine := &AgentSessionEngine{}
+	inbox := core.NewMemorySessionInbox()
+	engine.SetInbox(inbox)
+	worker := NewWorker(WorkerConfig{}, engine)
+	worker.Core.QueuedInputSuspended = true
+	worker.Core.IgnoredBackgroundWakes = ignoredWakeLimit
+	queued, err := worker.AdmitInboxNotice(inbox, engine, core.InboxNotice{Class: core.InboxClassAgentMessage, Text: "report"}, LaneSteering, nil)
+	if err != nil || queued || worker.Core.QueuedInputSuspended || worker.Core.BackgroundWakesPaused() || len(worker.Core.Steering) != 1 {
+		t.Fatalf("queued=%v suspended=%v steering=%v err=%v", queued, worker.Core.QueuedInputSuspended, worker.Core.Steering, err)
+	}
+}
+
+func TestInboxReadDoesNotWithdrawUndeliveredAgentMessage(t *testing.T) {
+	engine := &AgentSessionEngine{}
+	inbox := core.NewMemorySessionInbox()
+	engine.SetInbox(inbox)
+	worker := NewWorker(WorkerConfig{}, engine)
+	message := "request retained for model"
+	_, err := worker.AdmitInboxNotice(inbox, engine, core.InboxNotice{Class: core.InboxClassAgentMessage, Text: message}, LaneSteering, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	inbox.DrainMatching(core.InboxReadFilter{})
+	workerAgentMessageInbox{engine: engine, inbox: inbox}.RefreshWakeRows(worker.Core)
+	if len(worker.Core.Steering) != 1 || !strings.Contains(worker.Core.Steering[0].Message, message) {
+		t.Fatalf("read removed pending message: %v", worker.Core.Steering)
+	}
+}
+
+func TestAgentInboxArrivalContainsFullMessage(t *testing.T) {
+	engine := &AgentSessionEngine{}
+	inbox := core.NewMemorySessionInbox()
+	engine.SetInbox(inbox)
+	worker := NewWorker(WorkerConfig{}, engine)
+	message := "parent request in full"
+	_, err := worker.AdmitInboxNotice(inbox, engine, core.InboxNotice{Class: core.InboxClassAgentMessage, Text: message}, LaneSteering, nil)
+	if err != nil || len(worker.Core.Steering) != 1 || !strings.Contains(worker.Core.Steering[0].Message, message) {
+		t.Fatalf("arrival=%v err=%v", worker.Core.Steering, err)
+	}
+}
 
 func TestLowInboxArrivalJoinsNextWake(t *testing.T) {
 	engine := &AgentSessionEngine{}

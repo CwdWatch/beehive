@@ -34,6 +34,15 @@ type workerAgentMessageInbox struct {
 
 func (i workerAgentMessageInbox) WithdrawAgentMessages() []string {
 	withdrawn := i.inbox.WithdrawClass(core.InboxClassAgentMessage)
+	if batch, live := i.engine.inboxArrivalBatch(i.inbox); live {
+		kept := batch[:0]
+		for _, message := range batch {
+			if message.Class != core.InboxClassAgentMessage {
+				kept = append(kept, message)
+			}
+		}
+		i.engine.setInboxArrivalBatch(i.inbox, kept)
+	}
 	messages := make([]string, len(withdrawn))
 	for index, message := range withdrawn {
 		messages[index] = message.Text
@@ -52,9 +61,18 @@ func (i workerAgentMessageInbox) RefreshWakeRows(session *SessionCore) bool {
 		waitingIDs[message.ID] = struct{}{}
 	}
 	recovered := len(batch) == 0
+	arrivalQueued := false
+	for _, lane := range [][]QueuedItem{session.Steering, session.FollowUp} {
+		for _, item := range lane {
+			if item.QueueKey != nil && *item.QueueKey == inboxArrivalQueueKey {
+				arrivalQueued = true
+			}
+		}
+	}
 	filtered := make([]core.InboxMessage, 0, len(batch))
 	for _, message := range batch {
-		if _, waiting := waitingIDs[message.ID]; waiting {
+		_, waiting := waitingIDs[message.ID]
+		if waiting || arrivalQueued && message.Class == core.InboxClassAgentMessage {
 			filtered = append(filtered, message)
 		}
 	}

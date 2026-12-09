@@ -271,6 +271,10 @@ func (w *Worker) admitInboxNotice(engine *AgentSessionEngine, inbox *core.Sessio
 		}
 	}
 	message := inbox.Push(notice, uint64(time.Now().UnixMilli()))
+	if agentMessage && !withoutWake {
+		w.Core.QueuedInputSuspended = false
+		w.Core.IgnoredBackgroundWakes = 0
+	}
 	engine.inboxArrivals = append(engine.inboxArrivals, message)
 	engine.inboxMu.Unlock()
 	queued := w.Core.Busy

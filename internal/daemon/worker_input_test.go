@@ -239,20 +239,27 @@ func TestClearQueueBouncesAgentMessageAndUpdatesActions(t *testing.T) {
 	}
 }
 
-// After the user pressed Stop, a subagent's report used to bounce with "queued session input is
-// suspended", so the parent never heard from its workers again.
-func TestStoppedSessionParksAgentMessages(t *testing.T) {
+// A new agent message resumes delivery after the previous turn was stopped.
+func TestStoppedSessionStartsAgentMessages(t *testing.T) {
 	worker := NewWorker(WorkerConfig{ActiveSessionID: "stopped"}, nil)
 	worker.Core.Created = true
 	worker.Core.QueuedInputSuspended = true
+	worker.Core.IgnoredBackgroundWakes = ignoredWakeLimit
 	response := worker.HandleWorkerDeliverMessage(json.RawMessage(`{"message":"report","sender":{"activeSessionId":"child"}}`))
 	if !response.Success {
 		t.Fatalf("delivery refused: %+v", response)
 	}
+	var receipt map[string]any
+	if err := json.Unmarshal(response.Data.(json.RawMessage), &receipt); err != nil {
+		t.Fatal(err)
+	}
+	if receipt["deliveryStatus"] != "delivered" {
+		t.Fatalf("idle delivery receipt = %v, want delivered", receipt)
+	}
 	worker.Mu.Lock()
 	defer worker.Mu.Unlock()
-	if len(worker.Core.Steering) != 1 || !worker.Core.QueuedInputSuspended {
-		t.Fatalf("steering=%d suspended=%v", len(worker.Core.Steering), worker.Core.QueuedInputSuspended)
+	if len(worker.Core.Steering) != 1 || worker.Core.QueuedInputSuspended || worker.Core.BackgroundWakesPaused() {
+		t.Fatalf("steering=%d suspended=%v wakePaused=%v", len(worker.Core.Steering), worker.Core.QueuedInputSuspended, worker.Core.BackgroundWakesPaused())
 	}
 }
 
@@ -434,6 +441,19 @@ func TestChildReplyGoalRetryObservesQueuedDelivery(t *testing.T) {
 		if !queued {
 			t.Fatalf("goal retried before the child delivery entered the queue: %v", probes)
 		}
+	}
+}
+
+func TestReseededChildReplyMatchesDurableSenderID(t *testing.T) {
+	dir := t.TempDir()
+	children := NewSupervisorChildSessions(nil, "", "", "")
+	children.Register(ChildRecord{ChildID: "child", ActiveSessionID: "durable", State: ReseededRunState(RunVerdict{Kind: "done"}), rlmChildRecordExtra: rlmChildRecordExtra{promptAdmitted: true}})
+	engine := &AgentSessionEngine{config: AgentEngineConfig{CWD: dir, AgentDir: dir}, children: children}
+	worker := NewWorker(WorkerConfig{ActiveSessionID: "parent", AgentDir: dir}, engine)
+	worker.Core.Created = true
+	response := worker.HandleWorkerDeliverMessage(json.RawMessage(`{"message":"report","sender":{"activeSessionId":"new-active","sessionId":"durable"}}`))
+	if !response.Success || children.AnyAwaitingReply() {
+		t.Fatalf("response=%+v awaiting=%v", response, children.AnyAwaitingReply())
 	}
 }
 

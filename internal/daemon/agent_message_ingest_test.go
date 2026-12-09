@@ -87,8 +87,8 @@ func TestAgentMessagePauseWithdrawsDurableInboxMessages(t *testing.T) {
 	engine := &AgentSessionEngine{}
 	inbox := core.OpenSessionInbox(t.TempDir())
 	sender := "peer"
-	inbox.Push(core.InboxNotice{Class: core.InboxClassAgentMessage, Sender: &sender, Text: "urgent"}, 1)
 	engine.SetInbox(inbox)
+	engine.PushToLiveInbox(inbox, core.InboxNotice{Class: core.InboxClassAgentMessage, Sender: &sender, Text: "urgent"}, 1)
 	worker := NewWorker(WorkerConfig{ActiveSessionID: "s"}, engine)
 	worker.Core.Created = true
 	arrivalKey, reminderKey := inboxArrivalQueueKey, inboxReminderQueueKey

@@ -694,7 +694,13 @@ func ArrivalNotice(batch []InboxMessage, total int) (string, string) {
 	if len(batch) > 1 {
 		window = UtcHHMM(batch[0].ArrivedAtMS) + "-" + window
 	}
-	return "Inbox: " + summary, fmt.Sprintf("[inbox %s UTC] %s; %d unread. rlm.inbox.read()", window, summary, total)
+	text := fmt.Sprintf("[inbox %s UTC] %s; %d unread. rlm.inbox.read()", window, summary, total)
+	for _, message := range batch {
+		if message.Class == InboxClassAgentMessage {
+			text += "\n" + message.Text
+		}
+	}
+	return "Inbox: " + summary, text
 }
 
 // CreateInboxNoticeRow builds the custom row delivered for an inbox notice.

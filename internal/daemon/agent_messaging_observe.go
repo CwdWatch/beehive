@@ -427,6 +427,13 @@ func findObserveTarget(rows []core.AgentObserveSummary, target string) (*core.Ag
 			return &rows[i], nil
 		}
 	}
+	if target == "parent" {
+		for i := range rows {
+			if rows[i].Relationship != nil && *rows[i].Relationship == core.AgentFamilyParent {
+				return &rows[i], nil
+			}
+		}
+	}
 	matches := []core.AgentObserveSummary{}
 	for _, row := range rows {
 		if row.ActiveSessionID != nil && selectorMatches(*row.ActiveSessionID, target) || selectorMatches(row.SessionID, target) || row.SessionName != nil && *row.SessionName == target || row.RLMChildID != nil && *row.RLMChildID == target {
