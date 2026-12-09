@@ -648,7 +648,7 @@ func responseUint(v any) uint64 {
 }
 func responsesMustJSON(v any) json.RawMessage { b, _ := json.Marshal(v); return b }
 
-// ResponsesRequest is the transport-independent request prepared by the OpenAI/Azure provider.
+// ResponsesRequest is the transport-independent request prepared by the OpenAI provider.
 type ResponsesRequest struct {
 	URL     string
 	Headers map[string]string
@@ -697,7 +697,7 @@ func StreamResponsesRequest(model Model, options StreamOptions, request Response
 	for k, v := range options.Headers {
 		req.Header.Set(k, v)
 	}
-	resp, err := http.DefaultClient.Do(req)
+	resp, err := doProviderRequest(req)
 	if err != nil {
 		return nil, err
 	}

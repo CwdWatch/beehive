@@ -57,7 +57,7 @@ func TestOpenAIResponsesHeaderOverridesAndCompatibility(t *testing.T) {
 	}
 }
 
-func TestOpenAIResponsesCacheNoneAndCopilotTier(t *testing.T) {
+func TestOpenAIResponsesCacheNone(t *testing.T) {
 	compat := GetOpenAIResponsesCompatibility(nil, nil)
 	sid := "s"
 	params := BuildOpenAIResponsesParams("gpt-5.6", "openai", []any{}, map[string]any{"session_id": sid, "service_tier": "auto"}, CacheRetentionNone, compat)
@@ -72,7 +72,7 @@ func TestOpenAIResponsesCacheNoneAndCopilotTier(t *testing.T) {
 
 func TestOpenAIResponsesCompatibilityReadsRawModelFields(t *testing.T) {
 	var model Model
-	if err := json.Unmarshal([]byte(`{"id":"m","name":"m","api":"openai-responses","provider":"xai","baseUrl":"https://api.x.ai/v1","reasoning":true,"input":["text"],"cost":{"input":0,"output":0,"cacheRead":0,"cacheWrite":0},"contextWindow":1000,"maxTokens":100,"compat":{"supportsLongCacheRetention":false}}`), &model); err != nil {
+	if err := json.Unmarshal([]byte(`{"id":"m","name":"m","api":"openai-responses","provider":"openai","baseUrl":"https://api.openai.com/v1","reasoning":true,"input":["text"],"cost":{"input":0,"output":0,"cacheRead":0,"cacheWrite":0},"contextWindow":1000,"maxTokens":100,"compat":{"supportsLongCacheRetention":false}}`), &model); err != nil {
 		t.Fatal(err)
 	}
 	compat := GetOpenAIResponsesCompatibilityForModel(model)
