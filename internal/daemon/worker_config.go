@@ -16,7 +16,6 @@ type WorkerConfig struct {
 	AgentDir             string
 	RecoveryJournalPath  string
 	Script               json.RawMessage
-	TelemetryDisabled    *bool
 }
 
 func WorkerConfigFromEnv() (WorkerConfig, error) {
@@ -47,12 +46,7 @@ func WorkerConfigFromEnv() (WorkerConfig, error) {
 			script = data
 		}
 	}
-	var telemetry *bool
-	if value, exists := os.LookupEnv(WorkerTelemetryDisabledEnv); exists {
-		disabled := value == "1"
-		telemetry = &disabled
-	}
 	return WorkerConfig{SocketPath: socket, SupervisorSocketPath: supervisor, Token: token,
 		WorkerInstanceID: os.Getenv(WorkerInstanceIDEnv), ActiveSessionID: active, AgentDir: agentDir,
-		RecoveryJournalPath: recovery, Script: script, TelemetryDisabled: telemetry}, nil
+		RecoveryJournalPath: recovery, Script: script}, nil
 }

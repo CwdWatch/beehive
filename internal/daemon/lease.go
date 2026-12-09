@@ -50,6 +50,7 @@ type SessionLease struct {
 	directory, token string
 	once             sync.Once
 	mu               sync.Mutex
+	idle             *sync.Cond
 	released         bool
 	appendInFlight   int
 }
@@ -264,7 +265,9 @@ func AcquireRuntimeSessionLease(sessionPath, agentDir string) (*SessionLease, er
 		}
 		e := os.Rename(candidate, dir)
 		if e == nil {
-			return &SessionLease{SessionPath: canonical, directory: dir, token: token}, nil
+			lease := &SessionLease{SessionPath: canonical, directory: dir, token: token}
+			lease.idle = sync.NewCond(&lease.mu)
+			return lease, nil
 		}
 		_ = os.RemoveAll(candidate)
 		if errors.Is(e, os.ErrNotExist) {
@@ -332,17 +335,10 @@ func (l *SessionLease) Release() {
 	l.once.Do(func() {
 		l.mu.Lock()
 		l.released = true
-		l.mu.Unlock()
-		deadline := time.Now().Add(10 * time.Second)
-		for {
-			l.mu.Lock()
-			active := l.appendInFlight
-			l.mu.Unlock()
-			if active == 0 || time.Now().After(deadline) {
-				break
-			}
-			time.Sleep(time.Millisecond)
+		for l.appendInFlight != 0 {
+			l.idle.Wait()
 		}
+		l.mu.Unlock()
 		guard := l.directory + ".guard"
 		lockDeadline := time.Now().Add(time.Second)
 		for os.Mkdir(guard, 0700) != nil {
@@ -363,15 +359,20 @@ func (l *SessionLease) WithOwnedMutation(path string, action func() error) error
 		return os.ErrPermission
 	}
 	l.mu.Lock()
-	l.appendInFlight++
-	l.mu.Unlock()
-	defer func() { l.mu.Lock(); l.appendInFlight--; l.mu.Unlock() }()
-	l.mu.Lock()
-	released := l.released
-	l.mu.Unlock()
-	if released || CanonicalSessionPath(path) != l.SessionPath {
+	if l.released || CanonicalSessionPath(path) != l.SessionPath {
+		l.mu.Unlock()
 		return errors.New("session lease does not own append target")
 	}
+	l.appendInFlight++
+	l.mu.Unlock()
+	defer func() {
+		l.mu.Lock()
+		l.appendInFlight--
+		if l.appendInFlight == 0 {
+			l.idle.Broadcast()
+		}
+		l.mu.Unlock()
+	}()
 	return action()
 }
 func (l *SessionLease) Append(path string, data []byte) error {

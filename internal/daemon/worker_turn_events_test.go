@@ -80,6 +80,30 @@ type turnEventHooks struct {
 func (e *turnEventHooks) ClearProgressNote() { e.progressClears++ }
 func (e *turnEventHooks) OnTurnDone()        { e.turnCompletions++ }
 
+func TestTurnFailsWhenInputTranscriptCannotBePersisted(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "session.jsonl")
+	header := `{"type":"session","version":3,"id":"session","timestamp":"2026-01-01T00:00:00Z","cwd":"/tmp"}` + "\n"
+	if err := os.WriteFile(path, []byte(header), 0600); err != nil {
+		t.Fatal(err)
+	}
+	store, err := OpenSessionFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	store.Path = dir
+	w := NewWorker(WorkerConfig{ActiveSessionID: "active"}, nil)
+	w.Core.Store = store
+	sink := newWorkerTurnEventSink(w, []QueuedItem{{Message: "hello"}}, LaneSteering)
+	defer sink.coalescer.Close()
+	if sink.Emit(EngineEvent{Type: "user_message", Payload: json.RawMessage(`{"message":{"role":"user","content":"hello"}}`)}) {
+		t.Fatal("accepted unpersisted input")
+	}
+	if result := sink.Finish(nil); result.Kind != TurnFailed || result.Text == "" {
+		t.Fatalf("persistence failure did not reach caller: %+v", result)
+	}
+}
+
 func TestTurnEventsPublishActionPhasesWithRows(t *testing.T) {
 	w := NewWorker(WorkerConfig{ActiveSessionID: "active"}, nil)
 	w.Core.ActiveAction = mustJSON(SessionActionActive{Kind: "prompt", Phase: "pending"})
@@ -330,7 +354,7 @@ func TestPersistCompactionFallbackAndClockReset(t *testing.T) {
 		"customInstructions": json.RawMessage(`"rewrite"`),
 		"usage":              json.RawMessage(`{"inputTokens":8}`),
 	}}
-	if !persistProjectedEvent(core, event, dir) {
+	if err := persistProjectedEvent(core, event, dir); err != nil {
 		t.Fatal("compaction persistence was rejected")
 	}
 	entry := store.Entries[len(store.Entries)-1]
@@ -355,7 +379,7 @@ func TestPersistCompactionFallbackAndClockReset(t *testing.T) {
 	noStore := NewSessionCore("session")
 	noStore.CompactionActiveMS = 55
 	noStore.CompactionEpoch = &oldEpoch
-	if !persistProjectedEvent(noStore, event, dir) || noStore.CompactionEpoch != nil || noStore.CompactionActiveMS != 0 {
+	if persistProjectedEvent(noStore, event, dir) != nil || noStore.CompactionEpoch != nil || noStore.CompactionActiveMS != 0 {
 		t.Fatalf("missing store did not clear compaction clock: %#v", noStore)
 	}
 }

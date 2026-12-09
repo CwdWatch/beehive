@@ -130,7 +130,10 @@ func (s *AgentCronJobStore) save() error {
 	return os.Rename(tmp, s.FilePath)
 }
 func (s *AgentCronJobStore) List() ([]AgentCronJob, error) {
-	jobs := s.readJobs()
+	jobs, err := s.readJobsChecked()
+	if err != nil {
+		return nil, err
+	}
 	sort.SliceStable(jobs, func(i, j int) bool { return compareOptionalISO(jobs[i].NextRunAt, jobs[j].NextRunAt) < 0 })
 	return jobs, nil
 }

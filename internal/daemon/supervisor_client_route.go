@@ -300,11 +300,6 @@ func (s *Supervisor) noteClientAttached(commandType string, resident *ResidentWo
 	if activeID == "" {
 		activeID = resident.WorkerID
 	}
-	if commandType == "reattach" {
-		s.noteDaemonEvent("reattach", "")
-	} else {
-		s.noteDaemonEvent("attach", "")
-	}
 	resident.mu.Lock()
 	descriptor := resident.Descriptor
 	resident.mu.Unlock()

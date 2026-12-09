@@ -52,10 +52,6 @@ func (s *CliClientSettings) EmojiShortcodes() bool { return s.manager().GetEmoji
 func (s *CliClientSettings) SetEmojiShortcodes(v bool) error {
 	return s.manager().SetEmojiShortcodes(v)
 }
-func (s *CliClientSettings) TelemetryEnabled() bool { return s.manager().GetTelemetryEnabled() }
-func (s *CliClientSettings) SetTelemetryEnabled(v bool) error {
-	return s.manager().SetTelemetryEnabled(v)
-}
 func (s *CliClientSettings) ShowTerminalProgress() bool { return s.manager().GetShowTerminalProgress() }
 func (s *CliClientSettings) SetShowTerminalProgress(v bool) error {
 	return s.manager().SetShowTerminalProgress(v)
@@ -295,13 +291,6 @@ func (s *CliClientSettings) SetDefaultServiceTier(tier string) error {
 		return fmt.Errorf("Invalid service tier %q", tier)
 	}
 }
-func (s *CliClientSettings) TelemetryStatus() string {
-	return core.TelemetryStatusText(s.manager(), s.AgentDir)
-}
-func (s *CliClientSettings) SetTelemetryEnabledText(enabled bool) (string, error) {
-	return core.SetTelemetryEnabledText(s.manager(), s.AgentDir, enabled)
-}
-
 func (s *CliClientSettings) GlobalModelChoices() (GlobalModelChoices, error) {
 	policy := daemon.LoadModelAllowlist(s.Cwd, s.AgentDir)
 	if policy.Kind == daemon.AllowlistUnreadable {

@@ -2,11 +2,87 @@ package daemon
 
 import (
 	"encoding/json"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
 	"github.com/csmoke66/beehive/internal/core"
 )
+
+func TestInboxAdmissionRejectsDeliveryAfterMessagingPaused(t *testing.T) {
+	engine := &AgentSessionEngine{}
+	inbox := core.NewMemorySessionInbox()
+	engine.SetInbox(inbox)
+	worker := NewWorker(WorkerConfig{}, engine)
+	worker.agentMessages.SetPaused(true)
+	_, err := worker.AdmitInboxNotice(inbox, engine, core.InboxNotice{Class: core.InboxClassAgentMessage, Text: "late"}, LaneSteering, nil)
+	if err == nil {
+		t.Fatal("paused agent message was admitted")
+	}
+	if count, _, _ := inbox.Count(); count != 0 {
+		t.Fatalf("paused message persisted: %d", count)
+	}
+}
+
+func TestHighPriorityInboxMessageInterruptsFollowUp(t *testing.T) {
+	engine := &AgentSessionEngine{}
+	inbox := core.NewMemorySessionInbox()
+	engine.SetInbox(inbox)
+	worker := NewWorker(WorkerConfig{ActiveSessionID: "active", RecoveryJournalPath: t.TempDir() + "/recovery.jsonl"}, engine)
+	worker.recoveryJournalReady = true
+	defer worker.closeRecoveryJournal()
+	worker.Core.Busy = true
+	notice := core.InboxNotice{Class: core.InboxClassAgentMessage, Text: "urgent", Meta: map[string]any{"priority": "high"}}
+	if _, err := worker.AdmitInboxNotice(inbox, engine, notice, LaneFollowUp, nil); err != nil {
+		t.Fatal(err)
+	}
+	if len(worker.Core.Steering) != 1 || len(worker.Core.FollowUp) != 0 || !strings.Contains(worker.Core.Steering[0].Message, "urgent") {
+		t.Fatalf("high priority must interrupt: steering=%+v follow-up=%+v", worker.Core.Steering, worker.Core.FollowUp)
+	}
+}
+
+func TestFullInboxFollowUpKeepsDeliveryLane(t *testing.T) {
+	engine := &AgentSessionEngine{}
+	inbox := core.NewMemorySessionInbox()
+	engine.SetInbox(inbox)
+	worker := NewWorker(WorkerConfig{ActiveSessionID: "active", RecoveryJournalPath: t.TempDir() + "/recovery.jsonl"}, engine)
+	worker.recoveryJournalReady = true
+	defer worker.closeRecoveryJournal()
+	worker.Core.Busy = true
+	for i := 1; i < core.DefaultAgentMessageMaxPendingPerSession; i++ {
+		inbox.Push(core.InboxNotice{Class: core.InboxClassAgentMessage, Text: "held", Meta: map[string]any{"priority": "low"}}, uint64(i))
+	}
+	notice := core.InboxNotice{Class: core.InboxClassAgentMessage, Text: "follow up"}
+	if _, err := worker.AdmitInboxNotice(inbox, engine, notice, LaneFollowUp, nil); err != nil {
+		t.Fatal(err)
+	}
+	if len(worker.Core.Steering) != 0 || len(worker.Core.FollowUp) != 1 || !strings.Contains(worker.Core.FollowUp[0].Message, "follow up") {
+		t.Fatalf("full inbox ignored follow-up lane: steering=%+v follow-up=%+v", worker.Core.Steering, worker.Core.FollowUp)
+	}
+}
+
+func TestInboxAdmissionRejectsPersistenceFailure(t *testing.T) {
+	dir := t.TempDir()
+	engine := &AgentSessionEngine{}
+	inbox := core.OpenSessionInbox(dir)
+	engine.SetInbox(inbox)
+	path := filepath.Join(dir, core.InboxJournalFile)
+	if err := os.Remove(path); err != nil && !os.IsNotExist(err) {
+		t.Fatal(err)
+	}
+	if err := os.Mkdir(path, 0700); err != nil {
+		t.Fatal(err)
+	}
+	worker := NewWorker(WorkerConfig{}, engine)
+	_, err := worker.AdmitInboxNotice(inbox, engine, core.InboxNotice{Class: core.InboxClassAgentMessage, Text: "must persist"}, LaneSteering, nil)
+	if err == nil {
+		t.Fatal("agent message accepted despite inbox persistence failure")
+	}
+	if count, _, _ := inbox.Count(); count != 0 {
+		t.Fatalf("failed message retained: %d", count)
+	}
+}
 
 func TestAgentInboxDeliveryResumesStoppedSession(t *testing.T) {
 	engine := &AgentSessionEngine{}
@@ -247,5 +323,21 @@ func TestInboxReadPublishesReconciledQueue(t *testing.T) {
 			}
 		}
 		worker.Mu.Unlock()
+	}
+}
+
+// A session that ended its turn to wait for a bash completion, after earlier wakes it ignored,
+// never woke when the completion arrived: the pause held every background wake forever.
+func TestNewBashCompletionWakesPausedSession(t *testing.T) {
+	engine := &AgentSessionEngine{}
+	inbox := core.NewMemorySessionInbox()
+	engine.SetInbox(inbox)
+	worker := NewWorker(WorkerConfig{}, engine)
+	worker.Core.IgnoredBackgroundWakes = ignoredWakeLimit
+	if _, err := worker.AdmitInboxNotice(inbox, engine, core.InboxNotice{Class: core.InboxClassBashDone, Text: "[bash-done pid:1 exit:0]"}, LaneFollowUp, nil); err != nil {
+		t.Fatal(err)
+	}
+	if worker.Core.BackgroundWakesPaused() || worker.Core.HoldsBackgroundWakes() {
+		t.Fatalf("new bash completion stayed held: ignored=%d queue=%v", worker.Core.IgnoredBackgroundWakes, worker.Core.FollowUp)
 	}
 }

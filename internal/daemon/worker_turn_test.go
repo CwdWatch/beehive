@@ -32,6 +32,26 @@ func TestTurnRunnerPicksAndSettlesQueuedBatch(t *testing.T) {
 	<-finished
 }
 
+func TestTurnRunnerDeliversGoalContinuationWhenInboxWakesPaused(t *testing.T) {
+	state := NewSessionCore("s")
+	state.IgnoredBackgroundWakes = ignoredWakeLimit
+	done := make(chan TurnSettle, 1)
+	state.FollowUp = []QueuedItem{{Message: "goal continuation", Priority: PriorityBackground, Policy: TurnInjected, Done: done}}
+	work := make(chan struct{}, 1)
+	work <- struct{}{}
+	ctx, cancel := context.WithCancel(context.Background())
+	runner := TurnRunner{Core: state, Mu: &sync.Mutex{}, Work: work, Execute: func(context.Context, Lane, []QueuedItem) TurnSettle { return TurnSettle{Kind: TurnCompleted} }}
+	finished := make(chan struct{})
+	go func() { runner.Run(ctx); close(finished) }()
+	select {
+	case <-done:
+	case <-time.After(time.Second):
+		t.Error("goal continuation was stranded by inbox wake pause")
+	}
+	cancel()
+	<-finished
+}
+
 func TestTurnRunnerDoesNotCountForegroundTurnAsIgnoredWake(t *testing.T) {
 	coreState := NewSessionCore("s")
 	coreState.IgnoredBackgroundWakes = ignoredWakeLimit - 1

@@ -1,9 +1,53 @@
 package daemon
 
 import (
+	"context"
+	"os"
+	"strings"
 	"testing"
 	"time"
+
+	"github.com/csmoke66/beehive/internal/core"
 )
+
+func TestGoalWatchdogReportsPersistenceFailure(t *testing.T) {
+	dir := t.TempDir()
+	manager := core.Persisted(dir, dir)
+	session := &core.SessionEngine{Session: &core.AgentSession{Session: manager}, GoalDriver: core.NewGoalDriver()}
+	if _, err := session.SeedInitialGoal("finish the task", nil); err != nil {
+		t.Fatal(err)
+	}
+	path := manager.SessionFile()
+	if path == "" {
+		t.Fatal("missing persisted session file")
+	}
+	if err := os.Remove(path); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Mkdir(path, 0700); err != nil {
+		t.Fatal(err)
+	}
+	engine := &AgentSessionEngine{goalContinuation: &GoalContinuationGate{}}
+	engine.AdoptHandles(session)
+	engine.SetWorkerCallbacks(EngineCallbacks{GoalAdmission: func(any) {}})
+	w := NewWorker(WorkerConfig{}, nil)
+	frames := w.Events.Subscribe()
+	oldTick, oldRetry := goalWatchdogTick, goalIdleRetryAfter
+	goalWatchdogTick, goalIdleRetryAfter = time.Millisecond, time.Millisecond
+	defer func() { goalWatchdogTick, goalIdleRetryAfter = oldTick, oldRetry }()
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan struct{})
+	go func() { defer close(done); w.runGoalWatchdog(ctx, engine) }()
+	defer func() { cancel(); <-done }()
+	select {
+	case frame := <-frames:
+		if !strings.Contains(string(frame.Payload), "Goal continuation failed:") {
+			t.Fatalf("wrong notice: %s", frame.Payload)
+		}
+	case <-time.After(time.Second):
+		t.Fatal("goal persistence failure was not visible to the user")
+	}
+}
 
 // An idle session with an active goal used to stay idle forever after a restart or a missed retry.
 func TestGoalWatchdogDue(t *testing.T) {

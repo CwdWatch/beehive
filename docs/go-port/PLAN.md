@@ -3,8 +3,7 @@
 Branch `go`, worktree `/mnt/external/b/code/projects/beehive` (same repository as
 `/mnt/external/b/code/projects/prime-agent`). The Go binary must be a drop-in replacement for
 the Rust `beehive` binary: same CLI, same files under `~/.beehive`, same wire protocols, same
-web UI, same Python kernel runtime (`beehive-runtime/`, unchanged). The Rust sources under
-`crates/` stay in this tree as the reference until the switch, then they are deleted.
+web UI, same Python kernel runtime (`beehive-runtime/`, unchanged). The former Rust sources are retained only in project history.
 
 Not ported: `bh-tui` (the TUI is removed; plain `beehive` in a terminal opens the web UI),
 `bh-perf` (dev tooling). The web frontend (`web/`), desktop app (`desktop/`), Python runtime,
@@ -17,7 +16,6 @@ Module `github.com/csmoke66/beehive` (go.mod at the repo root, Go 1.27).
 | Rust crate | Go package |
 | --- | --- |
 | bh-types | `internal/types` |
-| bh-telemetry | `internal/telemetry` |
 | bh-agent | `internal/agent` |
 | bh-ai (incl. providers) | `internal/ai` |
 | bh-models | `internal/models` |
@@ -27,8 +25,7 @@ Module `github.com/csmoke66/beehive` (go.mod at the repo root, Go 1.27).
 | bh-cli | `internal/cli` + `cmd/beehive/main.go` |
 
 One Go package per crate (Rust modules inside a crate reference each other freely; Go
-sub-packages would create import cycles). The dependency direction is the crate table in
-AGENTS.md; no new edges.
+sub-packages would create import cycles). The dependency direction follows the package guidance in AGENTS.md.
 
 File names: the Rust path under `src/` with `/` replaced by `_`:
 `crates/bh-core/src/session_engine/goal_driver.rs` -> `internal/core/session_engine_goal_driver.go`.
@@ -75,21 +72,7 @@ A Rust `mod.rs` becomes `<dir>.go`. Tests sit beside the file as `_test.go`.
   driver, queues, compaction, window store, protocol framing). Do not port 1:1; one test per
   behavior; skip TUI tests.
 
-## Shared-tree rules for porters
+## Historical porting process
 
-- Ownership: `docs/go-port/owners/<name>.txt` lists your Rust files; you write only their Go
-  counterparts (plus their `_test.go`). Never edit, format, revert, stash or commit another
-  owner's files. Never `git add -A`, `git commit -a`, `git stash`, `git reset`, `git checkout --`.
-- Commit only your paths: `git add <files> && git commit -m "go(<owner>): ..." -- <files>`;
-  if `index.lock` exists, wait a second and retry. Never push. Never set a git identity.
-- The repo root has a Rust `vendor/` dir, so plain `go build` fails with a vendor mismatch: always run go commands with `GOFLAGS=-mod=mod`.
-- Build check (one build at a time on this machine):
-  `GOFLAGS=-mod=mod flock /dev/shm/beehive-go-build.lock nice go build -gcflags=-e ./internal/<pkg>/ 2>&1 | grep -F '<one of your file names>'`
-  Other owners' files in the same package may be unfinished; fix errors in your files only.
-  A missing symbol that belongs to another owner: code against the expected name and list it
-  in your report.
-- Safety: never run anything against the user's live daemon (`/tmp/beehive-1000/daemon.sock`),
-  never install, never touch `~/.beehive`, `~/.local/share/beehive`, systemd units, or other
-  people's processes. Runtime checks only in a throwaway env:
-  `T=$(mktemp -d -p /dev/shm); env -i HOME=$T PATH=/usr/bin:/bin TMPDIR=$T BEEHIVE_CODING_AGENT_DIR=$T/agent DO_NOT_TRACK=1 <binary> ...`
-  and delete `$T` afterwards. Use `/dev/shm` for scratch, never `/var/tmp`.
+The ownership lists and shared-tree rules applied during the port and have been removed.
+Current contributors should follow AGENTS.md and work in the Go packages.

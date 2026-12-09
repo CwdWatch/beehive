@@ -107,7 +107,6 @@ func (s *Supervisor) routeCommandOn(ctx context.Context, resident *ResidentWorke
 		default:
 		}
 		if !acquired {
-			s.noteDaemonEvent("worker_overloaded", "")
 			return workerOverloadedResponse(commandType, resident.WorkerID), nil
 		}
 	} else if acquire() {
@@ -146,7 +145,6 @@ func (s *Supervisor) routeCommandOn(ctx context.Context, resident *ResidentWorke
 		}
 		if !sent {
 			resident.CancelPending(requestID)
-			s.noteDaemonEvent("worker_overloaded", "")
 			return workerOverloadedResponse(commandType, resident.WorkerID), nil
 		}
 	} else if err := commandChannel.send(sendCtx, request); err != nil {
@@ -320,48 +318,13 @@ func (s *Supervisor) wakeRosterSession(ctx context.Context, selector string) (Wa
 	payload, err := json.Marshal(map[string]any{
 		"id": nil, "sessionPath": sessionFile, "continueRecent": false, "noSession": nil,
 		"name": nil, "config": map[string]any{"cwd": cwd, "rlmDepth": depth},
-		"telemetryDisabled": nil, "runtimeMetadata": revivedRuntimeMetadata(summary),
-		"lifecycle": nil, "env": nil, "launchEnv": nil,
+		"runtimeMetadata": revivedRuntimeMetadata(summary),
+		"lifecycle":       nil, "env": nil, "launchEnv": nil,
 	})
 	if err != nil {
 		return WakeOutcome{Kind: WakeOutcomeFailed, Message: err.Error()}, true
 	}
-	create := DaemonCommand{Type: "create", Payload: payload}
-	if resident := s.registry.FindBySessionFile(sessionFile); resident != nil {
-		return WakeOutcome{Kind: WakeOutcomeWoken, Resident: resident}, true
-	}
-	// Launch independently of the caller's route deadline. The route bounds only its wait;
-	// the detached launch can still register and be joined by a subsequent request.
-	type launchResult struct {
-		resident *ResidentWorker
-		summary  any
-		err      error
-	}
-	launched := make(chan launchResult, 1)
-	go func() {
-		resident, createSummary, launchErr := s.launchWorker(context.WithoutCancel(ctx), &create, nil, RosterFamilySeedRegistration)
-		launched <- launchResult{resident: resident, summary: createSummary, err: launchErr}
-	}()
-	timer := time.NewTimer(time.Duration(RouteTimeoutMS) * time.Millisecond)
-	defer timer.Stop()
-	select {
-	case result := <-launched:
-		if result.err == nil {
-			_ = s.RefreshRosterEntry(ctx, result.resident)
-			return WakeOutcome{Kind: WakeOutcomeWoken, Resident: result.resident}, true
-		}
-		if resident := s.registry.FindBySessionFile(sessionFile); resident != nil {
-			return WakeOutcome{Kind: WakeOutcomeWoken, Resident: resident}, true
-		}
-		return WakeOutcome{Kind: WakeOutcomeFailed, Message: result.err.Error()}, true
-	case <-timer.C:
-		if resident := s.registry.FindBySessionFile(sessionFile); resident != nil {
-			return WakeOutcome{Kind: WakeOutcomeWoken, Resident: resident}, true
-		}
-		return WakeOutcome{Kind: WakeOutcomeFailed, Message: "the revival launch exceeded the route budget; retry the command"}, true
-	case <-ctx.Done():
-		return WakeOutcome{Kind: WakeOutcomeFailed, Message: ctx.Err().Error()}, true
-	}
+	return s.launchSavedSession(ctx, DaemonCommand{Type: "create", Payload: payload}, sessionFile), true
 }
 
 // SavedSessionMessages reads and filters a stopped session's messages away from the async

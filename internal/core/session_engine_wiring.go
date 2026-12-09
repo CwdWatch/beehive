@@ -80,7 +80,6 @@ func (s *AgentSession) SetAuxiliaryModelContext(context *AuxiliaryModelContext) 
 	s.AuxiliaryModel = context
 }
 func (s *AgentSession) SetSkills(skills []Skill)                        { s.Skills = skills }
-func (s *AgentSession) SetSkillTelemetry(telemetry *SessionTelemetry)   { s.SkillTelemetry = telemetry }
 func (s *AgentSession) SetKernelStateProbe(probe CompactionKernelProbe) { s.KernelState = probe }
 func (s *AgentSession) SetAgentDir(dir string)                          { s.AgentDir = &dir }
 func (s *AgentSession) SetAutoRefine(allowed bool, gates AutoRefineGates) {

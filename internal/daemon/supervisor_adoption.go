@@ -10,7 +10,6 @@ import (
 	"sync/atomic"
 	"time"
 
-	"github.com/csmoke66/beehive/internal/core"
 	"github.com/google/uuid"
 )
 
@@ -24,20 +23,6 @@ const (
 	AdoptionStopped
 	AdoptionFailed
 )
-
-func (s *Supervisor) noteWorkerAdoption(adoptedLive, revived, skippedIdle, stopped, failed uint64) {
-	if !s.telemetryRecordingOn() {
-		return
-	}
-	core.TrackWorkerAdoption(
-		s.telemetryEventSink(),
-		int(adoptedLive),
-		int(revived),
-		int(skippedIdle),
-		int(stopped),
-		int(failed),
-	)
-}
 
 func (s *Supervisor) refreshRosterEntry(ctx context.Context, resident *ResidentWorker) bool {
 	return s.RefreshRosterEntry(ctx, resident)
@@ -55,10 +40,7 @@ func RecordedProcessAlive(alive *bool, expected, observed *string) bool {
 // AdoptPersistedWorkers concurrently reconciles descriptor records with live workers. The
 // bounded fanout keeps a collection of dead workers from creating a boot-time relaunch storm.
 func (s *Supervisor) AdoptPersistedWorkers(ctx context.Context) error {
-	descriptors, err := LoadDescriptors(s.descriptorDir, s.options.SocketPath)
-	if err != nil {
-		return err
-	}
+	descriptors, loadErr := LoadDescriptors(s.descriptorDir, s.options.SocketPath)
 	var counts [5]atomic.Uint64
 	descriptors = s.retireSupersededDescriptors(descriptors, &counts)
 	jobs := make([]func(), 0, len(descriptors))
@@ -75,19 +57,15 @@ func (s *Supervisor) AdoptPersistedWorkers(ctx context.Context) error {
 		})
 	}
 	runBounded(jobs, adoptionConcurrency)
-	total := uint64(0)
-	for i := range counts {
-		total += counts[i].Load()
-	}
-	if total > 0 {
-		s.noteWorkerAdoption(counts[AdoptionAdoptedLive].Load(), counts[AdoptionRevived].Load(), counts[AdoptionSkippedIdle].Load(), counts[AdoptionStopped].Load(), counts[AdoptionFailed].Load())
-	}
 	for _, resident := range s.registry.List() {
 		s.scheduleOwnedWorkerCleanup(resident)
 	}
 	s.SpawnRosterBootSeed(ctx)
 	s.logLine(fmt.Sprintf("boot adoption settled: %d adopted, %d revived, %d idle, %d stopped, %d failed", counts[AdoptionAdoptedLive].Load(), counts[AdoptionRevived].Load(), counts[AdoptionSkippedIdle].Load(), counts[AdoptionStopped].Load(), counts[AdoptionFailed].Load()))
-	return nil
+	if failed := counts[AdoptionFailed].Load(); failed != 0 {
+		return errors.Join(loadErr, fmt.Errorf("%d worker descriptor adoptions failed; see daemon log for details", failed))
+	}
+	return loadErr
 }
 
 // retireSupersededDescriptors keeps one descriptor per session file: the most recently written.
@@ -159,12 +137,17 @@ func (s *Supervisor) adoptPersistedWorkerWithIntent(ctx context.Context, path st
 		s.logLine(fmt.Sprintf("session worker %s already registered; skipping descriptor adoption", workerID))
 		return AdoptionAdoptedLive
 	}
-	alive := s.recordedWorkerIsLive(ctx, descriptor) && CanConnectWorker(descriptor.SocketPath, 500*time.Millisecond)
+	processLive := s.recordedWorkerIsLive(ctx, descriptor)
+	alive := processLive && CanConnectWorker(descriptor.SocketPath, 500*time.Millisecond)
 	resident := NewResidentWorker(workerID, descriptor, path)
 	s.applyIdentityPending(ctx, resident)
 	if descriptor.StopRequestedAt != nil {
 		s.finishTombstonedStop(ctx, resident, alive)
 		return AdoptionStopped
+	}
+	if processLive && !alive {
+		s.logLine(fmt.Sprintf("session worker %s is alive but its socket is unreachable", workerID))
+		return AdoptionFailed
 	}
 	pid := descriptor.PID
 	var child WorkerProcess
@@ -186,7 +169,7 @@ func (s *Supervisor) adoptPersistedWorkerWithIntent(ctx context.Context, path st
 		records, readErr := ReadLatestWorkerRecords(descriptor.RecoveryJournalPath)
 		if readErr != nil {
 			s.logLine(fmt.Sprintf("could not read recovery journal for %s: %v", workerID, readErr))
-			return AdoptionSkippedIdle
+			return AdoptionFailed
 		}
 		interrupted := false
 		for _, record := range records {

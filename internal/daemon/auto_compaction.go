@@ -87,10 +87,6 @@ func (e *AgentSessionEngine) runDueAutoCompaction(ctx context.Context, emit func
 				return AutoCompactionCancelled
 			}
 		}
-		if session := handles.AutonomousBoundary.Session; session != nil && session.Telemetry != nil {
-			duration := outcome.Run.DurationMS
-			session.Telemetry.NoteCompaction(&duration)
-		}
 		result, err := CompactionResultValue(outcome.Run.Result, outcome.Run.Entry)
 		if err != nil {
 			return AutoCompactionRan

@@ -1,4 +1,4 @@
-// Turns the `/run` form fields into the JSON input object (rules of crates/bh-tui/src/workflow_form.rs).
+// Turns the `/run` form fields into the JSON input object.
 export type FieldDef = { type: "string" | "number" | "integer" | "boolean" | "array" | "object" | "null"; required?: boolean; description?: string; choices?: string[] };
 
 export function parseField(name: string, def: FieldDef, text: string): { value?: unknown; error?: string } {

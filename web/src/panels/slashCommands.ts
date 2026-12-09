@@ -1,4 +1,4 @@
-// Builtin slash-command table, mirroring crates/bh-types/src/slash_commands.rs (names, aliases, hints).
+// Builtin slash-command table (names, aliases, hints).
 // `owner` says who handles the command in the web UI: "panel" opens a panel from this module,
 // "chat" is run by the chat view.
 export type SlashCommand = { name: string; description: string; hint?: string; aliases?: string[]; owner: "panel" | "chat" | "none" };

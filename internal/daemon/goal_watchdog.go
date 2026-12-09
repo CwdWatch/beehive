@@ -38,6 +38,7 @@ func goalWatchdogDue(s goalWatchdogState) bool {
 func (w *Worker) runGoalWatchdog(ctx context.Context, engine *AgentSessionEngine) {
 	idleSince := time.Now()
 	sinceStart := true
+	lastError := ""
 	ticker := time.NewTicker(goalWatchdogTick)
 	defer ticker.Stop()
 	for {
@@ -65,6 +66,12 @@ func (w *Worker) runGoalWatchdog(ctx context.Context, engine *AgentSessionEngine
 		idleSince, sinceStart = time.Now(), false
 		if _, err := engine.admitGoalContinuation(ctx, core.ContinuationTriggerTurnEnd, core.GoalContinuationBlockers{}); err != nil {
 			log.Printf("beehive: goal watchdog continuation failed: %v", err)
+			if err.Error() != lastError {
+				lastError = err.Error()
+				w.emitCustomRow(map[string]any{"role": "custom", "customType": "goal_continuation_error", "content": "Goal continuation failed: " + lastError, "display": true, "timestamp": time.Now().UnixMilli()})
+			}
+		} else {
+			lastError = ""
 		}
 	}
 }

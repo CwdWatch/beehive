@@ -28,7 +28,6 @@ type Settings struct {
 	factory                *FactorySettings
 	webServer              *WebServerSettings
 	agentInbox             *AgentInboxSettings
-	telemetry              *TelemetrySettings
 	branchSummary          *BranchSummarySettings
 	retry                  *RetrySettings
 	providerBackupModel    *string

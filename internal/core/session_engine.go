@@ -156,7 +156,6 @@ type AgentSession struct {
 	KernelState           CompactionKernelProbe
 	PendingNextTurnRows   *CustomMessageMailbox
 	Skills                []Skill
-	SkillTelemetry        *SessionTelemetry
 	ImageModelRouter      *ImageModelRouter
 	CompactionSummarySink *SummaryDeltaSink
 	CompactionFlight      *sync.Mutex

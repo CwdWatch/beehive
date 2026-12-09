@@ -19,7 +19,7 @@ export type SettingRow = {
 
 export const ROW_GROUPS: Record<string, string> = {
   "steering-mode": "Message queue", "follow-up-mode": "Message queue",
-  "quiet-startup": "Notices and privacy", warnings: "Notices and privacy", telemetry: "Notices and privacy",
+  "quiet-startup": "Notices and privacy", warnings: "Notices and privacy",
   thinking: "Defaults for new sessions", transport: "Defaults for new sessions", "default-service-tier": "Defaults for new sessions", "default-model": "Defaults for new sessions",
   "allowed-models": "Access",
   "show-images": "Images", "auto-resize-images": "Images", "block-images": "Images",
@@ -44,7 +44,6 @@ export const SETTINGS_TABS: SettingsTab[] = [
       { id: "follow-up-mode", label: "Follow-up mode", description: "How queued follow-up messages are delivered when the agent stops", path: "followUpMode", fallback: "one-at-a-time", kind: "enum", values: ["one-at-a-time", "all"] },
       { id: "quiet-startup", label: "Quiet startup", description: "Disable verbose printing at startup", path: "quietStartup", fallback: false, ...BOOL },
       { id: "warnings", label: "Anthropic extra-usage warning", description: "Warn when a request would bill extra usage", path: "warnings.anthropicExtraUsage", fallback: true, ...BOOL },
-      { id: "telemetry", label: "Usage telemetry", description: "Persist the telemetry preference; environment overrides still apply", path: "telemetry.enabled", fallback: true, ...BOOL },
     ],
   },
   {

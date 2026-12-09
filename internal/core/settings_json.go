@@ -31,7 +31,6 @@ type settingsWire struct {
 	Factory                *FactorySettings         `json:"factory,omitempty"`
 	WebServer              *WebServerSettings       `json:"webServer,omitempty"`
 	AgentInbox             *AgentInboxSettings      `json:"agentInbox,omitempty"`
-	Telemetry              *TelemetrySettings       `json:"telemetry,omitempty"`
 	BranchSummary          *BranchSummarySettings   `json:"branchSummary,omitempty"`
 	Retry                  *RetrySettings           `json:"retry,omitempty"`
 	ProviderBackupModel    *string                  `json:"providerBackupModel,omitempty"`
@@ -90,7 +89,6 @@ func (s Settings) MarshalJSON() ([]byte, error) {
 		Factory:                s.factory,
 		WebServer:              s.webServer,
 		AgentInbox:             s.agentInbox,
-		Telemetry:              s.telemetry,
 		BranchSummary:          s.branchSummary,
 		Retry:                  s.retry,
 		ProviderBackupModel:    s.providerBackupModel,
@@ -262,7 +260,6 @@ func (s *Settings) UnmarshalJSON(data []byte) error {
 		factory:                wire.Factory,
 		webServer:              wire.WebServer,
 		agentInbox:             wire.AgentInbox,
-		telemetry:              wire.Telemetry,
 		branchSummary:          wire.BranchSummary,
 		retry:                  wire.Retry,
 		providerBackupModel:    wire.ProviderBackupModel,

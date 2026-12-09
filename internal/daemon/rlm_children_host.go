@@ -26,10 +26,10 @@ const (
 )
 
 // CreateSessionLaunchEnv builds the minimal depth-0 child environment and carries
-// the provider key and telemetry switches that affect the parent's process.
+// the provider key needed by the selected model.
 func createSessionLaunchEnv(model string, readEnv func(string) (string, bool), providerEnvKey func(string) string) map[string]string {
 	env := map[string]string{}
-	for _, key := range append([]string{"PATH"}, core.TelemetrySwitchVars[:]...) {
+	for _, key := range []string{"PATH"} {
 		if value, ok := readEnv(key); ok {
 			env[key] = value
 		}
@@ -47,30 +47,14 @@ func createSessionLaunchEnv(model string, readEnv func(string) (string, bool), p
 	return env
 }
 
-func (s *SupervisorChildSessions) noteModelAllowlistRefusal(surface string, err error, cwd string) {
-	var refusal core.ModelAllowlistRefusal
-	if !errors.As(err, &refusal) {
-		return
-	}
-	sink := s.ModelRefusalTelemetry()
-	if telemetry, ok := sink.(*ModelRefusalTelemetry); ok {
-		telemetry.noteRefused(surface, refusal.Selector, cwd)
-		return
-	}
-	provider, modelID, _ := strings.Cut(refusal.Selector, "/")
-	core.TrackModelRefused(sink, surface, provider, modelID)
+func workerModelRegistry(agentDir string) *core.ModelRegistry {
+	return core.NewFileModelRegistry(core.NewFileAuthStorage(agentDir, nil), filepath.Join(agentDir, "models.json"))
 }
 
-// ResolveThinking applies explicit model policy before the requested override and
-// inherits the parent's setting only when neither provides a value.
 type rlmChildPolicy struct {
 	Registry           *core.ModelRegistry
 	Allowlist          DaemonAllowlist
 	ConfiguredThinking *core.ThinkingLevelSetting
-}
-
-func workerModelRegistry(agentDir string) *core.ModelRegistry {
-	return core.NewFileModelRegistry(core.NewFileAuthStorage(agentDir, nil), filepath.Join(agentDir, "models.json"))
 }
 
 func (s *SupervisorChildSessions) childPolicy(identity ParentIdentity) (rlmChildPolicy, error) {
@@ -207,7 +191,6 @@ func (s *SupervisorChildSessions) Spawn(request core.RlmSpawnRequest) (core.RlmS
 	}
 	model, err := ResolveChildModel(policy.Registry, request.Model, identity.Model, "subagent", policy.Allowlist)
 	if err != nil {
-		s.noteModelAllowlistRefusal("spawn", err, valueOr(identity.CWD, "/"))
 		return core.RlmSpawnHandle{}, err
 	}
 	thinking, err := resolveThinking(policy.ConfiguredThinking, request.Thinking, identity.Thinking)
@@ -307,7 +290,6 @@ func (s *SupervisorChildSessions) CreateSession(request core.RlmCreateSessionReq
 	}
 	model, err := ResolveChildModel(policy.Registry, request.Model, identity.Model, "top-level session", policy.Allowlist)
 	if err != nil {
-		s.noteModelAllowlistRefusal("create_session", err, valueOr(identity.CWD, "/"))
 		return core.RlmCreateSessionHandle{}, err
 	}
 	thinking, err := resolveThinking(policy.ConfiguredThinking, request.Thinking, identity.Thinking)
