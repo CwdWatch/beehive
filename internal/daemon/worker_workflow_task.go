@@ -310,6 +310,8 @@ func (t workflowTask) run() {
 
 func (t workflowTask) complete(value any, runErr error) {
 	w := t.w
+	w.replacementGate.Lock()
+	defer w.replacementGate.Unlock()
 	var output json.RawMessage
 	if runErr == nil {
 		output, runErr = json.Marshal(value)
@@ -349,8 +351,19 @@ func (t workflowTask) complete(value any, runErr error) {
 				runErr = fmt.Errorf("context rewrite failed: %w", err)
 			} else if _, err := store.PersistEntry("compaction", compaction, NowISO()); err != nil {
 				runErr = fmt.Errorf("persist context rewrite: %w", err)
-			} else if err := rebuilder.RebuildSessionContext(store.BranchFileEntries(), core.GoalBranchReloadSameTimeline); err != nil {
-				runErr = fmt.Errorf("rebuild context after rewrite: %w", err)
+			} else {
+				entries := store.BranchFileEntries()
+				w.Mu.Unlock()
+				err := rebuilder.RebuildSessionContext(entries, core.GoalBranchReloadSameTimeline)
+				w.Mu.Lock()
+				if w.Core.Generation != t.session || w.Core.ShutdownRequested {
+					w.Mu.Unlock()
+					t.runs.Fail(t.runID, "target session changed or closed while workflow was running")
+					return
+				}
+				if err != nil {
+					runErr = fmt.Errorf("rebuild context after rewrite: %w", err)
+				}
 			}
 		}
 	}
