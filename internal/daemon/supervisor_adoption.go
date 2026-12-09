@@ -162,12 +162,17 @@ func (s *Supervisor) adoptPersistedWorkerWithIntent(ctx context.Context, path st
 		s.logLine(fmt.Sprintf("session worker %s already registered; skipping descriptor adoption", workerID))
 		return AdoptionAdoptedLive
 	}
-	alive := s.recordedWorkerIsLive(ctx, descriptor) && CanConnectWorker(descriptor.SocketPath, 500*time.Millisecond)
+	processLive := s.recordedWorkerIsLive(ctx, descriptor)
+	alive := processLive && CanConnectWorker(descriptor.SocketPath, 500*time.Millisecond)
 	resident := NewResidentWorker(workerID, descriptor, path)
 	s.applyIdentityPending(ctx, resident)
 	if descriptor.StopRequestedAt != nil {
 		s.finishTombstonedStop(ctx, resident, alive)
 		return AdoptionStopped
+	}
+	if processLive && !alive {
+		s.logLine(fmt.Sprintf("session worker %s is alive but its socket is unreachable", workerID))
+		return AdoptionFailed
 	}
 	pid := descriptor.PID
 	var child WorkerProcess
