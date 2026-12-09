@@ -877,6 +877,7 @@ class PersistentBashTest(unittest.IsolatedAsyncioTestCase):
              mock.patch.object(sys, "stderr", stderr):
             await handle._notify_completion()
         self.assertIn("not accepted", stderr.getvalue())
+        self.assertIn("rejected", stderr.getvalue())
         self.assertIn("123", stderr.getvalue())
 
     async def test_systemd_scope_is_only_used_for_persistent_shells(self):

@@ -1197,8 +1197,10 @@ class PersistentBashHandle(BashHandle):
             if isinstance(reply, dict) and reply.get("status") == "ok":
                 self._arm_consumed_notice(command)
             else:
+                reason = reply.get("error") if isinstance(reply, dict) else None
+                detail = f" {reason}" if isinstance(reason, str) and reason else ""
                 sys.stderr.write(
-                    f"Background bash completion follow-up for pid {self._pid} was not accepted. "
+                    f"Background bash completion follow-up for pid {self._pid} was not accepted.{detail} "
                     "Inspect the saved handle with poll(), output(), or tail().\n"
                 )
         except (OSError, RuntimeError):
