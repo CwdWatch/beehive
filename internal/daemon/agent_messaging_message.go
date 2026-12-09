@@ -151,6 +151,14 @@ func (c *LinkAgentMessageController) Family() ([]core.AgentFamilyMember, error) 
 		if name != "" {
 			memberName = &name
 		}
+		aliases := []string{}
+		if values, ok := row["aliases"].([]any); ok {
+			for _, value := range values {
+				if alias := nonemptyString(value); alias != "" {
+					aliases = append(aliases, alias)
+				}
+			}
+		}
 		childAt := -1
 		for i, child := range children {
 			if child.ActiveSessionID == active || nonemptyString(row["rlmChildId"]) == child.ChildID || sessionID != "" && child.SessionID != nil && *child.SessionID == sessionID {
@@ -168,7 +176,7 @@ func (c *LinkAgentMessageController) Family() ([]core.AgentFamilyMember, error) 
 			if active != id {
 				id = active
 			}
-			aliases := []string{child.ChildID}
+			aliases = append(aliases, child.ChildID)
 			if child.SessionID != nil && *child.SessionID != "" {
 				aliases = append(aliases, *child.SessionID)
 			}
@@ -176,7 +184,6 @@ func (c *LinkAgentMessageController) Family() ([]core.AgentFamilyMember, error) 
 			continue
 		}
 		relationship := identity.relationshipToRow(row)
-		aliases := []string{}
 		if relationship == "child" {
 			if alias := nonemptyString(row["rlmChildId"]); alias != "" {
 				aliases = append(aliases, alias)

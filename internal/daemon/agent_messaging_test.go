@@ -105,7 +105,7 @@ func TestFamilyIncludesPassiveSibling(t *testing.T) {
 		_ = json.Unmarshal(line, &envelope)
 		data := map[string]any{"peers": []any{}}
 		if envelope.Command["view"] == "family_roster" {
-			data = map[string]any{"sessions": []any{map[string]any{"id": "sibling-session", "sessionId": "sibling-session", "sessionName": "sib", "rlmDepth": 1, "parentSessionId": "parent-session"}}}
+			data = map[string]any{"sessions": []any{map[string]any{"id": "sibling-session", "sessionId": "sibling-session", "sessionName": "sib", "rlmDepth": 1, "parentSessionId": "parent-session", "aliases": []any{"old-active"}}}}
 		}
 		response, _ := json.Marshal(map[string]any{"type": "response", "id": envelope.ID, "success": true, "data": data})
 		_, _ = conn.Write(append(response, '\n'))
@@ -117,7 +117,7 @@ func TestFamilyIncludesPassiveSibling(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, member := range family {
-		if member.Relationship == core.AgentFamilySibling && member.MatchesSelector("sib") {
+		if member.Relationship == core.AgentFamilySibling && member.MatchesSelector("sib") && member.MatchesSelector("old-active") {
 			return
 		}
 	}

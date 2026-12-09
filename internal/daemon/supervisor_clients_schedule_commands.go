@@ -5,6 +5,7 @@ import (
 	"math"
 	"os"
 	"path/filepath"
+	"sort"
 	"time"
 
 	"github.com/csmoke66/beehive/internal/core"
@@ -461,6 +462,19 @@ func (s *Supervisor) listAgentPeers(request clientCommandContext) (ClientDispatc
 			row := value.(map[string]any)
 			active := observeRowID(row)
 			if active == identity.ActiveSessionID || identity.relationshipToRow(row) != "" || depths[active] > 0 {
+				if file := nonemptyString(row["sessionFile"]); file != "" && s.sessionBindings != nil {
+					file = canonicalBindingPath(file)
+					aliases := []string{}
+					s.sessionBindings.mu.Lock()
+					for id, binding := range s.sessionBindings.byActiveID {
+						if binding.SessionFile != nil && *binding.SessionFile == file {
+							aliases = append(aliases, id)
+						}
+					}
+					s.sessionBindings.mu.Unlock()
+					sort.Strings(aliases)
+					row["aliases"] = aliases
+				}
 				family = append(family, row)
 			}
 		}

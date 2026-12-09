@@ -213,12 +213,15 @@ func TestPeerSnapshotMustMatchCurrentWorkerInstance(t *testing.T) {
 
 func TestFamilyRosterUsesAuthoritativeRowsIncludingPassiveDescendants(t *testing.T) {
 	requester := NewResidentWorker("requester", WorkerDescriptor{AuthenticationToken: "request-token", RootActiveSessionID: "root-active"}, "")
-	supervisor := &Supervisor{registry: NewSessionRegistry(), roster: NewAgentRoster()}
+	supervisor := &Supervisor{registry: NewSessionRegistry(), roster: NewAgentRoster(), sessionBindings: newSessionBindingTable()}
 	supervisor.registry.Insert(requester)
+	file, sid := "/child.jsonl", "child-session"
+	supervisor.sessionBindings.record("old-active", &sid, &file)
+	supervisor.sessionBindings.record("new-active", &sid, &file)
 	workerID := "requester"
 	supervisor.roster.WriteSummary(json.RawMessage(`{"activeSessionId":"root-active","sessionId":"root","runtimeKind":"top-level"}`), &workerID, nil)
 	for _, row := range []string{
-		`{"id":"child","sessionId":"child-session","runtimeKind":"subagent","parentSessionId":"root"}`,
+		`{"id":"child","sessionId":"child-session","sessionFile":"/child.jsonl","runtimeKind":"subagent","parentSessionId":"root"}`,
 		`{"id":"grandchild","sessionId":"grandchild-session","runtimeKind":"subagent","parentSessionId":"child-session"}`,
 		`{"id":"unrelated","sessionId":"unrelated-session","runtimeKind":"subagent","parentSessionId":"elsewhere"}`,
 	} {
@@ -240,6 +243,21 @@ func TestFamilyRosterUsesAuthoritativeRowsIncludingPassiveDescendants(t *testing
 	}
 	if !response.Success || len(response.Data.Sessions) != 3 {
 		t.Fatalf("unexpected family roster: %#v", response)
+	}
+	foundAlias := false
+	for _, raw := range response.Data.Sessions {
+		row := raw.(map[string]any)
+		if row["sessionId"] == "child-session" {
+			aliases, _ := row["aliases"].([]any)
+			for _, alias := range aliases {
+				if alias == "old-active" {
+					foundAlias = true
+				}
+			}
+		}
+	}
+	if !foundAlias {
+		t.Fatal("historical active ID missing from roster")
 	}
 	id := FamilyIdentityFromSummary(map[string]any{"sessionId": "root", "runtimeKind": "top-level"}, "root-active")
 	depths := descendantDepths(response.Data.Sessions, id)
