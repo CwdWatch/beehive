@@ -841,6 +841,12 @@ class HarnessStateTest(unittest.TestCase):
             self.assertEqual(reloaded.refinements, [])
             self.assertIsNone(reloaded.get("skill", "orphan_skill"))
 
+    def test_harness_proxy_surfaces_store_resolution_errors(self) -> None:
+        import rlm
+        with patch.object(rlm, "get_harness_state", side_effect=RuntimeError("harness state corrupt")):
+            with self.assertRaisesRegex(RuntimeError, "harness state corrupt"):
+                rlm.rlm.harness.create_memory("New", "Must not vanish")
+
     def test_load_tolerates_corrupt_or_non_object_state(self) -> None:
         for payload in ("not json at all", "null", "[]", '"a string"', "123"):
             with tempfile.TemporaryDirectory() as temp_dir:
