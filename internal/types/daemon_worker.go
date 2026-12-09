@@ -68,7 +68,6 @@ type DaemonWorkerDescriptor struct {
 	RootSessionID            *string                    `json:"rootSessionId,omitempty"`
 	SessionFile              *string                    `json:"sessionFile,omitempty"`
 	SessionDir               *string                    `json:"sessionDir,omitempty"`
-	TelemetryDisabled        *bool                      `json:"telemetryDisabled,omitempty"`
 	CreatedAt                string                     `json:"createdAt"`
 	UpdatedAt                string                     `json:"updatedAt"`
 	Lifecycle                DaemonWorkerLifecycle      `json:"lifecycle"`

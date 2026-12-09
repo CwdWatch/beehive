@@ -43,10 +43,6 @@ type Supervisor struct {
 	boundSocketIdentity        os.FileInfo
 	sessionBindings            *sessionBindingTable
 	log                        *RotatingLog
-	telemMu                    sync.Mutex
-	telem                      *TelemetryClient
-	daemonEventCountsMu        sync.Mutex
-	daemonEventCounts          DaemonEventCounts
 	rlmLedgerMu                sync.Mutex
 	rlmLedger                  *RLMChildLedger
 	lastPublishedRosterMu      sync.Mutex
@@ -115,7 +111,6 @@ func NewSupervisor(options SupervisorOptions) (*Supervisor, error) {
 		pendingSessionNames: make(map[string]struct{}), inputPauses: &SupervisorPauseTable{},
 		sessionBindings:     newSessionBindingTable(),
 		log:                 NewRotatingLog(DaemonLogPath(options.SocketPath, options.AgentDir)),
-		daemonEventCounts:   NewDaemonEventCounts(),
 		lastPublishedRoster: make(map[string]json.RawMessage),
 		roster:              NewAgentRoster(),
 	}
@@ -137,9 +132,6 @@ func NewSupervisor(options SupervisorOptions) (*Supervisor, error) {
 func (s *Supervisor) Run(ctx context.Context) error {
 	if _, err := core.RaiseOpenFileLimit(); err != nil {
 		s.logLine("open file limit raise failed: " + err.Error())
-	}
-	if err := s.initializeTelemetry(); err != nil {
-		s.logLine("daemon telemetry initialization failed: " + err.Error())
 	}
 	if ledger, err := s.rlmSpawnLedgerFor(nil); err == nil {
 		go func() { _, _, _ = ledger.Read() }()
@@ -201,7 +193,6 @@ func (s *Supervisor) Run(ctx context.Context) error {
 		if current, err := os.Stat(s.options.SocketPath); err == nil && sameFileIdentity(identity, current) {
 			_ = os.Remove(s.options.SocketPath)
 		}
-		s.flushTelemetryOnExit(context.Background())
 		s.mu.Lock()
 		s.listener = nil
 		s.closed = true

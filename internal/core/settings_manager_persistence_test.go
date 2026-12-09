@@ -131,12 +131,8 @@ func TestSettingsSaveMovesExistingSkillsLikeRustMigration(t *testing.T) {
 func TestSettingsManagerMergesChangedFieldsIntoFreshDocument(t *testing.T) {
 	manager, storage := newInteractiveSettings(t, `{
 		"defaultProvider": "first",
-		"future": {"kept": true},
-		"telemetry": {"vendorField": 7}
+		"future": {"kept": true}
 	}`, `{}`)
-	if err := manager.SetTelemetryEnabled(false); err != nil {
-		t.Fatal(err)
-	}
 	if err := storage.WithLock(SettingsScopeGlobal, func(current *string) *string {
 		var document map[string]any
 		if err := json.Unmarshal([]byte(*current), &document); err != nil {
@@ -166,10 +162,10 @@ func TestSettingsManagerMergesChangedFieldsIntoFreshDocument(t *testing.T) {
 	if document["defaultProvider"] != "first" || document["concurrentField"] != "preserved" {
 		t.Fatalf("unmodified settings were lost: %s", *raw)
 	}
-	if document["future"].(map[string]any)["kept"] != true || document["telemetry"].(map[string]any)["vendorField"] != float64(7) {
+	if document["future"].(map[string]any)["kept"] != true {
 		t.Fatalf("unknown settings were lost: %s", *raw)
 	}
-	if document["transport"] != string(TransportSSE) || document["telemetry"].(map[string]any)["enabled"] != false {
+	if document["transport"] != string(TransportSSE) {
 		t.Fatalf("changed settings were not merged: %s", *raw)
 	}
 }

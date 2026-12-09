@@ -216,13 +216,12 @@ type RlmChildUsageReport struct {
 
 // RlmChildUsageAttributions registers children and durably folds their usage into parent rows.
 type RlmChildUsageAttributions struct {
-	mu        sync.Mutex
-	store     RlmChildUsageStore
-	bases     map[string]types.Usage
-	children  map[string]string
-	telemetry *SessionTelemetry
-	forward   *RlmChildUsageAttributions
-	fallback  *RlmChildUsageAttributions
+	mu       sync.Mutex
+	store    RlmChildUsageStore
+	bases    map[string]types.Usage
+	children map[string]string
+	forward  *RlmChildUsageAttributions
+	fallback *RlmChildUsageAttributions
 }
 
 func NewRlmChildUsageAttributions(store RlmChildUsageStore) *RlmChildUsageAttributions {
@@ -230,12 +229,6 @@ func NewRlmChildUsageAttributions(store RlmChildUsageStore) *RlmChildUsageAttrib
 }
 
 func (r *RlmChildUsageAttributions) Store() RlmChildUsageStore { return r.store }
-
-func (r *RlmChildUsageAttributions) SetTelemetry(telemetry *SessionTelemetry) {
-	r.mu.Lock()
-	r.telemetry = telemetry
-	r.mu.Unlock()
-}
 
 func (r *RlmChildUsageAttributions) RegisterSpawn(ctx context.Context, childID string) error {
 	r.mu.Lock()
@@ -292,9 +285,6 @@ func (r *RlmChildUsageAttributions) RecordChildUsage(ctx context.Context, report
 			return false
 		}
 		r.bases[registered] = result.Usage
-		if !result.Existing && r.telemetry != nil {
-			r.telemetry.NoteChildUsageAttributed(batch.Usage)
-		}
 	}
 	r.mu.Unlock()
 	return true

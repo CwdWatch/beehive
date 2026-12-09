@@ -54,7 +54,6 @@ type RootIdentityState interface {
 	MarkIdentityPersistPending(bool)
 	RecordIdentityBinding(sessionID, sessionFile string)
 	IdentityPersistPending() bool
-	NoteIdentityPersistFailed()
 	LogIdentity(string)
 }
 
@@ -177,7 +176,6 @@ func FollowRootIdentity(state RootIdentityState, sessionID, sessionFile, movedAt
 			state.LogIdentity("identity move persisted neither descriptor nor pending record: " + pendingErr.Error())
 		}
 		state.LogIdentity("identity move persist failed; pending side record carries the move: " + err.Error())
-		state.NoteIdentityPersistFailed()
 	}
 	state.RecordIdentityBinding(sessionID, sessionFile)
 	state.LogIdentity("session identity moved: worker now serves its current session")
@@ -256,9 +254,6 @@ func (state *supervisorResidentIdentityState) RecordIdentityBinding(id, file str
 }
 func (state *supervisorResidentIdentityState) IdentityPersistPending() bool {
 	return state.resident.identityPersistPending
-}
-func (state *supervisorResidentIdentityState) NoteIdentityPersistFailed() {
-	state.supervisor.noteDaemonEvent("root_identity_persist_failed", "")
 }
 func (state *supervisorResidentIdentityState) LogIdentity(message string) {
 	state.supervisor.logLine(message)

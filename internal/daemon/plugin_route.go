@@ -95,10 +95,8 @@ func (e *AgentSessionEngine) armPluginTurnRoute(ctx context.Context, handles *Bu
 	}
 	resolved, err := e.routeWithPlugin(ctx, handles, router, turn)
 	if err != nil {
-		e.notePluginRouter(nil)
 		return core.ResolvedImageModel{}, true, err
 	}
-	e.notePluginRouter(&resolved.Model)
 	e.SetPluginLastTarget(&resolved.Model)
 	return *resolved, true, nil
 }

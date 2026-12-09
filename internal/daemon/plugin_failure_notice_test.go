@@ -33,7 +33,7 @@ done
 	t.Setenv("BEEHIVE_CODING_AGENT_DIR", dir)
 	t.Setenv("BEEHIVE_PLUGIN_PYTHON", host)
 	faux := `{"responses":["hello"]}`
-	engine, err := NewAgentSessionEngine(AgentEngineConfig{CWD: dir, AgentDir: dir, FauxScript: &faux, TelemetryDisabled: new(true)})
+	engine, err := NewAgentSessionEngine(AgentEngineConfig{CWD: dir, AgentDir: dir, FauxScript: &faux})
 	if err != nil {
 		t.Fatal(err)
 	}

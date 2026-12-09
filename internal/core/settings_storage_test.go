@@ -9,7 +9,7 @@ import (
 
 func TestInMemorySettingsStorageNilUpdatePreservesDocument(t *testing.T) {
 	storage := &InMemorySettingsStorage{}
-	content := `{"telemetry":{"unknown":1}}`
+	content := `{"pluginSetting":{"unknown":1}}`
 	if err := storage.WithLock(SettingsScopeGlobal, func(*string) *string { return &content }); err != nil {
 		t.Fatal(err)
 	}

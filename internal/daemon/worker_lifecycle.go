@@ -231,6 +231,7 @@ func (w *Worker) handleCompaction(ctx context.Context, payload json.RawMessage, 
 		w.recoveryMu.Lock()
 		w.Mu.Lock()
 		wasSuppressAbortedRow := w.Core.SuppressAbortedRow
+		wasInputSuspended := w.Core.QueuedInputSuspended
 		if journal := w.recoveryJournal; journal != nil {
 			lanes := queueLanes(w.Core)
 			var sessionID string
@@ -273,6 +274,9 @@ func (w *Worker) handleCompaction(ctx context.Context, payload json.RawMessage, 
 					return responseFailure(nil, command, err.Error(), nil)
 				}
 			}
+		}
+		if !wasInputSuspended {
+			defer w.resumeQueuedInput()
 		}
 	}
 	w.Mu.Lock()
@@ -397,9 +401,6 @@ func (w *Worker) handleCompaction(ctx context.Context, payload json.RawMessage, 
 					w.checkpointQueueRecovery(QueueCheckpoint{Admitted: true, Operation: "follow_up_queued"})
 					engine.ReleaseGoalContinuationHandle(continuation.PendingHandle)
 				}
-			}
-			if admission == compactionExternal {
-				w.resumeQueuedInput()
 			}
 			goalContinueScheduled = true
 		}

@@ -130,7 +130,7 @@ func (v DurableDaemonCreateCommand) MarshalJSON() ([]byte, error) {
 func (v *DaemonWorkerDescriptor) UnmarshalJSON(raw []byte) error {
 	type alias DaemonWorkerDescriptor
 	var decoded alias
-	known := []string{"version", "workerId", "pid", "processStartId", "socketPath", "recoveryJournalPath", "orphanProcessJournalPath", "supervisorSocketPath", "authenticationToken", "workerInstanceId", "rootActiveSessionId", "ownerClientId", "rootSessionId", "sessionFile", "sessionDir", "telemetryDisabled", "createdAt", "updatedAt", "lifecycle", "createCommand", "consecutiveFailures", "stopRequestedAt", "archiveOnStop", "lastFailureAt", "lastError"}
+	known := []string{"version", "workerId", "pid", "processStartId", "socketPath", "recoveryJournalPath", "orphanProcessJournalPath", "supervisorSocketPath", "authenticationToken", "workerInstanceId", "rootActiveSessionId", "ownerClientId", "rootSessionId", "sessionFile", "sessionDir", "createdAt", "updatedAt", "lifecycle", "createCommand", "consecutiveFailures", "stopRequestedAt", "archiveOnStop", "lastFailureAt", "lastError"}
 	rest, err := decodeWorkerFlattened(raw, &decoded, known...)
 	if err != nil {
 		return err

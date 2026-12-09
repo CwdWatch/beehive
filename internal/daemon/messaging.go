@@ -253,7 +253,7 @@ func (s *Supervisor) wakeSavedTarget(ctx context.Context, resolveErr error, sele
 	payload, err := json.Marshal(map[string]any{
 		"sessionPath": sessionPath, "continueRecent": false, "noSession": nil,
 		"name": nil, "config": map[string]any{"cwd": info.Cwd, "rlmDepth": info.RLMDepth},
-		"telemetryDisabled": nil, "runtimeMetadata": nil, "lifecycle": nil,
+		"runtimeMetadata": nil, "lifecycle": nil,
 		"env": nil, "launchEnv": nil,
 	})
 	if err != nil {
@@ -334,8 +334,8 @@ func (s *Supervisor) wakeLedgerChild(ctx context.Context, selector string) WakeO
 		payload, err := json.Marshal(map[string]any{
 			"sessionPath": edge.Child, "continueRecent": false, "noSession": nil,
 			"name": nil, "config": map[string]any{"cwd": cwd, "rlmDepth": depth},
-			"telemetryDisabled": nil, "runtimeMetadata": map[string]any{"kind": "subagent", "rlmChildId": edge.ChildID},
-			"lifecycle": nil, "env": nil, "launchEnv": nil,
+			"runtimeMetadata": map[string]any{"kind": "subagent", "rlmChildId": edge.ChildID},
+			"lifecycle":       nil, "env": nil, "launchEnv": nil,
 		})
 		if err != nil {
 			return WakeOutcome{Kind: WakeOutcomeFailed, Message: err.Error()}

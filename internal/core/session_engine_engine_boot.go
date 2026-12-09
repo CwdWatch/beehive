@@ -82,11 +82,10 @@ func ResetImageRouteAtAgentEnd(loop *agent.Agent, router *ImageModelRouter) {
 		return nil
 	})
 }
-func ChargeBilledRowsTo(ctx context.Context, store RlmChildUsageStore, goalDriver *GoalDriver, telemetry *SessionTelemetry) error {
+func ChargeBilledRowsTo(ctx context.Context, store RlmChildUsageStore, goalDriver *GoalDriver) error {
 	charge := goalDriver.BilledRowRecorder()
 	return store.ObserveBilledRows(ctx, func(row BilledRow) {
 		charge(&row.Usage)
-		telemetry.NoteBilledCall(row.Usage)
 	})
 }
 
