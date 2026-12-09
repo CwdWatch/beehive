@@ -867,6 +867,16 @@ class HarnessStateTest(unittest.TestCase):
             restored = HarnessState(state_path)
             self.assertEqual([entry.id for entry in restored.list("memory")], ["new"])
 
+    def test_invalid_known_field_is_not_discarded_by_mutation(self) -> None:
+        with tempfile.TemporaryDirectory() as temp_dir:
+            state_path = Path(temp_dir) / "harness_state.json"
+            original = {"entries": {"memory": {"known": {"title": "Title", "content": "Body", "metadata": "important"}}}}
+            state_path.write_text(json.dumps(original), encoding="utf-8")
+            state = HarnessState(state_path)
+            with self.assertRaisesRegex(RuntimeError, "harness state"):
+                state.update_memory("known", "Title", "Updated")
+            self.assertEqual(json.loads(state_path.read_text(encoding="utf-8")), original)
+
     def test_unknown_top_level_fields_are_not_discarded_by_mutation(self) -> None:
         with tempfile.TemporaryDirectory() as temp_dir:
             state_path = Path(temp_dir) / "harness_state.json"

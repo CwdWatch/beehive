@@ -604,6 +604,15 @@ class HarnessState:
                     if any(key not in _ENTRY_FIELDS for key in raw_entry):
                         self._unreadable_records = True
                     entry_data = {key: value for key, value in raw_entry.items() if key in _ENTRY_FIELDS}
+                    if (
+                        ("id" in entry_data and entry_data["id"] != str(entry_id))
+                        or ("kind" in entry_data and entry_data["kind"] != kind)
+                        or any(key in entry_data and not isinstance(entry_data[key], str) for key in ("path", "source"))
+                        or ("scope" in entry_data and entry_data["scope"] not in ("local", "group", "global"))
+                        or ("version" in entry_data and type(entry_data["version"]) is not int)
+                        or any(key in entry_data and not isinstance(entry_data[key], dict) for key in ("reference", "arguments", "metadata"))
+                    ):
+                        self._unreadable_records = True
                     entry_data["id"] = str(entry_id)
                     entry_data["kind"] = kind
                     if not isinstance(entry_data.get("title"), str) or not isinstance(
