@@ -109,11 +109,16 @@ func (w *Worker) handleHeartbeatManage(payload map[string]any) map[string]any {
 			}
 		}
 	} else {
-		mapped := core.HeartbeatManagementResume
-		if action == "pause" {
+		var mapped core.HeartbeatManagementAction
+		switch action {
+		case "pause":
 			mapped = core.HeartbeatManagementPause
-		} else if action == "stop" {
+		case "resume":
+			mapped = core.HeartbeatManagementResume
+		case "stop":
 			mapped = core.HeartbeatManagementStop
+		default:
+			return RPCError(nil, false, "heartbeat_manage", fmt.Sprintf("Unknown heartbeat action: %s", action))
 		}
 		job, err = w.scheduled.Store().ManageHeartbeat(active, id, mapped, core.NowMillis())
 	}
