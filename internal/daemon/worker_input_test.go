@@ -1176,3 +1176,11 @@ func TestWorkerGetSessionContextReturnsActiveBranchContext(t *testing.T) {
 		t.Fatalf("context: %#v", data)
 	}
 }
+
+func TestAgentDeliveryRejectsInvalidDeliveryMode(t *testing.T) {
+	for _, payload := range []string{`{"message":"hello","deliveryMode":"invalid"}`, `{"message":"hello","deliveryMode":null}`, `{"message":"hello","deliveryMode":false}`} {
+		if _, err := ParseAgentDeliveryInput(json.RawMessage(payload), false); err == nil {
+			t.Errorf("invalid delivery mode accepted: %s", payload)
+		}
+	}
+}
