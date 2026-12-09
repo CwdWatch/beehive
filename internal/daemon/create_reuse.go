@@ -50,7 +50,7 @@ func CreateTarget(command DaemonCommand) (string, error) {
 	}
 	if _, err = os.Stat(path); err != nil {
 		if os.IsNotExist(err) {
-			return "", nil
+			return path, nil
 		}
 		return "", err
 	}
@@ -76,8 +76,8 @@ type OpeningGuard struct {
 	once  sync.Once
 }
 
-// OpeningGuardForCreate acquires the per-file single-flight for an existing target.
-// The returned release function is idempotent; absent targets need no guard.
+// OpeningGuardForCreate acquires the per-file single-flight for a session path.
+// The returned release function is idempotent; creates without a path need no guard.
 func (s *Supervisor) OpeningGuardForCreate(ctx context.Context, command DaemonCommand) (*OpeningGuard, error) {
 	path, err := CreateTarget(command)
 	if err != nil || path == "" {
