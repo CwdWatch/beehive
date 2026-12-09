@@ -300,12 +300,12 @@ class BashSnapshot:
 
     @property
     def exit_code(self) -> int | None:
-        result = self.handle._result if self.handle._done.is_set() else None
+        result = self.handle.poll() if self.handle._done.is_set() else None
         return None if result is None else result.exit_code
 
     @property
     def output(self) -> str:
-        result = self.handle._result if self.handle._done.is_set() else None
+        result = self.handle.poll() if self.handle._done.is_set() else None
         return self.handle._buffer.text() if result is None else result.output
 
     @property
@@ -1488,13 +1488,13 @@ def _rehydrate_persistent_shells() -> None:
         identity = _shell_identity(record["pid"], record["startId"])
         if identity is None:
             continue
-        if identity or os.path.exists(_persistent_file(home, record["id"], "rc")):
-            PersistentBashHandle(
-                record["command"], record["id"], record["pid"], record["startId"], record["startedAt"],
-                home, None, identity,
-            )
-        elif _reap_persistent_group(record["pid"], record["startId"]):
-            _remove_shell_files(home, record["id"])
+        # Even without an rc file, a shell may have produced useful output
+        # before it was killed while the kernel was down. Surface it once with
+        # the unknown exit status rather than silently deleting its record.
+        PersistentBashHandle(
+            record["command"], record["id"], record["pid"], record["startId"], record["startedAt"],
+            home, None, identity,
+        )
 
 
 def _reap_persistent_group(pid: int, start_id: str, leader_exit_witnessed: bool = False) -> bool:

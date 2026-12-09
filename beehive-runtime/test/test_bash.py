@@ -983,7 +983,9 @@ class PersistentBashTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(len(surfaced), 1)
         result = await surfaced[0]
         self.assertEqual((result.exit_code, result.output), (7, "old output\n"))
-        self.assertNotIn("a" * 32, [h._activity_id for h in bash_module.persistent_shells()])
+        missing_status = next(h for h in bash_module.persistent_shells() if h._activity_id == "a" * 32)
+        result = await missing_status
+        self.assertEqual((result.exit_code, result.output), (-1, "old output\n"))
         self.assertIsNone(stranger.poll())
         await self.wait_for(lambda: self.files() == [])
 
@@ -1021,6 +1023,11 @@ class PersistentBashTest(unittest.IsolatedAsyncioTestCase):
                         await asyncio.wait_for(handle, 5)
                     with self.assertRaises((PermissionError, ValueError)):
                         handle.poll()
+                    snapshot = bash_module.BashSnapshot(handle)
+                    with self.assertRaises((PermissionError, ValueError)):
+                        _ = snapshot.exit_code
+                    with self.assertRaises((PermissionError, ValueError)):
+                        _ = snapshot.output
                     self.assertFalse(handle.running)
                     thread_error.assert_not_called()
                 self.assertTrue(os.path.exists(os.path.join(self.home, f"{shell_id}.json")))
@@ -1141,12 +1148,13 @@ class PersistentBashTest(unittest.IsolatedAsyncioTestCase):
             signal_group.assert_not_called()
         self.assertIsNone(stranger.poll())
 
-    async def test_dead_entry_is_swept(self):
+    async def test_dead_entry_is_surfaced_before_cleanup(self):
         gone = subprocess.Popen(["true"])
         gone.wait()
         self.write_record(self.record("c" * 32, gone.pid, "proc:1"))
         bash_module._rehydrate_persistent_shells()
-        self.assertIsNone(self.handle_for(gone.pid))
+        result = await self.handle_for(gone.pid)
+        self.assertEqual((result.exit_code, result.output), (-1, "old output\n"))
         self.assertEqual(self.files(), [])
 
 
