@@ -299,6 +299,7 @@ func TestE2EWorkersMessaging(t *testing.T) {
 		passiveContext := create("passive-context", parent)
 		passiveResume := create("passive-resume", parent)
 		passiveSetContext := create("passive-set-context", parent)
+		passiveMessage := create("passive-message", parent)
 		restart(t)
 		parent = reopen(paths[0])
 		roster := f.command(map[string]any{"type": "get_rlm_children", "activeSessionId": id(parent)})
@@ -306,6 +307,31 @@ func TestE2EWorkersMessaging(t *testing.T) {
 		for _, name := range []string{"child-a", "child-b"} {
 			if !strings.Contains(string(rosterJSON), name) {
 				t.Errorf("reseeded roster missing %s", name)
+			}
+		}
+		f.command(map[string]any{"type": "send_message", "fromActiveSessionId": id(parent), "targetActiveSessionId": id(passiveMessage), "message": "STALE_ID_MESSAGE"})
+		if nextRequestWith(t, requests, "STALE_ID_MESSAGE") == "" {
+			t.Fatal("stale target did not receive message")
+		}
+		state := f.command(map[string]any{"type": "get_state", "activeSessionId": id(passiveMessage)})["data"].(map[string]any)
+		if state["runtimeKind"] != "subagent" {
+			t.Fatalf("revived child lost runtime identity: %#v", state)
+		}
+		secondID := id(state)
+		if secondID == id(passiveMessage) {
+			t.Fatal("revived child kept its old active id")
+		}
+		f.command(map[string]any{"type": "prompt_and_wait", "activeSessionId": id(passiveMessage), "message": "STALE_ID_PROMPT"})
+		if nextRequestWith(t, requests, "STALE_ID_PROMPT") == "" {
+			t.Fatal("stale target did not receive prompt")
+		}
+		restart(t)
+		parent = reopen(paths[0])
+		for i, stale := range []string{id(passiveMessage), secondID} {
+			marker := fmt.Sprintf("OLDER_STALE_ID_%d", i)
+			f.command(map[string]any{"type": "send_message", "fromActiveSessionId": id(parent), "targetActiveSessionId": stale, "message": marker})
+			if nextRequestWith(t, requests, marker) == "" {
+				t.Fatalf("%s was not delivered", marker)
 			}
 		}
 		f.command(map[string]any{"type": "get_session_context", "activeSessionId": passiveContext["sessionId"]})

@@ -207,6 +207,7 @@ type SessionRegistry struct {
 	workers       map[string]*ResidentWorker
 	registrations map[string]RegistrationRecord
 	adoptionLocks map[string]*sync.Mutex
+	bindings      *sessionBindingTable
 }
 
 func NewSessionRegistry() *SessionRegistry {
@@ -325,6 +326,16 @@ func selectorMatches(candidate, suffix string) bool {
 func (r *SessionRegistry) Resolve(selector string) (*ResidentWorker, error) {
 	if w := r.Get(selector); w != nil && !w.IsIdentityQuarantined() {
 		return w, nil
+	}
+	if r.bindings != nil {
+		if binding := r.bindings.bindingFor(selector); binding != nil && binding.SessionFile != nil && binding.SessionID != nil {
+			for _, w := range r.ListBySessionFile(*binding.SessionFile) {
+				d := w.DescriptorSnapshot()
+				if d.RootSessionID != nil && *d.RootSessionID == *binding.SessionID {
+					return w, nil
+				}
+			}
+		}
 	}
 	matches := []*ResidentWorker{}
 	for _, w := range r.List() {

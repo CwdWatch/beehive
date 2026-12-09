@@ -1002,7 +1002,9 @@ func (s *Supervisor) finishWorkerCreateReplay(w *ResidentWorker, response Daemon
 			value := w.Descriptor.SessionFile
 			file = &value
 		}
-		s.RecordSessionBinding(w.WorkerID, w.Descriptor.RootSessionID, file)
+		if err := s.RecordSessionBinding(w.WorkerID, w.Descriptor.RootSessionID, file); err != nil {
+			return err
+		}
 	}
 	return nil
 }

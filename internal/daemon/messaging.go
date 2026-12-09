@@ -118,7 +118,15 @@ func (s *Supervisor) HandleSendMessage(ctx context.Context, commandID, clientID 
 					return fail(err.Error())
 				}
 			}
-			outcome := s.wakeSavedTarget(ctx, err, input.TargetActiveSessionID, source, sourceSummary)
+			var outcome WakeOutcome
+			if s.sessionBindings != nil {
+				if binding := s.sessionBindings.bindingFor(input.TargetActiveSessionID); binding != nil {
+					outcome = s.wakeBoundSession(ctx, binding)
+				}
+			}
+			if outcome.Kind == 0 {
+				outcome = s.wakeSavedTarget(ctx, err, input.TargetActiveSessionID, source, sourceSummary)
+			}
 			switch outcome.Kind {
 			case WakeOutcomeWoken:
 				target = outcome.Resident
@@ -252,6 +260,51 @@ func (s *Supervisor) wakeSavedTarget(ctx context.Context, resolveErr error, sele
 		return WakeOutcome{Kind: WakeOutcomeFailed, Message: err.Error()}
 	}
 	return s.launchSavedSession(ctx, DaemonCommand{Type: "create", Payload: payload}, sessionPath)
+}
+
+func (s *Supervisor) wakeBoundSession(ctx context.Context, binding *sessionBinding) WakeOutcome {
+	if binding.SessionFile == nil || binding.SessionID == nil {
+		return WakeOutcome{Kind: WakeOutcomeFailed, Message: "saved session binding has no durable identity"}
+	}
+	info, ok := ReadSessionInfo(*binding.SessionFile)
+	if !ok || info.ID != *binding.SessionID {
+		return WakeOutcome{Kind: WakeOutcomeFailed, Message: "saved session binding no longer matches its session file"}
+	}
+	if resident := s.registry.FindBySessionFile(info.Path); resident != nil {
+		descriptor := resident.DescriptorSnapshot()
+		if descriptor.RootSessionID == nil || *descriptor.RootSessionID != *binding.SessionID {
+			return WakeOutcome{Kind: WakeOutcomeFailed, Message: "resident session no longer matches its saved binding"}
+		}
+		return WakeOutcome{Kind: WakeOutcomeWoken, Resident: resident}
+	}
+	if info.RLMDepth > 0 {
+		outcome := s.wakeLedgerChild(ctx, info.ID)
+		if outcome.Kind != WakeOutcomeUnknown {
+			return outcome
+		}
+		ledger, err := s.rlmSpawnLedgerFor(nil)
+		if err != nil {
+			return WakeOutcome{Kind: WakeOutcomeFailed, Message: err.Error()}
+		}
+		edges, _, err := ledger.EdgesWithDeletedChildren()
+		if err != nil {
+			return WakeOutcome{Kind: WakeOutcomeFailed, Message: err.Error()}
+		}
+		for _, edge := range edges {
+			if edge.Deleted != nil && SameSessionFile(edge.Child, info.Path) {
+				return WakeOutcome{Kind: WakeOutcomeFailed, Message: "saved child session has been deleted"}
+			}
+		}
+	}
+	config := map[string]any{"cwd": info.Cwd, "rlmDepth": info.RLMDepth}
+	if info.ParentSessionPath != nil {
+		config["parentSessionPath"] = *info.ParentSessionPath
+	}
+	payload, err := json.Marshal(map[string]any{"sessionPath": info.Path, "config": config})
+	if err != nil {
+		return WakeOutcome{Kind: WakeOutcomeFailed, Message: err.Error()}
+	}
+	return s.launchSavedSession(ctx, DaemonCommand{Type: "create", Payload: payload}, info.Path)
 }
 
 func (s *Supervisor) wakeLedgerChild(ctx context.Context, selector string) WakeOutcome {

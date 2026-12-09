@@ -254,7 +254,9 @@ func (operations supervisorWorkerLaunchOperations) RecordCreatedWorker(_ context
 			value := descriptor.SessionFile
 			sessionFile = &value
 		}
-		operations.supervisor.RecordSessionBinding(descriptor.RootActiveSessionID, descriptor.RootSessionID, sessionFile)
+		if err := operations.supervisor.RecordSessionBinding(descriptor.RootActiveSessionID, descriptor.RootSessionID, sessionFile); err != nil {
+			return err
+		}
 	}
 	return nil
 }

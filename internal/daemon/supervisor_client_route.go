@@ -131,6 +131,15 @@ func (s *Supervisor) ResolveClientRouteTarget(ctx context.Context, command json.
 		}
 		return ClientRouteResolution{Worker: worker, ReboundTo: s.RebindConnection(selector, worker, attached)}
 	}
+	if s.sessionBindings != nil {
+		if binding := s.sessionBindings.bindingFor(selector); binding != nil {
+			wake := s.wakeBoundSession(ctx, binding)
+			if wake.Kind != WakeOutcomeWoken {
+				return ClientRouteResolution{Error: wake.Message}
+			}
+			return ClientRouteResolution{Worker: wake.Resident, ReboundTo: s.RebindConnection(selector, wake.Resident, attached)}
+		}
+	}
 	if kind == "prompt" || kind == "prompt_and_wait" || kind == "steer" ||
 		kind == "follow_up" || kind == "attach" || kind == "reattach" ||
 		kind == "rename" || kind == "wait_for_idle" || kind == "resume_queue" ||
@@ -307,6 +316,8 @@ func (s *Supervisor) noteClientAttached(commandType string, resident *ResidentWo
 		file := descriptor.SessionFile
 		sessionFile = &file
 	}
-	s.RecordSessionBinding(activeID, sessionID, sessionFile)
+	if err := s.RecordSessionBinding(activeID, sessionID, sessionFile); err != nil {
+		s.logLine(err.Error())
+	}
 	attached.Attach(s.subscribers, activeID)
 }

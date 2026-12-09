@@ -331,7 +331,10 @@ func (s *Supervisor) HandleWorkerRegister(ctx context.Context, commandID, typeNa
 		value := descriptor.SessionFile
 		sessionFile = &value
 	}
-	s.RecordSessionBinding(registration.ActiveSessionID, sessionID, sessionFile)
+	if err := s.RecordSessionBinding(registration.ActiveSessionID, sessionID, sessionFile); err != nil {
+		s.launchDrain.done()
+		return fail(err.Error())
+	}
 	if rearmMonitor {
 		s.spawnMonitor(resident, nil, uint64(registration.PID), orphan)
 	}
