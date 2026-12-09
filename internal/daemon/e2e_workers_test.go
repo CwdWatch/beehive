@@ -426,15 +426,22 @@ print("PYGOAL" + "SUCCESS")
 		for len(requests) > 0 {
 			<-requests
 		}
-		select {
-		case body := <-requests:
-			if strings.Contains(body, "GOAL_SPAWN_FIXTURE") {
-				t.Error("goal parent prompted while child works")
+		blockedWindow := time.NewTimer(time.Second)
+	waitForChild:
+		for {
+			select {
+			case body := <-requests:
+				if strings.Contains(body, "GOAL_SPAWN_FIXTURE") {
+					t.Error("goal parent prompted while child works")
+				}
+			case <-blockedWindow.C:
+				break waitForChild
 			}
-		case <-time.After(time.Second):
 		}
 		releaseGoal.Do(func() { close(releaseGoalChild) })
-		timer := time.NewTimer(10 * time.Second)
+		// The child notice can trigger a text-only parent turn, which arms the goal's
+		// 10-second no-progress backoff. A busy-child recheck can also take 20 seconds.
+		timer := time.NewTimer(40 * time.Second)
 		defer timer.Stop()
 		for {
 			select {
