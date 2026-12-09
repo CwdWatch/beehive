@@ -342,12 +342,10 @@ func (s *AgentCronJobStore) recordDispatchResult(dispatchID string, result Dispa
 				continue
 			}
 			if result.Outcome == "skipped" && result.Error == nil {
-				if job.Schedule.Kind == ScheduleKindOnce {
-					job.Status = JobStatusCompleted
-				}
-				next, e := NextRunAtForSchedule(job.Schedule, now)
 				job.NextRunAt = nil
-				if e == nil && next != nil {
+				if job.Schedule.Kind == ScheduleKindOnce {
+					job.NextRunAt = stringPtr(IsoFromMillis(saturatingAdd(now, failureBackoffBaseMs)))
+				} else if next, e := NextRunAtForSchedule(job.Schedule, now); e == nil && next != nil {
 					job.NextRunAt = stringPtr(IsoFromMillis(*next))
 				}
 				job.LastSkippedAt = stringPtr(nowISO)
