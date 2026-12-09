@@ -374,91 +374,28 @@ func FormatStreamFailureMessage(e *ProviderError) string {
 	}
 }
 func (e *ProviderConnectionError) ErrorCode() *string {
-	switch e.Profile.Kind {
-	case "raw_fetch":
+	if e.Profile.Kind == "raw_fetch" {
 		return ptr("ConnectionRefused")
-	case "mistral_sdk":
-		return ptr("UnexpectedClientError")
-	case "aws_http1":
-		if e.Kind.Kind == "connect" {
-			return ptr("ECONNREFUSED")
-		}
-		if e.Kind.Kind == "reset" {
-			return ptr("ECONNRESET")
-		}
-	case "aws_http2":
-		switch e.Kind.Kind {
-		case "connect":
-			return ptr("ERR_HTTP2_STREAM_CANCEL")
-		case "reset":
-			return ptr("ERR_HTTP2_ERROR")
-		case "h2_request", "h2_mid_stream":
-			switch e.Kind.H2.Kind {
-			case "stream_reset":
-				return ptr("ERR_HTTP2_STREAM_ERROR")
-			case "session_closed":
-				return ptr("ERR_HTTP2_SESSION_ERROR")
-			case "canceled":
-				return ptr("ERR_HTTP2_STREAM_CANCEL")
-			default:
-				return ptr("ERR_HTTP2_ERROR")
-			}
-		}
 	}
 	return nil
 }
 func (e *ProviderConnectionError) ErrorName() string {
-	switch e.Profile.Kind {
-	case "raw_fetch":
+	if e.Profile.Kind == "raw_fetch" {
 		return "TypeError"
-	case "mistral_sdk":
-		return "UnexpectedClientError"
-	case "aws_http1":
-		if e.Kind.Kind == "reset" {
-			return "TimeoutError"
-		}
 	}
 	return "Error"
 }
 func (e *ProviderConnectionError) Message() string {
-	p, k := e.Profile, e.Kind.Kind
-	switch p.Kind {
+	switch e.Profile.Kind {
 	case "sdk":
-		if k == "timeout" {
+		if e.Kind.Kind == "timeout" {
 			return "Request timed out."
 		}
-		return "Connection error."
 	case "raw_fetch":
-		if k == "timeout" {
+		if e.Kind.Kind == "timeout" {
 			return "Request timed out: " + e.Cause
 		}
 		return RUNTIME_CONNECT_REFUSED_MESSAGE
-	case "mistral_sdk":
-		if k == "timeout" {
-			return "Request timed out: " + e.Cause
-		}
-		return "Unexpected HTTP client error: TypeError: " + RUNTIME_CONNECT_REFUSED_MESSAGE
-	case "aws_http1":
-		if k == "connect" {
-			return fmt.Sprintf("connect ECONNREFUSED %s:%d", p.Host, p.Port)
-		}
-		if k == "timeout" {
-			return "Request timed out."
-		}
-		return "read ECONNRESET"
-	case "aws_http2":
-		switch k {
-		case "connect":
-			return fmt.Sprintf("The pending stream has been canceled (caused by: connect ECONNREFUSED %s:%d)", p.Host, p.Port)
-		case "timeout":
-			return "Request timed out."
-		case "reset":
-			return "Protocol error"
-		case "h2_mid_stream":
-			return H2FailureMessage(e.Kind.H2, true)
-		case "h2_request":
-			return H2FailureMessage(e.Kind.H2, false)
-		}
 	}
 	return "Connection error."
 }
