@@ -42,6 +42,17 @@ func TestCronInvalidSchemaDoesNotLoseJobs(t *testing.T) {
 	}
 }
 
+func TestCronLegacyStoreWithoutDispatchesRemainsReadable(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "jobs.json")
+	if err := os.WriteFile(path, []byte(`{"jobs":[]}`), 0600); err != nil {
+		t.Fatal(err)
+	}
+	store := NewAgentCronJobStore(path)
+	if _, err := store.CreateRlmHeartbeat(CreateAgentCronJobInput{ActiveSessionID: "live", SessionID: "s", SessionFile: "/s", Cwd: "/", Prompt: "check", ScheduleText: "every 10m"}); err != nil {
+		t.Fatalf("legacy state should be writable: %v", err)
+	}
+}
+
 func TestCronCorruptStoreDoesNotLoseJobs(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "jobs.json")
 	original := []byte(`{"jobs":[`)

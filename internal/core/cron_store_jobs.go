@@ -571,8 +571,10 @@ func readCronState(path string) (CronJobsState, error) {
 		return CronJobsState{}, fmt.Errorf("invalid scheduled jobs JSON in %s", path)
 	}
 	var jobs, dispatches []json.RawMessage
-	if string(fields["jobs"]) == "null" || json.Unmarshal(fields["jobs"], &jobs) != nil ||
-		string(fields["dispatches"]) == "null" || json.Unmarshal(fields["dispatches"], &dispatches) != nil {
+	if string(fields["jobs"]) == "null" || json.Unmarshal(fields["jobs"], &jobs) != nil {
+		return CronJobsState{}, fmt.Errorf("invalid scheduled jobs schema in %s", path)
+	}
+	if rawDispatches, ok := fields["dispatches"]; ok && (string(rawDispatches) == "null" || json.Unmarshal(rawDispatches, &dispatches) != nil) {
 		return CronJobsState{}, fmt.Errorf("invalid scheduled jobs schema in %s", path)
 	}
 	state := decodeJobsState(raw)
