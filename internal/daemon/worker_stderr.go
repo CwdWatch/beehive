@@ -89,10 +89,14 @@ func PruneSocketLogs(agentDir, socketPath string) int {
 	return pruneRetained(filepath.Join(agentDir, "logs"), keep, socketLogName)
 }
 
-// openWorkerStderr truncates the per-worker log and prunes expired old logs.
+// openWorkerStderr starts a fresh per-worker log, keeps the previous run's log beside it (a crash
+// or hang dump must survive the relaunch), and prunes expired old logs.
 func openWorkerStderr(path string) (*os.File, error) {
 	if err := os.MkdirAll(filepath.Dir(path), 0700); err != nil {
 		return nil, err
+	}
+	if info, err := os.Stat(path); err == nil && info.Size() > 0 {
+		_ = os.Rename(path, strings.TrimSuffix(path, ".stderr.log")+".prev.stderr.log")
 	}
 	file, err := os.OpenFile(path, os.O_CREATE|os.O_TRUNC|os.O_WRONLY, 0600)
 	if err != nil {

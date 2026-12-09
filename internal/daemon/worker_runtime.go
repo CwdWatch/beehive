@@ -4,7 +4,12 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"io"
 	"os"
+	"os/signal"
+	"runtime/pprof"
+	"syscall"
+	"time"
 
 	"github.com/csmoke66/beehive/internal/core"
 )
@@ -44,6 +49,7 @@ func RunWorker(ctx context.Context) error {
 
 	runCtx, cancel := context.WithCancel(ctx)
 	defer cancel()
+	go dumpGoroutinesOnSignal(runCtx, os.Stderr)
 	if registration != nil {
 		go func() {
 			select {
@@ -59,6 +65,23 @@ func RunWorker(ctx context.Context) error {
 		}()
 	}
 	return worker.serve(runCtx)
+}
+
+// dumpGoroutinesOnSignal writes every goroutine's stack to out on SIGUSR1 without stopping the
+// worker, so a hung session can be diagnosed in place (kill -USR1 <worker pid>).
+func dumpGoroutinesOnSignal(ctx context.Context, out io.Writer) {
+	signals := make(chan os.Signal, 1)
+	signal.Notify(signals, syscall.SIGUSR1)
+	defer signal.Stop(signals)
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-signals:
+			fmt.Fprintf(out, "beehive: goroutine dump at %s\n", time.Now().UTC().Format(time.RFC3339Nano))
+			_ = pprof.Lookup("goroutine").WriteTo(out, 2)
+		}
+	}
 }
 
 func workerEngineFromConfig(config WorkerConfig, queuedSteeringProbe func() bool) SessionEngine {

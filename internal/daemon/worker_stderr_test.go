@@ -64,3 +64,23 @@ func TestPruneRetainedPreservesFreshAndKeepsNewest64(t *testing.T) {
 		t.Fatalf("fresh log removed: %v", err)
 	}
 }
+
+// A relaunch used to truncate the log, destroying the crash or hang dump of the previous run.
+func TestOpenWorkerStderrKeepsPreviousRun(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "logs", "worker-w.stderr.log")
+	first, err := openWorkerStderr(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, _ = first.WriteString("goroutine dump\n")
+	_ = first.Close()
+	second, err := openWorkerStderr(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = second.Close()
+	previous, err := os.ReadFile(filepath.Join(filepath.Dir(path), "worker-w.prev.stderr.log"))
+	if err != nil || string(previous) != "goroutine dump\n" {
+		t.Fatalf("previous log = %q, %v", previous, err)
+	}
+}
