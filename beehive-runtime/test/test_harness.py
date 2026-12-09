@@ -857,6 +857,16 @@ class HarnessStateTest(unittest.TestCase):
                 state.create_memory("Unrelated", "do not discard broken entry")
             self.assertEqual(json.loads(state_path.read_text(encoding="utf-8")), damaged)
 
+    def test_unknown_top_level_fields_are_not_discarded_by_mutation(self) -> None:
+        with tempfile.TemporaryDirectory() as temp_dir:
+            state_path = Path(temp_dir) / "harness_state.json"
+            original = {"future_field": {"important": True}}
+            state_path.write_text(json.dumps(original), encoding="utf-8")
+            state = HarnessState(state_path)
+            with self.assertRaisesRegex(RuntimeError, "harness state"):
+                state.create_memory("New", "Do not discard unknown data")
+            self.assertEqual(json.loads(state_path.read_text(encoding="utf-8")), original)
+
     def test_unknown_entry_fields_are_not_discarded_by_mutation(self) -> None:
         with tempfile.TemporaryDirectory() as temp_dir:
             state_path = Path(temp_dir) / "harness_state.json"

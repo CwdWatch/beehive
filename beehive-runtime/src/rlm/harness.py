@@ -580,7 +580,11 @@ class HarnessState:
 
         entries: dict[HarnessKind, dict[str, HarnessEntry]] = {kind: {} for kind in _KINDS}
         raw_entries = data.get("entries", {})
-        self._unreadable_records = not isinstance(raw_entries, dict)
+        self._unreadable_records = (
+            not isinstance(raw_entries, dict)
+            or any(key not in {"schema", "entries", "refinements"} for key in data)
+            or data.get("schema", 1) != 1
+        )
         if isinstance(raw_entries, dict):
             if any(kind not in _KINDS for kind in raw_entries):
                 self._unreadable_records = True
