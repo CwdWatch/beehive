@@ -2,7 +2,7 @@ package core
 
 import (
 	"encoding/json"
-	"fmt"
+	"log"
 	"strings"
 	"sync"
 )
@@ -18,6 +18,7 @@ type SessionPlugins struct {
 	Session  RouteSession
 	mu       sync.Mutex
 	reported map[string]bool
+	pending  []string
 }
 
 func NewSessionPlugins(host *PluginHost, session RouteSession) *SessionPlugins {
@@ -34,11 +35,16 @@ func (s *SessionPlugins) Run(hook string, model ModelFacts, facts map[string]any
 	if e != nil {
 		errs = []string{e.Error()}
 	}
-	if len(errs) > 0 {
+	for _, failure := range errs {
+		log.Printf("beehive: %s plugin hook: %s", hook, failure)
+		plugin, _, found := strings.Cut(failure, ": ")
+		if !found {
+			plugin = "plugin host"
+		}
 		s.mu.Lock()
-		if !s.reported[hook] {
-			s.reported[hook] = true
-			fmt.Printf("%s plugin hook: %s\n", hook, strings.Join(errs, "; "))
+		if !s.reported[plugin] {
+			s.reported[plugin] = true
+			s.pending = append(s.pending, hook+" plugin hook: "+failure)
 		}
 		s.mu.Unlock()
 	}
@@ -46,4 +52,13 @@ func (s *SessionPlugins) Run(hook string, model ModelFacts, facts map[string]any
 		return nil
 	}
 	return a.Results
+}
+
+// TakeFailureNotices returns first-failure notices awaiting session delivery.
+func (s *SessionPlugins) TakeFailureNotices() []string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	notices := s.pending
+	s.pending = nil
+	return notices
 }
