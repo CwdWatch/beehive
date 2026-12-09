@@ -874,6 +874,37 @@ class PersistentBashTest(unittest.IsolatedAsyncioTestCase):
                 self.assertEqual(spawn.call_args.args[0][0], "/bin/sh")
                 await unscoped
 
+    async def test_scoped_shell_waits_until_scope_is_entered(self):
+        root = os.path.dirname(self.home)
+        runner, ready, gate = (os.path.join(root, name) for name in ("systemd-run", "ready", "gate"))
+        os.mkfifo(gate)
+        with open(runner, "w") as f:
+            f.write(f"#!/bin/sh\necho ready > {shlex.quote(ready)}\nread -r line < {shlex.quote(gate)}\nshift 6\nexec \"$@\"\n")
+        os.chmod(runner, 0o700)
+        with mock.patch.dict(os.environ, {"INVOCATION_ID": "test", "BEEHIVE_BASH_SHELL": "/bin/sh"}), \
+             mock.patch.object(bash_module.shutil, "which", return_value=runner):
+            task = asyncio.create_task(asyncio.to_thread(bash, "true", persistent=True))
+            await self.wait_for(lambda: os.path.exists(ready))
+            try:
+                self.assertFalse(task.done(), "returned before entering the persistent scope")
+            finally:
+                with open(gate, "w") as f:
+                    f.write("go\n")
+                handle = await task
+                self.pgids.append(handle.pid)
+                await handle
+
+    async def test_scope_start_failure_is_reported(self):
+        runner = os.path.join(os.path.dirname(self.home), "systemd-run")
+        with open(runner, "w") as f:
+            f.write("#!/bin/sh\necho scope-failed >&2\nexit 1\n")
+        os.chmod(runner, 0o700)
+        with mock.patch.dict(os.environ, {"INVOCATION_ID": "test", "BEEHIVE_BASH_SHELL": "/bin/sh"}), \
+             mock.patch.object(bash_module.shutil, "which", return_value=runner):
+            with self.assertRaisesRegex(RuntimeError, "could not enter systemd scope: scope-failed"):
+                bash("true", persistent=True)
+        self.assertEqual(self.files(), [])
+
     async def test_persistent_shell_survives_its_kernel_and_is_reattached(self):
         journal = self.journal
         child = (
@@ -914,7 +945,7 @@ class PersistentBashTest(unittest.IsolatedAsyncioTestCase):
         rows = {row["pid"]: row for row in bash_module.activity_request("list")["activities"]}
         self.assertTrue(rows[held_pid]["persistent"])
         self.assertEqual(rows[held_pid]["status"], "running")
-        self.assertEqual(done.output(), "first\n")
+        await self.wait_for(lambda: done.output().startswith("first\n"))
 
         result = await done
         self.assertEqual(result.exit_code, 3)

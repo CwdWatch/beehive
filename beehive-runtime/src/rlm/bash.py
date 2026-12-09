@@ -1434,19 +1434,44 @@ def _spawn_persistent(command: str) -> PersistentBashHandle:
     argv = [shell, "-c", _PERSISTENT_WRAPPER, "beehive-persistent", shell, script,
             _persistent_file(home, shell_id, "rc")]
     systemd_run = shutil.which("systemd-run") if os.environ.get("INVOCATION_ID") else None
+    ready_read = ready_write = None
     if systemd_run:
+        ready_read, ready_write = os.pipe()
+        argv[2] = 'printf x >&"$4" || exit 127\neval "exec $4>&-"\n' + argv[2]
+        argv.append(str(ready_write))
         argv = [systemd_run, "--user", "--scope", "--quiet", "--collect",
                 "--unit", f"beehive-shell-{shell_id}", *argv]
-    with open(out_fd, "wb") as out:
-        proc = subprocess.Popen(
-            argv,
-            cwd=os.getcwd(),
-            env=_child_env(),
-            stdin=subprocess.PIPE,
-            stdout=out,
-            stderr=subprocess.STDOUT,
-            start_new_session=True,
-        )
+    try:
+        with open(out_fd, "wb") as out:
+            proc = subprocess.Popen(
+                argv,
+                cwd=os.getcwd(),
+                env=_child_env(),
+                stdin=subprocess.PIPE,
+                stdout=out,
+                stderr=subprocess.STDOUT,
+                start_new_session=True,
+                pass_fds=() if ready_write is None else (ready_write,),
+            )
+    except BaseException:
+        if ready_read is not None:
+            os.close(ready_read)
+        raise
+    finally:
+        if ready_write is not None:
+            os.close(ready_write)
+    if ready_read is not None:
+        try:
+            entered_scope = os.read(ready_read, 1) == b"x"
+        finally:
+            os.close(ready_read)
+        if not entered_scope:
+            cast("Any", proc.stdin).close()
+            proc.wait()
+            with open(_persistent_file(home, shell_id, "out"), errors="replace") as out:
+                detail = out.read().strip()
+            os.remove(_persistent_file(home, shell_id, "out"))
+            raise RuntimeError(f"bash(persistent=True): could not enter systemd scope: {detail}")
     gate = cast("Any", proc.stdin)
     try:
         # The wrapper runs nothing until the shell is registered: a failure
