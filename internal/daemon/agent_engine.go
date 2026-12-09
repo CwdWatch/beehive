@@ -33,6 +33,7 @@ type PromptContextBoundary struct {
 // AgentSessionEngine coordinates lazy session construction and turn seats.
 // Session construction is single-flight; callers share its result.
 type AgentSessionEngine struct {
+	lastGoalState           atomic.Pointer[types.GoalState]
 	inboxMu                 sync.Mutex
 	inbox                   *core.SessionInbox
 	inboxArrivals           []core.InboxMessage

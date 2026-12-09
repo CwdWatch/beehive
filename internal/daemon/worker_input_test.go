@@ -1176,3 +1176,11 @@ func TestWorkerGetSessionContextReturnsActiveBranchContext(t *testing.T) {
 		t.Fatalf("context: %#v", data)
 	}
 }
+
+// The supervisor forwards an omitted priority as null; rejecting it dropped every child turn-end notice.
+func TestParseAgentDeliveryInputTreatsNullPriorityAsDefault(t *testing.T) {
+	input, err := ParseAgentDeliveryInput(json.RawMessage(`{"message":"hi","priority":null}`), false)
+	if err != nil || input.Priority != "default" {
+		t.Fatalf("priority=%q err=%v", input.Priority, err)
+	}
+}

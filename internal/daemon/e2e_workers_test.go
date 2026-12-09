@@ -61,7 +61,7 @@ func (f *e2eFixture) command(cmd map[string]any) map[string]any {
 }
 func TestE2EWorkersMessaging(t *testing.T) {
 	requests := make(chan string, 32)
-	var spawnOnce, blockOnce, goalOnce atomic.Bool
+	var spawnOnce, blockOnce, goalOnce, slashBusyOnce atomic.Bool
 	goalChildStarted := make(chan struct{}, 1)
 	releaseGoalChild := make(chan struct{})
 	var releaseGoal sync.Once
@@ -86,6 +86,12 @@ func TestE2EWorkersMessaging(t *testing.T) {
 			code := `await goal.create("GOAL_OBJECTIVE_FIXTURE"); child = await rlm.spawn("GOAL_CHILD_BLOCK", name="goal-child", model="local/text")`
 			args, _ := json.Marshal(map[string]any{"code": code})
 			event, _ := json.Marshal(map[string]any{"id": "fixture", "choices": []any{map[string]any{"index": 0, "delta": map[string]any{"tool_calls": []any{map[string]any{"index": 0, "id": "call_goal", "type": "function", "function": map[string]any{"name": "python_repl", "arguments": string(args)}}}}, "finish_reason": "tool_calls"}}})
+			fmt.Fprintf(w, "data: %s\n\ndata: [DONE]\n\n", event)
+			return
+		}
+		if strings.Contains(string(body), "SLASH_GOAL_BUSY") && slashBusyOnce.CompareAndSwap(false, true) {
+			args, _ := json.Marshal(map[string]any{"code": "import asyncio\nawait asyncio.sleep(3)"})
+			event, _ := json.Marshal(map[string]any{"id": "fixture", "choices": []any{map[string]any{"index": 0, "delta": map[string]any{"tool_calls": []any{map[string]any{"index": 0, "id": "call_busy", "type": "function", "function": map[string]any{"name": "python_repl", "arguments": string(args)}}}}, "finish_reason": "tool_calls"}}})
 			fmt.Fprintf(w, "data: %s\n\ndata: [DONE]\n\n", event)
 			return
 		}
@@ -180,12 +186,7 @@ func TestE2EWorkersMessaging(t *testing.T) {
 	for _, row := range append([]map[string]any{parent}, children...) {
 		marker := "initial-" + id(row)
 		f.command(map[string]any{"type": "prompt_and_wait", "activeSessionId": id(row), "message": marker})
-		select {
-		case body := <-requests:
-			if !strings.Contains(body, marker) {
-				t.Fatal(body)
-			}
-		case <-time.After(10 * time.Second):
+		if body := nextRequestWith(t, requests, marker); body == "" {
 			t.Fatal("no initial model request")
 		}
 	}
@@ -193,13 +194,12 @@ func TestE2EWorkersMessaging(t *testing.T) {
 		for _, pair := range [][2]map[string]any{{child, parent}, {parent, child}} {
 			marker := fmt.Sprintf("message-%d-%s", i, id(pair[0]))
 			f.command(map[string]any{"type": "send_message", "fromActiveSessionId": id(pair[0]), "targetActiveSessionId": id(pair[1]), "message": marker, "priority": "default"})
-			select {
-			case body := <-requests:
-				if count := strings.Count(body, marker); count != 1 {
-					t.Errorf("message %s appears %d times in next request", marker, count)
-				}
-			case <-time.After(10 * time.Second):
+			body := nextRequestWith(t, requests, marker)
+			if body == "" {
 				t.Fatalf("no model request for %s", marker)
+			}
+			if count := strings.Count(body, marker); count != 1 {
+				t.Errorf("message %s appears %d times in its request", marker, count)
 			}
 		}
 	}
@@ -255,13 +255,12 @@ func TestE2EWorkersMessaging(t *testing.T) {
 			for _, pair := range [][2]map[string]any{{child, parent}, {parent, child}} {
 				marker := fmt.Sprintf("restart-%d-%s", i, id(pair[0]))
 				f.command(map[string]any{"type": "send_message", "fromActiveSessionId": id(pair[0]), "targetActiveSessionId": id(pair[1]), "message": marker, "priority": "default"})
-				select {
-				case body := <-requests:
-					if count := strings.Count(body, marker); count != 1 {
-						t.Errorf("restarted message %s appears %d times", marker, count)
-					}
-				case <-time.After(10 * time.Second):
+				body := nextRequestWith(t, requests, marker)
+				if body == "" {
 					t.Fatalf("no restarted message request for %s", marker)
+				}
+				if count := strings.Count(body, marker); count != 1 {
+					t.Errorf("restarted message %s appears %d times", marker, count)
 				}
 			}
 		}
@@ -350,6 +349,37 @@ func TestE2EWorkersMessaging(t *testing.T) {
 		}
 	})
 	f.t = t
+	t.Run("slash goal on idle and busy sessions", func(t *testing.T) {
+		f.t = t
+		_ = f.conn.SetDeadline(time.Now().Add(90 * time.Second))
+		expect := func(marker, what string) {
+			t.Helper()
+			timer := time.NewTimer(20 * time.Second)
+			defer timer.Stop()
+			for {
+				select {
+				case body := <-requests:
+					if strings.Contains(body, marker) && strings.Contains(body, "Continue the full goal across turns.") {
+						return
+					}
+				case <-timer.C:
+					t.Fatalf("%s: no goal turn for %s", what, marker)
+				}
+			}
+		}
+		idle := create("slash-idle", nil)
+		for len(requests) > 0 {
+			<-requests
+		}
+		f.command(map[string]any{"type": "prompt", "activeSessionId": id(idle), "message": "/goal SLASH_IDLE_OBJECTIVE", "streamingBehavior": "steer", "queueIfBusy": true})
+		expect("SLASH_IDLE_OBJECTIVE", "idle session")
+		busy := create("slash-busy", nil)
+		f.command(map[string]any{"type": "prompt", "activeSessionId": id(busy), "message": "SLASH_GOAL_BUSY", "queueIfBusy": true})
+		time.Sleep(time.Second)
+		f.command(map[string]any{"type": "prompt", "activeSessionId": id(busy), "message": "/goal SLASH_BUSY_OBJECTIVE", "streamingBehavior": "steer", "queueIfBusy": true})
+		expect("SLASH_BUSY_OBJECTIVE", "busy session")
+	})
+	f.t = t
 	t.Run("goal resumes after restart", func(t *testing.T) {
 		f.t = t
 		goalPath := ""
@@ -380,4 +410,22 @@ func TestE2EWorkersMessaging(t *testing.T) {
 		}
 	})
 	f.t = t
+}
+
+// nextRequestWith skips model requests from other sessions (such as automatic turn-end notices)
+// until one carries marker; it returns "" after 10 seconds.
+func nextRequestWith(t *testing.T, requests chan string, marker string) string {
+	t.Helper()
+	timer := time.NewTimer(10 * time.Second)
+	defer timer.Stop()
+	for {
+		select {
+		case body := <-requests:
+			if strings.Contains(body, marker) {
+				return body
+			}
+		case <-timer.C:
+			return ""
+		}
+	}
 }

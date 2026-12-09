@@ -1449,9 +1449,16 @@ func (e *AgentSessionEngine) ControlGoal(_ context.Context, request GoalControlR
 }
 
 // GoalStateValue returns the live session's goal, or an idle goal before the session is built.
+// GoalStateValue never waits for the goal lock: callers hold the worker lock, and goal commands
+// take the goal lock before the worker lock. While a goal change is in flight it reports the
+// last goal it read.
 func (e *AgentSessionEngine) GoalStateValue() any {
-	if state, ok := goalSnapshot(e.LiveHandles(), true); ok {
+	if state, ok := goalSnapshot(e.LiveHandles(), false); ok {
+		e.lastGoalState.Store(&state)
 		return state
+	}
+	if last := e.lastGoalState.Load(); last != nil {
+		return *last
 	}
 	return types.GoalState{Status: types.GoalStatusIdle}
 }

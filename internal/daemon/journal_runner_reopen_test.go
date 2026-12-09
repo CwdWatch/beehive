@@ -108,7 +108,6 @@ func TestJoinedRunnerRecoveryReopensSettledTurnAndPendingQueue(t *testing.T) {
 	}
 }
 
-
 // A daemon crash during a turn used to replay that turn's prompt, which the transcript already
 // held, so the recipient saw the same message twice after the restart.
 func TestCrashMidTurnResumesWithoutReplayingConsumedPrompt(t *testing.T) {
