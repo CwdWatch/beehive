@@ -86,7 +86,8 @@ func (f *e2eFixture) command(cmd map[string]any) map[string]any {
 }
 func TestE2EWorkersMessaging(t *testing.T) {
 	requests := make(chan string, 32)
-	var spawnOnce, blockOnce, goalOnce, slashBusyOnce atomic.Bool
+	var spawnOnce, blockOnce, goalOnce, slashBusyOnce, goalAPIOnce atomic.Bool
+	var goalAPITarget atomic.Value
 	goalChildStarted := make(chan struct{}, 1)
 	releaseGoalChild := make(chan struct{})
 	var releaseGoal sync.Once
@@ -106,6 +107,28 @@ func TestE2EWorkersMessaging(t *testing.T) {
 			case <-r.Context().Done():
 				return
 			}
+		}
+		if strings.Contains(string(body), "PYTHON_GOAL_API_FIXTURE") && goalAPIOnce.CompareAndSwap(false, true) {
+			target := goalAPITarget.Load().(string)
+			code := fmt.Sprintf(`
+await goal.create("PYTHON_GOAL_INITIAL")
+assert (await goal.get())["goal"]["status"] == "active"
+await goal.pause()
+assert (await goal.get())["goal"]["status"] == "paused"
+await goal.update(objective="PYTHON_GOAL_UPDATED")
+assert (await goal.get())["goal"]["objective"] == "PYTHON_GOAL_UPDATED"
+await goal.resume()
+assert (await goal.get())["goal"]["status"] == "active"
+await goal.pause(session=%q)
+assert (await goal.get(session=%q))["goal"]["status"] == "paused"
+await goal.complete()
+assert (await goal.get())["goal"]["status"] == "complete"
+print("PYGOAL" + "SUCCESS")
+`, target, target)
+			args, _ := json.Marshal(map[string]any{"code": code})
+			event, _ := json.Marshal(map[string]any{"id": "fixture", "choices": []any{map[string]any{"index": 0, "delta": map[string]any{"tool_calls": []any{map[string]any{"index": 0, "id": "call_goal_api", "type": "function", "function": map[string]any{"name": "python_repl", "arguments": string(args)}}}}, "finish_reason": "tool_calls"}}})
+			fmt.Fprintf(w, "data: %s\n\ndata: [DONE]\n\n", event)
+			return
 		}
 		if strings.Contains(string(body), "GOAL_SPAWN_FIXTURE") && goalOnce.CompareAndSwap(false, true) {
 			code := `await goal.create("GOAL_OBJECTIVE_FIXTURE"); child = await rlm.spawn("GOAL_CHILD_BLOCK", name="goal-child", model="local/text")`
@@ -433,6 +456,22 @@ func TestE2EWorkersMessaging(t *testing.T) {
 		time.Sleep(time.Second)
 		f.command(map[string]any{"type": "prompt", "activeSessionId": id(busy), "message": "/goal SLASH_BUSY_OBJECTIVE", "streamingBehavior": "steer", "queueIfBusy": true})
 		expect("SLASH_BUSY_OBJECTIVE", "busy session")
+	})
+	f.t = t
+	t.Run("python goal API", func(t *testing.T) {
+		f.t = t
+		_ = f.conn.SetDeadline(time.Now().Add(90 * time.Second))
+		target := create("python-goal-target", nil)
+		f.command(map[string]any{"type": "prompt", "activeSessionId": id(target), "message": "/goal PYTHON_TARGET_OBJECTIVE", "queueIfBusy": true})
+		if nextRequestWith(t, requests, "PYTHON_TARGET_OBJECTIVE") == "" {
+			t.Fatal("target goal did not start")
+		}
+		goalAPITarget.Store(id(target))
+		controller := create("python-goal-controller", nil)
+		f.command(map[string]any{"type": "prompt_and_wait", "activeSessionId": id(controller), "message": "PYTHON_GOAL_API_FIXTURE"})
+		if body := nextRequestWith(t, requests, "PYGOALSUCCESS"); body == "" {
+			t.Fatal("python goal API sequence did not complete successfully")
+		}
 	})
 	f.t = t
 	t.Run("goal resumes after restart", func(t *testing.T) {
