@@ -22,6 +22,12 @@ func TestCronInvalidSchemaDoesNotLoseJobs(t *testing.T) {
 			if _, err := store.List(); err == nil {
 				t.Error("listing invalid schema must fail")
 			}
+			if _, err := store.Due(NowMillis()); err == nil {
+				t.Error("due lookup of invalid schema must fail")
+			}
+			if _, err := store.ManageHeartbeat("live", "job", HeartbeatManagementPause, NowMillis()); err == nil {
+				t.Error("management of invalid schema must fail")
+			}
 			if _, err := store.CreateRlmHeartbeat(CreateAgentCronJobInput{ActiveSessionID: "live", SessionID: "s", SessionFile: "/s", Cwd: "/", Prompt: "check", ScheduleText: "every 10m"}); err == nil {
 				t.Error("mutation of invalid schema must fail")
 			}

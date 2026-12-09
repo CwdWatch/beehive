@@ -91,7 +91,10 @@ func normalizeCronLabel(label *string) *string {
 	return &v
 }
 func (s *AgentCronJobStore) Due(now uint64) ([]AgentCronJob, error) {
-	jobs := s.readJobs()
+	jobs, err := s.readJobsChecked()
+	if err != nil {
+		return nil, err
+	}
 	due := make([]AgentCronJob, 0)
 	for _, job := range jobs {
 		if IsDueJob(job, now) {
@@ -121,7 +124,11 @@ func (s *AgentCronJobStore) RebindSessionJobs(input SessionBinding) ([]AgentCron
 		return nil
 	}
 	if s.sessionArtifactMode {
-		state := CronJobsState{Jobs: s.readJobs()}
+		jobs, err := s.readJobsChecked()
+		if err != nil {
+			return nil, err
+		}
+		state := CronJobsState{Jobs: jobs}
 		rebind(&state)
 		if len(rebound) == 0 {
 			return rebound, nil

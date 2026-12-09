@@ -156,7 +156,10 @@ func decodeJobsState(raw []byte) CronJobsState {
 	return state
 }
 func writeJobsFile(path string, jobs []AgentCronJob) error {
-	state := ReadJobsState(path)
+	state, err := readCronState(path)
+	if err != nil {
+		return err
+	}
 	state.Jobs = mergeFreshCronJobs(state.Jobs, jobs)
 	return WriteJobsState(path, state)
 }

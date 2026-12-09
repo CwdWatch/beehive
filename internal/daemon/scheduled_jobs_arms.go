@@ -192,7 +192,10 @@ func (w *Worker) handleHeartbeatGet(payload map[string]any) map[string]any {
 	}
 	active, _ := payload["activeSessionId"].(string)
 	w.bindCurrentStoreArtifact()
-	jobs := w.scheduled.Store().SessionHeartbeats(active)
+	jobs, err := w.scheduled.Store().List()
+	if err != nil {
+		return RPCError(nil, false, "heartbeat_get", err.Error())
+	}
 	matches := make([]core.AgentCronJob, 0)
 	for _, job := range jobs {
 		if scheduledSessionHeartbeat(job, active) {
