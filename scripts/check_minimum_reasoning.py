@@ -157,11 +157,11 @@ def run_case(binary, scenario, root, observation):
     server = Server(scenario)
     thread = threading.Thread(target=server.serve_forever, daemon=True)
     thread.start()
-    (agent / 'models.json').write_text(json.dumps({'providers': {'fixture': {
+    (agent / 'models.json').write_text(json.dumps({'providers': {'deepseek': {
         'api': 'openai-completions', 'apiKey': 'fixture-only',
         # The custom loader honors provider-level compat (it ignores model-level
-        # compat). Require the exact zai wire toggle, not another adapter's format.
-        'compat': {'thinkingFormat': 'zai'},
+        # compat). Require the exact DeepSeek thinking control.
+        'compat': {'thinkingFormat': 'deepseek'},
         'baseUrl': 'http://127.0.0.1:%s/v1' % server.server_address[1],
         'models': [{'id': 'mandatory-fixture', 'name': 'Mandatory thinking fixture',
                     'reasoning': True, 'input': ['text'], 'contextWindow': 128000,
@@ -169,7 +169,7 @@ def run_case(binary, scenario, root, observation):
                     'thinkingLevelMap': {'off': None, 'minimal': None, 'low': 'low',
                                          'medium': None, 'high': 'high', 'xhigh': None, 'max': 'max'}}]}}}))
     (agent / 'settings.json').write_text(json.dumps({
-        'defaultProvider': 'fixture', 'defaultModel': 'mandatory-fixture',
+        'defaultProvider': 'deepseek', 'defaultModel': 'mandatory-fixture',
         'prewarmPythonKernel': False, 'compaction': {'enabled': False, 'keepRecentTokens': 100,
                                                    'reserveTokens': 1024},
         'autoRefine': {'enabled': False}}))
@@ -188,7 +188,7 @@ def run_case(binary, scenario, root, observation):
         observation['daemon_hello'] = client.hello
         created = client.call('create', config={
             'cwd': str(cwd), 'agentDir': str(agent), 'sessionDir': str(sessions),
-            'provider': 'fixture', 'model': 'mandatory-fixture', 'thinkingLevel': 'low',
+            'provider': 'deepseek', 'model': 'mandatory-fixture', 'thinkingLevel': 'low',
             'telemetryDisabled': True, 'noExtensions': True, 'noContextFiles': True})
         active = created.get('activeSessionId') or created.get('id')
         assert active, created
@@ -207,7 +207,7 @@ def run_case(binary, scenario, root, observation):
         assert auxiliary, 'scheduled operation made no auxiliary provider request'
         controls = [{key: body[key] for key in ('enable_thinking', 'thinking', 'reasoning_effort',
                     'reasoning', 'chat_template_kwargs') if key in body} for body in auxiliary]
-        expected = {'enable_thinking': True}
+        expected = {'thinking': {'type': 'enabled'}, 'reasoning_effort': 'low'}
         assert all(control == expected for control in controls), {'expected': expected, 'actual': controls}
         observation.update(controls=controls, outcome_count=len(outcomes), tool_name=server.tool_name)
         return {'scheduled': scheduled['scheduled'], 'completed': bool(outcomes)}
@@ -236,7 +236,7 @@ def main():
     args = parser.parse_args()
     result = {'verified': False, 'runs': {},
               'scope': 'Compaction, branch summary, and refinement auxiliary requests enable mandatory thinking; no frame claim.',
-              'fixture_compat_scope': 'Provider-level zai compat; model-level compat is not relied on.',
+              'fixture_compat_scope': 'Provider-level DeepSeek compat; model-level compat is not relied on.',
               'check': 'Each operation schedules and persists a completed outcome. Every captured auxiliary request must match the exact expected control; request counts and full bodies remain in runs.'}
     try:
         assert sys.platform == 'linux', 'requires Linux hosted CI'

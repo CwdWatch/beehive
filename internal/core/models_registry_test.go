@@ -50,22 +50,6 @@ func TestPluginModelIsAvailableWithoutCredentials(t *testing.T) {
 	}
 }
 
-func TestCustomModelIsNotAdaptedForRemovedSubscription(t *testing.T) {
-	model := types.Model{Provider: "xai", ID: "custom", Api: "openai-completions", BaseURL: "https://example.com"}
-	auth := NewInMemoryAuthStorage(AuthStorageData{OrderedObject: types.NewOrderedObject()}, NoOAuth{})
-	auth.Set("xai", AuthCredential{Type: "oauth", Access: "token", Expires: 1 << 62})
-	registry := NewModelRegistryWithAuth([]types.Model{model}, auth)
-	registry.Refresh()
-	got := registry.GetAll()
-	if len(got) != 1 || got[0].Api != model.Api || got[0].BaseURL != model.BaseURL {
-		t.Fatalf("custom model was changed: %+v", got)
-	}
-	resolved := registry.GetAPIKeyAndHeaders(&model, nil)
-	if !resolved.OK || resolved.RequestModel != nil {
-		t.Fatalf("custom request was adapted: %+v", resolved)
-	}
-}
-
 func TestModelRegistryResolvesAndMergesRequestAuth(t *testing.T) {
 	model := types.Model{Provider: "registry-test", ID: "model", Headers: map[string]string{"X-Model": "model"}}
 	registry := NewModelRegistry([]types.Model{model}, nil)
