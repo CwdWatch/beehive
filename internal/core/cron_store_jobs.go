@@ -11,6 +11,7 @@ import (
 	"sort"
 	"strings"
 	"time"
+	"unicode/utf8"
 )
 
 type newCronJob struct {
@@ -558,10 +559,20 @@ func readCronState(path string) (CronJobsState, error) {
 	if err != nil {
 		return CronJobsState{}, fmt.Errorf("read scheduled jobs %s: %w", path, err)
 	}
-	if !json.Valid(raw) {
+	var fields map[string]json.RawMessage
+	if !utf8.Valid(raw) || json.Unmarshal(raw, &fields) != nil || fields == nil {
 		return CronJobsState{}, fmt.Errorf("invalid scheduled jobs JSON in %s", path)
 	}
-	return ReadJobsState(path), nil
+	var jobs, dispatches []json.RawMessage
+	if string(fields["jobs"]) == "null" || json.Unmarshal(fields["jobs"], &jobs) != nil ||
+		string(fields["dispatches"]) == "null" || json.Unmarshal(fields["dispatches"], &dispatches) != nil {
+		return CronJobsState{}, fmt.Errorf("invalid scheduled jobs schema in %s", path)
+	}
+	state := decodeJobsState(raw)
+	if len(state.Jobs) != len(jobs) || len(state.Dispatches) != len(dispatches) {
+		return CronJobsState{}, fmt.Errorf("invalid scheduled jobs row in %s", path)
+	}
+	return state, nil
 }
 func mergeFreshCronJobs(current, next []AgentCronJob) []AgentCronJob {
 	byID := make(map[string]AgentCronJob, len(current)+len(next))

@@ -6,6 +6,36 @@ import (
 	"testing"
 )
 
+func TestCronInvalidSchemaDoesNotLoseJobs(t *testing.T) {
+	for name, original := range map[string]string{
+		"missing jobs":     `{"dispatches":[]}`,
+		"null jobs":        `{"jobs":null,"dispatches":[]}`,
+		"invalid row":      `{"jobs":[{"id":"bad"}],"dispatches":[]}`,
+		"invalid dispatch": `{"jobs":[],"dispatches":[false]}`,
+	} {
+		t.Run(name, func(t *testing.T) {
+			path := filepath.Join(t.TempDir(), "jobs.json")
+			if err := os.WriteFile(path, []byte(original), 0600); err != nil {
+				t.Fatal(err)
+			}
+			store := NewAgentCronJobStore(path)
+			if _, err := store.List(); err == nil {
+				t.Error("listing invalid schema must fail")
+			}
+			if _, err := store.CreateRlmHeartbeat(CreateAgentCronJobInput{ActiveSessionID: "live", SessionID: "s", SessionFile: "/s", Cwd: "/", Prompt: "check", ScheduleText: "every 10m"}); err == nil {
+				t.Error("mutation of invalid schema must fail")
+			}
+			got, err := os.ReadFile(path)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if string(got) != original {
+				t.Errorf("invalid store was overwritten: %s", got)
+			}
+		})
+	}
+}
+
 func TestCronCorruptStoreDoesNotLoseJobs(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "jobs.json")
 	original := []byte(`{"jobs":[`)
