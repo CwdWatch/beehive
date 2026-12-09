@@ -46,10 +46,6 @@ func (p *ProviderOAuth) Refresh(provider string, data AuthStorageData) (AuthCred
 		return p.refreshCodex(*credential.Refresh)
 	case ANTHROPIC_PROVIDER_ID:
 		return p.refreshAnthropic(*credential.Refresh)
-	case GITHUB_COPILOT_PROVIDER_ID:
-		return p.refreshCopilot(*credential.Refresh, credential.EnterpriseURL)
-	case XAI_PROVIDER_ID:
-		return p.refreshXAI(*credential.Refresh)
 	default:
 		return AuthCredential{}, fmt.Errorf("%s has no token refresh", provider)
 	}
@@ -155,56 +151,6 @@ func codexAccountID(access string) (string, error) {
 func (p *ProviderOAuth) refreshAnthropic(refresh string) (AuthCredential, error) {
 	values := url.Values{"grant_type": {"refresh_token"}, "client_id": {"9d1c250a-e61b-44d9-88ed-5944d1962f5e"}, "refresh_token": {refresh}}
 	token, err := p.tokenForm("https://platform.claude.com/v1/oauth/token", values, nil, refresh)
-	if err != nil {
-		return AuthCredential{}, err
-	}
-	return AuthCredential{Type: "oauth", Access: token.Access, Refresh: &token.Refresh, Expires: time.Now().UnixMilli() + token.ExpiresIn*1000}, nil
-}
-
-func (p *ProviderOAuth) refreshCopilot(refresh string, enterprise *string) (AuthCredential, error) {
-	endpoint := "https://api.individual.githubcopilot.com/copilot_internal/v2/token"
-	if enterprise != nil && *enterprise != "" {
-		domain := strings.TrimPrefix(strings.TrimPrefix(*enterprise, "https://"), "http://")
-		domain = strings.TrimSuffix(domain, "/")
-		endpoint = "https://api." + domain + "/copilot_internal/v2/token"
-	}
-	req, err := http.NewRequest(http.MethodGet, endpoint, nil)
-	if err != nil {
-		return AuthCredential{}, err
-	}
-	req.Header.Set("Accept", "application/json")
-	req.Header.Set("Authorization", "Bearer "+refresh)
-	req.Header.Set("User-Agent", "GitHubCopilotChat/0.48.1")
-	req.Header.Set("Editor-Version", "vscode/1.136.1")
-	req.Header.Set("Editor-Plugin-Version", "copilot-chat/0.48.1")
-	req.Header.Set("Copilot-Integration-Id", "vscode-chat")
-	ctx, cancel := context.WithTimeout(context.Background(), 8*time.Second)
-	defer cancel()
-	req = req.WithContext(ctx)
-	resp, err := p.client.Do(req)
-	if err != nil {
-		return AuthCredential{}, err
-	}
-	defer resp.Body.Close()
-	var body struct {
-		Token     string `json:"token"`
-		ExpiresAt int64  `json:"expires_at"`
-	}
-	if err := json.NewDecoder(resp.Body).Decode(&body); err != nil {
-		return AuthCredential{}, err
-	}
-	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		return AuthCredential{}, fmt.Errorf("Copilot token request failed (%s)", resp.Status)
-	}
-	if body.Token == "" {
-		return AuthCredential{}, fmt.Errorf("Copilot token response did not include a token")
-	}
-	return AuthCredential{Type: "oauth", Access: body.Token, Refresh: &refresh, Expires: body.ExpiresAt*1000 - int64(5*time.Minute/time.Millisecond), EnterpriseURL: enterprise}, nil
-}
-
-func (p *ProviderOAuth) refreshXAI(refresh string) (AuthCredential, error) {
-	values := url.Values{"grant_type": {"refresh_token"}, "client_id": {"b1a00492-073a-47ea-816f-4c329264a828"}, "refresh_token": {refresh}}
-	token, err := p.tokenForm("https://auth.x.ai/oauth2/token", values, nil, refresh)
 	if err != nil {
 		return AuthCredential{}, err
 	}
