@@ -18,18 +18,20 @@ func (s *Supervisor) IsLiveConnectedWorker(resident *ResidentWorker) bool {
 		return false
 	}
 	state := resident.RouteState()
-	return !state.Retired() && resident.Descriptor.Lifecycle == "ready" && state.Connected
+	return !state.Retired() && resident.DescriptorSnapshot().Lifecycle == "ready" && state.Connected
 }
 
 // LiveWorkersInCreationOrder returns connected workers in stable creation order.
 func (s *Supervisor) LiveWorkersInCreationOrder() []*ResidentWorker {
 	rows := make([]*ResidentWorker, 0)
+	created := make(map[*ResidentWorker]string)
 	for _, resident := range s.registry.List() {
 		if s.IsLiveConnectedWorker(resident) {
 			rows = append(rows, resident)
+			created[resident] = resident.DescriptorSnapshot().CreatedAt
 		}
 	}
-	sort.SliceStable(rows, func(i, j int) bool { return rows[i].Descriptor.CreatedAt < rows[j].Descriptor.CreatedAt })
+	sort.SliceStable(rows, func(i, j int) bool { return created[rows[i]] < created[rows[j]] })
 	return rows
 }
 
