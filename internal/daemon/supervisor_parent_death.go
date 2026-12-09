@@ -136,7 +136,7 @@ func closeDeadChild(ctx context.Context, child DeadParentChild) bool {
 // closeChildrenOfDeadParent snapshots direct children from the resident registry before
 // any retry can observe a relaunched parent sharing the same active-session address.
 func (s *Supervisor) closeChildrenOfDeadParent(ctx context.Context, parent *ResidentWorker) {
-	parentID := parent.Descriptor.RootActiveSessionID
+	parentID := parent.DescriptorSnapshot().RootActiveSessionID
 	children := make([]*ResidentWorker, 0)
 	for _, resident := range s.registry.List() {
 		if resident.WorkerID == parent.WorkerID {
