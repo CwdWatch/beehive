@@ -110,7 +110,7 @@ func streamAnthropic(model Model, input Context, options *AnthropicOptions) *Ass
 		}
 		if isOAuth {
 			req.Header.Set("Authorization", "Bearer "+*apiKey)
-		} else if model.Provider != "cloudflare-ai-gateway" && model.Provider != "github-copilot" {
+		} else {
 			req.Header.Set("x-api-key", *apiKey)
 		}
 		response, err := http.DefaultClient.Do(req)
