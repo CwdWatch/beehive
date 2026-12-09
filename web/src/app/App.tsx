@@ -17,6 +17,13 @@ import { usePalette, useGlobalShortcuts } from "./shortcuts";
 import { IconInspector, IconSearch, IconSidebar, Logo } from "./icons";
 import { useChat } from "../chat/store";
 import { keyLabel, loadKeybindings, matches } from "./keybindings";
+import { rememberCwd } from "./newSession";
+import { Chip } from "../panels/ui/Chip";
+import { Modal } from "../panels/ui/Modal";
+import { FolderPicker } from "../panels/FolderPicker";
+import { shortPath } from "../panels/ui/format";
+import { InlineRename } from "../panels/InlineRename";
+import { renameLive } from "../panels/sessionActions";
 
 const useNarrow = () => {
   const [narrow, setNarrow] = useState(() => window.matchMedia("(max-width: 767px)").matches);
@@ -38,6 +45,11 @@ export function App() {
   const layout = useLayout();
   const narrow = useNarrow();
   const sessionName = useChat((s) => s.data.state.sessionName);
+  const sessionCwd = useChat((s) => s.data.state.cwd);
+  const attachedId = useChat((s) => s.activeSessionId);
+  useEffect(() => { if (route.name === "session" && attachedId === route.activeSessionId && sessionCwd) rememberCwd(String(sessionCwd)); }, [route, attachedId, sessionCwd]);
+  const [folderOpen, setFolderOpen] = useState(false);
+  const [renaming, setRenaming] = useState(false);
   const [drawer, setDrawer] = useState<"sidebar" | "inspector" | null>(null);
   useEffect(() => {
     if (route.name !== "sessions" || !route.picker) return;
@@ -80,17 +92,17 @@ export function App() {
 
   return (
     <div className="flex h-full flex-col">
-      <header className="flex h-11 shrink-0 items-center gap-1 border-b border-line bg-bg px-2">
+      <header className="flex h-10 shrink-0 items-center gap-1 border-b border-line bg-bg px-2">
         <button className={iconBtn} aria-label="Toggle sidebar" title={`Toggle sidebar (${keyLabel("web.sidebar.toggle")})`} aria-pressed={showSidebar} onClick={() => (narrow ? setDrawer(showSidebar ? null : "sidebar") : setLayout({ sidebarOpen: !layout.sidebarOpen }))}><IconSidebar /></button>
         <button className="flex items-center gap-2 rounded px-1.5 py-1 text-[13px] font-semibold tracking-tight hover:bg-selected" title="Home (g h)" onClick={() => navigate({ name: "sessions" })}>
           <Logo size={16} /> Beehive
         </button>
-        {inSession && sessionName ? <span className="hidden min-w-0 items-center gap-2 truncate text-[13px] text-muted sm:flex"><span className="text-grid">/</span><span className="truncate text-fg">{sessionName}</span></span> : null}
+        {inSession ? <span className="hidden min-w-0 items-center gap-2 text-[13px] text-muted sm:flex"><span className="text-grid">/</span>{renaming && route.name === "session" ? <InlineRename initial={String(sessionName ?? "")} onCancel={() => setRenaming(false)} onSave={value => { void renameLive(route.activeSessionId, value).then(() => setRenaming(false)).catch(error => toast.error(errorText(error))); }} /> : <button className="truncate text-fg" onClick={() => setRenaming(true)}>{sessionName || "New session"}</button>}{sessionCwd ? <Chip title={String(sessionCwd)} onClick={() => setFolderOpen(true)}>{shortPath(String(sessionCwd), 2)}</Chip> : null}</span> : null}
         <button className="ml-auto flex h-7 items-center gap-2 rounded-md border border-line bg-surface px-2 text-[12px] text-muted transition-colors hover:border-grid hover:text-fg" onClick={() => usePalette.setState({ open: true })} aria-label="Open command palette" title="Command palette (Ctrl+K)">
           <IconSearch /> <span className="hidden sm:inline">Search or run…</span> <kbd className="bh-kbd hidden sm:inline">Ctrl K</kbd>
         </button>
         <span className="flex items-center gap-1.5 whitespace-nowrap px-2 text-[12px] text-dim" title={`Daemon connection: ${status}`}>
-          <span className={`h-1.5 w-1.5 rounded-full ${status === "ready" ? "bg-success" : "bg-primary bh-pulse"}`} /> <span className="hidden sm:inline">{status}</span>
+          <span className={`h-1.5 w-1.5 rounded-full ${status === "ready" ? "bg-success" : "bg-primary bh-pulse"}`} /> {status !== "ready" ? <span className="hidden sm:inline">{status}</span> : null}
         </span>
         {inSession ? (
           <button className={iconBtn} aria-label="Toggle inspector" title={`Toggle inspector (${keyLabel("web.inspector.toggle")})`} aria-pressed={showInspector} onClick={() => (narrow ? setDrawer(showInspector ? null : "inspector") : setLayout({ inspectorOpen: !layout.inspectorOpen }))}><IconInspector /></button>
@@ -128,6 +140,7 @@ export function App() {
           </div>
         ) : null}
       </div>
+      {folderOpen && route.name === "session" ? <Modal title="Choose folder" onClose={() => setFolderOpen(false)}><FolderPicker start={String(sessionCwd ?? "")} onCancel={() => setFolderOpen(false)} onPick={dir => { void wire.call({ type: "set_session_cwd", activeSessionId: route.activeSessionId, cwd: dir }, 120_000).then(() => { rememberCwd(dir); setFolderOpen(false); }).catch(error => toast.error(errorText(error))); }} /></Modal> : null}
       <PanelHost />
       <CommandPalette />
     </div>

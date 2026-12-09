@@ -12,9 +12,15 @@ import { InlineRename } from "../panels/InlineRename";
 import { openPanel } from "../panels/store";
 import { useSavedSessions } from "../panels/savedSessions";
 import { toast, errorText } from "../panels/toasts";
-import { relativeTime, shortPath } from "../panels/ui/format";
-import { IconBranch, IconClock, IconPlus, IconSettings, IconTarget, IconTextSearch } from "./icons";
+import { relativeTime } from "../panels/ui/format";
+import { IconClock, IconPlus, IconSettings, IconTarget } from "./icons";
 import { StatusGlyph } from "./StatusGlyph";
+import { newSession } from "./newSession";
+
+function readSet(key: string): Set<string> {
+  try { const value = JSON.parse(localStorage.getItem(key) ?? "[]"); return new Set(Array.isArray(value) ? value.filter((item): item is string => typeof item === "string") : []); }
+  catch { return new Set(); }
+}
 
 type RowProps = {
   node: AgentNode;
@@ -37,16 +43,17 @@ function Row({ node, searching, active, focused, collapsed, renaming, group, onT
   const queued = Number(s.queuedCount ?? 0);
   const destructive = destructiveLabel(entry);
   const dim = entry.status === "inactive";
-  const meta = [activityLabel(entry), relativeTime(s.lastActivityAt ?? s.modified ?? s.created)].filter(Boolean).join(" · ");
+  const meta = relativeTime(s.lastActivityAt ?? s.modified ?? s.created);
   return (
     <li role="treeitem" aria-selected={active} data-agent-id={entry.agentId} aria-expanded={node.children.length ? !collapsed : undefined}>
       <div
-        className={`group relative flex cursor-pointer items-start gap-1 border-l-2 py-1 pr-1.5 ${focused ? "outline outline-1 -outline-offset-1 outline-primary/50" : ""} ${active ? "border-primary bg-selected" : "border-transparent hover:bg-selected/60"} ${dim && !active ? "opacity-60 hover:opacity-100" : ""}`}
+        title={String(s.cwd ?? "")}
+        className={`group relative flex h-8 cursor-pointer items-center gap-1 border-l-2 py-1 pr-1.5 ${focused ? "outline outline-1 -outline-offset-1 outline-primary/50" : ""} ${active ? "border-primary bg-selected" : "border-transparent hover:bg-selected/60"} ${dim && !active ? "opacity-60 hover:opacity-100" : ""}`}
         style={{ paddingLeft: searching ? 6 : 4 + node.depth * 12 }}
         onClick={onOpen}
       >
         <button className={`mt-0.5 w-3 shrink-0 text-[10px] text-dim ${node.children.length && !searching ? "" : "invisible"}`} aria-label={collapsed ? "Expand subagents" : "Collapse subagents"} onClick={(e) => { e.stopPropagation(); onToggle(); }}>{collapsed ? "▸" : "▾"}</button>
-        <span className="mt-px"><StatusGlyph status={entry.status} /></span>
+        {entry.status === "running" || s.taskState === "error" ? <span><StatusGlyph status={entry.status} /></span> : null}
         <div className="min-w-0 flex-1">
           {renaming ? (
             <InlineRename
@@ -62,10 +69,10 @@ function Row({ node, searching, active, focused, collapsed, renaming, group, onT
               <span className={`truncate text-[13px] ${active ? "font-medium text-fg" : "text-fg/90"}`} title={sessionTitle(entry)} onDoubleClick={(e) => { e.stopPropagation(); onMode("name"); }}>{sessionTitle(entry)}</span>
               {goal === "active" ? <span className="shrink-0 text-primary" title="Goal active" aria-label="Goal active"><IconTarget /></span> : null}
               {queued > 0 ? <span className="flex shrink-0 items-center gap-0.5 text-[10px] text-muted" title={`${queued} queued message${queued === 1 ? "" : "s"}`} aria-label={`${queued} queued`}><IconClock />{queued}</span> : null}
-              {subs > 0 ? <span className="flex shrink-0 items-center gap-0.5 text-[10px] text-muted" title={`${subs} subagent${subs === 1 ? "" : "s"}`} aria-label={`${subs} subagents`}><IconBranch />{subs}</span> : null}
+              {subs > 0 ? <span className="shrink-0 text-[10px] text-dim" title={`${subs} subagents`}>{subs}</span> : null}
+              <span className="ml-auto shrink-0 text-[11px] text-dim">{meta}</span>
             </div>
           )}
-          <div className="truncate text-[11px] text-dim" title={`${s.cwd ?? ""}`}>{node.depth === 0 && s.cwd ? `${shortPath(s.cwd, 1)} · ` : ""}{meta}</div>
         </div>
         {!renaming ? (
           <span className="absolute right-1 top-1 hidden items-center gap-0.5 rounded bg-surface/95 px-0.5 group-hover:flex" onClick={(e) => e.stopPropagation()}>
@@ -92,8 +99,10 @@ export function Sidebar({ onNavigate, sessionDir }: { onNavigate?: () => void; s
   const [query, setQuery] = useState("");
   const [content, setContent] = useState(false);
   const [contentIds, setContentIds] = useState<Set<string> | null>(null);
-  const [collapsed, setCollapsed] = useState<Set<string>>(new Set());
-  const [folded, setFolded] = useState<Set<string>>(new Set());
+  const [expanded, setExpanded] = useState<Set<string>>(() => readSet("bh.sidebar.expanded"));
+  const [folded, setFolded] = useState<Set<string>>(() => readSet("bh.sidebar.folded"));
+  useEffect(() => { localStorage.setItem("bh.sidebar.expanded", JSON.stringify([...expanded])); }, [expanded]);
+  useEffect(() => { localStorage.setItem("bh.sidebar.folded", JSON.stringify([...folded])); }, [folded]);
   const [editing, setEditing] = useState<{ id: string; mode: "name" | "group" } | null>(null);
   const [showShells, setShowShells] = useState(false);
     const activeId = useResolvedSessionId(route.name === "session" ? route.activeSessionId : "");
@@ -128,6 +137,7 @@ export function Sidebar({ onNavigate, sessionDir }: { onNavigate?: () => void; s
     });
   }, [forest, searching, content, contentIds, query]);
   const sections = useMemo(() => sidebarSections(forest, groups), [forest, groups]);
+  const collapsed = useMemo(() => new Set(flatten(forest, new Set()).filter((node) => !expanded.has(node.entry.agentId)).map((node) => node.entry.agentId)), [forest, expanded]);
   const counts = useMemo(() => ({ running: entries.filter((e) => e.status === "running").length, total: entries.length }), [entries]);
 
   const toggle = (set: Set<string>, id: string, write: (next: Set<string>) => void) => {
@@ -155,10 +165,10 @@ export function Sidebar({ onNavigate, sessionDir }: { onNavigate?: () => void; s
     if (e.key === "ArrowDown") { handled(); move(index + 1); }
     else if (e.key === "ArrowUp") { handled(); move(index < 0 ? 0 : index - 1); }
     else if (!node) return;
-    else if (e.key === "ArrowRight") { handled(); if (node.children.length && collapsed.has(node.entry.agentId)) toggle(collapsed, node.entry.agentId, setCollapsed); else open(false); }
+    else if (e.key === "ArrowRight") { handled(); if (node.children.length && collapsed.has(node.entry.agentId)) toggle(expanded, node.entry.agentId, setExpanded); else open(false); }
     else if (e.key === "ArrowLeft") {
       handled();
-      if (node.children.length && !collapsed.has(node.entry.agentId)) toggle(collapsed, node.entry.agentId, setCollapsed);
+      if (node.children.length && !collapsed.has(node.entry.agentId)) toggle(expanded, node.entry.agentId, setExpanded);
       else { const parent = visible.slice(0, index).reverse().find((n) => n.depth < node.depth); if (parent) setCursor(parent.entry.agentId); }
     }
     else if (e.key === "Enter") { handled(); open(false); }
@@ -170,7 +180,7 @@ export function Sidebar({ onNavigate, sessionDir }: { onNavigate?: () => void; s
       const label = destructiveLabel(node.entry);
       if (label && destructiveKind(node.entry) && window.confirm(`${label} "${sessionTitle(node.entry)}"?`)) void runDestructive(node.entry);
     }
-    else if (e.ctrlKey && e.key.toLowerCase() === "n") { handled(); openPanel("new"); onNavigate?.(); }
+    else if (e.ctrlKey && e.key.toLowerCase() === "n") { handled(); e.stopPropagation(); void newSession(); onNavigate?.(); }
     else if (e.ctrlKey && e.key.toLowerCase() === "f") { handled(); setContent((v) => !v); filterRef.current?.focus(); }
     else if (e.key === "/") { handled(); filterRef.current?.focus(); }
   };
@@ -188,7 +198,7 @@ export function Sidebar({ onNavigate, sessionDir }: { onNavigate?: () => void; s
         collapsed={collapsed.has(id)}
         renaming={editing?.id === id ? editing.mode : null}
         group={groups[String(entry.summary.sessionId)]}
-        onToggle={() => toggle(collapsed, id, setCollapsed)}
+        onToggle={() => toggle(expanded, id, setExpanded)}
         onOpen={() => void openEntry(entry, (sid) => navigate({ name: "session", activeSessionId: sid }), pickerLaunch).then(onNavigate)}
         onMode={(mode) => setEditing(mode ? { id, mode } : null)}
       />
@@ -201,14 +211,14 @@ export function Sidebar({ onNavigate, sessionDir }: { onNavigate?: () => void; s
         <input
           ref={filterRef}
           className="bh-input !py-1"
+          title="Alt+Enter toggles message search"
           placeholder={content ? "Search message text…" : "Filter agents…"}
           aria-label="Filter agents"
           value={query}
           onChange={(e) => setQuery(e.target.value)}
-          onKeyDown={(e) => { if (e.key === "Escape") setQuery(""); if (e.key === "ArrowDown") { e.preventDefault(); treeRef.current?.focus(); } }}
+          onKeyDown={(e) => { if (e.key === "Escape") setQuery(""); if (e.key === "Enter" && e.altKey) setContent(v => !v); if (e.key === "ArrowDown") { e.preventDefault(); treeRef.current?.focus(); } }}
         />
-        <button className={`bh-btn !px-1.5 ${content ? "!border-primary text-primary" : "text-muted"}`} title={content ? "Searching message text — click to filter by name" : "Search inside message text"} aria-label="Search message text" aria-pressed={content} onClick={() => setContent(!content)}><IconTextSearch /></button>
-        <button className="bh-btn bh-btn-primary !px-1.5" title="New session" aria-label="New session" onClick={() => { openPanel("new"); onNavigate?.(); }}><IconPlus /></button>
+        <button className="bh-btn bh-btn-primary !px-1.5" title="New session" aria-label="New session" onClick={() => { void newSession(); onNavigate?.(); }}><IconPlus /></button>
       </div>
       <div className="flex items-center justify-between border-b border-line px-3 pb-1.5 text-[11px] text-dim">
         <span>{counts.running} running &middot; {counts.total} total</span>
@@ -224,10 +234,10 @@ export function Sidebar({ onNavigate, sessionDir }: { onNavigate?: () => void; s
             const isFolded = folded.has(section.key);
             return (
               <section key={section.key}>
-                <button className="bh-section-title flex w-full items-center gap-1 px-2 pb-0.5 pt-2.5 text-left hover:text-muted" aria-expanded={!isFolded} onClick={() => toggle(folded, section.key, setFolded)}>
+                {section.key !== "status:inactive" ? <button className="bh-section-title flex w-full items-center gap-1 px-2 pb-0.5 pt-2.5 text-left hover:text-muted" aria-expanded={!isFolded} onClick={() => toggle(folded, section.key, setFolded)}>
                   <span className="w-3 text-[10px]">{isFolded ? "▸" : "▾"}</span>{section.title}<span className="font-normal opacity-70">{section.roots.length}</span>
-                </button>
-                {isFolded ? null : <ul>{flatten(section.roots, collapsed).map((n) => row(n, false))}</ul>}
+                </button> : null}
+                {isFolded && section.key !== "status:inactive" ? null : <ul>{flatten(section.roots, collapsed).map((n) => row(n, false))}</ul>}
               </section>
             );
           })

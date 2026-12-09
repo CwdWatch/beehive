@@ -2,7 +2,7 @@ import { create } from "zustand";
 
 const KEY = "bh.layout";
 type Layout = { sidebarOpen: boolean; sidebarWidth: number; inspectorOpen: boolean; inspectorWidth: number };
-const defaults: Layout = { sidebarOpen: true, sidebarWidth: 280, inspectorOpen: false, inspectorWidth: 320 };
+const defaults: Layout = { sidebarOpen: true, sidebarWidth: 260, inspectorOpen: false, inspectorWidth: 320 };
 
 function read(): Layout {
   try {

@@ -2,6 +2,7 @@ import { useEffect } from "react";
 import { create } from "zustand";
 import { navigate } from "./router";
 import { openPanel } from "../panels/store";
+import { newSession } from "./newSession";
 
 export const usePalette = create<{ open: boolean; setOpen: (open: boolean) => void }>((set) => ({ open: false, setOpen: (open) => set({ open }) }));
 
@@ -21,6 +22,11 @@ export function useGlobalShortcuts(): void {
       if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "k") {
         event.preventDefault();
         usePalette.setState((s) => ({ open: !s.open }));
+        return;
+      }
+      if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "n" && !document.querySelector('[role="dialog"]')) {
+        event.preventDefault();
+        void newSession();
         return;
       }
       if (isTyping(event.target) || event.ctrlKey || event.metaKey || event.altKey || document.querySelector('[role="dialog"]')) return;

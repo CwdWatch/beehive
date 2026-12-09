@@ -78,7 +78,6 @@ export function NewSessionDialog({ args, onClose }: { args: string; onClose: () 
   return (
     <Modal
       title="New session"
-      subtitle="Starts a fresh agent in the chosen directory."
       onClose={onClose}
       footer={
         <>
@@ -105,6 +104,7 @@ export function NewSessionDialog({ args, onClose }: { args: string; onClose: () 
           <datalist id="bh-cwds">{suggestions.map((s) => <option key={s} value={s} />)}</datalist>
         </label>
         {browsing ? <FolderPicker start={cwd} onPick={(dir) => { setCwd(dir); setBrowsing(false); }} onCancel={() => setBrowsing(false)} /> : null}
+        <details open={Boolean(initial.name || initial.prompt)}><summary className="cursor-pointer text-sm text-muted">Advanced</summary>
         <label className="flex flex-col gap-1 text-sm">
           <span className="text-muted">Name <span className="text-dim">(optional)</span></span>
           <input className="bh-input" value={name} onChange={(e) => setName(e.target.value)} />
@@ -113,7 +113,14 @@ export function NewSessionDialog({ args, onClose }: { args: string; onClose: () 
           <span className="text-muted">Initial prompt <span className="text-dim">(optional)</span></span>
           <textarea className="bh-input min-h-24! resize-y" value={prompt} onChange={(e) => setPrompt(e.target.value)} />
         </label>
-        <div className="grid gap-3 sm:grid-cols-2">
+          <label className="flex flex-col gap-1 text-sm">
+            <span className="text-muted">Thinking level</span>
+            <select className="bh-input" value={thinking} onChange={(e) => setThinking(e.target.value)}>
+              {THINKING.map((level) => <option key={level} value={level}>{level || "default"}</option>)}
+            </select>
+          </label>
+        </details>
+        <div className="grid gap-3">
           <label className="flex flex-col gap-1 text-sm">
             <span className="text-muted">Model</span>
             <select className="bh-input font-mono" value={model} onChange={(e) => setModel(e.target.value)}>
@@ -121,12 +128,7 @@ export function NewSessionDialog({ args, onClose }: { args: string; onClose: () 
               {models.map((m) => <option key={m.selector} value={m.selector}>{m.selector}</option>)}
             </select>
           </label>
-          <label className="flex flex-col gap-1 text-sm">
-            <span className="text-muted">Thinking level</span>
-            <select className="bh-input" value={thinking} onChange={(e) => setThinking(e.target.value)}>
-              {THINKING.map((level) => <option key={level} value={level}>{level || "default"}</option>)}
-            </select>
-          </label>
+
         </div>
         <ErrorLine>{error}</ErrorLine>
         <button type="submit" hidden />

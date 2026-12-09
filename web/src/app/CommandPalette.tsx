@@ -9,6 +9,7 @@ import { openPanel } from "../panels/store";
 import { dispatchSlash } from "../panels/PanelHost";
 import { SLASH_COMMANDS } from "../panels/slashCommands";
 import { fuzzyScore, shortPath } from "../panels/ui/format";
+import { newSession } from "./newSession";
 
 type Item = { id: string; group: string; label: string; hint?: string; keywords?: string; run: () => void };
 
@@ -47,7 +48,8 @@ export function CommandPalette() {
     const close = (fn: () => void) => () => { setOpen(false); fn(); };
     const nav: Item[] = [
       { id: "nav-sessions", group: "Go to", label: "Home", hint: "g h", run: close(() => navigate({ name: "sessions" })) },
-      { id: "nav-new", group: "Go to", label: "New session", run: close(() => openPanel("new")) },
+      { id: "nav-new", group: "Go to", label: "New session", run: close(() => void newSession()) },
+      { id: "nav-new-folder", group: "Go to", label: "New session in folder…", run: close(() => openPanel("new")) },
       { id: "nav-settings", group: "Go to", label: "Settings", run: close(() => openPanel("settings", { activeSessionId })) },
       { id: "nav-providers", group: "Go to", label: "Providers", keywords: "login logout sign in api key", run: close(() => openPanel("providers")) },
     ];
