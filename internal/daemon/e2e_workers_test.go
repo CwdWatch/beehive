@@ -571,6 +571,23 @@ print("PYGOAL" + "SUCCESS")
 		}
 	})
 	f.t = t
+	t.Run("boot blocks session commands until adoption", func(t *testing.T) {
+		f.t = t
+		original := create("boot-adoption-gate", nil)
+		var release func()
+		restartAfterPrepared(t, graceful, func(next *Supervisor) {
+			release = next.registry.AdoptionGuard(id(original))
+		})
+		defer release()
+		ctx, cancel := context.WithCancel(context.Background())
+		cancel()
+		connection := &clientConnection{id: "boot-test", pause: &ClientConnectionState{}}
+		result := supervisor.DispatchClientCommand(ctx, connection, `{"type":"command","id":"boot","protocol":{"name":"beehive.daemon","version":7},"command":{"type":"list"}}`)
+		var response map[string]any
+		if len(result.Frames) != 1 || json.Unmarshal(result.Frames[0], &response) != nil || response["success"] != false {
+			t.Fatalf("session command ran before adoption: %s", result.Frames)
+		}
+	})
 	t.Run("reopen keeps active id across restart", func(t *testing.T) {
 		f.t = t
 		original := create("stable-restart-id", nil)
