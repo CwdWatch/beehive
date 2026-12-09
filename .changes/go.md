@@ -15,3 +15,4 @@
 - Fixed an idle session with an active goal never resuming after a daemon restart or a missed retry, and `get_state` reporting no goal while one was active.
 - Fixed a daemon restart replaying a message the recipient had already received, and a session with an active goal waiting up to 5 minutes after a restart before it resumed.
 - Fixed `/goal` freezing the session (and needing a daemon restart) when sent while the session was working, and subagents' automatic turn-end notices never reaching the parent.
+- Fixed a session with an active goal staying asleep after a daemon restart when it happened to be idle at the time.

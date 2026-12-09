@@ -2,7 +2,10 @@ package daemon
 
 import (
 	"fmt"
+	"os"
 	"time"
+
+	"github.com/csmoke66/beehive/internal/types"
 )
 
 const RevivalBusyEvidenceMaxAgeMS uint64 = 30 * 60 * 1000
@@ -76,4 +79,18 @@ func CheckRevival(in RevivalInput) *RevivalVeto {
 		return &RevivalVeto{Kind: RevivalStaleBusyEvidence, RecordedAt: recorded}
 	}
 	return nil
+}
+
+// activeGoalRecentlyWorked reports a session with an active goal whose transcript changed within
+// the busy-evidence window, so an abandoned goal from days ago does not start running on boot.
+func activeGoalRecentlyWorked(sessionFile string, now time.Time) bool {
+	if sessionFile == "" {
+		return false
+	}
+	info, err := os.Stat(sessionFile)
+	if err != nil || !RevivalEvidenceFresh(info.ModTime(), now) {
+		return false
+	}
+	goal, err := PersistedGoalState(sessionFile)
+	return err == nil && goal != nil && goal.Status == types.GoalStatusActive
 }

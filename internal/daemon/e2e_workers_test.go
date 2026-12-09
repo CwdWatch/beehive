@@ -398,10 +398,6 @@ func TestE2EWorkersMessaging(t *testing.T) {
 			t.Fatal("goal-parent session not listed")
 		}
 		restart(t)
-		for len(requests) > 0 {
-			<-requests
-		}
-		reopen(goalPath)
 		timer := time.NewTimer(15 * time.Second)
 		defer timer.Stop()
 		for {
@@ -411,7 +407,7 @@ func TestE2EWorkersMessaging(t *testing.T) {
 					return
 				}
 			case <-timer.C:
-				t.Fatal("idle goal session did not resume after restart")
+				t.Fatal("idle goal session was not revived and resumed after restart")
 			}
 		}
 	})
