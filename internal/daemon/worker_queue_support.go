@@ -23,18 +23,18 @@ type QueueCheckpoint struct {
 
 // checkpointQueueRecovery records the lane snapshot and its busy verdict from
 // the same core-lock read, under the journal-before-core lock order.
-func (w *Worker) checkpointQueueRecovery(checkpoint QueueCheckpoint) {
+func (w *Worker) checkpointQueueRecovery(checkpoint QueueCheckpoint) error {
 	w.recoveryMu.Lock()
 	defer w.recoveryMu.Unlock()
 	journal := w.recoveryJournal
 	if journal == nil {
-		return
+		return nil
 	}
 	w.Mu.Lock()
 	core := w.Core
 	if core == nil {
 		w.Mu.Unlock()
-		return
+		return nil
 	}
 	lanes := queueLanes(core)
 	if checkpoint.TurnStarted {
@@ -51,7 +51,7 @@ func (w *Worker) checkpointQueueRecovery(checkpoint QueueCheckpoint) {
 	}
 	suspended := core.QueuedInputSuspended
 	w.Mu.Unlock()
-	_ = journal.RecordQueueCheckpoint(activeID, sessionID, sessionFile, busy, checkpoint.Operation, lanes.Steering, lanes.FollowUp, suspended)
+	return journal.RecordQueueCheckpoint(activeID, sessionID, sessionFile, busy, checkpoint.Operation, lanes.Steering, lanes.FollowUp, suspended)
 }
 
 // clearWithdrawnProgressNoteLocked removes a note only after its reported queue is empty.
@@ -175,7 +175,7 @@ func (w *Worker) AdmitGoalFollowUp(work GoalTurnEndWork) {
 }
 
 // flushFullInbox checkpoints the complete handoff before acknowledging inbox records.
-func flushFullInbox(w *Worker, journal *WorkerRecoveryJournal, inbox *core.SessionInbox) bool {
+func flushFullInbox(w *Worker, journal *WorkerRecoveryJournal, inbox *core.SessionInbox, lane Lane) bool {
 	accepted := false
 	if inbox == nil || journal == nil {
 		return false
@@ -186,10 +186,16 @@ func flushFullInbox(w *Worker, journal *WorkerRecoveryJournal, inbox *core.Sessi
 		if w.Core.Busy {
 			item.Policy = TurnQueued
 		}
-		steering := append([]QueuedItem{item}, w.Core.Steering...)
-		steering = removeInboxRows(steering, InboxArrivalQueueKey, InboxReminderQueueKey)
+		steering := removeInboxRows(append([]QueuedItem(nil), w.Core.Steering...), InboxArrivalQueueKey, InboxReminderQueueKey)
 		follow := removeInboxRows(append([]QueuedItem(nil), w.Core.FollowUp...), InboxArrivalQueueKey, InboxReminderQueueKey)
-		if w.recordInboxQueue(journal, "steer_queued", true, steering, follow) != nil {
+		operation := "steer_queued"
+		if lane == LaneFollowUp {
+			follow = EnqueuePriority(follow, item)
+			operation = "follow_up_queued"
+		} else {
+			steering = EnqueuePriority(steering, item)
+		}
+		if w.recordInboxQueue(journal, operation, true, steering, follow) != nil {
 			return false
 		}
 		w.Core.Steering, w.Core.FollowUp = steering, follow
@@ -199,6 +205,7 @@ func flushFullInbox(w *Worker, journal *WorkerRecoveryJournal, inbox *core.Sessi
 }
 
 // flushHighInbox checkpoints and delivers only high-priority unread bodies.
+// High priority uses steering at the next turn boundary, even when follow-up was requested.
 func flushHighInbox(w *Worker, journal *WorkerRecoveryJournal, inbox *core.SessionInbox) bool {
 	accepted := false
 	if inbox == nil || journal == nil {
@@ -241,6 +248,9 @@ func (w *Worker) admitInboxNotice(engine *AgentSessionEngine, inbox *core.Sessio
 	if closed != nil && closed() {
 		return false, fmt.Errorf("Target session is closed")
 	}
+	if notice.Class == core.InboxClassAgentMessage && w.agentMessages.Paused() {
+		return false, fmt.Errorf("Agent messaging is paused")
+	}
 	if !engine.IsLiveInbox(inbox) {
 		return false, fmt.Errorf("Target session is closed")
 	}
@@ -260,7 +270,7 @@ func (w *Worker) admitInboxNotice(engine *AgentSessionEngine, inbox *core.Sessio
 		count := int(classes[core.InboxClassAgentMessage])
 		if pendingAgentMessages(count, w.Core.Steering, w.Core.FollowUp) >= core.DefaultAgentMessageMaxPendingPerSession {
 			engine.inboxMu.Unlock()
-			if withoutWake || journal == nil || !flushFullInbox(w, journal, inbox) {
+			if withoutWake || journal == nil || !flushFullInbox(w, journal, inbox, LaneSteering) {
 				return false, core.AssertAgentMessageQueueCapacity(pendingAgentMessages(count, w.Core.Steering, w.Core.FollowUp), core.DefaultAgentMessageMaxPendingPerSession)
 			}
 			engine.inboxMu.Lock()
@@ -277,7 +287,17 @@ func (w *Worker) admitInboxNotice(engine *AgentSessionEngine, inbox *core.Sessio
 			}
 		}
 	}
-	message := inbox.Push(notice, uint64(time.Now().UnixMilli()))
+	var message core.InboxMessage
+	if agentMessage {
+		var err error
+		message, err = inbox.PushDurable(notice, uint64(time.Now().UnixMilli()))
+		if err != nil {
+			engine.inboxMu.Unlock()
+			return false, fmt.Errorf("Could not persist agent message: %w", err)
+		}
+	} else {
+		message = inbox.Push(notice, uint64(time.Now().UnixMilli()))
+	}
 	if agentMessage && !withoutWake {
 		w.Core.QueuedInputSuspended = false
 	}
@@ -291,7 +311,17 @@ func (w *Worker) admitInboxNotice(engine *AgentSessionEngine, inbox *core.Sessio
 	engine.inboxMu.Unlock()
 	queued := w.Core.Busy
 	if agentMessage && journal != nil && !withoutWake {
-		if flushFullInbox(w, journal, inbox) {
+		flushLane := lane
+		if priority == core.InboxPriorityHigh {
+			flushLane = LaneSteering
+		}
+		for _, queued := range w.Core.Steering {
+			if queued.QueueKey != nil && *queued.QueueKey == InboxArrivalQueueKey {
+				flushLane = LaneSteering
+				break
+			}
+		}
+		if flushFullInbox(w, journal, inbox, flushLane) {
 			engine.setInboxArrivalBatch(inbox, nil)
 			w.notifyInboxWork()
 			return queued, nil
@@ -355,6 +385,9 @@ func (w *Worker) AdmitClosedSessionInboxNotice(inbox *core.SessionInbox, engine 
 	defer w.recoveryMu.Unlock()
 	w.Mu.Lock()
 	defer w.Mu.Unlock()
+	if notice.Class == core.InboxClassAgentMessage && w.agentMessages.Paused() {
+		return false, fmt.Errorf("Agent messaging is paused")
+	}
 	engine.inboxMu.Lock()
 	defer engine.inboxMu.Unlock()
 	if engine.inbox != inbox || !engine.SessionIsClosed() {
@@ -366,7 +399,13 @@ func (w *Worker) AdmitClosedSessionInboxNotice(inbox *core.SessionInbox, engine 
 		return false, core.AssertAgentMessageQueueCapacity(pendingAgentMessages(count, w.Core.Steering, w.Core.FollowUp), core.DefaultAgentMessageMaxPendingPerSession)
 	}
 	queued := w.Core.Busy
-	inbox.Push(notice, uint64(time.Now().UnixMilli()))
+	if notice.Class == core.InboxClassAgentMessage {
+		if _, err := inbox.PushDurable(notice, uint64(time.Now().UnixMilli())); err != nil {
+			return false, fmt.Errorf("Could not persist agent message: %w", err)
+		}
+	} else {
+		inbox.Push(notice, uint64(time.Now().UnixMilli()))
+	}
 	return queued, nil
 }
 
