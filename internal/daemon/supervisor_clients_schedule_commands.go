@@ -434,6 +434,16 @@ func (s *Supervisor) listAgentPeers(request clientCommandContext) (ClientDispatc
 	}
 	requesterDescriptor := requester.DescriptorSnapshot()
 	if familyRoster {
+		s.pendingRegistrationSeedsMu.Lock()
+		pending := append([]supervisorTrackedTask(nil), s.pendingRegistrationSeeds...)
+		s.pendingRegistrationSeedsMu.Unlock()
+		for _, task := range pending {
+			select {
+			case <-task.Done:
+			case <-request.ctx.Done():
+				return ClientDispatchResult{Frames: [][]byte{marshalClientFailure(request.envelope.ID, request.envelope.Type, request.ctx.Err().Error())}}, true
+			}
+		}
 		s.rosterMu.Lock()
 		var entries []AgentRosterEntry
 		if s.roster != nil {

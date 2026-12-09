@@ -86,7 +86,7 @@ func (f *e2eFixture) command(cmd map[string]any) map[string]any {
 }
 func TestE2EWorkersMessaging(t *testing.T) {
 	requests := make(chan string, 32)
-	var spawnOnce, blockOnce, goalOnce, slashBusyOnce, goalAPIOnce atomic.Bool
+	var spawnOnce, blockOnce, goalOnce, slashBusyOnce, goalAPIOnce, siblingSetupOnce, siblingSendOnce atomic.Bool
 	var goalAPITarget atomic.Value
 	goalChildStarted := make(chan struct{}, 1)
 	releaseGoalChild := make(chan struct{})
@@ -144,6 +144,20 @@ print("PYGOAL" + "SUCCESS")
 		if strings.Contains(string(body), "SLASH_GOAL_BUSY") && slashBusyOnce.CompareAndSwap(false, true) {
 			args, _ := json.Marshal(map[string]any{"code": "import asyncio\nawait asyncio.sleep(3)"})
 			event, _ := json.Marshal(map[string]any{"id": "fixture", "choices": []any{map[string]any{"index": 0, "delta": map[string]any{"tool_calls": []any{map[string]any{"index": 0, "id": "call_busy", "type": "function", "function": map[string]any{"name": "python_repl", "arguments": string(args)}}}}, "finish_reason": "tool_calls"}}})
+			fmt.Fprintf(w, "data: %s\n\ndata: [DONE]\n\n", event)
+			return
+		}
+		if strings.Contains(string(body), "PASSIVE_SIBLING_SETUP") && siblingSetupOnce.CompareAndSwap(false, true) {
+			code := `await rlm.spawn("SIBLING_IDLE_1", name="sib-first", model="local/text"); await rlm.spawn("SIBLING_IDLE_2", name="sib-second", model="local/text")`
+			args, _ := json.Marshal(map[string]any{"code": code})
+			event, _ := json.Marshal(map[string]any{"id": "fixture", "choices": []any{map[string]any{"index": 0, "delta": map[string]any{"tool_calls": []any{map[string]any{"index": 0, "id": "call_siblings", "type": "function", "function": map[string]any{"name": "python_repl", "arguments": string(args)}}}}, "finish_reason": "tool_calls"}}})
+			fmt.Fprintf(w, "data: %s\n\ndata: [DONE]\n\n", event)
+			return
+		}
+		if strings.Contains(string(body), "SIBLING_SEND_FIXTURE") && siblingSendOnce.CompareAndSwap(false, true) {
+			code := `await agent_message.send("PASSIVE_SIBLING_DELIVERED", receiver_role="sibling", receiver_name="sib-second", priority="high")`
+			args, _ := json.Marshal(map[string]any{"code": code})
+			event, _ := json.Marshal(map[string]any{"id": "fixture", "choices": []any{map[string]any{"index": 0, "delta": map[string]any{"tool_calls": []any{map[string]any{"index": 0, "id": "call_sibling_send", "type": "function", "function": map[string]any{"name": "python_repl", "arguments": string(args)}}}}, "finish_reason": "tool_calls"}}})
 			fmt.Fprintf(w, "data: %s\n\ndata: [DONE]\n\n", event)
 			return
 		}
@@ -324,6 +338,67 @@ print("PYGOAL" + "SUCCESS")
 		row := f.command(map[string]any{"type": "create", "sessionPath": path, "config": map[string]any{"provider": "local", "model": "text"}})
 		return row["data"].(map[string]any)
 	}
+	t.Run("passive sibling after restart", func(t *testing.T) {
+		f.t = t
+		owner := create("sibling-owner", nil)
+		f.command(map[string]any{"type": "prompt_and_wait", "activeSessionId": id(owner), "message": "PASSIVE_SIBLING_SETUP"})
+		rows := f.command(map[string]any{"type": "list"})
+		raw, _ := json.Marshal(rows)
+		var firstPath string
+		var findFirst func(any)
+		findFirst = func(v any) {
+			switch value := v.(type) {
+			case map[string]any:
+				if value["sessionName"] == "sib-first" {
+					firstPath, _ = value["sessionFile"].(string)
+				}
+				for _, nested := range value {
+					findFirst(nested)
+				}
+			case []any:
+				for _, nested := range value {
+					findFirst(nested)
+				}
+			}
+		}
+		findFirst(rows)
+		if firstPath == "" {
+			t.Fatalf("first child path missing: %s", raw)
+		}
+		restart(t)
+		first := reopen(firstPath)
+		f.command(map[string]any{"type": "prompt_and_wait", "activeSessionId": id(first), "message": "SIBLING_SEND_FIXTURE"})
+		deadline := time.NewTimer(15 * time.Second)
+		defer deadline.Stop()
+		var lastSender string
+		for {
+			select {
+			case request := <-requests:
+				var body struct {
+					Messages []struct {
+						Role    string          `json:"role"`
+						Content json.RawMessage `json:"content"`
+					} `json:"messages"`
+				}
+				if json.Unmarshal([]byte(request), &body) == nil {
+					for _, message := range body.Messages {
+						if message.Role == "user" && strings.Contains(string(message.Content), "PASSIVE_SIBLING_DELIVERED") {
+							return
+						}
+					}
+				}
+				if strings.Contains(request, "SIBLING_SEND_FIXTURE") {
+					lastSender = request
+				}
+			case <-deadline.C:
+				if len(lastSender) > 8000 {
+					lastSender = lastSender[len(lastSender)-8000:]
+				}
+				t.Fatalf("passive sibling did not receive message; sender request tail: %s", lastSender)
+			}
+		}
+	})
+	f.t = t
 	t.Run("restart and messaging", func(t *testing.T) {
 		f.t = t
 		paths := []string{parent["sessionFile"].(string), children[0]["sessionFile"].(string), children[1]["sessionFile"].(string)}
