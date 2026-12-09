@@ -107,7 +107,6 @@ func (s *Supervisor) routeCommandOn(ctx context.Context, resident *ResidentWorke
 		default:
 		}
 		if !acquired {
-			s.noteDaemonEvent("worker_overloaded", "")
 			return workerOverloadedResponse(commandType, resident.WorkerID), nil
 		}
 	} else if acquire() {
@@ -146,7 +145,6 @@ func (s *Supervisor) routeCommandOn(ctx context.Context, resident *ResidentWorke
 		}
 		if !sent {
 			resident.CancelPending(requestID)
-			s.noteDaemonEvent("worker_overloaded", "")
 			return workerOverloadedResponse(commandType, resident.WorkerID), nil
 		}
 	} else if err := commandChannel.send(sendCtx, request); err != nil {
@@ -322,8 +320,8 @@ func (s *Supervisor) wakeRosterSession(ctx context.Context, selector string) (Wa
 	payload, err := json.Marshal(map[string]any{
 		"id": nil, "sessionPath": sessionFile, "continueRecent": false, "noSession": nil,
 		"name": nil, "config": map[string]any{"cwd": cwd, "rlmDepth": depth},
-		"telemetryDisabled": nil, "runtimeMetadata": revivedRuntimeMetadata(summary),
-		"lifecycle": nil, "env": nil, "launchEnv": nil,
+		"runtimeMetadata": revivedRuntimeMetadata(summary),
+		"lifecycle":       nil, "env": nil, "launchEnv": nil,
 	})
 	if err != nil {
 		return WakeOutcome{Kind: WakeOutcomeFailed, Message: err.Error()}, true

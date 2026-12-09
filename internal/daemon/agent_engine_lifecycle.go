@@ -536,9 +536,6 @@ func (e *AgentSessionEngine) RetireSessionRuntime(ctx context.Context) error {
 	if engine, ok := session.(*core.SessionEngine); ok {
 		engine.Session.DiscardCompactAutoRefine()
 		engine.Session.Close()
-		if engine.Telemetry != nil {
-			_ = engine.Telemetry.End(ctx)
-		}
 		return engine.DisposeKernel(ctx)
 	}
 	return nil
@@ -708,14 +705,7 @@ func (e *AgentSessionEngine) registerExtraHostHandlers(handlers *core.HostReques
 		}
 		return json.Marshal(result)
 	})
-	featureNote := func(feature, outcome string) {
-		e.buildMu.Lock()
-		live, _ := e.session.(*core.SessionEngine)
-		e.buildMu.Unlock()
-		if live != nil {
-			live.Telemetry.NoteFeatureOutcome(feature, outcome)
-		}
-	}
+	featureNote := func(_, _ string) {}
 	observer := NewLinkAgentObserveController(e.link, active, e.config.SupervisorLink.WorkerToken, &e.ownSummaryMu, &e.ownSummary, e.children, featureNote)
 	for name, handler := range core.RegisterAgentObserveHandlers(observer) {
 		handlers.Register(name, func(request core.HostRequestPayload) (json.RawMessage, error) {

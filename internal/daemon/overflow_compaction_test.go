@@ -48,7 +48,7 @@ func TestOverflowRecoveryGuardDeduplicatesFailureAndResets(t *testing.T) {
 func TestOverflowRetryContinuesWithoutReadmittingUserPrompt(t *testing.T) {
 	dir := t.TempDir()
 	script := `{"responses":[{"stopReason":"error","errorMessage":"prompt is too long"},"recovered"]}`
-	engine, err := NewAgentSessionEngine(AgentEngineConfig{CWD: dir, AgentDir: dir, FauxScript: &script, TelemetryDisabled: new(true)})
+	engine, err := NewAgentSessionEngine(AgentEngineConfig{CWD: dir, AgentDir: dir, FauxScript: &script})
 	if err != nil {
 		t.Fatal(err)
 	}

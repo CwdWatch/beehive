@@ -51,7 +51,6 @@ func TestSettingsMigrationPreservesRustWritebackOrder(t *testing.T) {
 		name, input, want string
 	}{
 		{"websockets", `{"websockets":true,"a":1,"b":2}`, "{\n  \"b\": 2,\n  \"a\": 1,\n  \"transport\": \"websocket\",\n  \"defaultProvider\": \"probe\"\n}"},
-		{"telemetry", `{"telemetry":"bad","a":1,"b":2}`, "{\n  \"b\": 2,\n  \"a\": 1,\n  \"defaultProvider\": \"probe\"\n}"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			manager, storage := newInteractiveSettings(t, tc.input, `{}`)
@@ -93,7 +92,6 @@ func TestSettingsLoadMigratesLegacyFields(t *testing.T) {
 		"websockets": true,
 		"skills": {"enableSkillCommands": true, "customDirectories": ["~/skills"]},
 		"retry": {"maxDelayMs": 500, "provider": {"maxRetryDelayMs": 100}},
-		"telemetry": false,
 		"markdown": false,
 		"futureSetting": {"kept": true}
 	}`, `{}`)
@@ -112,9 +110,6 @@ func TestSettingsLoadMigratesLegacyFields(t *testing.T) {
 	}
 	if manager.global.retry == nil || manager.global.retry.Provider == nil || manager.global.retry.Provider.MaxRetryDelayMs == nil || *manager.global.retry.Provider.MaxRetryDelayMs != 100 {
 		t.Fatalf("existing provider retry delay was overwritten: %#v", manager.global.retry)
-	}
-	if manager.global.telemetry == nil || manager.global.telemetry.Enabled == nil || *manager.global.telemetry.Enabled {
-		t.Fatalf("legacy telemetry setting was not migrated: %#v", manager.global.telemetry)
 	}
 	if manager.global.markdown != nil {
 		t.Fatalf("invalid markdown setting was retained: %#v", manager.global.markdown)
@@ -143,9 +138,6 @@ func TestSettingsManagerSettersPersistAndReapplyRuntimeOverrides(t *testing.T) {
 	if err := manager.SetRlmMaxDepth(3); err != nil {
 		t.Fatal(err)
 	}
-	if err := manager.SetTelemetryEnabled(false); err != nil {
-		t.Fatal(err)
-	}
 	if err := manager.SetOnboardingShown(true); err != nil {
 		t.Fatal(err)
 	}
@@ -156,7 +148,7 @@ func TestSettingsManagerSettersPersistAndReapplyRuntimeOverrides(t *testing.T) {
 		t.Fatalf("settings setter discarded runtime overrides: %v", provider)
 	}
 	reloaded := NewSettingsManager(storage)
-	if reloaded.GetSteeringMode() != QueueModeOneAtATime || reloaded.GetFollowUpMode() != QueueModeAll || *reloaded.GetDefaultThinkingLevel() != ThinkingLevelHigh || reloaded.GetTransport() != TransportSSE || reloaded.GetTelemetryEnabled() || !reloaded.GetOnboardingShown() {
+	if reloaded.GetSteeringMode() != QueueModeOneAtATime || reloaded.GetFollowUpMode() != QueueModeAll || *reloaded.GetDefaultThinkingLevel() != ThinkingLevelHigh || reloaded.GetTransport() != TransportSSE || !reloaded.GetOnboardingShown() {
 		t.Fatal("settings setters did not persist all settings")
 	}
 	if depth := reloaded.GetRlmMaxDepth(); depth == nil || *depth != 3 {
@@ -177,9 +169,8 @@ func TestSettingsManagerAccessors(t *testing.T) {
 		"markdown": {"codeBlockIndent": "\t"},
 		"branchSummary": {"skipPrompt": true},
 		"treeFilterMode": "all",
-		"telemetry": {"enabled": true},
 		"rlmMaxDepth": 4
-	}`, `{"telemetry": {"enabled": false}}`)
+	}`, `{}`)
 	if !manager.GetOnboardingShown() || manager.GetDefaultServiceTier() != types.ServiceTierFlex {
 		t.Fatal("onboarding fallback or service-tier parsing failed")
 	}
@@ -191,9 +182,6 @@ func TestSettingsManagerAccessors(t *testing.T) {
 	}
 	if manager.GetCodeBlockIndent() != "\t" || manager.GetFullscreenMouse() || manager.GetShowImages() || manager.GetTreeFilterMode() != "all" {
 		t.Fatal("terminal, markdown, or tree accessors returned unexpected values")
-	}
-	if manager.GetTelemetryEnabled() || manager.TelemetryEnabledSetting() == nil || *manager.TelemetryEnabledSetting() {
-		t.Fatal("telemetry did not resolve conservatively across scopes")
 	}
 	if depth := manager.GetRlmMaxDepth(); depth == nil || *depth != 4 {
 		t.Fatalf("global RLM depth was not returned: %v", depth)
@@ -215,8 +203,8 @@ func TestSettingsManagerAccessorDefaults(t *testing.T) {
 	if manager.GetPythonCellTimeoutMs() != DefaultPythonCellTimeoutMS || !manager.GetAgentInboxEnabled() || manager.GetAgentInboxReminderIntervalMs() != DefaultAgentInboxReminderIntervalMS {
 		t.Fatal("Python timeout or inbox defaults changed")
 	}
-	if manager.GetTransport() != TransportAuto || !manager.GetTelemetryEnabled() || manager.TelemetryEnabledSetting() != nil {
-		t.Fatal("transport or telemetry defaults changed")
+	if manager.GetTransport() != TransportAuto {
+		t.Fatal("transport default changed")
 	}
 }
 

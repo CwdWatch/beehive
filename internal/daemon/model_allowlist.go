@@ -3,13 +3,9 @@ package daemon
 import (
 	"encoding/json"
 	"fmt"
-	"path/filepath"
 	"strings"
-	"sync"
 
 	"github.com/csmoke66/beehive/internal/core"
-	"github.com/csmoke66/beehive/internal/telemetry"
-	"github.com/csmoke66/beehive/internal/types"
 )
 
 type DaemonAllowlistKind uint8
@@ -290,101 +286,3 @@ func sameWorkflowGrant(policy *core.WorkflowRunPolicy, grant *core.Workflow) boo
 	}
 	return true
 }
-
-// ModelRefusalTelemetry applies the same settings gate and client rebinding as Rust.
-type ModelRefusalTelemetry struct {
-	agentDir      string
-	defaultCWD    string
-	disabled      bool
-	mu            sync.Mutex
-	clients       map[string]*telemetry.TelemetryClient
-	notedRefusals map[string]struct{}
-}
-
-func NewModelRefusalTelemetry(agentDir, defaultCWD string, disabled bool) *ModelRefusalTelemetry {
-	return &ModelRefusalTelemetry{agentDir: agentDir, defaultCWD: defaultCWD, disabled: disabled, clients: map[string]*telemetry.TelemetryClient{}, notedRefusals: map[string]struct{}{}}
-}
-
-func (t *ModelRefusalTelemetry) Track(name string, properties map[string]any) {
-	t.withClient(t.defaultCWD, func(sink core.TelemetryEventSink) { sink.Track(name, properties) })
-}
-
-func (t *ModelRefusalTelemetry) noteRefused(surface, selector, cwd string) {
-	if t == nil {
-		return
-	}
-	key := surface + "\x00" + selector
-	t.withClient(cwd, func(sink core.TelemetryEventSink) {
-		t.mu.Lock()
-		if _, exists := t.notedRefusals[key]; exists {
-			t.mu.Unlock()
-			return
-		}
-		t.notedRefusals[key] = struct{}{}
-		t.mu.Unlock()
-		provider, modelID, _ := strings.Cut(selector, "/")
-		core.TrackModelRefused(sink, surface, provider, modelID)
-	})
-}
-
-func (t *ModelRefusalTelemetry) notePluginRouter(target *types.Model, cwd string) {
-	if t == nil {
-		return
-	}
-	var provider, modelID *string
-	if target != nil {
-		provider, modelID = &target.Provider, &target.ID
-	}
-	t.withClient(cwd, func(sink core.TelemetryEventSink) { core.TrackPluginRouterUsed(sink, provider, modelID) })
-}
-
-func (t *ModelRefusalTelemetry) withClient(cwd string, record func(core.TelemetryEventSink)) {
-	if t == nil || t.disabled || cwd == "" || record == nil {
-		return
-	}
-	settings := core.NewSettingsManager(core.NewFileSettingsStorage(cwd, t.agentDir))
-	if !core.ResolveTelemetrySwitch(settings.TelemetryEnabledSetting()).Enabled() {
-		return
-	}
-	key := filepath.Clean(cwd)
-	t.mu.Lock()
-	client := t.clients[key]
-	if client == nil {
-		installID, err := telemetry.InstallID(t.agentDir)
-		if err != nil {
-			t.mu.Unlock()
-			return
-		}
-		config := telemetry.NewTelemetryClientConfig(installID)
-		config.BaseProperties = telemetry.BaseProperties("worker")
-		if telemetryLocalMirror(settings) {
-			config.Sinks = []telemetry.TelemetrySink{telemetry.NewFileSink(t.agentDir)}
-		}
-		config.Enabled = func() bool {
-			current := core.NewSettingsManager(core.NewFileSettingsStorage(cwd, t.agentDir))
-			return core.ResolveTelemetrySwitch(current.TelemetryEnabledSetting()).Enabled()
-		}
-		client = telemetry.NewTelemetryClient(config)
-		t.clients[key] = client
-	}
-	t.mu.Unlock()
-	record(telemetryEventSink{client: client})
-}
-
-func telemetryLocalMirror(settings *core.SettingsManager) bool {
-	var data struct {
-		Telemetry *struct {
-			LocalMirror *bool `json:"localMirror"`
-		} `json:"telemetry"`
-	}
-	if settings == nil {
-		return false
-	}
-	encoded, err := json.Marshal(settings.Settings())
-	if err != nil || json.Unmarshal(encoded, &data) != nil {
-		return false
-	}
-	return data.Telemetry == nil || data.Telemetry.LocalMirror == nil || *data.Telemetry.LocalMirror
-}
-
-// AssertModelAllowed returns a typed refusal for selectors outside a readable policy.

@@ -2,7 +2,7 @@ package core
 
 import "strings"
 
-// ErrorClassification is the privacy-safe telemetry view of a model error.
+// ErrorClassification describes a model error using bounded diagnostic fields.
 type ErrorClassification struct {
 	Diagnostic           string
 	SafeMessage          *[2]string

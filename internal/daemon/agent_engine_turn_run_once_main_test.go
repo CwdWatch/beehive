@@ -14,7 +14,7 @@ import (
 
 func TestCanceledDaemonPromptAccountsPartialAutonomousUsage(t *testing.T) {
 	dir := t.TempDir()
-	engine, err := NewAgentSessionEngine(AgentEngineConfig{CWD: dir, AgentDir: dir, APIKey: new("fixture"), TelemetryDisabled: new(true)})
+	engine, err := NewAgentSessionEngine(AgentEngineConfig{CWD: dir, AgentDir: dir, APIKey: new("fixture")})
 	if err != nil {
 		t.Fatal(err)
 	}

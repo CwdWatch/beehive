@@ -344,14 +344,13 @@ func PrepareWorkflowAdmission(host *SupervisorChildSessions, name string, data a
 	if err != nil {
 		return WorkflowAdmission{}, err
 	}
-	telemetry := host.ModelRefusalTelemetry()
-	if err := checkWorkflowModel(policy.Registry, allowlist, workflow.Model, effort, telemetry, *identity.CWD); err != nil {
+	if err := checkWorkflowModel(policy.Registry, allowlist, workflow.Model, effort); err != nil {
 		return WorkflowAdmission{}, err
 	}
 	seen := map[string]bool{}
 	for _, selector := range descendantModels {
 		if !seen[selector] {
-			if err := checkWorkflowModel(policy.Registry, allowlist, selector, descendantEffort, telemetry, *identity.CWD); err != nil {
+			if err := checkWorkflowModel(policy.Registry, allowlist, selector, descendantEffort); err != nil {
 				return WorkflowAdmission{}, err
 			}
 			seen[selector] = true
@@ -389,17 +388,9 @@ func inheritedString(value *core.ThinkingLevelSetting) *string {
 	return &text
 }
 
-func checkWorkflowModel(registry *core.ModelRegistry, allowlist DaemonAllowlist, selector string, effort *string, telemetry core.TelemetryEventSink, cwd string) error {
+func checkWorkflowModel(registry *core.ModelRegistry, allowlist DaemonAllowlist, selector string, effort *string) error {
 	provider, id, ok := strings.Cut(selector, "/")
 	if err := AssertModelAllowed(allowlist, selector); err != nil {
-		var refusal core.ModelAllowlistRefusal
-		if errors.As(err, &refusal) {
-			if sink, ok := telemetry.(*ModelRefusalTelemetry); ok {
-				sink.noteRefused("workflow", refusal.Selector, cwd)
-			} else {
-				core.TrackModelRefused(telemetry, "workflow", provider, id)
-			}
-		}
 		return err
 	}
 	if !ok {
