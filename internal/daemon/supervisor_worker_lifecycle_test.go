@@ -555,3 +555,32 @@ func TestTombstoneRLMChildWritesLedgerBeforeDisplayTombstone(t *testing.T) {
 		t.Fatalf("calls %v", ops.calls)
 	}
 }
+
+// A daemon restart used to delete the descriptor of an idle session with an active goal, so boot
+// could never revive it and the goal stopped until a user opened the session.
+func TestShutdownKeepsIdleActiveGoalWorker(t *testing.T) {
+	const pid = 1 << 30
+	if alive, err := IsProcessAlive(pid); alive || err != nil {
+		t.Skipf("fixture PID is not known to be dead: alive=%t, error=%v", alive, err)
+	}
+	dir := t.TempDir()
+	sessionFile := filepath.Join(dir, "session.jsonl")
+	rows := `{"type":"session","version":3,"id":"s","timestamp":"2026-01-01T00:00:00.000Z","cwd":"/tmp"}
+{"type":"custom","id":"g1","timestamp":"2026-01-01T00:00:01.000Z","customType":"thread_goal_state","data":{"active":true,"status":"active","goalId":"id","objective":"objective","tokensUsed":0,"timeUsedSeconds":0,"continuationsUsed":0}}
+`
+	if err := os.WriteFile(sessionFile, []byte(rows), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(dir, "worker.json")
+	worker := NewResidentWorker("worker", WorkerDescriptor{PID: pid, SessionFile: sessionFile}, path)
+	if err := PersistWorker(path, worker.DescriptorSnapshot()); err != nil {
+		t.Fatal(err)
+	}
+	s := &Supervisor{log: NewRotatingLog(filepath.Join(dir, "daemon.log"))}
+	if s.retireWorkerAfterStop(t.Context(), worker, preserveInterruptedStop) {
+		t.Fatal("shutdown retired an idle worker with an active goal")
+	}
+	if _, err := os.Stat(path); err != nil {
+		t.Fatalf("descriptor removed: %v", err)
+	}
+}

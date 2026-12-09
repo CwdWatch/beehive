@@ -13,6 +13,7 @@ import (
 	"strings"
 	"sync"
 	"sync/atomic"
+	"syscall"
 	"testing"
 	"time"
 )
@@ -137,6 +138,15 @@ func TestE2EWorkersMessaging(t *testing.T) {
 				if process, ok := owned.child.Child.(*operatingSystemWorker); ok {
 					<-process.Done()
 				}
+			} // Workers adopted after a graceful restart are not child processes of this supervisor.
+			if pid := w.DescriptorSnapshot().PID; owned == nil && pid != 0 {
+				_ = syscall.Kill(int(pid), syscall.SIGKILL)
+				for {
+					if alive, err := IsProcessAlive(uint32(pid)); err != nil || !alive {
+						break
+					}
+					time.Sleep(10 * time.Millisecond)
+				}
 			}
 		}
 		cancel()
@@ -209,9 +219,10 @@ func TestE2EWorkersMessaging(t *testing.T) {
 	if nextRequestWith(t, requests, "NO_PRIORITY_MARKER") == "" {
 		t.Fatal("message without a priority never reached the parent")
 	}
-	restart := func(t *testing.T) {
+	// restartAfter stops the daemon with shutdown, then starts a fresh one on the same state.
+	restartAfter := func(t *testing.T, shutdown func()) {
 		_ = f.conn.Close()
-		stop()
+		shutdown()
 		supervisor, err = NewSupervisor(SupervisorOptions{AgentDir: dir, SocketPath: socket})
 		if err != nil {
 			t.Fatal(err)
@@ -239,6 +250,12 @@ func TestE2EWorkersMessaging(t *testing.T) {
 		if err := f.dec.Decode(&hello); err != nil {
 			t.Fatal(err)
 		}
+	}
+	restart := func(t *testing.T) { restartAfter(t, stop) }
+	// graceful leaves workers running, as a real restart does; the next stop kills them.
+	graceful := func() {
+		cancel()
+		<-done
 	}
 	reopen := func(path string) map[string]any {
 		row := f.command(map[string]any{"type": "create", "sessionPath": path, "config": map[string]any{"provider": "local", "model": "text"}})
@@ -397,7 +414,7 @@ func TestE2EWorkersMessaging(t *testing.T) {
 		if goalPath == "" {
 			t.Fatal("goal-parent session not listed")
 		}
-		restart(t)
+		restartAfter(t, graceful)
 		timer := time.NewTimer(15 * time.Second)
 		defer timer.Stop()
 		for {

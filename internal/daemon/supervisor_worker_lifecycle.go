@@ -776,7 +776,7 @@ func (s *Supervisor) retireWorkerAfterStopWithProof(ctx context.Context, w *Resi
 		return false
 	}
 	noSession := d.CreateCommand.NoSession != nil && *d.CreateCommand.NoSession
-	if policy == preserveInterruptedStop && !noSession && ReadInterrupted(d.RecoveryJournalPath) {
+	if policy == preserveInterruptedStop && !noSession && (ReadInterrupted(d.RecoveryJournalPath) || activeGoalRecentlyWorked(d.SessionFile, time.Now())) {
 		d.StopRequestedAt, d.ArchiveOnStop = nil, nil
 		err := PersistWorker(w.DescriptorPath, d)
 		if err == nil {
