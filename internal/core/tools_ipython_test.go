@@ -119,6 +119,19 @@ func (runtime *testIpythonRuntime) Kill() {
 	runtime.killCalls++
 }
 
+func TestExecuteIpythonFailedEndTurnDoesNotTerminate(t *testing.T) {
+	runtime := &testIpythonRuntime{executor: testIpythonExecutor{result: ExecuteResult{
+		Status: ExecuteStatusError, EndedTurn: true, Error: &KernelErrorInfo{Traceback: []string{"failure"}},
+	}}}
+	result, err := ExecuteIpython(&IpythonToolOptions{Provisioner: runtime}, "code", nil, nil, nil, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if result.Terminate != nil || !result.IsError {
+		t.Fatalf("result = %#v", result)
+	}
+}
+
 func TestExecuteIpythonRestartsTimedOutAbortedKernel(t *testing.T) {
 	limit := uint64(1000)
 	runtime := &testIpythonRuntime{executor: testIpythonExecutor{result: ExecuteResult{

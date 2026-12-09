@@ -317,7 +317,7 @@ func ExecuteIpython(options *IpythonToolOptions, code string, timeoutMS *uint64,
 			text = KernelRestartNotice() + "\n\n" + text
 		}
 	}
-	if result.EndedTurn {
+	if result.EndedTurn && result.Status == ExecuteStatusOK {
 		if text != "" {
 			text += "\n"
 		}
@@ -397,7 +397,7 @@ func ExecuteIpython(options *IpythonToolOptions, code string, timeoutMS *uint64,
 		return ToolExecutionResult{}, err
 	}
 	var terminate *bool
-	if result.EndedTurn {
+	if result.EndedTurn && result.Status == ExecuteStatusOK {
 		ended := true
 		terminate = &ended
 	}
