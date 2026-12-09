@@ -241,9 +241,11 @@ func PrepareWorkflowAdmission(host *SupervisorChildSessions, name string, data a
 	if identity.SessionFile == nil || *identity.SessionFile == "" {
 		return WorkflowAdmission{}, fmt.Errorf("workflows require a saved parent session")
 	}
-	if err := host.checkDepthLimit(identity); err != nil {
+	parentDepth, err := host.checkDepthLimit(identity)
+	if err != nil {
 		return WorkflowAdmission{}, err
 	}
+	identity.RLMDepth = parentDepth
 	if identity.CWD == nil || *identity.CWD == "" {
 		return WorkflowAdmission{}, fmt.Errorf("workflow requires a project directory")
 	}

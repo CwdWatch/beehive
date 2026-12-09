@@ -174,9 +174,11 @@ func (s *SupervisorChildSessions) Spawn(request core.RlmSpawnRequest) (core.RlmS
 	if identity.SessionFile == nil || *identity.SessionFile == "" {
 		return core.RlmSpawnHandle{}, errors.New("rlm.spawn requires a saved parent session to record the child")
 	}
-	if err := s.checkDepthLimit(identity); err != nil {
+	parentDepth, err := s.checkDepthLimit(identity)
+	if err != nil {
 		return core.RlmSpawnHandle{}, err
 	}
+	identity.RLMDepth = parentDepth
 	childID := "sub-" + strings.ReplaceAll(uuid.NewString(), "-", "")[:8]
 	name := core.CreateDefaultRlmSubagentSessionName(request.Prompt, childID)
 	if request.Name != nil {
@@ -716,7 +718,7 @@ func sessionFileCarriesSpawnKickoff(path *string, spawnRowID string) bool {
 
 // checkDepthLimit enforces the root session's depth limit, read from disk at admission time; the
 // parent's own depth comes from its session header. Neither depends on how the worker was launched.
-func (s *SupervisorChildSessions) checkDepthLimit(identity ParentIdentity) error {
+func (s *SupervisorChildSessions) checkDepthLimit(identity ParentIdentity) (uint32, error) {
 	cwd := ""
 	if identity.CWD != nil {
 		cwd = *identity.CWD
@@ -727,7 +729,7 @@ func (s *SupervisorChildSessions) checkDepthLimit(identity ParentIdentity) error
 		depth = uint64(info.RLMDepth)
 	}
 	if depth >= limit {
-		return core.RlmDepthLimitError(uint32(depth), uint32(min(limit, uint64(^uint32(0)))))
+		return 0, core.RlmDepthLimitError(uint32(depth), uint32(min(limit, uint64(^uint32(0)))))
 	}
-	return nil
+	return uint32(depth), nil
 }
