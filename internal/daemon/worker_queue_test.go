@@ -22,7 +22,8 @@ func TestWithdrawBashCompletionClearsNoteOnlyWhenIdleQueueEmpties(t *testing.T) 
 		t.Run(tc.name, func(t *testing.T) {
 			notes := &core.RlmProgressNotes{}
 			notes.Note("waiting for background work", 100000)
-			engine := &AgentSessionEngine{session: &core.SessionEngine{RlmProgressNotes: notes}}
+			engine := &AgentSessionEngine{}
+			engine.AdoptHandles(&core.SessionEngine{RlmProgressNotes: notes})
 			worker := NewWorker(WorkerConfig{}, engine)
 			worker.Core.Busy = tc.busy
 			notice := core.BashConsumedNotice{PID: 42, Command: "fixture"}

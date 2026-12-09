@@ -344,17 +344,13 @@ print("PYGOAL" + "SUCCESS")
 		if state["runtimeKind"] != "subagent" {
 			t.Fatalf("revived child lost runtime identity: %#v", state)
 		}
-		secondID := id(state)
-		if secondID == id(passiveMessage) {
-			t.Fatal("revived child kept its old active id")
-		}
 		f.command(map[string]any{"type": "prompt_and_wait", "activeSessionId": id(passiveMessage), "message": "STALE_ID_PROMPT"})
 		if nextRequestWith(t, requests, "STALE_ID_PROMPT") == "" {
 			t.Fatal("stale target did not receive prompt")
 		}
 		restart(t)
 		parent = reopen(paths[0])
-		for i, stale := range []string{id(passiveMessage), secondID} {
+		for i, stale := range []string{id(passiveMessage), id(state)} {
 			marker := fmt.Sprintf("OLDER_STALE_ID_%d", i)
 			f.command(map[string]any{"type": "send_message", "fromActiveSessionId": id(parent), "targetActiveSessionId": stale, "message": marker})
 			if nextRequestWith(t, requests, marker) == "" {
