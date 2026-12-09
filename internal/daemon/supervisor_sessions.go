@@ -509,28 +509,24 @@ func (s *Supervisor) HandleCreate(ctx context.Context, command DaemonCommand, cl
 	if opening != nil {
 		defer opening.Release()
 	}
+	target, err := CreateTarget(command)
+	if err != nil {
+		return nil, err
+	}
+	adopted := ""
+	if target != "" {
+		adopted, err = s.adoptDescriptorForSessionFile(ctx, target)
+		if err != nil {
+			return nil, err
+		}
+	}
 	if summary, reused, err := s.ReuseLiveWorkerForCreate(ctx, command, clientID, reuse); err != nil {
 		return nil, err
 	} else if reused {
 		return summary, nil
 	}
-	target, err := CreateTarget(command)
-	if err != nil {
-		return nil, err
-	}
-	if target != "" {
-		adopted, err := s.adoptDescriptorForSessionFile(ctx, target)
-		if err != nil {
-			return nil, err
-		}
-		if adopted != "" {
-			if summary, reused, err := s.ReuseLiveWorkerForCreate(ctx, command, clientID, reuse); err != nil {
-				return nil, err
-			} else if reused {
-				return summary, nil
-			}
-			return nil, fmt.Errorf("reopened worker %s is unavailable", adopted)
-		}
+	if adopted != "" {
+		return nil, fmt.Errorf("reopened worker %s is unavailable", adopted)
 	}
 	reservation, err := s.ReserveSubagentCreateName(command)
 	if err != nil {
@@ -884,7 +880,7 @@ func (s *Supervisor) workerSummary(ctx context.Context, resident *ResidentWorker
 // the session keeps its active id and its saved queue instead of starting a fresh worker. It
 // returns the adopted worker id, or "" when no descriptor belongs to the file.
 func (s *Supervisor) adoptDescriptorForSessionFile(ctx context.Context, target string) (string, error) {
-	descriptors, err := LoadDescriptors(s.descriptorDir, s.options.SocketPath)
+	descriptors, err := loadDescriptors(s.descriptorDir, s.options.SocketPath, target)
 	if err != nil {
 		return "", err
 	}

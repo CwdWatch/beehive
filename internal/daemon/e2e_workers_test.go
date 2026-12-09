@@ -571,6 +571,47 @@ print("PYGOAL" + "SUCCESS")
 		}
 	})
 	f.t = t
+	t.Run("boot failure is isolated and retryable", func(t *testing.T) {
+		f.t = t
+		original := create("boot-unaffected", nil)
+		badOriginal := create("boot-affected", nil)
+		originalID, originalPath := id(original), original["sessionFile"].(string)
+		badPath := badOriginal["sessionFile"].(string)
+		var descriptorPath string
+		restartAfterPrepared(t, stop, func(next *Supervisor) {
+			descriptorPath = filepath.Join(next.descriptorDir, "bad.json")
+			d := WorkerDescriptor{Version: 2, WorkerID: "bad", PID: uint64(os.Getpid()), SocketPath: filepath.Join(dir, "bad.sock"), RecoveryJournalPath: filepath.Join(dir, "bad-journal"), SupervisorSocketPath: socket, RootActiveSessionID: "bad", Lifecycle: "ready", SessionFile: badPath}
+			if err := PersistWorker(descriptorPath, d); err != nil {
+				t.Fatal(err)
+			}
+		})
+		f.command(map[string]any{"type": "list"})
+		if got := id(reopen(originalPath)); got != originalID {
+			t.Fatalf("unaffected id = %s, want %s", got, originalID)
+		}
+		requestID := "open-invalid-descriptor"
+		if err := f.enc.Encode(map[string]any{"type": "command", "id": requestID, "protocol": map[string]any{"name": "beehive.daemon", "version": 7}, "command": map[string]any{"type": "create", "sessionPath": badPath, "config": map[string]any{"provider": "local", "model": "text"}}}); err != nil {
+			t.Fatal(err)
+		}
+		for {
+			var response map[string]any
+			if err := f.dec.Decode(&response); err != nil {
+				t.Fatal(err)
+			}
+			if response["id"] == requestID {
+				if response["success"] != false || !strings.Contains(fmt.Sprint(response["error"]), "descriptor") {
+					t.Fatalf("failed session was not rejected: %#v", response)
+				}
+				break
+			}
+		}
+		if err := os.Remove(descriptorPath); err != nil {
+			t.Fatal(err)
+		}
+		if got := id(reopen(badPath)); got != id(badOriginal) {
+			t.Fatalf("retry id = %s, want %s", got, id(badOriginal))
+		}
+	})
 	t.Run("boot blocks session commands until adoption", func(t *testing.T) {
 		f.t = t
 		original := create("boot-adoption-gate", nil)

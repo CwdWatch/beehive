@@ -442,9 +442,6 @@ func (s *Supervisor) dispatchParsedClientCommand(ctx context.Context, connection
 			case <-ctx.Done():
 				return ClientDispatchResult{Frames: [][]byte{marshalClientFailure(envelope.ID, envelope.Type, ctx.Err().Error())}}
 			case <-s.adoptionDone:
-				if s.adoptionErr != nil {
-					return ClientDispatchResult{Frames: [][]byte{marshalClientFailure(envelope.ID, envelope.Type, "worker adoption failed: "+s.adoptionErr.Error())}}
-				}
 			}
 		}
 	}

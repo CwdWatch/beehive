@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
-	"strings"
 	"testing"
 )
 
@@ -39,13 +38,12 @@ func TestBootAdoptionFailuresRejectClient(t *testing.T) {
 			}
 			close(s.adoptionDone)
 			conn := &clientConnection{id: "boot-test", pause: &ClientConnectionState{}}
-			result := s.DispatchClientCommand(context.Background(), conn, `{"type":"command","id":"create","protocol":{"name":"beehive.daemon","version":7},"command":{"type":"create","sessionPath":"/tmp/saved.jsonl"}}`)
+			result := s.DispatchClientCommand(context.Background(), conn, `{"type":"command","id":"list","protocol":{"name":"beehive.daemon","version":7},"command":{"type":"list"}}`)
 			var response struct {
-				Success bool   `json:"success"`
-				Error   string `json:"error"`
+				Success bool `json:"success"`
 			}
-			if len(result.Frames) != 1 || json.Unmarshal(result.Frames[0], &response) != nil || response.Success || !strings.Contains(response.Error, "worker adoption failed") {
-				t.Fatalf("client did not receive adoption failure: %s", result.Frames)
+			if len(result.Frames) != 1 || json.Unmarshal(result.Frames[0], &response) != nil || !response.Success {
+				t.Fatalf("list was blocked by adoption failure: %s", result.Frames)
 			}
 		})
 	}

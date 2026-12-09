@@ -55,10 +55,7 @@ func RecordedProcessAlive(alive *bool, expected, observed *string) bool {
 // AdoptPersistedWorkers concurrently reconciles descriptor records with live workers. The
 // bounded fanout keeps a collection of dead workers from creating a boot-time relaunch storm.
 func (s *Supervisor) AdoptPersistedWorkers(ctx context.Context) error {
-	descriptors, err := LoadDescriptors(s.descriptorDir, s.options.SocketPath)
-	if err != nil {
-		return err
-	}
+	descriptors, loadErr := LoadDescriptors(s.descriptorDir, s.options.SocketPath)
 	var counts [5]atomic.Uint64
 	descriptors = s.retireSupersededDescriptors(descriptors, &counts)
 	jobs := make([]func(), 0, len(descriptors))
@@ -88,9 +85,9 @@ func (s *Supervisor) AdoptPersistedWorkers(ctx context.Context) error {
 	s.SpawnRosterBootSeed(ctx)
 	s.logLine(fmt.Sprintf("boot adoption settled: %d adopted, %d revived, %d idle, %d stopped, %d failed", counts[AdoptionAdoptedLive].Load(), counts[AdoptionRevived].Load(), counts[AdoptionSkippedIdle].Load(), counts[AdoptionStopped].Load(), counts[AdoptionFailed].Load()))
 	if failed := counts[AdoptionFailed].Load(); failed != 0 {
-		return fmt.Errorf("%d worker descriptor adoptions failed; see daemon log for details", failed)
+		return errors.Join(loadErr, fmt.Errorf("%d worker descriptor adoptions failed; see daemon log for details", failed))
 	}
-	return nil
+	return loadErr
 }
 
 // retireSupersededDescriptors keeps one descriptor per session file: the most recently written.
