@@ -715,8 +715,8 @@ class HarnessStateTest(unittest.TestCase):
             self.assertEqual(len(state.refinements), 1)
             self.assertIn("1, loaded", state.overview())
 
-            updated = state.update_memory("known", "Known memory", "Updated content.")
-            self.assertEqual(updated.version, 3)
+            with self.assertRaisesRegex(RuntimeError, "unreadable records"):
+                state.update_memory("known", "Known memory", "Updated content.")
 
     def test_skill_arguments_are_first_class(self) -> None:
         with tempfile.TemporaryDirectory() as temp_dir:
@@ -841,19 +841,91 @@ class HarnessStateTest(unittest.TestCase):
             self.assertEqual(reloaded.refinements, [])
             self.assertIsNone(reloaded.get("skill", "orphan_skill"))
 
+    def test_harness_proxy_surfaces_store_resolution_errors(self) -> None:
+        import rlm
+        with patch.object(rlm, "get_harness_state", side_effect=RuntimeError("harness state corrupt")):
+            with self.assertRaisesRegex(RuntimeError, "harness state corrupt"):
+                rlm.rlm.harness.create_memory("New", "Must not vanish")
+
+    def test_invalid_entry_is_not_discarded_by_unrelated_mutation(self) -> None:
+        with tempfile.TemporaryDirectory() as temp_dir:
+            state_path = Path(temp_dir) / "harness_state.json"
+            damaged = {"entries": {"memory": {"broken": {"title": "important"}}}}
+            state_path.write_text(json.dumps(damaged), encoding="utf-8")
+            state = HarnessState(state_path)
+            with self.assertRaisesRegex(RuntimeError, "harness state"):
+                state.create_memory("Unrelated", "do not discard broken entry")
+            self.assertEqual(json.loads(state_path.read_text(encoding="utf-8")), damaged)
+
+    def test_externally_removed_state_does_not_resurrect_old_entries(self) -> None:
+        with tempfile.TemporaryDirectory() as temp_dir:
+            state_path = Path(temp_dir) / "harness_state.json"
+            state = HarnessState(state_path)
+            state.create_memory("Old", "Deleted", id="old")
+            state_path.unlink()
+            state.create_memory("New", "Current", id="new")
+            restored = HarnessState(state_path)
+            self.assertEqual([entry.id for entry in restored.list("memory")], ["new"])
+
+    def test_invalid_known_field_is_not_discarded_by_mutation(self) -> None:
+        with tempfile.TemporaryDirectory() as temp_dir:
+            state_path = Path(temp_dir) / "harness_state.json"
+            original = {"entries": {"memory": {"known": {"title": "Title", "content": "Body", "metadata": "important"}}}}
+            state_path.write_text(json.dumps(original), encoding="utf-8")
+            state = HarnessState(state_path)
+            with self.assertRaisesRegex(RuntimeError, "harness state"):
+                state.update_memory("known", "Title", "Updated")
+            self.assertEqual(json.loads(state_path.read_text(encoding="utf-8")), original)
+
+    def test_unknown_top_level_fields_are_not_discarded_by_mutation(self) -> None:
+        with tempfile.TemporaryDirectory() as temp_dir:
+            state_path = Path(temp_dir) / "harness_state.json"
+            original = {"future_field": {"important": True}}
+            state_path.write_text(json.dumps(original), encoding="utf-8")
+            state = HarnessState(state_path)
+            with self.assertRaisesRegex(RuntimeError, "harness state"):
+                state.create_memory("New", "Do not discard unknown data")
+            self.assertEqual(json.loads(state_path.read_text(encoding="utf-8")), original)
+
+    def test_unknown_entry_fields_are_not_discarded_by_mutation(self) -> None:
+        with tempfile.TemporaryDirectory() as temp_dir:
+            state_path = Path(temp_dir) / "harness_state.json"
+            original = {"entries": {"memory": {"known": {"title": "Title", "content": "Body", "future_field": "keep"}}}}
+            state_path.write_text(json.dumps(original), encoding="utf-8")
+            state = HarnessState(state_path)
+            with self.assertRaisesRegex(RuntimeError, "harness state"):
+                state.update_memory("known", "Title", "Updated")
+            self.assertEqual(json.loads(state_path.read_text(encoding="utf-8")), original)
+
+    def test_invalid_refinement_is_not_discarded_by_unrelated_mutation(self) -> None:
+        with tempfile.TemporaryDirectory() as temp_dir:
+            state_path = Path(temp_dir) / "harness_state.json"
+            damaged = {"refinements": [{"id": "broken", "trigger": "important"}]}
+            state_path.write_text(json.dumps(damaged), encoding="utf-8")
+            state = HarnessState(state_path)
+            with self.assertRaisesRegex(RuntimeError, "harness state"):
+                state.create_memory("Unrelated", "do not discard refinement")
+            self.assertEqual(json.loads(state_path.read_text(encoding="utf-8")), damaged)
+
+    def test_corrupt_state_is_not_overwritten_by_mutation(self) -> None:
+        with tempfile.TemporaryDirectory() as temp_dir:
+            state_path = Path(temp_dir) / "harness_state.json"
+            state = HarnessState(state_path)
+            damaged = '{"entries":{"memory":{"lost":'
+            state_path.write_text(damaged, encoding="utf-8")
+            with self.assertRaisesRegex(RuntimeError, "harness state"):
+                state.create_memory("New", "Must not replace damaged data")
+            self.assertEqual(state_path.read_text(encoding="utf-8"), damaged)
+
     def test_load_tolerates_corrupt_or_non_object_state(self) -> None:
         for payload in ("not json at all", "null", "[]", '"a string"', "123"):
             with tempfile.TemporaryDirectory() as temp_dir:
                 state_path = Path(temp_dir) / "harness_state.json"
                 state_path.write_text(payload, encoding="utf-8")
 
-                state = HarnessState(state_path)
-
-                self.assertEqual(state.list(), [])
-                self.assertEqual(state.refinements, [])
-                # The store must remain usable and self-heal on the next write.
-                created = state.create_memory("Recovered", "Works after corruption.", id="recovered")
-                self.assertEqual(HarnessState(state_path).get("memory", "recovered").content, created.content)
+                with self.assertRaisesRegex(RuntimeError, "harness state"):
+                    HarnessState(state_path)
+                self.assertEqual(state_path.read_text(encoding="utf-8"), payload)
 
     def test_update_skill_preserves_omitted_arguments(self) -> None:
         with tempfile.TemporaryDirectory() as temp_dir:

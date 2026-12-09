@@ -131,6 +131,18 @@ _activity_handles: dict[str, "BashHandle"] = {}
 _activity_order: deque[str] = deque()
 _ACTIVITY_HISTORY_CAP = 64
 _live_lock = threading.Lock()
+
+
+def _trim_activity_history() -> None:
+    while len(_activity_order) > _ACTIVITY_HISTORY_CAP:
+        activity_id = _activity_order.popleft()
+        handle = _activity_handles.get(activity_id)
+        if isinstance(handle, PersistentBashHandle) and not handle._result_consumed:
+            handle._retained_after_eviction = True
+        else:
+            _activity_handles.pop(activity_id, None)
+
+
 _hook_installed = False
 _hook_lock = threading.Lock()
 
@@ -644,8 +656,7 @@ class BashHandle:
         with _live_lock:
             _live_handles.discard(self)
             _activity_order.append(self._activity_id)
-            while len(_activity_order) > _ACTIVITY_HISTORY_CAP:
-                _activity_handles.pop(_activity_order.popleft(), None)
+            _trim_activity_history()
 
     def _reap_group(self) -> bool:
         # Group liveness, not leader death, gates the inactive record: members
@@ -1036,11 +1047,7 @@ class _OutputFile:
     def text(self) -> str:
         if self._kept is not None:
             return self._kept
-        try:
-            f = open(self._path, "rb")
-        except FileNotFoundError:
-            return ""
-        with f:
+        with open(self._path, "rb") as f:
             size = os.fstat(f.fileno()).st_size
             if size <= _HEAD_CAP + _TAIL_CAP:
                 return f.read(size).decode("utf-8", errors="replace")
@@ -1086,6 +1093,8 @@ class PersistentBashHandle(BashHandle):
         self._done = threading.Event()
         self._result: BashResult | None = None
         self._completion_error: OSError | ValueError | None = None
+        self._cleanup_ready = False
+        self._retained_after_eviction = False
         self._callbacks: list[Callable[[], None]] = []
         self._reap_callback: Callable[[], None] | None = None
         self._result_consumed = False
@@ -1148,8 +1157,8 @@ class PersistentBashHandle(BashHandle):
             cast("_OutputFile", self._buffer).keep()
         except OSError as error:
             self._completion_error = error
-        if self._completion_error is None and reaped:
-            _remove_shell_files(self._home, self._activity_id)
+        self._cleanup_ready = self._completion_error is None and reaped
+        # Keep finished output durable until a caller reads the result.
         # Failed I/O must settle waiters too, without losing the recoverable files.
         self._finalize(exit_code, "" if self._completion_error is not None else None)
         with self._callback_lock:
@@ -1158,8 +1167,7 @@ class PersistentBashHandle(BashHandle):
             callback()
         with _live_lock:
             _activity_order.append(self._activity_id)
-            while len(_activity_order) > _ACTIVITY_HISTORY_CAP:
-                _activity_handles.pop(_activity_order.popleft(), None)
+            _trim_activity_history()
 
     async def _wait(self) -> BashResult:
         result = await super()._wait()
@@ -1172,6 +1180,21 @@ class PersistentBashHandle(BashHandle):
         if result is not None and self._completion_error is not None:
             raise self._completion_error
         return result
+
+    def _note_result_consumed(self, awaiter: asyncio.Task[Any] | None = None) -> None:
+        super()._note_result_consumed(awaiter)
+        from . import repl
+
+        if self._done.is_set() and not repl.is_active():
+            with self._callback_lock:
+                self._result_consumed = True
+        if self._done.is_set() and self._cleanup_ready and self._result_consumed:
+            _remove_shell_files(self._home, self._activity_id)
+            self._cleanup_ready = False
+            with _live_lock:
+                if self._retained_after_eviction and _activity_handles.get(self._activity_id) is self:
+                    _activity_handles.pop(self._activity_id, None)
+                    self._retained_after_eviction = False
 
     def _schedule_background_completion_notice(self) -> None:
         # No bash-activity residency hold: the shell survives kernel release.
@@ -1196,6 +1219,13 @@ class PersistentBashHandle(BashHandle):
             )
             if isinstance(reply, dict) and reply.get("status") == "ok":
                 self._arm_consumed_notice(command)
+            else:
+                reason = reply.get("error") if isinstance(reply, dict) else None
+                detail = f" {reason}" if isinstance(reason, str) and reason else ""
+                sys.stderr.write(
+                    f"Background bash completion follow-up for pid {self._pid} was not accepted.{detail} "
+                    "Inspect the saved handle with poll(), output(), or tail().\n"
+                )
         except (OSError, RuntimeError):
             return
 
@@ -1230,8 +1260,8 @@ def bash(command: str, persistent: bool = False) -> BashHandle:
     status live in files under the agent dir, and awaits never own it: a
     bounded await degrades as for any handle and the shell runs on. After a
     restart, get the handles back with `from rlm import persistent_shells;
-    persistent_shells()`; a shell that finished while no
-    kernel ran is listed once, finished. Completion of a re-attached shell is
+    persistent_shells()`; finished shells remain available across restarts
+    until their results are read. Completion of a re-attached shell is
     polled, so its result and completion notice lag by up to a second; its
     exit_code is -1 when it was killed before recording a status.
     """
@@ -1378,6 +1408,25 @@ def _session_records(home: str, session_id: str) -> list[dict[str, Any]]:
                 record = json.load(f)
         except FileNotFoundError:
             continue  # its kernel removed the finished shell meanwhile
+        except (OSError, UnicodeError, json.JSONDecodeError) as error:
+            sys.stderr.write(f"Cannot read persistent shell record {name}: {error}\n")
+            continue
+        required_strings = ("id", "startId", "command", "startedAt", "sessionId")
+        if (
+            not isinstance(record, dict)
+            or any(not isinstance(record.get(key), str) or not record[key] for key in required_strings)
+            or type(record.get("pid")) is not int
+            or record["pid"] <= 0
+        ):
+            sys.stderr.write(f"Invalid persistent shell record {name}\n")
+            continue
+        try:
+            started_at = datetime.fromisoformat(record["startedAt"])
+            if started_at.utcoffset() is None:
+                raise ValueError("timestamp has no timezone")
+        except ValueError as error:
+            sys.stderr.write(f"Invalid persistent shell record {name}: {error}\n")
+            continue
         if record["sessionId"] == session_id:
             records.append(record)
     return sorted(records, key=lambda record: record["startedAt"])
@@ -1499,8 +1548,8 @@ def persistent_shells() -> list[BashHandle]:
     """This kernel's persistent bash() handles, including the ones re-attached at boot.
 
     After a kernel restart (or a worker/daemon restart), call this to get the
-    session's persistent shells back. A shell that finished while no kernel ran
-    is listed once, finished, in the first kernel after it ended.
+    session's persistent shells back. Finished shells remain available across
+    restarts until their results are read.
     """
     with _live_lock:
         return [h for h in _activity_handles.values() if isinstance(h, PersistentBashHandle)]

@@ -117,6 +117,18 @@ if __name__ == "__main__":
 
 
 class SessionContextTest(unittest.TestCase):
+    def test_context_control_requests(self) -> None:
+        host = FakeHost({"accepted": True})
+        result, _ = run(host, lambda session: session.compact("other", "focus"))
+        self.assertEqual(result, {"accepted": True})
+        run(host, lambda session: session.resume("other"))
+        run(host, lambda session: session.prompt("other", "hello", mode="steer"))
+        self.assertEqual(host.requests, [
+            ("rlm.session.context", {"op": "compact", "session": "other", "instructions": "focus"}),
+            ("rlm.session.context", {"op": "resume", "session": "other"}),
+            ("rlm.session.context", {"op": "prompt", "session": "other", "message": "hello", "mode": "steer"}),
+        ])
+
     def test_context_reads_and_sets_another_sessions_context(self) -> None:
         message = {"role": "user", "content": "hi"}
         host = FakeHost({"context": {"messages": [message]}, "changed": True})
