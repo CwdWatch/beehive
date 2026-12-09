@@ -862,6 +862,30 @@ class PersistentBashTest(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(os.path.exists(invalid))
         self.assertTrue(os.path.exists(malformed))
 
+    async def test_unread_persistent_result_remains_listed_past_history_cap(self):
+        from collections import deque
+
+        evicted = threading.Event()
+
+        class TrackingOrder(deque):
+            def popleft(self):
+                value = super().popleft()
+                evicted.set()
+                return value
+
+        with mock.patch.object(bash_module, "_activity_handles", {}), \
+             mock.patch.object(bash_module, "_activity_order", TrackingOrder()), \
+             mock.patch.object(bash_module, "_ACTIVITY_HISTORY_CAP", 1):
+            first = bash("printf first", persistent=True)
+            second = bash("printf second", persistent=True)
+            self.pgids.extend((first.pid, second.pid))
+            self.assertTrue(await asyncio.wait_for(asyncio.to_thread(evicted.wait), 5))
+            self.assertEqual({h._activity_id for h in bash_module.persistent_shells()},
+                             {first._activity_id, second._activity_id})
+            await first
+            await second
+            self.assertLessEqual(len(bash_module.persistent_shells()), 1)
+
     async def test_unread_persistent_result_survives_kernel_restart(self):
         handle = bash("printf durable", persistent=True)
         self.pgids.append(handle.pid)

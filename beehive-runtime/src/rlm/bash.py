@@ -131,6 +131,18 @@ _activity_handles: dict[str, "BashHandle"] = {}
 _activity_order: deque[str] = deque()
 _ACTIVITY_HISTORY_CAP = 64
 _live_lock = threading.Lock()
+
+
+def _trim_activity_history() -> None:
+    while len(_activity_order) > _ACTIVITY_HISTORY_CAP:
+        activity_id = _activity_order.popleft()
+        handle = _activity_handles.get(activity_id)
+        if isinstance(handle, PersistentBashHandle) and not handle._result_consumed:
+            handle._retained_after_eviction = True
+        else:
+            _activity_handles.pop(activity_id, None)
+
+
 _hook_installed = False
 _hook_lock = threading.Lock()
 
@@ -644,8 +656,7 @@ class BashHandle:
         with _live_lock:
             _live_handles.discard(self)
             _activity_order.append(self._activity_id)
-            while len(_activity_order) > _ACTIVITY_HISTORY_CAP:
-                _activity_handles.pop(_activity_order.popleft(), None)
+            _trim_activity_history()
 
     def _reap_group(self) -> bool:
         # Group liveness, not leader death, gates the inactive record: members
@@ -1083,6 +1094,7 @@ class PersistentBashHandle(BashHandle):
         self._result: BashResult | None = None
         self._completion_error: OSError | ValueError | None = None
         self._cleanup_ready = False
+        self._retained_after_eviction = False
         self._callbacks: list[Callable[[], None]] = []
         self._reap_callback: Callable[[], None] | None = None
         self._result_consumed = False
@@ -1155,8 +1167,7 @@ class PersistentBashHandle(BashHandle):
             callback()
         with _live_lock:
             _activity_order.append(self._activity_id)
-            while len(_activity_order) > _ACTIVITY_HISTORY_CAP:
-                _activity_handles.pop(_activity_order.popleft(), None)
+            _trim_activity_history()
 
     async def _wait(self) -> BashResult:
         result = await super()._wait()
@@ -1174,9 +1185,16 @@ class PersistentBashHandle(BashHandle):
         super()._note_result_consumed(awaiter)
         from . import repl
 
-        if self._done.is_set() and self._cleanup_ready and (self._result_consumed or not repl.is_active()):
+        if self._done.is_set() and not repl.is_active():
+            with self._callback_lock:
+                self._result_consumed = True
+        if self._done.is_set() and self._cleanup_ready and self._result_consumed:
             _remove_shell_files(self._home, self._activity_id)
             self._cleanup_ready = False
+            with _live_lock:
+                if self._retained_after_eviction and _activity_handles.get(self._activity_id) is self:
+                    _activity_handles.pop(self._activity_id, None)
+                    self._retained_after_eviction = False
 
     def _schedule_background_completion_notice(self) -> None:
         # No bash-activity residency hold: the shell survives kernel release.
