@@ -101,6 +101,23 @@ func TestResolveModelAcceptsQualifiedSelectorWithExplicitProvider(t *testing.T) 
 	}
 }
 
+func TestResolveModelRejectsRemovedDefaultProvider(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, "settings.json"), []byte(`{"defaultProvider":"google","defaultModel":"gemini"}`), 0600); err != nil {
+		t.Fatal(err)
+	}
+	model := types.Model{ID: "available", Provider: "openai"}
+	engine := &AgentSessionEngine{
+		config:         AgentEngineConfig{CWD: t.TempDir(), AgentDir: dir},
+		modelSelection: NewModelSelectionState(EngineModelSelection{}),
+		modelRegistry:  core.NewModelRegistry([]types.Model{model}, []string{"openai"}),
+	}
+	_, err := engine.ResolveModel()
+	if err == nil || !strings.Contains(err.Error(), "google") {
+		t.Fatalf("expected removed default provider error, got %v", err)
+	}
+}
+
 func TestResolveModelUsesConfiguredStartupScope(t *testing.T) {
 	models := []types.Model{
 		{ID: "first", Name: "First", Provider: "provider", Api: "openai-completions"},

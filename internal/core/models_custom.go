@@ -165,7 +165,7 @@ func MergeCompat(base, over *types.ModelCompat) *types.ModelCompat {
 	}
 	for _, key := range over.Raw.Keys {
 		value := over.Raw.Values[key]
-		if key == "openRouterRouting" || key == "vercelGatewayRouting" {
+		if key == "openRouterRouting" {
 			if previous, ok := merged.Values[key]; ok {
 				var existing, incoming types.OrderedObject
 				if json.Unmarshal(previous, &existing) == nil && json.Unmarshal(value, &incoming) == nil {

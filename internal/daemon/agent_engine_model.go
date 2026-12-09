@@ -264,6 +264,18 @@ func (e *AgentSessionEngine) resolveRegistryModel() (types.Model, error) {
 		}
 		settings := core.NewSettingsManager(core.NewFileSettingsStorage(e.config.CWD, e.config.AgentDir))
 		provider, modelID := settings.GetDefaultProvider(), settings.GetDefaultModel()
+		if selected == nil && provider != nil {
+			found := false
+			for _, model := range all {
+				if model.Provider == *provider {
+					found = true
+					break
+				}
+			}
+			if !found {
+				return types.Model{}, fmt.Errorf("Configured default provider %q is unavailable. Check settings.json and models.json.", *provider)
+			}
+		}
 		scope := e.StartupScope()
 		if selected == nil && scope != nil && len(scope.ScopedModels) > 0 && !scope.IsContinuing {
 			if provider != nil && modelID != nil {

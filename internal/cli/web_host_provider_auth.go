@@ -61,10 +61,6 @@ func RunWebProviderLogin(ctx context.Context, agentDir, name, provider string, p
 	switch provider {
 	case "anthropic":
 		return RunAnthropicSubscriptionLogin(ctx, agentDir, name, ai.NewHTTPClient(), panel)
-	case "github-copilot":
-		return RunGitHubCopilotSubscriptionLogin(ctx, agentDir, name, ai.NewReqwestProviderHttp(), panel)
-	case "xai":
-		return RunXaiSubscriptionLogin(ctx, agentDir, name, ai.NewReqwestProviderHttp(), panel)
 	case openAICodexProviderID:
 		return RunCodexSubscriptionLogin(ctx, agentDir, name, panelCodexOAuth{ai.NewReqwestCodexHttp()}, codexUI, NewFileCodexCredentialStore(agentDir))
 	default:

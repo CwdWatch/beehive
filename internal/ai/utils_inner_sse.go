@@ -53,6 +53,9 @@ type SseDecoder struct {
 func NewSseDecoder() *SseDecoder { return &SseDecoder{} }
 func (d *SseDecoder) PushText(text string) []ServerSentEvent {
 	index := len(d.buffer)
+	if index > 0 && d.buffer[index-1] == '\r' {
+		index--
+	}
 	d.buffer += text
 	events := []ServerSentEvent{}
 	lineStart := 0
@@ -60,7 +63,11 @@ func (d *SseDecoder) PushText(text string) []ServerSentEvent {
 		var breakLen int
 		switch d.buffer[index] {
 		case '\r':
-			if index+1 < len(d.buffer) && d.buffer[index+1] == '\n' {
+			if index+1 == len(d.buffer) {
+				d.buffer = d.buffer[lineStart:]
+				return events
+			}
+			if d.buffer[index+1] == '\n' {
 				breakLen = 2
 			} else {
 				breakLen = 1
@@ -83,7 +90,7 @@ func (d *SseDecoder) PushText(text string) []ServerSentEvent {
 func (d *SseDecoder) Finish() []ServerSentEvent {
 	events := []ServerSentEvent{}
 	if d.buffer != "" {
-		line := d.buffer
+		line := strings.TrimSuffix(d.buffer, "\r")
 		d.buffer = ""
 		if event := d.state.decodeLine(line); event != nil {
 			events = append(events, *event)

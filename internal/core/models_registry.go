@@ -1,7 +1,6 @@
 package core
 
 import (
-	"encoding/json"
 	"fmt"
 	"os"
 	"strings"
@@ -47,7 +46,6 @@ type ModelRegistry struct {
 	authenticated          map[string]bool
 	auth                   *AuthStorage
 	providerRequestConfigs map[string]ProviderRequestConfig
-	xaiModelSources        map[string]types.Model
 	modelsPath             *string
 	loadError              *string
 }
@@ -55,7 +53,7 @@ type ModelRegistry struct {
 func NewModelRegistry(models []types.Model, authenticatedProviders []string) *ModelRegistry {
 	r := &ModelRegistry{
 		models: cloneModels(models), authenticated: map[string]bool{},
-		providerRequestConfigs: map[string]ProviderRequestConfig{}, xaiModelSources: map[string]types.Model{},
+		providerRequestConfigs: map[string]ProviderRequestConfig{},
 	}
 	for _, provider := range authenticatedProviders {
 		r.authenticated[provider] = true
@@ -67,7 +65,6 @@ func NewModelRegistry(models []types.Model, authenticatedProviders []string) *Mo
 func NewModelRegistryWithAuth(models []types.Model, auth *AuthStorage) *ModelRegistry {
 	registry := NewModelRegistry(models, nil)
 	registry.auth = auth
-	registry.applySubscriptionModelAdaptations()
 	return registry
 }
 
@@ -277,7 +274,6 @@ func (r *ModelRegistry) Refresh() {
 		auth.Reload()
 	}
 	if path == nil {
-		r.applySubscriptionModelAdaptations()
 		return
 	}
 
@@ -348,107 +344,8 @@ func (r *ModelRegistry) Refresh() {
 	r.mu.Lock()
 	r.models = models
 	r.providerRequestConfigs = providerConfigs
-	r.xaiModelSources = make(map[string]types.Model)
 	r.loadError = loadError
 	r.mu.Unlock()
-	r.applySubscriptionModelAdaptations()
-}
-
-func (r *ModelRegistry) applySubscriptionModelAdaptations() {
-	r.mu.RLock()
-	models := cloneModels(r.models)
-	auth := r.auth
-	sources := make(map[string]types.Model, len(r.xaiModelSources))
-	for id, model := range r.xaiModelSources {
-		sources[id] = cloneModel(model)
-	}
-	r.mu.RUnlock()
-
-	var copilotCredential *AuthCredential
-	xaiSubscriptionServing := false
-	if auth != nil {
-		if credential, ok := auth.GetAll().Credential(GITHUB_COPILOT_PROVIDER_ID); ok && credential.Type == "oauth" {
-			copilotCredential = &credential
-		}
-		if credential, ok := auth.GetAll().Credential(XAI_PROVIDER_ID); ok && credential.Type == "oauth" {
-			status := auth.GetAuthStatus(XAI_PROVIDER_ID)
-			xaiSubscriptionServing = status.Source != nil && *status.Source == AuthSourceStored
-		}
-	}
-
-	newSources := make(map[string]types.Model)
-	for i := range models {
-		if models[i].Provider == XAI_PROVIDER_ID {
-			source, ok := sources[models[i].ID]
-			if !ok {
-				source = cloneModel(models[i])
-			}
-			newSources[models[i].ID] = cloneModel(source)
-			models[i] = source
-			if xaiSubscriptionServing {
-				models[i] = xaiSubscriptionModel(source)
-			}
-		}
-		if models[i].Provider == GITHUB_COPILOT_PROVIDER_ID && copilotCredential != nil {
-			models[i].BaseURL = githubCopilotBaseURL(copilotCredential.Access, copilotCredential.EnterpriseURL)
-		}
-	}
-
-	r.mu.Lock()
-	r.models = models
-	r.xaiModelSources = newSources
-	r.mu.Unlock()
-}
-
-func xaiSubscriptionModel(model types.Model) types.Model {
-	adapted := cloneModel(model)
-	adapted.Api = "openai-responses"
-	adapted.BaseURL = "https://api.x.ai/v1"
-	if adapted.ThinkingLevelMap == nil {
-		thinking := make(types.ThinkingLevelMap)
-		named := func(value string) *string { return &value }
-		switch adapted.ID {
-		case "grok-4.3":
-			thinking[types.ThinkingLevelOff] = named("none")
-			thinking[types.ThinkingLevelMinimal] = nil
-		case "grok-4.5":
-			thinking[types.ThinkingLevelOff] = nil
-			thinking[types.ThinkingLevelMinimal] = nil
-		case "grok-4.6", "grok-4.7":
-			thinking[types.ThinkingLevelOff] = nil
-			thinking[types.ThinkingLevelMinimal] = nil
-			thinking[types.ThinkingLevelXhigh] = named("xhigh")
-		default:
-			for _, level := range []types.ModelThinkingLevel{
-				types.ThinkingLevelOff, types.ThinkingLevelMinimal, types.ThinkingLevelLow,
-				types.ThinkingLevelMedium, types.ThinkingLevelHigh, types.ThinkingLevelXhigh,
-				types.ThinkingLevelMax,
-			} {
-				thinking[level] = nil
-			}
-		}
-		adapted.ThinkingLevelMap = thinking
-	}
-	compat := types.NewOrderedObject()
-	compat.Set("supportsLongCacheRetention", json.RawMessage("false"))
-	adapted.Compat = &types.ModelCompat{Raw: compat}
-	return adapted
-}
-
-func githubCopilotBaseURL(token string, enterpriseURL *string) string {
-	if start := strings.Index(token, "proxy-ep="); start >= 0 {
-		host := strings.SplitN(token[start+len("proxy-ep="):], ";", 2)[0]
-		if host != "" {
-			if strings.HasPrefix(host, "proxy.") {
-				host = "api." + strings.TrimPrefix(host, "proxy.")
-			}
-			return "https://" + host
-		}
-	}
-	if enterpriseURL != nil {
-		return "https://copilot-api." + *enterpriseURL
-	}
-	return "https://api.individual.githubcopilot.com"
 }
 
 // RefreshAvailableModels reloads local state and returns the auth-filtered catalog.
@@ -482,28 +379,6 @@ func (r *ModelRegistry) GetAPIKeyAndHeaders(model *types.Model, requestHeaders m
 		message := stored.RefreshFailure.Error()
 		return ResolvedRequestAuth{Error: &message}
 	}
-	var requestModel *types.Model
-	xaiSubscriptionServing := false
-	if model.Provider == XAI_PROVIDER_ID {
-		if apiKey == nil {
-			message := "No usable xAI credential. Use /login and select an xAI entry to sign in again or configure an API key."
-			return ResolvedRequestAuth{Error: &message}
-		}
-		r.mu.RLock()
-		configuredModel, ok := r.xaiModelSources[model.ID]
-		r.mu.RUnlock()
-		if !ok {
-			configuredModel = cloneModel(*model)
-		}
-		if stored.CredentialType != nil && *stored.CredentialType == "oauth" && stored.SourceToken != nil && stored.SourceToken.Source == AuthSourceStored {
-			xaiSubscriptionServing = true
-			adapted := xaiSubscriptionModel(configuredModel)
-			requestModel = &adapted
-		} else {
-			configuredModel = cloneModel(configuredModel)
-			requestModel = &configuredModel
-		}
-	}
 	headers := make(map[string]string)
 	for key, value := range model.Headers {
 		headers[key] = value
@@ -523,17 +398,8 @@ func (r *ModelRegistry) GetAPIKeyAndHeaders(model *types.Model, requestHeaders m
 	for key, value := range requestHeaders {
 		headers[key] = value
 	}
-	if xaiSubscriptionServing {
-		bearer := "Bearer " + *apiKey
-		for name, value := range headers {
-			if strings.EqualFold(name, "Authorization") && value != bearer {
-				message := "Grok subscription cannot use a custom Authorization header. Remove the header or use /login and select the xAI API-key entry."
-				return ResolvedRequestAuth{Error: &message}
-			}
-		}
-	}
 	if len(headers) == 0 {
 		headers = nil
 	}
-	return ResolvedRequestAuth{OK: true, APIKey: apiKey, Headers: headers, RequestModel: requestModel}
+	return ResolvedRequestAuth{OK: true, APIKey: apiKey, Headers: headers}
 }

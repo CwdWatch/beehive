@@ -5,10 +5,10 @@ import (
 	"strings"
 )
 
-var openAICompletionsKeys = stringSet("zaiToolStream sendSessionAffinityHeaders supportsStore supportsDeveloperRole supportsReasoningEffort supportsUsageInStreaming maxTokensField requiresToolResultName requiresAssistantAfterToolResult requiresThinkingAsText requiresReasoningContentOnAssistantMessages thinkingFormat cacheControlFormat openRouterRouting vercelGatewayRouting supportsStrictMode supportsLongCacheRetention")
+var openAICompletionsKeys = stringSet("sendSessionAffinityHeaders supportsStore supportsDeveloperRole supportsReasoningEffort supportsUsageInStreaming maxTokensField requiresToolResultName requiresAssistantAfterToolResult requiresThinkingAsText requiresReasoningContentOnAssistantMessages thinkingFormat cacheControlFormat openRouterRouting supportsStrictMode supportsLongCacheRetention")
 var openAIResponsesKeys = stringSet("sendSessionIdHeader supportsLongCacheRetention")
 var anthropicMessagesKeys = stringSet("supportsEagerToolInputStreaming supportsLongCacheRetention requiresThinkingSignature")
-var thinkingFormats = stringSet("openai openrouter deepseek zai qwen qwen-chat-template")
+var thinkingFormats = stringSet("openai openrouter deepseek qwen qwen-chat-template")
 
 func stringSet(s string) map[string]struct{} {
 	out := map[string]struct{}{}
@@ -25,7 +25,7 @@ func IsModelCompat(api string, compat map[string]any) bool {
 	switch api {
 	case "openai-completions":
 		keys = openAICompletionsKeys
-	case "openai-responses", "openai-codex-responses", "azure-openai-responses":
+	case "openai-responses", "openai-codex-responses":
 		keys = openAIResponsesKeys
 	case "anthropic-messages":
 		keys = anthropicMessagesKeys
@@ -60,8 +60,6 @@ func fieldValid(api, key string, value any) bool {
 		return ok && v == "anthropic"
 	case "openRouterRouting":
 		return openRouterRoutingValid(value)
-	case "vercelGatewayRouting":
-		return vercelGatewayRoutingValid(value)
 	default:
 		_, ok := value.(bool)
 		return ok
@@ -186,16 +184,4 @@ func isNumber(value any) bool {
 	default:
 		return false
 	}
-}
-func vercelGatewayRoutingValid(value any) bool {
-	obj, ok := value.(map[string]any)
-	if !ok {
-		return false
-	}
-	for key, v := range obj {
-		if key != "only" && key != "order" || !stringListValid(v) {
-			return false
-		}
-	}
-	return true
 }

@@ -45,7 +45,3 @@ type OpenRouterThreshold struct {
 	P90    *JsNumber `json:"p90,omitempty"`
 	P99    *JsNumber `json:"p99,omitempty"`
 }
-type VercelGatewayRouting struct {
-	Only  *[]string `json:"only,omitempty"`
-	Order *[]string `json:"order,omitempty"`
-}

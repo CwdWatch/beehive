@@ -14,10 +14,7 @@ import (
 const (
 	subscriptionLoginCancelled    = ai.LoginCancelled
 	subscriptionManualInputPrompt = "Paste redirect URL below, or complete login in browser:"
-	copilotWaiting                = "Waiting for browser authentication..."
 	anthropicProviderID           = "anthropic"
-	githubCopilotProviderID       = "github-copilot"
-	xaiProviderID                 = "xai"
 )
 
 type SubscriptionLoginUI interface {
@@ -43,9 +40,6 @@ func (p *PanelSubscriptionLoginUI) OnAuth(url string, instructions *string) {
 	}
 	if p.OpenBrowser != nil {
 		p.OpenBrowser(url)
-	}
-	if p.ProviderID == githubCopilotProviderID && p.Waiting != nil {
-		p.Waiting(copilotWaiting)
 	}
 }
 func (p *PanelSubscriptionLoginUI) OnProgress(message string) {
@@ -134,30 +128,4 @@ func RunAnthropicSubscriptionLogin(ctx context.Context, agentDir, providerName s
 		return ProviderAuthResult{Kind: "cancelled"}
 	}
 	return subscriptionOutcome(agentDir, providerName, anthropicProviderID, c.Access, c.Refresh, c.Expires, nil)
-}
-func RunGitHubCopilotSubscriptionLogin(ctx context.Context, agentDir, providerName string, httpClient ai.ProviderHttp, ui SubscriptionLoginUI) ProviderAuthResult {
-	c, err := ai.LoginGitHubCopilot(ctx, httpClient, ui)
-	if err != nil {
-		if err.Error() == subscriptionLoginCancelled {
-			return ProviderAuthResult{Kind: "cancelled"}
-		}
-		return ProviderAuthResult{Kind: "error", Message: fmt.Sprintf("Failed to login to %s: %v", providerName, err)}
-	}
-	if ui.IsCancelled() {
-		return ProviderAuthResult{Kind: "cancelled"}
-	}
-	return subscriptionOutcome(agentDir, providerName, githubCopilotProviderID, c.Access, c.Refresh, c.Expires, c.EnterpriseURL)
-}
-func RunXaiSubscriptionLogin(ctx context.Context, agentDir, providerName string, httpClient ai.ProviderHttp, ui SubscriptionLoginUI) ProviderAuthResult {
-	c, err := ai.LoginXai(ctx, httpClient, ui)
-	if err != nil {
-		if err.Error() == subscriptionLoginCancelled {
-			return ProviderAuthResult{Kind: "cancelled"}
-		}
-		return ProviderAuthResult{Kind: "error", Message: fmt.Sprintf("Failed to login to %s: %v", providerName, err)}
-	}
-	if ui.IsCancelled() {
-		return ProviderAuthResult{Kind: "cancelled"}
-	}
-	return subscriptionOutcome(agentDir, providerName, xaiProviderID, c.Access, c.Refresh, c.Expires, nil)
 }

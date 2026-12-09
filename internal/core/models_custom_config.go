@@ -186,6 +186,11 @@ func ParseModelsConfig(content string) (ModelsConfig, error) {
 }
 func ValidateModelsConfig(c ModelsConfig, builtin func(string) bool) error {
 	for providerName, p := range c.Providers {
+		switch providerName {
+		case "openai", "openai-codex", "anthropic", "deepseek", "openrouter", "orcarouter":
+		default:
+			return fmt.Errorf("Provider %q is no longer supported. Supported providers: openai, openai-codex, anthropic, deepseek, openrouter, orcarouter.", providerName)
+		}
 		isBuiltin := false
 		if builtin != nil {
 			isBuiltin = builtin(providerName)

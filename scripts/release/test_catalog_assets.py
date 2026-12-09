@@ -124,16 +124,13 @@ class ValidationGates(unittest.TestCase):
             self.assertLessEqual(len(model["input"]), 2)
             self.assertTrue(set(model["input"]) <= {"text", "image"})
             self.assertIn(model["api"], ("anthropic-messages", "openai-completions",
-                                        "openai-responses", "bedrock-converse-stream",
-                                        "google-generative-ai", "google-vertex",
-                                        "mistral-conversations", "openai-codex-responses",
-                                        "azure-openai-responses"))
+                                        "openai-responses", "openai-codex-responses"))
             for cost in model["cost"].values():
                 self.assertTrue(0 <= cost <= 1_000_000)
             self.assertLessEqual(model["contextWindow"], 100_000_000)
             self.assertLessEqual(model["maxTokens"], 100_000_000)
             seen_tuples.add((model["provider"], model["api"], model["baseUrl"]))
-        self.assertGreaterEqual(len(seen_tuples), 42)
+        self.assertEqual(seen_tuples, set(bundle_catalog.FIXTURE_TRANSPORT_TUPLES))
 
         plugins = json.loads(bodies["mcp-services.bundled.json"])
         # Envelope: exactly version, counts, entries, in order.

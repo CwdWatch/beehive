@@ -57,7 +57,7 @@ func TestOpenAIResponsesHeaderOverridesAndCompatibility(t *testing.T) {
 	}
 }
 
-func TestOpenAIResponsesCacheNoneAndCopilotTier(t *testing.T) {
+func TestOpenAIResponsesCacheNone(t *testing.T) {
 	compat := GetOpenAIResponsesCompatibility(nil, nil)
 	sid := "s"
 	params := BuildOpenAIResponsesParams("gpt-5.6", "openai", []any{}, map[string]any{"session_id": sid, "service_tier": "auto"}, CacheRetentionNone, compat)
@@ -67,15 +67,12 @@ func TestOpenAIResponsesCacheNoneAndCopilotTier(t *testing.T) {
 	if params["prompt_cache_options"].(map[string]any)["mode"] != "explicit" {
 		t.Fatalf("explicit cache mode missing: %#v", params)
 	}
-	copilot := BuildOpenAIResponsesParams("gpt-5.6", "github-copilot", []any{}, map[string]any{"service_tier": "auto"}, CacheRetentionShort, compat)
-	if _, ok := copilot["service_tier"]; ok {
-		t.Fatalf("Copilot rejects service_tier field: %#v", copilot)
-	}
+
 }
 
 func TestOpenAIResponsesCompatibilityReadsRawModelFields(t *testing.T) {
 	var model Model
-	if err := json.Unmarshal([]byte(`{"id":"m","name":"m","api":"openai-responses","provider":"xai","baseUrl":"https://api.x.ai/v1","reasoning":true,"input":["text"],"cost":{"input":0,"output":0,"cacheRead":0,"cacheWrite":0},"contextWindow":1000,"maxTokens":100,"compat":{"supportsLongCacheRetention":false}}`), &model); err != nil {
+	if err := json.Unmarshal([]byte(`{"id":"m","name":"m","api":"openai-responses","provider":"openai","baseUrl":"https://api.openai.com/v1","reasoning":true,"input":["text"],"cost":{"input":0,"output":0,"cacheRead":0,"cacheWrite":0},"contextWindow":1000,"maxTokens":100,"compat":{"supportsLongCacheRetention":false}}`), &model); err != nil {
 		t.Fatal(err)
 	}
 	compat := GetOpenAIResponsesCompatibilityForModel(model)
@@ -85,25 +82,6 @@ func TestOpenAIResponsesCompatibilityReadsRawModelFields(t *testing.T) {
 	defaults := GetOpenAIResponsesCompatibilityForModel(Model{})
 	if !defaults.SendSessionIDHeader || !defaults.SupportsLongCacheRetention {
 		t.Fatalf("absent compat must enable both defaults: %#v", defaults)
-	}
-}
-
-func TestOpenAIResponsesCacheDisabledKeepsOnlyProviderSessionHeader(t *testing.T) {
-	sessionID := "session"
-	headers := BuildOpenAIResponsesHeaders("opencode", "key", nil, nil, nil, &sessionID, true)
-	var requestID, sessionHeader, opencodeSession bool
-	for _, header := range headers {
-		switch header[0] {
-		case "session_id":
-			sessionHeader = true
-		case "x-client-request-id":
-			requestID = true
-		case "x-opencode-session":
-			opencodeSession = header[1] == sessionID
-		}
-	}
-	if sessionHeader || requestID || !opencodeSession {
-		t.Fatalf("cache-disabled session headers do not match provider behavior: %#v", headers)
 	}
 }
 

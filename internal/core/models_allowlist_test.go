@@ -23,7 +23,7 @@ func TestModelAllowedGlobMatchesAcrossSelectorSlashes(t *testing.T) {
 			t.Errorf("ModelAllowed(%q, [%q]) = false", selector, pattern)
 		}
 	}
-	if !ModelAllowed("zai/glm-5.3", []string{"zai/glm-5.?"}) {
+	if !ModelAllowed("openrouter/glm-5.3", []string{"openrouter/glm-5.?"}) {
 		t.Fatal("question mark should match one character")
 	}
 	if ModelAllowed(selector, nil) || ModelAllowed(selector, []string{"  ", "["}) {

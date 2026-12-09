@@ -25,7 +25,8 @@ class CleanupTests(unittest.TestCase):
         server.requests = [
             {'auxiliary': False, 'body': {'messages': [
                 {'role': 'tool', 'content': MARKER + '{"scheduled":true}'}]}},
-            {'auxiliary': True, 'body': {'enable_thinking': controls}},
+            {'auxiliary': True, 'body': {'thinking': {'type': 'enabled' if controls else 'disabled'},
+                                         'reasoning_effort': 'low'}},
         ]
         def spawn(*args, **kwargs):
             (case / 'sessions' / 'fixture.jsonl').write_text(

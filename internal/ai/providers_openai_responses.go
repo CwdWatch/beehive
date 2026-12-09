@@ -69,7 +69,6 @@ func BuildOpenAIResponsesHeaders(provider, apiKey string, modelHeaders, optionHe
 	for k, v := range optionHeaders {
 		setCodexHeader(&h, k, v)
 	}
-	ApplyOpenCodeHeaders(&h, provider, sessionID)
 	return h
 }
 func AddOpenAIResponsesCacheParams(params map[string]any, provider, modelID string, retention CacheRetentionMode, compat OpenAIResponsesCompatibility, sessionID *string) {
@@ -108,7 +107,7 @@ func BuildOpenAIResponsesParams(modelID, provider string, input []any, options m
 			params[key] = v
 		}
 	}
-	if tier, ok := options["service_tier"]; ok && provider != "github-copilot" {
+	if tier, ok := options["service_tier"]; ok {
 		params["service_tier"] = tier
 	}
 	if reasoning, ok := options["reasoning"].(map[string]any); ok {
@@ -153,7 +152,7 @@ func BuildOpenAIResponsesParamsForModel(model Model, context Context, options ma
 				}
 				params["reasoning"] = map[string]any{"effort": effort, "summary": summary}
 				params["include"] = []string{"reasoning.encrypted_content"}
-			} else if model.Provider != "github-copilot" {
+			} else {
 				off := "none"
 				if v, exists := model.ThinkingLevelMap[ModelThinkingLevel(ThinkingLevelOff)]; exists && v == nil {
 					off = ""
@@ -164,9 +163,6 @@ func BuildOpenAIResponsesParamsForModel(model Model, context Context, options ma
 					params["reasoning"] = map[string]any{"effort": off}
 				}
 			}
-		}
-		if model.Provider == "xai" {
-			params["include"] = []string{"reasoning.encrypted_content"}
 		}
 	}
 	return params

@@ -123,7 +123,7 @@ func ConvertResponsesMessages(input Context, includeSystemPrompt bool) []any {
 }
 
 func openAIResponsesToolCallProviders() []string {
-	return []string{"openai", "openai-codex", "opencode"}
+	return []string{"openai", "openai-codex"}
 }
 
 // ConvertResponsesMessagesForModel reconstructs Responses API input items, including replayable
@@ -201,9 +201,6 @@ func ConvertResponsesMessagesForModel(model Model, input Context, allowedToolCal
 				if b.Thinking != nil && b.Thinking.ThinkingSignature != nil {
 					var item map[string]any
 					if json.Unmarshal([]byte(*b.Thinking.ThinkingSignature), &item) == nil {
-						if model.Provider == "xai" {
-							delete(item, "status")
-						}
 						items = append(items, item)
 					}
 				}
