@@ -16,3 +16,11 @@ func TestReceiptFromWireFallsBackToSelectorAndQueuedSteer(t *testing.T) {
 		t.Fatalf("unexpected receipt: %#v, %v", receipt, ok)
 	}
 }
+
+func TestReceiptFromWireRejectsInvalidDeliveryStatus(t *testing.T) {
+	input := AgentMessageInput{Target: "child", Message: "hello"}
+	data := map[string]any{"id": "m", "target": map[string]any{}, "deliveryStatus": "failed"}
+	if receipt, ok := ReceiptFromWire(data, input); ok {
+		t.Fatalf("invalid status became a successful receipt: %#v", receipt)
+	}
+}
