@@ -215,10 +215,12 @@ func (s *Supervisor) wakeSavedTarget(ctx context.Context, resolveErr error, sele
 	if err != nil {
 		return WakeOutcome{Kind: WakeOutcomeFailed, Message: err.Error()}
 	}
-	if source != nil && source.Descriptor.SessionDir != "" {
-		sessionsDir, err = ExpandTilde(source.Descriptor.SessionDir)
-		if err != nil {
-			return WakeOutcome{Kind: WakeOutcomeFailed, Message: err.Error()}
+	if source != nil {
+		if dir := source.DescriptorSnapshot().SessionDir; dir != "" {
+			sessionsDir, err = ExpandTilde(dir)
+			if err != nil {
+				return WakeOutcome{Kind: WakeOutcomeFailed, Message: err.Error()}
+			}
 		}
 	}
 	archiveDir := filepath.Join(s.options.AgentDir, "sessions-archive")
