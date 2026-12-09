@@ -145,13 +145,16 @@ func (s *Supervisor) adoptPersistedWorker(ctx context.Context, path string, desc
 			}
 		}
 		input := s.revivalInput(resident.DescriptorSnapshot(), records)
+		activeGoal := activeGoalPersisted(descriptor.SessionFile)
 		if !interrupted {
-			if !activeGoalRecentlyWorked(descriptor.SessionFile, input.Now) {
+			if !activeGoal {
 				s.logLine(fmt.Sprintf("session worker %s was idle at exit; not revived", workerID))
 				return AdoptionSkippedIdle
 			}
 			// An idle session with an active goal is still working toward it; only its own
 			// restart brings the goal back.
+		}
+		if activeGoal {
 			input.BusyRecordedAt = nil
 		}
 		if veto := CheckRevival(input); veto != nil {
