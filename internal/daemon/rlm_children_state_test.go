@@ -232,7 +232,7 @@ func TestReseedFromLedgerRestoresLiveChildMetadata(t *testing.T) {
 	if children.Find("other-child") != nil || children.Find("deleted-child") != nil {
 		t.Fatal("reseed included a different-parent or deleted child")
 	}
-	if records := ledgerChildRecords(NewRLMChildLedger(agentDir, ""), parentFile); len(records) != 0 {
-		t.Fatalf("reseed without a configured sessions directory = %#v", records)
+	if records, err := ledgerChildRecords(NewRLMChildLedger(agentDir, ""), parentFile); err != nil || len(records) != 0 {
+		t.Fatalf("reseed without a configured sessions directory = %#v, %v", records, err)
 	}
 }

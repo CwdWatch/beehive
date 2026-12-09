@@ -3,7 +3,6 @@ package daemon
 import (
 	"encoding/json"
 	"errors"
-	"fmt"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -247,14 +246,13 @@ func elapsedMS(nowMS, startedAtMS uint64) uint64 {
 }
 
 // ledgerChildRecords rebuilds the current parent's records from live ledger edges.
-func ledgerChildRecords(ledger *RLMChildLedger, parentFile string) []ChildRecord {
+func ledgerChildRecords(ledger *RLMChildLedger, parentFile string) ([]ChildRecord, error) {
 	if ledger == nil || !ledger.sessionsDirConfigured || parentFile == "" {
-		return nil
+		return nil, nil
 	}
 	edges, err := ledger.LiveEdgesOfParent(parentFile)
 	if err != nil {
-		fmt.Fprintf(os.Stderr, "bh-daemon: RLM ledger reseed skipped: %v\n", err)
-		return nil
+		return nil, err
 	}
 	records := make([]ChildRecord, 0, len(edges))
 	for _, edge := range edges {
@@ -306,7 +304,7 @@ func ledgerChildRecords(ledger *RLMChildLedger, parentFile string) []ChildRecord
 		record.ensureRLMState()
 		records = append(records, record)
 	}
-	return records
+	return records, nil
 }
 
 // fileCreationTimeMS reads an OS-provided birth time, or returns zero when unavailable.
