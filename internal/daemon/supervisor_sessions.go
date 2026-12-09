@@ -888,6 +888,8 @@ func (s *Supervisor) adoptDescriptorForSessionFile(ctx context.Context, target s
 	if err != nil {
 		return "", err
 	}
+	var newest *persistedWorkerDescriptor
+	var newestModified time.Time
 	for _, descriptor := range descriptors {
 		path := filepath.Join(s.descriptorDir, descriptor.WorkerID+".json")
 		file := descriptor.SessionFile
@@ -897,11 +899,21 @@ func (s *Supervisor) adoptDescriptorForSessionFile(ctx context.Context, target s
 		if file == "" || CanonicalSessionPath(file) != CanonicalSessionPath(target) || descriptor.StopRequestedAt != nil {
 			continue
 		}
-		outcome := s.adoptPersistedWorkerWithIntent(ctx, path, descriptor, adoptionForOpen)
-		if outcome != AdoptionAdoptedLive && outcome != AdoptionRevived {
-			return "", fmt.Errorf("could not reopen session %q using worker %s", target, descriptor.WorkerID)
+		info, err := os.Stat(path)
+		if err != nil {
+			return "", fmt.Errorf("stat worker descriptor %s: %w", path, err)
 		}
-		return descriptor.WorkerID, nil
+		if newest == nil || info.ModTime().After(newestModified) {
+			newest = &persistedWorkerDescriptor{Path: path, Descriptor: descriptor}
+			newestModified = info.ModTime()
+		}
+	}
+	if newest != nil {
+		outcome := s.adoptPersistedWorkerWithIntent(ctx, newest.Path, newest.Descriptor, adoptionForOpen)
+		if outcome != AdoptionAdoptedLive && outcome != AdoptionRevived {
+			return "", fmt.Errorf("could not reopen session %q using worker %s", target, newest.Descriptor.WorkerID)
+		}
+		return newest.Descriptor.WorkerID, nil
 	}
 	return "", nil
 }
