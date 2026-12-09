@@ -72,8 +72,9 @@ body {
   -webkit-font-smoothing: antialiased;
   color-scheme: dark;
 }
-@keyframes bh-march { to { background-position: 45.25px 0; } }
-/* Bee-striped border that moves around a focused or hovered input box. */
+@property --bh-angle { syntax: "<angle>"; inherits: false; initial-value: 0deg; }
+@keyframes bh-spin { to { --bh-angle: 360deg; } }
+/* Honey-to-dark gradient border that slowly turns around a focused or hovered input box. */
 .bh-glow { position: relative; }
 .bh-glow::before {
   content: "";
@@ -81,18 +82,17 @@ body {
   inset: -1px;
   padding: 2px;
   border-radius: inherit;
-  background: repeating-linear-gradient(45deg, color-mix(in srgb, var(--bh-primary) 75%, #0a0a0a) 0, #1a1500 11.3px, color-mix(in srgb, var(--bh-primary) 75%, #0a0a0a) 22.6px);
-  background-size: 45.25px 45.25px;
+  background: conic-gradient(from var(--bh-angle), color-mix(in srgb, var(--bh-primary) 80%, #0a0a0a), #1a1500 25%, color-mix(in srgb, var(--bh-primary) 80%, #0a0a0a) 50%, #1a1500 75%, color-mix(in srgb, var(--bh-primary) 80%, #0a0a0a));
   -webkit-mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0);
   -webkit-mask-composite: xor;
   mask-composite: exclude;
   opacity: 0;
   pointer-events: none;
   transition: opacity 0.3s ease;
-  animation: bh-march 3s linear infinite;
+  animation: bh-spin 4s linear infinite;
 }
 .bh-glow:hover::before { opacity: 0.35; }
-.bh-glow:focus-within::before { opacity: 0.75; }
+.bh-glow:focus-within::before { opacity: 0.8; }
 @media (prefers-reduced-motion: reduce) { .bh-glow::before { animation: none; } }
 ::selection { background: color-mix(in srgb, var(--bh-primary) 30%, transparent); }
 * { scrollbar-width: thin; scrollbar-color: var(--bh-grid) transparent; }
