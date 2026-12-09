@@ -842,6 +842,25 @@ class PersistentBashTest(unittest.IsolatedAsyncioTestCase):
             self.assertLess(time.monotonic(), deadline)
             await asyncio.sleep(0.05)
 
+    def test_corrupt_persistent_record_does_not_hide_other_shells(self):
+        os.makedirs(self.home)
+        invalid = os.path.join(self.home, "bad.json")
+        with open(invalid, "w") as f:
+            f.write("{broken")
+        malformed = os.path.join(self.home, "malformed.json")
+        with open(malformed, "w") as f:
+            f.write('{}')
+        good = self.record("a" * 32, 424242, "proc:gone")
+        self.write_record(good)
+        stderr = io.StringIO()
+        with mock.patch.object(sys, "stderr", stderr):
+            records = bash_module._session_records(self.home, "own-session")
+        self.assertEqual(records, [good])
+        self.assertIn("bad.json", stderr.getvalue())
+        self.assertIn("malformed.json", stderr.getvalue())
+        self.assertTrue(os.path.exists(invalid))
+        self.assertTrue(os.path.exists(malformed))
+
     async def test_rejected_persistent_completion_reports_failure(self):
         from rlm import repl
 

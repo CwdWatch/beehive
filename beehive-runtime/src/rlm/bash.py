@@ -1383,6 +1383,25 @@ def _session_records(home: str, session_id: str) -> list[dict[str, Any]]:
                 record = json.load(f)
         except FileNotFoundError:
             continue  # its kernel removed the finished shell meanwhile
+        except (OSError, UnicodeError, json.JSONDecodeError) as error:
+            sys.stderr.write(f"Cannot read persistent shell record {name}: {error}\n")
+            continue
+        required_strings = ("id", "startId", "command", "startedAt", "sessionId")
+        if (
+            not isinstance(record, dict)
+            or any(not isinstance(record.get(key), str) or not record[key] for key in required_strings)
+            or type(record.get("pid")) is not int
+            or record["pid"] <= 0
+        ):
+            sys.stderr.write(f"Invalid persistent shell record {name}\n")
+            continue
+        try:
+            started_at = datetime.fromisoformat(record["startedAt"])
+            if started_at.utcoffset() is None:
+                raise ValueError("timestamp has no timezone")
+        except ValueError as error:
+            sys.stderr.write(f"Invalid persistent shell record {name}: {error}\n")
+            continue
         if record["sessionId"] == session_id:
             records.append(record)
     return sorted(records, key=lambda record: record["startedAt"])
