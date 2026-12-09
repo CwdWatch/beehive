@@ -465,18 +465,8 @@ func (s *SupervisorChildSessions) DeleteSubagent(target string) (core.RlmDeleteS
 	if (record.Retirement.ClosedByParent() || record.Retirement.Retiring()) && !alreadyTerminated {
 		return core.RlmDeleteSubagentResult{}, fmt.Errorf("No direct RLM subagent matches %q in the current parent session", target)
 	}
-	if !alreadyTerminated {
-		s.refreshRecord(context.Background(), record.ChildID)
-	}
-	if s.Find(record.ChildID) != record {
-		return core.RlmDeleteSubagentResult{}, fmt.Errorf("No direct RLM subagent matches %q in the current parent session", target)
-	}
 	wasRunning := record.State.IsRunning()
 	activeSessionID := record.ActiveSessionID
-	if wasRunning && !alreadyTerminated {
-		entry := record.Entry(uint64(time.Now().UnixMilli()))
-		return core.RlmDeleteSubagentResult{Subagent: entry, Outcome: stringPointer("running")}, nil
-	}
 	if !alreadyTerminated {
 		s.emitChildUsage(record, false)
 		payload, err := json.Marshal(map[string]any{"activeSessionId": activeSessionID, "rlmLedgerDelete": "user", "rlmChildId": record.ChildID})
