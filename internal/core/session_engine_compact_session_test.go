@@ -73,15 +73,21 @@ func TestSplitSummaryJoinsPrefixAfterHistoryError(t *testing.T) {
 }
 
 func TestSummaryRefusalFallsBackToRecordedHistory(t *testing.T) {
- server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-  w.Header().Set("Content-Type", "text/event-stream")
-  _, _ = io.WriteString(w, "event: message_start\ndata: {\"type\":\"message_start\",\"message\":{\"id\":\"msg\",\"usage\":{\"input_tokens\":1,\"output_tokens\":0}}}\n\nevent: message_delta\ndata: {\"type\":\"message_delta\",\"delta\":{\"stop_reason\":\"refusal\"},\"usage\":{\"output_tokens\":0}}\n\nevent: message_stop\ndata: {\"type\":\"message_stop\"}\n\n")
- }))
- defer server.Close()
- key := "test"
- attempt := CompactionAttempt{History: []AgentMessage{{Role: "user", User: &agent.UserMessage{Content: "important original request"}}}}
- options := CompactOptions{Model: types.Model{ID: "test", Name: "test", Api: "anthropic-messages", Provider: "anthropic", BaseURL: server.URL, Input: []types.ModelInput{types.ModelInputText}, MaxTokens: 1024}, APIKey: &key}
- prepared, err := SummarizeAttempt(attempt, options, nil)
- if err != nil { t.Fatalf("refusal should recover: %v", err) }
- for _, want := range []string{"refus", "important original request"} { if !strings.Contains(strings.ToLower(prepared.Result.Summary), want) { t.Errorf("summary missing %q: %s", want, prepared.Result.Summary) } }
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "text/event-stream")
+		_, _ = io.WriteString(w, "event: message_start\ndata: {\"type\":\"message_start\",\"message\":{\"id\":\"msg\",\"usage\":{\"input_tokens\":1,\"output_tokens\":0}}}\n\nevent: message_delta\ndata: {\"type\":\"message_delta\",\"delta\":{\"stop_reason\":\"refusal\"},\"usage\":{\"output_tokens\":0}}\n\nevent: message_stop\ndata: {\"type\":\"message_stop\"}\n\n")
+	}))
+	defer server.Close()
+	key := "test"
+	attempt := CompactionAttempt{History: []AgentMessage{{Role: "user", User: &agent.UserMessage{Content: "important original request"}}}}
+	options := CompactOptions{Model: types.Model{ID: "test", Name: "test", Api: "anthropic-messages", Provider: "anthropic", BaseURL: server.URL, Input: []types.ModelInput{types.ModelInputText}, MaxTokens: 1024}, APIKey: &key}
+	prepared, err := SummarizeAttempt(attempt, options, nil)
+	if err != nil {
+		t.Fatalf("refusal should recover: %v", err)
+	}
+	for _, want := range []string{"refus", "important original request"} {
+		if !strings.Contains(strings.ToLower(prepared.Result.Summary), want) {
+			t.Errorf("summary missing %q: %s", want, prepared.Result.Summary)
+		}
+	}
 }
