@@ -103,6 +103,7 @@ type AgentSessionEngine struct {
 	manualCompactionAbort   *autoCompactionAbortController
 	rlmDepth                atomic.Uint32
 	rlmMaxDepth             atomic.Uint32
+	goalChildBusyRetry      atomic.Bool
 	rlmMaxDepthSource       string
 	factoryChild            atomic.Bool
 	semanticIdentity        *core.SemanticEdgeIdentity

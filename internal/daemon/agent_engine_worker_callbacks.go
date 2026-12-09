@@ -1,6 +1,8 @@
 package daemon
 
 import (
+	"time"
+
 	"github.com/csmoke66/beehive/internal/core"
 )
 
@@ -84,6 +86,10 @@ func (e *AgentSessionEngine) refreshGoalContinuationWork() core.GoalContinuation
 	if e.children != nil && e.children.AnyAwaitingReply() {
 		awaitingReply = 1
 	}
+	childBusy := e.children != nil && e.children.AnyChildBusy()
+	if childBusy {
+		e.retryGoalWhenChildrenIdle()
+	}
 	var bash uint64
 	if handles := e.BuiltHandles(); handles != nil && handles.BackgroundBashProbe != nil {
 		if count := handles.BackgroundBashProbe(); count > 0 {
@@ -94,7 +100,23 @@ func (e *AgentSessionEngine) refreshGoalContinuationWork() core.GoalContinuation
 		e.goalContinuation.UpdateWork(inputQueued, children, bash)
 		e.goalContinuation.UpdateAwaitingChildReplies(awaitingReply)
 	}
-	return core.GoalContinuationBlockers{InputQueued: inputQueued, WorkUnsettled: children > 0 || awaitingReply > 0 || bash > 0}
+	return core.GoalContinuationBlockers{InputQueued: inputQueued, WorkUnsettled: children > 0 || awaitingReply > 0 || bash > 0 || childBusy}
+}
+
+// childBusyRecheck is how often a goal held by a busy child checks again. A child that replies
+// wakes the parent sooner through its inbox.
+const childBusyRecheck = 20 * time.Second
+
+// retryGoalWhenChildrenIdle re-consults the goal later, because a child finishing a follow-up turn
+// without replying fires no settle hook.
+func (e *AgentSessionEngine) retryGoalWhenChildrenIdle() {
+	if e.goalContinuation == nil || !e.goalChildBusyRetry.CompareAndSwap(false, true) {
+		return
+	}
+	time.AfterFunc(childBusyRecheck, func() {
+		e.goalChildBusyRetry.Store(false)
+		e.RetryGoalContinuation()
+	})
 }
 
 // RetryGoalContinuation reevaluates queued-input, child, and bash gates after a lifecycle event.

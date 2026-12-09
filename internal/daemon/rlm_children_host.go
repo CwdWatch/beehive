@@ -401,6 +401,30 @@ func (s *SupervisorChildSessions) childRosterRows() []map[string]any {
 	return rows
 }
 
+// AnyChildBusy reports whether a direct child is mid-turn. A child whose first run settled keeps
+// working on the parent's later messages, and the parent's goal must wait for it.
+func (s *SupervisorChildSessions) AnyChildBusy() bool {
+	records := s.ChildSnapshots()
+	if len(records) == 0 {
+		return false
+	}
+	return childrenBusy(records, s.childRosterRows())
+}
+
+func childrenBusy(records []ChildRecord, peers []map[string]any) bool {
+	ids := make(map[string]bool, 2*len(records))
+	for _, record := range records {
+		ids[record.ChildID] = true
+		ids[record.ActiveSessionID] = true
+	}
+	for _, peer := range peers {
+		if peer["isStreaming"] == true && (ids[peerString(peer, "rlmChildId")] || ids[peerString(peer, "activeSessionId")]) {
+			return true
+		}
+	}
+	return false
+}
+
 func peerString(peer map[string]any, key string) string {
 	value, _ := peer[key].(string)
 	return value
