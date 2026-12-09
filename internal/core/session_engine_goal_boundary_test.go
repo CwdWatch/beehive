@@ -90,6 +90,24 @@ func TestSeedInitialGoalDoesNotOverwriteNonBootstrapBranch(t *testing.T) {
 	}
 }
 
+func TestGoalUpdateWithdrawsQueuedContext(t *testing.T) {
+	manager := NewSessionManager(t.TempDir())
+	purged := false
+	engine := &SessionEngine{Session: &AgentSession{Session: manager}, GoalDriver: NewGoalDriver(), QueuedGoalContextPurge: func() { purged = true }}
+	if _, err := engine.GoalDriver.Start(manager, "old objective", nil); err != nil {
+		t.Fatal(err)
+	}
+	engine.GoalDriver.pendingContinuation.Store(true)
+	objective := "new objective"
+	state, next, err := engine.ControlGoal("update", &objective, nil)
+	if err != nil || state.Objective == nil || *state.Objective != objective || next == nil {
+		t.Fatalf("update: state=%+v next=%v err=%v", state, next, err)
+	}
+	if !purged || engine.GoalDriver.PendingContinuation() {
+		t.Fatal("stale goal context or its continuation guard was not withdrawn")
+	}
+}
+
 func TestTryGoalStateDoesNotWaitForMutation(t *testing.T) {
 	engine := &SessionEngine{GoalDriver: NewGoalDriver()}
 	state, ok := engine.TryGoalState()
