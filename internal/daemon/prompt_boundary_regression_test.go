@@ -45,7 +45,7 @@ func TestProductionPromptConsumesRequestedCompaction(t *testing.T) {
 		if event.Type == "compaction_end" {
 			compactionEnd = string(event.Payload)
 		}
-		if event.Type == "assistant_message" {
+		if event.Type == "assistant_message" && instructions == nil {
 			engine.BuiltHandles().AutonomousBoundary.TurnBoundary.ScheduleCompaction(new("retain detail"))
 		}
 		return true
