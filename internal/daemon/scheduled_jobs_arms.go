@@ -245,8 +245,10 @@ func (w *Worker) handleHeartbeatUpdate(payload map[string]any) map[string]any {
 		job, err = w.scheduled.Store().PauseHeartbeat(active, core.NowMillis())
 	case "resume":
 		job, err = w.scheduled.Store().ResumeHeartbeat(active, core.NowMillis())
-	default:
+	case "clear", "stop":
 		job, err = w.scheduled.Store().ClearHeartbeat(active, core.NowMillis())
+	default:
+		return RPCError(nil, false, "heartbeat_update", fmt.Sprintf("Unknown heartbeat action: %s", action))
 	}
 	if err != nil {
 		return RPCError(nil, false, "heartbeat_update", err.Error())

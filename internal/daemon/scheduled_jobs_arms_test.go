@@ -6,6 +6,23 @@ import (
 	"github.com/csmoke66/beehive/internal/core"
 )
 
+func TestInvalidHeartbeatUpdateDoesNotCancel(t *testing.T) {
+	w := NewWorker(WorkerConfig{ActiveSessionID: "live"}, nil)
+	w.Core.Created = true
+	store := &workerCronJobStore{AgentCronJobStore: core.NewAgentCronJobStore(t.TempDir() + "/jobs.json")}
+	hooks := NewQueueHooks(w)
+	w.scheduled = &workerScheduledJobs{store: store, hooks: hooks, jobs: NewScheduledJobs(store, hooks)}
+	job, err := w.scheduled.store.CreateHeartbeat(core.CreateAgentCronJobInput{ActiveSessionID: "live", SessionID: "s", SessionFile: "/s", Cwd: "/", Prompt: "check", ScheduleText: "every 5m"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	w.handleHeartbeatUpdate(map[string]any{"activeSessionId": "live", "action": "typo"})
+	jobs, err := w.scheduled.store.List()
+	if err != nil || len(jobs) != 1 || jobs[0].Status != core.JobStatusActive {
+		t.Fatalf("invalid update cancelled heartbeat %s: %+v, %v", job.ID, jobs, err)
+	}
+}
+
 func TestScheduledJobSelected(t *testing.T) {
 	active := core.AgentCronJob{ActiveSessionID: "session-a", Status: core.JobStatusActive}
 	paused := core.AgentCronJob{ActiveSessionID: "session-b", Status: core.JobStatusPaused}
