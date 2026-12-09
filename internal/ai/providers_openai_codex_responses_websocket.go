@@ -475,8 +475,18 @@ func exchangeWebsocketCommand(conn *codexWebsocketConn, command websocketCommand
 	return terminal
 }
 
+// codexStreamIdleTimeout ends a response stream that sends nothing for this long, so a provider that
+// stops mid-response fails the turn (and is retried) instead of hanging the session forever.
+var codexStreamIdleTimeout = 5 * time.Minute
+
 func readWebsocketEvents(conn *codexWebsocketConn, events chan WorkerEvent, ctx context.Context) CodexStreamError {
 	for {
+		if ctx.Err() == nil {
+			_ = conn.SetReadDeadline(time.Now().Add(codexStreamIdleTimeout))
+			if ctx.Err() != nil {
+				_ = conn.SetDeadline(time.Now())
+			}
+		}
 		payload, failure := conn.readMessage()
 		if failure != nil {
 			return CodexStreamError{Transport: failure}

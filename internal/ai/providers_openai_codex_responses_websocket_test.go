@@ -285,6 +285,41 @@ func TestWebsocketInvalidEventIsProtocolError(t *testing.T) {
 	}
 }
 
+// A provider that accepts the request and then goes silent used to hang the session forever.
+func TestWebsocketSilentStreamTimesOut(t *testing.T) {
+	previous := codexStreamIdleTimeout
+	codexStreamIdleTimeout = 200 * time.Millisecond
+	defer func() { codexStreamIdleTimeout = previous }()
+	release := make(chan struct{})
+	defer close(release)
+	server := httptest.NewServer(testCodexWebsocketHandler(func(conn *websocket.Conn) {
+		var request string
+		if websocket.Message.Receive(conn, &request) != nil {
+			return
+		}
+		<-release
+	}))
+	defer server.Close()
+	ctx := context.Background()
+	connection, err := AcquireWebsocket(ctx, "ws"+strings.TrimPrefix(server.URL, "http"), nil, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer connection.Close()
+	events, err := connection.SendRequest(ctx, json.RawMessage(`{"model":"gpt"}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case terminal := <-events:
+		if terminal.Terminal == nil || terminal.Terminal.Transport == nil {
+			t.Fatalf("expected a transport failure, got %#v", terminal)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("silent stream never timed out")
+	}
+}
+
 func testCodexWebsocketHandler(handler func(*websocket.Conn)) http.Handler {
 	return websocket.Server{
 		Handler:   websocket.Handler(handler),

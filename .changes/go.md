@@ -11,3 +11,4 @@
 - Fixed subagents being unable to message a parent after the user pressed Stop: their messages now wait in the parent's queue instead of bouncing.
 - Fixed the session goal never appearing in the web UI or TUI: clients always saw no goal even while one was active.
 - Fixed agent messages and finished-subagent reports arriving as a bare inbox count, messages to a stopped session never being delivered, subagents ending later turns silently, and parent/child tracking breaking after a daemon restart.
+- Fixed sessions on Codex models hanging forever when the provider stopped sending mid-response: a silent stream now fails after 5 minutes and the turn is retried.
