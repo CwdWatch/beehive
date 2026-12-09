@@ -484,6 +484,9 @@ func (w *Worker) HandlePrompt(payload json.RawMessage, wait bool) DaemonResponse
 		operation = "follow_up_queued"
 	}
 	w.checkpointQueueRecovery(QueueCheckpoint{Admitted: true, Operation: operation})
+	if busy {
+		w.emitActionUpdateFresh()
+	}
 	select {
 	case w.Work <- struct{}{}:
 	default:

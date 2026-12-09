@@ -239,6 +239,33 @@ func TestClearQueueBouncesAgentMessageAndUpdatesActions(t *testing.T) {
 	}
 }
 
+func TestPromptQueuedBehindBusyTurnPublishesQueue(t *testing.T) {
+	worker := NewWorker(WorkerConfig{ActiveSessionID: "busy"}, nil)
+	worker.Core.Created = true
+	worker.Core.Busy = true
+	events := worker.Events.Subscribe()
+	if response := worker.HandlePrompt(json.RawMessage(`{"message":"wait","streamingBehavior":"steer"}`), false); !response.Success {
+		t.Fatalf("prompt: %+v", response)
+	}
+	select {
+	case frame := <-events:
+		var envelope struct {
+			Event struct {
+				Type    string                `json:"type"`
+				Actions SessionActionSnapshot `json:"actions"`
+			} `json:"event"`
+		}
+		if err := json.Unmarshal(frame.Payload, &envelope); err != nil {
+			t.Fatal(err)
+		}
+		if envelope.Event.Type != "session_action_update" || !reflect.DeepEqual(envelope.Event.Actions.Steering, []string{"wait"}) {
+			t.Fatalf("event = %s", frame.Payload)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("queued prompt was not published")
+	}
+}
+
 func TestReceivingTargetDefaultsAndOptionalName(t *testing.T) {
 	target := receivingTarget(ReceivingSessionSummary{SessionID: "session"})
 	var got map[string]any
