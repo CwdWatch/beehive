@@ -25,6 +25,8 @@ type SessionInfo struct {
 	State                  *string
 	Model                  *[2]string
 	ThinkingLevel          *string
+	AutoCompactionEnabled  *bool
+	ScopedModels           json.RawMessage
 	ParentSessionPath      *string
 	RLMDepth               uint32
 	Created                string
@@ -683,6 +685,20 @@ func foldSessionInfoLine(a *sessionInfoAccumulator, line []byte) bool {
 		}
 		a.usageRows[i].usage = aggregate
 	case "compaction", "branch_summary", "custom":
+		if kind == "custom" {
+			if customType, _ := rawJSONString(fields["customType"]); customType == "scoped_models_setting" {
+				var models []json.RawMessage
+				if json.Unmarshal(fields["data"], &models) == nil && models != nil {
+					a.info.ScopedModels = append(json.RawMessage(nil), fields["data"]...)
+				}
+			}
+			if customType, _ := rawJSONString(fields["customType"]); customType == "auto_compaction_setting" {
+				var enabled bool
+				if json.Unmarshal(fields["data"], &enabled) == nil {
+					a.info.AutoCompactionEnabled = &enabled
+				}
+			}
+		}
 		if billed := core.BilledLine(kind, string(line)); billed != nil {
 			addSessionUsage(&a.billed, billedCoreUsage(billed))
 		}

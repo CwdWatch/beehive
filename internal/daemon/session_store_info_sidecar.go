@@ -12,7 +12,7 @@ import (
 )
 
 // Version 9 invalidates folds that accepted case-insensitive usage keys.
-const sessionInfoSidecarVersion = 13
+const sessionInfoSidecarVersion = 14
 
 type sessionInfoSidecar struct {
 	Version uint32                  `json:"version"`
@@ -59,6 +59,8 @@ type sessionInfoWire struct {
 	State                  *string                  `json:"state,omitempty"`
 	Model                  *[2]string               `json:"model,omitempty"`
 	ThinkingLevel          *string                  `json:"thinkingLevel,omitempty"`
+	AutoCompactionEnabled  *bool                    `json:"autoCompactionEnabled,omitempty"`
+	ScopedModels           json.RawMessage          `json:"scopedModels,omitempty"`
 	ParentSessionPath      *string                  `json:"parentSessionPath,omitempty"`
 	RLMDepth               uint32                   `json:"rlmDepth"`
 	Created                string                   `json:"created"`
@@ -246,10 +248,10 @@ func sessionInfoAccumulatorFromWire(w sessionInfoAccumulatorWire) sessionInfoAcc
 	return a
 }
 func sessionInfoToWire(i SessionInfo) sessionInfoWire {
-	return sessionInfoWire{Path: i.Path, ID: i.ID, CWD: i.Cwd, Name: i.Name, State: i.State, Model: i.Model, ThinkingLevel: i.ThinkingLevel, ParentSessionPath: i.ParentSessionPath, RLMDepth: i.RLMDepth, Created: i.Created, Modified: i.Modified, MessageCount: i.MessageCount, FirstMessage: i.FirstMessage, Usage: summaryToWire(i.Usage), DeletedDescendantUsage: summaryToWire(i.DeletedDescendantUsage)}
+	return sessionInfoWire{Path: i.Path, ID: i.ID, CWD: i.Cwd, Name: i.Name, State: i.State, Model: i.Model, ThinkingLevel: i.ThinkingLevel, AutoCompactionEnabled: i.AutoCompactionEnabled, ScopedModels: i.ScopedModels, ParentSessionPath: i.ParentSessionPath, RLMDepth: i.RLMDepth, Created: i.Created, Modified: i.Modified, MessageCount: i.MessageCount, FirstMessage: i.FirstMessage, Usage: summaryToWire(i.Usage), DeletedDescendantUsage: summaryToWire(i.DeletedDescendantUsage)}
 }
 func sessionInfoFromWire(i sessionInfoWire) SessionInfo {
-	return SessionInfo{Path: i.Path, ID: i.ID, Cwd: i.CWD, Name: i.Name, State: i.State, Model: i.Model, ThinkingLevel: i.ThinkingLevel, ParentSessionPath: i.ParentSessionPath, RLMDepth: i.RLMDepth, Created: i.Created, Modified: i.Modified, MessageCount: i.MessageCount, FirstMessage: i.FirstMessage, Usage: summaryFromWire(i.Usage), DeletedDescendantUsage: summaryFromWire(i.DeletedDescendantUsage)}
+	return SessionInfo{Path: i.Path, ID: i.ID, Cwd: i.CWD, Name: i.Name, State: i.State, Model: i.Model, ThinkingLevel: i.ThinkingLevel, AutoCompactionEnabled: i.AutoCompactionEnabled, ScopedModels: i.ScopedModels, ParentSessionPath: i.ParentSessionPath, RLMDepth: i.RLMDepth, Created: i.Created, Modified: i.Modified, MessageCount: i.MessageCount, FirstMessage: i.FirstMessage, Usage: summaryFromWire(i.Usage), DeletedDescendantUsage: summaryFromWire(i.DeletedDescendantUsage)}
 }
 func summaryToWire(s *SessionUsageSummary) *sessionUsageSummaryWire {
 	if s == nil {

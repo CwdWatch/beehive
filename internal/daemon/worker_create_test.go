@@ -49,6 +49,87 @@ func TestWorkerCreateRecordsBusyOnceWithoutRequiringJournal(t *testing.T) {
 	}
 }
 
+func TestWorkerCreateRestoresScopedModels(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "saved.jsonl")
+	payload, err := json.Marshal(map[string]string{"sessionPath": path, "cwd": dir})
+	if err != nil {
+		t.Fatal(err)
+	}
+	first := NewWorker(WorkerConfig{AgentDir: dir, ActiveSessionID: "first-scope"}, reopenFixtureEngine{})
+	if reply := first.HandleCreate(context.Background(), payload); !reply.Success {
+		t.Fatal(responseError(reply))
+	}
+	const scope = `[{"model":{"provider":"p","id":"m"},"thinkingLevel":"high"}]`
+	if reply := first.HandleSetScopedModels(json.RawMessage(`{"scopedModels":` + scope + `}`)); !reply.Success {
+		t.Fatal(responseError(reply))
+	}
+	first.sessionLease.Release()
+	second := NewWorker(WorkerConfig{AgentDir: dir, ActiveSessionID: "second-scope"}, reopenFixtureEngine{})
+	if reply := second.HandleCreate(context.Background(), payload); !reply.Success {
+		t.Fatal(responseError(reply))
+	}
+	t.Cleanup(second.sessionLease.Release)
+	got, _ := json.Marshal(second.Snapshot().ScopedModels)
+	if string(got) != scope {
+		t.Fatalf("restored scoped models = %s", got)
+	}
+}
+
+func TestWorkerCreateRestoresAutoCompaction(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "saved.jsonl")
+	payload, err := json.Marshal(map[string]string{"sessionPath": path, "cwd": dir})
+	if err != nil {
+		t.Fatal(err)
+	}
+	first := NewWorker(WorkerConfig{AgentDir: dir, ActiveSessionID: "first"}, reopenFixtureEngine{})
+	if reply := first.HandleCreate(context.Background(), payload); !reply.Success {
+		t.Fatal(responseError(reply))
+	}
+	if reply := first.HandleSetAutoCompaction(json.RawMessage(`{"enabled":false}`)); !reply.Success {
+		t.Fatal(responseError(reply))
+	}
+	first.sessionLease.Release()
+	second := NewWorker(WorkerConfig{AgentDir: dir, ActiveSessionID: "second"}, reopenFixtureEngine{})
+	if reply := second.HandleCreate(context.Background(), payload); !reply.Success {
+		t.Fatal(responseError(reply))
+	}
+	t.Cleanup(second.sessionLease.Release)
+	if second.Snapshot().AutoCompactionEnabled {
+		t.Fatal("auto-compaction was re-enabled after reopen")
+	}
+}
+
+func TestWorkerCreateRestoresSavedCWD(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "saved.jsonl")
+	store := NewSessionFile(dir, nil, 0)
+	store.Path = path
+	if err := store.Rewrite(); err != nil {
+		t.Fatal(err)
+	}
+	changed := t.TempDir()
+	if _, err := store.PersistEntry("cwd_change", sessionEntryFields(map[string]string{"cwd": changed}), NowISO()); err != nil {
+		t.Fatal(err)
+	}
+	if info, ok := ReadSessionInfo(path); !ok || info.Cwd != changed {
+		t.Fatalf("session listing cwd = %q, found %v; want %q", info.Cwd, ok, changed)
+	}
+	worker := NewWorker(WorkerConfig{AgentDir: dir, ActiveSessionID: "reopen-cwd"}, reopenFixtureEngine{})
+	payload, err := json.Marshal(map[string]string{"sessionPath": path, "cwd": dir})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if reply := worker.HandleCreate(context.Background(), payload); !reply.Success {
+		t.Fatal(responseError(reply))
+	}
+	t.Cleanup(worker.sessionLease.Release)
+	if got := worker.Snapshot().CWD; got != changed {
+		t.Fatalf("restored cwd = %q, want %q", got, changed)
+	}
+}
+
 func TestWorkerCreateReturnsStructuredLeaseConflict(t *testing.T) {
 	dir := t.TempDir()
 	path := filepath.Join(dir, "saved.jsonl")

@@ -292,6 +292,20 @@ func (w *Worker) HandleCreate(ctx context.Context, payload json.RawMessage) Daem
 			}
 		}
 	}
+	autoCompaction := true
+	var restoredScopedModels json.RawMessage
+	if opened {
+		request.CWD = store.Header.CWD
+		if info, ok := ReadSessionInfo(store.Path); ok {
+			if info.Cwd != "" {
+				request.CWD = info.Cwd
+			}
+			if info.AutoCompactionEnabled != nil {
+				autoCompaction = *info.AutoCompactionEnabled
+			}
+			restoredScopedModels = info.ScopedModels
+		}
+	}
 	effectiveDepth := request.RLMDepth
 	if effectiveDepth == nil {
 		effectiveDepth = store.RLMDepth()
@@ -318,6 +332,12 @@ func (w *Worker) HandleCreate(ctx context.Context, payload json.RawMessage) Daem
 	configuredTier := effectiveCreateServiceTier(settings.GetDefaultServiceTier(), restoredTier, request.ServiceTier)
 	patterns := createModelPatterns(fields, settings)
 	scoped := []ScopedModel{}
+	var restoredScopedRows []json.RawMessage
+	if len(restoredScopedModels) > 0 {
+		if err := json.Unmarshal(restoredScopedModels, &restoredScopedRows); err != nil {
+			return responseFailure(nil, command, "Invalid saved scoped models: "+err.Error(), nil)
+		}
+	}
 	if engine, ok := w.Engine.(*AgentSessionEngine); ok {
 		if len(patterns) > 0 {
 			engine.modelRegistryMu.RLock()
@@ -333,6 +353,12 @@ func (w *Worker) HandleCreate(ctx context.Context, payload json.RawMessage) Daem
 					scoped = append(scoped, ScopedModel{Model: item.Model, ThinkingLevel: level})
 				}
 			}
+		}
+		if len(restoredScopedModels) > 0 {
+			if err := json.Unmarshal(restoredScopedModels, &scoped); err != nil {
+				return responseFailure(nil, command, "Invalid saved scoped models: "+err.Error(), nil)
+			}
+			patterns = nil
 		}
 		engine.ConfigureStartupScope(StartupScope{ScopedModels: scoped, Patterns: patterns, IsContinuing: opened})
 		if !opened {
@@ -431,7 +457,7 @@ func (w *Worker) HandleCreate(ctx context.Context, payload json.RawMessage) Daem
 	w.Mu.Lock()
 	w.Core.CWD, w.Core.Store, w.Core.Created = request.CWD, store, true
 	w.Core.Steering, w.Core.FollowUp, w.Core.QueuedInputSuspended = steering, followUp, suspended
-	w.Core.AutoCompactionEnabled = true
+	w.Core.AutoCompactionEnabled = autoCompaction
 	steeringMode, followUpMode := settings.GetSteeringMode(), settings.GetFollowUpMode()
 	w.Core.SteeringMode, w.Core.FollowUpMode = string(steeringMode), string(followUpMode)
 	w.Core.ForcedAllSteering = false
@@ -441,10 +467,14 @@ func (w *Worker) HandleCreate(ctx context.Context, payload json.RawMessage) Daem
 			break
 		}
 	}
-	w.Core.ScopedModels = make([]json.RawMessage, 0, len(scoped))
-	for _, model := range scoped {
-		if raw, e := json.Marshal(model); e == nil {
-			w.Core.ScopedModels = append(w.Core.ScopedModels, raw)
+	if len(restoredScopedModels) > 0 {
+		w.Core.ScopedModels = restoredScopedRows
+	} else {
+		w.Core.ScopedModels = make([]json.RawMessage, 0, len(scoped))
+		for _, model := range scoped {
+			if raw, e := json.Marshal(model); e == nil {
+				w.Core.ScopedModels = append(w.Core.ScopedModels, raw)
+			}
 		}
 	}
 	tierText, activeTierText := string(configuredTier), string(configuredTier)
@@ -464,6 +494,9 @@ func (w *Worker) HandleCreate(ctx context.Context, payload json.RawMessage) Daem
 	}
 	w.Core.ToolUseCount = store.ToolCallCount()
 	w.Mu.Unlock()
+	if engine, ok := w.Engine.(interface{ SetAutoCompactionEnabled(bool) }); ok {
+		engine.SetAutoCompactionEnabled(autoCompaction)
+	}
 	w.Engine.SetQueueModes(string(steeringMode), string(followUpMode))
 	w.sessionLease = lease
 	leaseOwned = true

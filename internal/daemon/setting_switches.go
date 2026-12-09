@@ -96,6 +96,11 @@ func (w *Worker) HandleSetScopedModels(payload json.RawMessage) DaemonResponse {
 	}
 	w.Mu.Lock()
 	defer w.Mu.Unlock()
+	if w.Core.Store != nil {
+		if _, err := w.Core.Store.PersistEntry("custom", sessionEntryFields(map[string]any{"customType": "scoped_models_setting", "data": value}), NowISO()); err != nil {
+			return responseFailure(nil, command, err.Error(), nil)
+		}
+	}
 	w.Core.ScopedModels = append([]json.RawMessage(nil), input.ScopedModels...)
 	return responseSuccess(nil, command, nil)
 }

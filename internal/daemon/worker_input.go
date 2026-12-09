@@ -1350,6 +1350,12 @@ func (w *Worker) HandleSetAutoCompaction(payload json.RawMessage) DaemonResponse
 		w.Mu.Unlock()
 		return responseFailure(nil, command, "Session is still initializing", nil)
 	}
+	if w.Core.Store != nil {
+		if _, err := w.Core.Store.PersistEntry("custom", sessionEntryFields(map[string]any{"customType": "auto_compaction_setting", "data": request.Enabled}), NowISO()); err != nil {
+			w.Mu.Unlock()
+			return responseFailure(nil, command, err.Error(), nil)
+		}
+	}
 	w.Core.AutoCompactionEnabled = request.Enabled
 	w.Mu.Unlock()
 	if engine, ok := w.Engine.(interface{ SetAutoCompactionEnabled(bool) }); ok {
