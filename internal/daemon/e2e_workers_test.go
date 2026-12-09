@@ -731,6 +731,54 @@ print("PYGOAL" + "SUCCESS")
 			t.Fatalf("session has %d worker descriptors, want 1", count)
 		}
 	})
+	t.Run("concurrent wake and open serialize on session file", func(t *testing.T) {
+		path := filepath.Join(dir, "concurrent-wake-open.jsonl")
+		writeWorkerSavedSession(t, path, "concurrent-wake-open")
+		payload, err := json.Marshal(map[string]any{"sessionPath": path, "config": map[string]any{"provider": "local", "model": "text", "cwd": dir}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		command := DaemonCommand{Type: "create", Payload: payload}
+		guard, err := supervisor.OpeningGuardForCreate(t.Context(), command)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer guard.Release()
+		blockedCtx, cancel := context.WithTimeout(t.Context(), 2*time.Second)
+		blocked := supervisor.launchSavedSession(blockedCtx, command, path)
+		cancel()
+		if blocked.Kind != WakeOutcomeFailed || !strings.Contains(blocked.Message, context.DeadlineExceeded.Error()) {
+			t.Fatalf("wake bypassed in-flight session open: %+v", blocked)
+		}
+		guard.Release()
+		start := make(chan struct{})
+		woken := make(chan WakeOutcome, 1)
+		type openResult struct {
+			summary json.RawMessage
+			err     error
+		}
+		opened := make(chan openResult, 1)
+		go func() { <-start; woken <- supervisor.launchSavedSession(t.Context(), command, path) }()
+		go func() {
+			<-start
+			summary, err := supervisor.HandleCreate(t.Context(), command, "test", supervisor.liveReuseOperations())
+			opened <- openResult{summary, err}
+		}()
+		close(start)
+		wake, open := <-woken, <-opened
+		if wake.Kind != WakeOutcomeWoken || wake.Resident == nil || open.err != nil {
+			t.Fatalf("wake=%+v open=%s err=%v", wake, open.summary, open.err)
+		}
+		var summary struct {
+			ActiveSessionID string `json:"activeSessionId"`
+		}
+		if err := json.Unmarshal(open.summary, &summary); err != nil || summary.ActiveSessionID != wake.Resident.WorkerID {
+			t.Fatalf("wake worker=%s open=%s err=%v", wake.Resident.WorkerID, open.summary, err)
+		}
+		if workers := supervisor.registry.ListBySessionFile(path); len(workers) != 1 {
+			t.Fatalf("session has %d workers, want one", len(workers))
+		}
+	})
 	f.t = t
 }
 
