@@ -1,4 +1,4 @@
-// Pure parsing of the `factory_activity` graph reply (`{runs: [...]}`), after crates/bh-tui/src/factory_view.rs.
+// Pure parsing of the `factory_activity` graph reply (`{runs: [...]}`).
 export type FactoryNode = { status: string; entriesUsed: number; maxEntries: number; running: number; queued: number; error?: string };
 export type FactoryRun = {
   runId: string; specId: string; name: string; state: string; elapsedMs: number; running: number; settled: number;

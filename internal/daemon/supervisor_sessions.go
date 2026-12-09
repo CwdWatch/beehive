@@ -509,28 +509,24 @@ func (s *Supervisor) HandleCreate(ctx context.Context, command DaemonCommand, cl
 	if opening != nil {
 		defer opening.Release()
 	}
+	target, err := CreateTarget(command)
+	if err != nil {
+		return nil, err
+	}
+	adopted := ""
+	if target != "" {
+		adopted, err = s.adoptDescriptorForSessionFile(ctx, target)
+		if err != nil {
+			return nil, err
+		}
+	}
 	if summary, reused, err := s.ReuseLiveWorkerForCreate(ctx, command, clientID, reuse); err != nil {
 		return nil, err
 	} else if reused {
 		return summary, nil
 	}
-	target, err := CreateTarget(command)
-	if err != nil {
-		return nil, err
-	}
-	if target != "" {
-		adopted, err := s.adoptDescriptorForSessionFile(ctx, target)
-		if err != nil {
-			return nil, err
-		}
-		if adopted != "" {
-			if summary, reused, err := s.ReuseLiveWorkerForCreate(ctx, command, clientID, reuse); err != nil {
-				return nil, err
-			} else if reused {
-				return summary, nil
-			}
-			return nil, fmt.Errorf("reopened worker %s is unavailable", adopted)
-		}
+	if adopted != "" {
+		return nil, fmt.Errorf("reopened worker %s is unavailable", adopted)
 	}
 	reservation, err := s.ReserveSubagentCreateName(command)
 	if err != nil {
@@ -884,10 +880,12 @@ func (s *Supervisor) workerSummary(ctx context.Context, resident *ResidentWorker
 // the session keeps its active id and its saved queue instead of starting a fresh worker. It
 // returns the adopted worker id, or "" when no descriptor belongs to the file.
 func (s *Supervisor) adoptDescriptorForSessionFile(ctx context.Context, target string) (string, error) {
-	descriptors, err := LoadDescriptors(s.descriptorDir, s.options.SocketPath)
+	descriptors, err := loadDescriptors(s.descriptorDir, s.options.SocketPath, target)
 	if err != nil {
 		return "", err
 	}
+	var newest *persistedWorkerDescriptor
+	var newestModified time.Time
 	for _, descriptor := range descriptors {
 		path := filepath.Join(s.descriptorDir, descriptor.WorkerID+".json")
 		file := descriptor.SessionFile
@@ -897,11 +895,21 @@ func (s *Supervisor) adoptDescriptorForSessionFile(ctx context.Context, target s
 		if file == "" || CanonicalSessionPath(file) != CanonicalSessionPath(target) || descriptor.StopRequestedAt != nil {
 			continue
 		}
-		outcome := s.adoptPersistedWorkerWithIntent(ctx, path, descriptor, adoptionForOpen)
-		if outcome != AdoptionAdoptedLive && outcome != AdoptionRevived {
-			return "", fmt.Errorf("could not reopen session %q using worker %s", target, descriptor.WorkerID)
+		info, err := os.Stat(path)
+		if err != nil {
+			return "", fmt.Errorf("stat worker descriptor %s: %w", path, err)
 		}
-		return descriptor.WorkerID, nil
+		if newest == nil || info.ModTime().After(newestModified) {
+			newest = &persistedWorkerDescriptor{Path: path, Descriptor: descriptor}
+			newestModified = info.ModTime()
+		}
+	}
+	if newest != nil {
+		outcome := s.adoptPersistedWorkerWithIntent(ctx, newest.Path, newest.Descriptor, adoptionForOpen)
+		if outcome != AdoptionAdoptedLive && outcome != AdoptionRevived {
+			return "", fmt.Errorf("could not reopen session %q using worker %s", target, newest.Descriptor.WorkerID)
+		}
+		return newest.Descriptor.WorkerID, nil
 	}
 	return "", nil
 }

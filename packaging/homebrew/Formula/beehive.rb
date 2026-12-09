@@ -35,7 +35,7 @@ class Beehive < Formula
     system "go", "build", "-trimpath", "-ldflags",
       "-X github.com/csmoke66/beehive/internal/cli.Version=#{version}",
       "-o", "beehive", "./cmd/beehive"
-    # The shipped payload set (assemble_artifacts.py STAGED_ENTRIES): the
+    # The shipped payload set (scripts/package_release.py): the
     # binary plus the kernel runtime, skills, and the bundled catalog
     # assets it resolves beside its executable.
     libexec.install "beehive"
