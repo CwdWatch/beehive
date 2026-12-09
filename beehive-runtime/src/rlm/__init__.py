@@ -803,11 +803,16 @@ class _HarnessProxy:
     Other resolution failures propagate rather than producing volatile writes.
     """
     _unpersisted: HarnessState | None = None
+    _disabled: HarnessState | None = None
 
     def _resolve(self) -> HarnessState:
         try:
             return get_harness_state()
         except RuntimeError as exc:
+            if str(exc) == "Harness refinements are disabled in /settings":
+                if _HarnessProxy._disabled is None:
+                    _HarnessProxy._disabled = HarnessState(in_memory=True)
+                return _HarnessProxy._disabled
             if "Local harness state requires" in str(exc):
                 if _HarnessProxy._unpersisted is None:
                     _HarnessProxy._unpersisted = HarnessState(
