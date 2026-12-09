@@ -28,7 +28,8 @@ async def run(path: str, old_str: str, new_str: str) -> str:
     filepath = Path(path).expanduser()
     if not filepath.exists():
         raise FileNotFoundError(f"{path} not found")
-    content = filepath.read_text(encoding="utf-8")
+    with filepath.open("r", encoding="utf-8", newline="") as file:
+        content = file.read()
     count = content.count(old_str)
     if count == 0:
         raise ValueError(f"string not found in {path}")
@@ -39,7 +40,8 @@ async def run(path: str, old_str: str, new_str: str) -> str:
         )
     match_index = content.index(old_str)
     start_line = content.count("\n", 0, match_index) + 1
-    filepath.write_text(content.replace(old_str, new_str, 1), encoding="utf-8")
+    with filepath.open("w", encoding="utf-8", newline="") as file:
+        file.write(content.replace(old_str, new_str, 1))
     resolved_path = str(filepath.resolve())
     _emit_diff(resolved_path, old_str, new_str, start_line)
     return f"Edited {resolved_path}"
