@@ -114,7 +114,7 @@ func ReceiptFromWire(data map[string]any, input AgentMessageInput) (AgentMessage
 	return AgentMessageReceipt{ID: id, Target: resolved, TargetSessionID: targetString(target, "sessionId"), TargetSessionName: targetString(target, "sessionName"), TargetRuntimeKind: targetString(target, "runtimeKind"), Message: input.Message, DeliveryStatus: status, DeliveryMode: mode, ReceiverRole: receiverRole, DeliveredAt: targetString(data, "deliveredAt"), QueuedAt: targetString(data, "queuedAt")}, true
 }
 func (c *LinkAgentMessageController) Family() ([]core.AgentFamilyMember, error) {
-	data, err := c.Link.RequestSuccess(map[string]any{"type": "list_agent_peers", "workerToken": c.WorkerToken}, 5*time.Second)
+	data, err := c.Link.RequestSuccess(map[string]any{"type": "list_agent_peers", "workerToken": c.WorkerToken, "view": "family_roster"}, 5*time.Second)
 	if err != nil {
 		return nil, err
 	}
@@ -122,7 +122,10 @@ func (c *LinkAgentMessageController) Family() ([]core.AgentFamilyMember, error) 
 	if !ok {
 		return nil, fmt.Errorf("Supervisor returned invalid agent peer roster")
 	}
-	sessions, _ := payload["peers"].([]any)
+	sessions, ok := payload["sessions"].([]any)
+	if !ok {
+		return nil, fmt.Errorf("Supervisor returned invalid agent family roster")
+	}
 	identity := c.identity()
 	children := []ChildRecord{}
 	if c.Children != nil {
