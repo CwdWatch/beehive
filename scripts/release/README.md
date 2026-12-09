@@ -64,7 +64,3 @@ For a local Go build, use the workflow's module mode:
 ```sh
 GOFLAGS=-mod=mod go build -o /dev/null ./cmd/beehive
 ```
-
-The repository also contains Rust-era packaging and publication helpers. They
-are not the Go tag promotion path described above; in particular,
-`release-publish.yml` is not called by the current `release.yml`.

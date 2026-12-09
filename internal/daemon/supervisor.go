@@ -35,6 +35,8 @@ type Supervisor struct {
 	launchDrain                admissionDrain
 	acceptExit                 atomic.Bool
 	shutdownNotify             chan struct{}
+	adoptionDone               chan struct{}
+	adoptionErr                error
 	openingFiles               map[string]*sync.Mutex
 	pendingSessionNames        map[string]struct{}
 	inputPauses                *SupervisorPauseTable
@@ -172,6 +174,7 @@ func (s *Supervisor) Run(ctx context.Context) error {
 		s.mu.Unlock()
 		return fmt.Errorf("restrict supervisor socket: %w", err)
 	}
+	s.adoptionDone = make(chan struct{})
 	s.listener = listener
 	identity, _ := os.Stat(s.options.SocketPath)
 	s.boundSocketIdentity = identity
@@ -216,11 +219,12 @@ func (s *Supervisor) Run(ctx context.Context) error {
 	}()
 	// Recovery runs concurrently with accept: adopted workers must be able to
 	// self-register while the descriptor scan is still in progress.
-	adopted := make(chan struct{})
+	adopted := s.adoptionDone
 	go func() {
 		defer close(adopted)
-		if err := s.AdoptPersistedWorkers(ctx); err != nil {
-			slogDaemonError("adopt persisted workers", err)
+		s.adoptionErr = s.AdoptPersistedWorkers(ctx)
+		if s.adoptionErr != nil {
+			slogDaemonError("adopt persisted workers", s.adoptionErr)
 		}
 	}()
 	go s.InstallSignalDrain(ctx)

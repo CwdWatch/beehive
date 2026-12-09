@@ -415,9 +415,11 @@ func (conn *codexWebsocketConn) readMessage() ([]byte, *WebSocketTransportError)
 }
 
 func websocketWorker(conn *codexWebsocketConn, id uint64) *codexWebsocketWorker {
-	worker := &codexWebsocketWorker{commands: make(chan websocketCommand, 1), connectionID: id, conn: conn, stop: make(chan struct{})}
+	// commands is unbuffered: a request is accepted only by a running worker loop, and the loop
+	// closes stop when it exits, so no request can be left waiting on a dead connection.
+	worker := &codexWebsocketWorker{commands: make(chan websocketCommand), connectionID: id, conn: conn, stop: make(chan struct{})}
 	go func() {
-		defer conn.Close()
+		defer worker.Close()
 		for {
 			var command websocketCommand
 			select {
