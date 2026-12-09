@@ -70,7 +70,7 @@ class InstallSeed(unittest.TestCase):
             for name in ("models.bundled.json", "mcp-services.bundled.json"):
                 (catalogs / name).write_text("{}")
             staged = base / "staged"
-            stage(root, binary, VERSION, staged, catalogs, "beehive", build="Go")
+            stage(root, binary, VERSION, staged, catalogs, "beehive")
             target = PLATFORMS[(platform.system(), platform.machine())]
             archive = base / f"beehive-{VERSION}-{target}.tar.gz"
             write_tar(staged, archive)

@@ -55,7 +55,7 @@ class ReleaseTagValidation(unittest.TestCase):
                     if tag.startswith("v"):
                         packed = subprocess.run(
                             [sys.executable, str(root / "scripts/package_release.py"),
-                             "--go-binary", "--version", tag[1:], "--platform", "linux-x64",
+                             "--version", tag[1:], "--platform", "linux-x64",
                              "--binary", str(Path(directory) / "missing"), "--out-dir", directory],
                             capture_output=True, text=True,
                         )
@@ -140,7 +140,7 @@ class GoDependencyLicenses(unittest.TestCase):
             for name in ("models.bundled.json", "mcp-services.bundled.json"):
                 (catalogs / name).write_text("{}")
             staged = base / "staged"
-            stage(root, binary, "1.2.3", staged, catalogs, "beehive", build="Go")
+            stage(root, binary, "1.2.3", staged, catalogs, "beehive")
             archive = base / "release.tar.gz"
             write_tar(staged, archive)
             with tarfile.open(archive) as tar:

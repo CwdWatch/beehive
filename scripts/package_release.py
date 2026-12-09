@@ -23,15 +23,9 @@ runtime (BEEHIVE_PACKAGE_DIR override, else the directory of the executable):
   workflows/ plugins/    default workflows and plugins install-rust.sh seeds into ~/.beehive
   docs/                  user-facing docs
 
-Run it as the packaging dry-run: it builds (or takes) the binary, stages,
-validates, version-pins, hashes, and tars the artifact locally. On Linux the
-native default splits the Cargo ELF into a separate shipped image and decoder;
-an explicit --binary requires its paired --decoder. The decoder stays outside
-the tarball and binaries.json. No network publishing happens here.
-
-`--go-binary --binary <path> --version <version>` stages a prebuilt Go binary
-with its checked-in catalogs. It probes the version only for native builds;
-cross-built binaries use the version stamped by the Go build step.
+The packer stages a prebuilt Go binary, verifies its version on native builds,
+and writes installer-compatible archives. Cross-built binaries use the version
+stamped by the Go build step. No network publishing happens here.
 
 `--catalog-assets <dir>` supplies the generated bundled catalog assets
 (scripts/release/bundle_catalog.py generates them); the packer hard-fails
@@ -54,27 +48,12 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 
-# The bundled-catalog validation gate lives in scripts/release/ (the same
-# code the assemble_artifacts.py pipeline packs with).
 sys.path.insert(0, str(ROOT / "scripts" / "release"))
 from bundle_catalog import BUNDLED_CATALOG_FILES, validate_bundled_catalog_dir  # noqa: E402
 from release.go_assets import GO_LICENSE_FILES, GO_TARGETS, REQUIRED_DIRS, REQUIRED_FILES  # noqa: E402
-# The shipped-content policy (runtime dev-only files, user-facing docs) lives
-# with the CI payload producer so the local dry-run and the published
-# tarball carry identical content; this packer imports it instead of
-# redefining it. verify_release.py already imports from the same module.
-# The Linux fail-closed decoder gates (strict binary+decoder pairing, DWARF
-# rejection, decoder leak guards) come from the same module too.
-from assemble_artifacts import (  # noqa: E402
-    RUNTIME_EXCLUDED_NAMES,
-    RUNTIME_EXCLUDED_SUFFIXES,
-    debug_sections,
-    decoder_facts,
-    fail_if_decoder_in_archive,
-    fail_if_decoder_in_tree,
-)
-# `--root` re-anchors asset discovery (workspace version, beehive-runtime,
-# skills, docs, README) so integration tests can package synthetic trees.
+
+RUNTIME_EXCLUDED_NAMES = {"test", "uv.lock"}
+RUNTIME_EXCLUDED_SUFFIXES = ()
 
 
 # The TS copy-binary-assets exclusion set: development caches never ship and
@@ -97,13 +76,8 @@ TREE_ASSETS = ("beehive-runtime", "skills", "workflows", "plugins")
 
 def parse_args(argv):
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    parser.add_argument("--version", help="release version (default: Go version)")
-    parser.add_argument("--binary", type=Path, help="stage this binary instead of building")
-    parser.add_argument("--decoder", type=Path, help="separate Linux decoder for --binary")
-    parser.add_argument("--go-binary", action="store_true",
-                        help="package a prebuilt Go binary and its checked-in catalogs")
-    parser.add_argument("--skip-build", action="store_true",
-                        help="reuse target/release/beehive without building")
+    parser.add_argument("--version", required=True, help="release version")
+    parser.add_argument("--binary", type=Path, required=True, help="prebuilt Go binary")
     parser.add_argument("--out-dir", type=Path, help="output directory (default: target/release-package)")
     parser.add_argument("--platform", help="platform tag (default: derived from this machine)")
     parser.add_argument("--root", type=Path, default=ROOT,
@@ -114,14 +88,6 @@ def parse_args(argv):
                              "scripts/release/bundle_catalog.py)")
     args = parser.parse_args(argv)
     return args
-
-
-def workspace_version(root):
-    text = (root / "internal/cli/config.go").read_text()
-    match = re.search(r'^var Version = "([^"]+)"', text, re.MULTILINE)
-    if match is None:
-        raise SystemExit("error: could not read the Go version")
-    return match.group(1)
 
 
 def release_platform():
@@ -190,7 +156,7 @@ def resolve_catalog_assets(args):
     return args.catalog_assets
 
 
-def stage(root, binary, version, stage_dir, catalog_assets, binary_name, *, build="Rust"):
+def stage(root, binary, version, stage_dir, catalog_assets, binary_name):
     stage_dir.mkdir(parents=True)
     staged_binary = stage_dir / binary_name
     shutil.copy2(binary, staged_binary)
@@ -210,20 +176,17 @@ def stage(root, binary, version, stage_dir, catalog_assets, binary_name, *, buil
     # The license ships with the binary (TS binaryAssets keeps LICENSE beside
     # it; the release pipeline packages it the same way).
     shutil.copy2(root / "LICENSE", stage_dir / "LICENSE")
-    if build == "Go":
-        for name in GO_LICENSE_FILES:
-            destination = stage_dir / name
-            destination.parent.mkdir(parents=True, exist_ok=True)
-            shutil.copy2(root / name, destination)
-    # The version manifest: the binary's runtime package.json (TS
-    # setBinaryVersion stamps the version here; cargo embeds it, so the
-    # manifest records the pin and the staged binary must agree with it).
+    for name in GO_LICENSE_FILES:
+        destination = stage_dir / name
+        destination.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copy2(root / name, destination)
+    # Record the version beside the binary.
     (stage_dir / "package.json").write_text(
         json.dumps(
             {
                 "name": "beehive",
                 "version": version,
-                "description": f"Beehive: the RLM coding agent ({build} build)",
+                "description": "Beehive: the RLM coding agent (Go build)",
                 "bin": {"beehive": binary_name},
                 "piConfig": {"name": "beehive", "configDir": ".beehive"},
             },
@@ -318,82 +281,41 @@ def write_tar(stage_dir, output):
 def main(argv=None):
     args = parse_args(argv)
     root = args.root.resolve()
-    if args.go_binary and (not args.binary or not args.version or args.decoder or args.skip_build):
-        raise SystemExit("error: --go-binary requires --binary and --version, without Rust build or decoder options")
-    version = args.version or workspace_version(root)
+    version = args.version
     tag = args.platform or release_platform()
-    if args.go_binary and (not re.fullmatch(r"[0-9]+\.[0-9]+\.[0-9]+(?:-beta[0-9A-Za-z.-]*)?", version)
-                           or not re.fullmatch(r"(?:linux|darwin)-(?:x64|arm64)", tag)):
+    if (not re.fullmatch(r"[0-9]+\.[0-9]+\.[0-9]+(?:-beta[0-9A-Za-z.-]*)?", version)
+            or tag not in GO_TARGETS):
         raise SystemExit("error: invalid Go release version or target platform")
     binary_name = "beehive"
     out_dir = (args.out_dir or root / "target" / "release-package").resolve()
     out_dir.mkdir(parents=True, exist_ok=True)
     stage_dir = out_dir / f"beehive-{version}-{tag}"
 
-    if args.binary:
-        binary = args.binary.resolve()
-        if not binary.is_file():
-            raise SystemExit(f"error: binary not found: {binary}")
-    elif args.skip_build:
-        binary = root / "target" / "release" / binary_name
-        if not binary.is_file():
-            raise SystemExit(f"error: no prebuilt binary at {binary}; drop --skip-build")
-    else:
-        print("building the release binary (cargo build --release -p bh-cli)…")
-        subprocess.run(["cargo", "build", "--release", "-p", "bh-cli"], cwd=ROOT, check=True)
-        binary = root / "target" / "release" / binary_name
-
-    if not args.go_binary and tag.startswith("linux-"):
-        if tag != release_platform():
-            raise SystemExit("error: Linux packager target must match the native host")
-        targets = {"linux-x64": "x86_64-unknown-linux-gnu",
-                   "linux-arm64": "aarch64-unknown-linux-gnu"}
-        if tag not in targets:
-            raise SystemExit(f"error: unsupported Linux platform: {tag}")
-        if not args.binary:
-            shipped_dir = root / "target" / "release" / "dist"
-            shipped = shipped_dir / "beehive"
-            target = targets[tag]
-            subprocess.run([sys.executable, str(ROOT / "scripts/release/split_debug.py"),
-                            "--binary", str(binary), "--shipped", str(shipped),
-                            "--out", str(shipped_dir), "--version", version,
-                            "--target", target], cwd=ROOT, check=True)
-            binary = shipped
-            args.decoder = shipped_dir / f"beehive-{version}-{tag}.debug.gz"
-        if args.decoder is None:
-            raise SystemExit("error: Linux --binary requires --decoder from split_debug.py")
-        if debug_sections(binary):
-            raise SystemExit(f"error: Linux shipped binary still has DWARF: {binary}")
-        decoder_facts(argparse.Namespace(target=targets[tag], version=version,
-                                        decoder=args.decoder, binary=binary))
-    elif args.decoder is not None:
-        raise SystemExit("error: decoder is only supported for Linux")
+    binary = args.binary.resolve()
+    if not binary.is_file():
+        raise SystemExit(f"error: binary not found: {binary}")
 
     if stage_dir.exists():
         shutil.rmtree(stage_dir)
-    if args.go_binary and args.catalog_assets is None:
-        # These are the same catalog bytes compiled into the Go binary; the Rust
-        # external-catalog gate applies to a separate, generated source format.
+    if args.catalog_assets is None:
+        # These are the same catalog bytes compiled into the Go binary.
         with tempfile.TemporaryDirectory() as catalogs:
             catalog_assets = Path(catalogs)
             for name in BUNDLED_CATALOG_FILES:
                 source = name.replace(".bundled.json", ".json")
                 shutil.copyfile(root / "catalog" / source, catalog_assets / name)
-            stage(root, binary, version, stage_dir, catalog_assets, binary_name, build="Go")
+            stage(root, binary, version, stage_dir, catalog_assets, binary_name)
     else:
         catalog_assets = resolve_catalog_assets(args)
-        stage(root, binary, version, stage_dir, catalog_assets, binary_name,
-              build="Go" if args.go_binary else "Rust")
+        stage(root, binary, version, stage_dir, catalog_assets, binary_name)
     validate(stage_dir, version, binary_name)
-    fail_if_decoder_in_tree(stage_dir)
-    if not args.go_binary or tag == release_platform():
+    if tag == release_platform():
         pin_version(binary, stage_dir, version, binary_name)
 
     archive = out_dir / f"{stage_dir.name}.tar.gz"
     if archive.exists():
         archive.unlink()
     write_tar(stage_dir, archive)
-    fail_if_decoder_in_archive(archive)
 
     archive_sha = sha256_file(archive)
     executable_sha = sha256_file(stage_dir / binary_name)
@@ -408,13 +330,11 @@ def main(argv=None):
             }
         ],
     }
-    if args.go_binary:
-        manifest["binaries"][0].update(version=f"v{version}", target=GO_TARGETS[tag])
+    manifest["binaries"][0].update(version=f"v{version}", target=GO_TARGETS[tag])
     (out_dir / "binaries.json").write_text(json.dumps(manifest, indent=2) + "\n")
     checksum = f"{archive_sha}  {archive.name}\n"
     (out_dir / "SHA256SUMS").write_text(checksum)
-    if args.go_binary:
-        (out_dir / f"{archive.name}.sha256").write_text(checksum)
+    (out_dir / f"{archive.name}.sha256").write_text(checksum)
 
     print(f"Created {archive}")
     print(f"Created {out_dir / 'binaries.json'}")
