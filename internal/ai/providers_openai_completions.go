@@ -19,39 +19,26 @@ type OpenAICompatSettings struct {
 	MaxTokensField                                                                              string
 	RequiresToolResultName, RequiresAssistantAfterToolResult, RequiresThinkingAsText            bool
 	RequiresReasoningContentOnAssistantMessages, SupportsStrictMode, SupportsLongCacheRetention bool
-	SendSessionAffinityHeaders, ZAIToolStream                                                   bool
+	SendSessionAffinityHeaders                                                                  bool
 	ThinkingFormat                                                                              string
 	CacheControlFormat                                                                          string
 	OpenRouterRouting                                                                           *OpenRouterRouting
-	VercelGatewayRouting                                                                        *VercelGatewayRouting
 }
 
 func DetectOpenAICompat(provider, baseURL, modelID string) OpenAICompatSettings {
-	isZai := provider == "zai" || strings.Contains(baseURL, "api.z.ai")
-	isMoon := provider == "moonshotai" || provider == "moonshotai-cn" || strings.Contains(baseURL, "api.moonshot.")
-	isCFWorkers := provider == "cloudflare-workers-ai" || strings.Contains(baseURL, "api.cloudflare.com")
-	isCFAIGateway := provider == "cloudflare-ai-gateway" || strings.Contains(baseURL, "gateway.ai.cloudflare.com")
-	nonstandard := provider == "cerebras" || strings.Contains(baseURL, "cerebras.ai") || provider == "xai" || strings.Contains(baseURL, "api.x.ai") || strings.Contains(baseURL, "chutes.ai") || strings.Contains(baseURL, "deepseek.com") || isZai || isMoon || provider == "opencode" || strings.Contains(baseURL, "opencode.ai") || isCFWorkers || isCFAIGateway
 	format := "openai"
 	switch {
 	case provider == "deepseek" || strings.Contains(baseURL, "deepseek.com"):
 		format = "deepseek"
-	case isZai:
-		format = "zai"
 	case provider == "openrouter" || strings.Contains(baseURL, "openrouter.ai"):
 		format = "openrouter"
 	}
-	return OpenAICompatSettings{SupportsStore: !nonstandard, SupportsDeveloperRole: !nonstandard, SupportsReasoningEffort: provider != "xai" && !strings.Contains(baseURL, "api.x.ai") && !isZai && !isMoon && !isCFAIGateway, SupportsUsageInStreaming: true, MaxTokensField: func() string {
-		if strings.Contains(baseURL, "chutes.ai") || isMoon || isCFAIGateway {
-			return "max_tokens"
-		}
-		return "max_completion_tokens"
-	}(), RequiresReasoningContentOnAssistantMessages: format == "deepseek", SupportsStrictMode: !isMoon && !isCFAIGateway, SupportsLongCacheRetention: !isCFWorkers && !isCFAIGateway, ThinkingFormat: format, CacheControlFormat: func() string {
-		if provider == "openrouter" && strings.HasPrefix(modelID, "anthropic/") {
-			return "anthropic"
-		}
-		return ""
-	}()}
+	nonstandard := format == "deepseek"
+	cacheControl := ""
+	if provider == "openrouter" && strings.HasPrefix(modelID, "anthropic/") {
+		cacheControl = "anthropic"
+	}
+	return OpenAICompatSettings{SupportsStore: !nonstandard, SupportsDeveloperRole: !nonstandard, SupportsReasoningEffort: true, SupportsUsageInStreaming: true, MaxTokensField: "max_completion_tokens", RequiresReasoningContentOnAssistantMessages: nonstandard, SupportsStrictMode: true, SupportsLongCacheRetention: true, ThinkingFormat: format, CacheControlFormat: cacheControl}
 }
 
 // GetOpenAICompat applies the model's explicit completions settings over detected defaults.
@@ -104,11 +91,7 @@ func GetOpenAICompat(model *Model) OpenAICompatSettings {
 	if c.SupportsLongCacheRetention != nil {
 		detected.SupportsLongCacheRetention = *c.SupportsLongCacheRetention
 	}
-	if c.ZaiToolStream != nil {
-		detected.ZAIToolStream = *c.ZaiToolStream
-	}
 	detected.OpenRouterRouting = c.OpenRouterRouting
-	detected.VercelGatewayRouting = c.VercelGatewayRouting
 	if c.CacheControlFormat != nil {
 		detected.CacheControlFormat = string(*c.CacheControlFormat)
 	}

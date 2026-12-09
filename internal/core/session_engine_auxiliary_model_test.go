@@ -9,7 +9,7 @@ import (
 	"github.com/csmoke66/beehive/internal/types"
 )
 
-const testAuxiliaryModels = `{"providers":{"testaux":{"baseUrl":"http://localhost:9","apiKey":"aux-key","api":"openai-completions","models":[{"id":"aux-model","name":"Aux Model","contextWindow":128000,"maxTokens":100}]}}}`
+const testAuxiliaryModels = `{"providers":{"deepseek":{"baseUrl":"http://localhost:9","apiKey":"aux-key","api":"openai-completions","models":[{"id":"aux-model","name":"Aux Model","contextWindow":128000,"maxTokens":100}]}}}`
 
 func auxiliaryTestContext(t *testing.T, settings, models string) AuxiliaryModelContext {
 	t.Helper()
@@ -23,17 +23,17 @@ func auxiliaryTestContext(t *testing.T, settings, models string) AuxiliaryModelC
 	return AuxiliaryModelContext{Cwd: dir, AgentDir: dir}
 }
 func TestResolveAuxiliaryModelRoutesAuthenticatedCustomModel(t *testing.T) {
-	ctx := auxiliaryTestContext(t, `{"auxiliaryModel":"testaux/aux-model","allowedModels":["testaux/aux-model"]}`, testAuxiliaryModels)
-	session := types.Model{ID: "session", Provider: "session-provider", ContextWindow: 64000}
+	ctx := auxiliaryTestContext(t, `{"auxiliaryModel":"deepseek/aux-model","allowedModels":["deepseek/aux-model"]}`, testAuxiliaryModels)
+	session := types.Model{ID: "session", Provider: "openai", ContextWindow: 64000}
 	r := ResolveAuxiliaryModel(ctx, "compaction", session, nil, nil)
-	if r.Model.Provider != "testaux" || r.Model.ID != "aux-model" || r.APIKey == nil || *r.APIKey != "aux-key" {
+	if r.Model.Provider != "deepseek" || r.Model.ID != "aux-model" || r.APIKey == nil || *r.APIKey != "aux-key" {
 		t.Fatalf("resolved target %#v", r)
 	}
 }
 func TestResolveAuxiliaryModelUsesRegistryRequestAuth(t *testing.T) {
 	t.Setenv("BEEHIVE_TEST_AUX_KEY", "fixture-key")
 	models := strings.Replace(testAuxiliaryModels, `"apiKey":"aux-key"`, `"apiKey":"BEEHIVE_TEST_AUX_KEY","authHeader":true`, 1)
-	ctx := auxiliaryTestContext(t, `{"auxiliaryModel":"testaux/aux-model"}`, models)
+	ctx := auxiliaryTestContext(t, `{"auxiliaryModel":"deepseek/aux-model"}`, models)
 	r := ResolveAuxiliaryModel(ctx, "compaction", types.Model{ID: "session"}, nil, nil)
 	if r.Model.ID != "aux-model" || r.APIKey == nil || *r.APIKey != "fixture-key" || r.Headers["Authorization"] != "Bearer fixture-key" {
 		t.Fatal("auxiliary model did not use the registry's resolved request auth")
@@ -41,14 +41,14 @@ func TestResolveAuxiliaryModelUsesRegistryRequestAuth(t *testing.T) {
 }
 
 func TestResolveAuxiliaryModelFallbackConditions(t *testing.T) {
-	session := types.Model{ID: "session", Provider: "session-provider", ContextWindow: 64000}
+	session := types.Model{ID: "session", Provider: "openai", ContextWindow: 64000}
 	tests := []struct {
 		name, settings string
 		required       *uint64
 	}{
 		{"unknown selector", `{"auxiliaryModel":"missing/model"}`, nil},
-		{"allowlist refusal", `{"auxiliaryModel":"testaux/aux-model","allowedModels":["other/model"]}`, nil},
-		{"too small window", `{"auxiliaryModel":"testaux/aux-model"}`, ptrU64(128001)},
+		{"allowlist refusal", `{"auxiliaryModel":"deepseek/aux-model","allowedModels":["other/model"]}`, nil},
+		{"too small window", `{"auxiliaryModel":"deepseek/aux-model"}`, ptrU64(128001)},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -61,9 +61,9 @@ func TestResolveAuxiliaryModelFallbackConditions(t *testing.T) {
 	}
 }
 func TestSessionFallbackKeepsSessionKeyAndMergedHeaders(t *testing.T) {
-	models := `{"providers":{"session-provider":{"baseUrl":"http://localhost:9","apiKey":"configured","api":"openai-completions","headers":{"X-Route":"route-1"},"models":[{"id":"session","name":"Session"}]}}}`
+	models := `{"providers":{"openai":{"baseUrl":"http://localhost:9","apiKey":"configured","api":"openai-completions","headers":{"X-Route":"route-1"},"models":[{"id":"session","name":"Session"}]}}}`
 	ctx := auxiliaryTestContext(t, `{}`, models)
-	session := types.Model{ID: "session", Provider: "session-provider", Headers: map[string]string{"X-Model": "model"}}
+	session := types.Model{ID: "session", Provider: "openai", Headers: map[string]string{"X-Model": "model"}}
 	key := "session-override"
 	r := SessionFallbackWithHeaders(ctx, session, &key)
 	if r.APIKey == nil || *r.APIKey != key {

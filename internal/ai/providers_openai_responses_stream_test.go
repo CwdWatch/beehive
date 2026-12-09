@@ -88,9 +88,6 @@ func TestResponsesProcessorPublishesTextToolAndCompletion(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	if err := processor.Finish(); err != nil {
-		t.Fatal(err)
-	}
 	result := processor.finish(ResponsesStreamHooks{})
 	if result.ResponseID == nil || *result.ResponseID != "r1" || result.Content[0].Text == nil || result.Content[0].Text.Text != "hello" || result.StopReason != "stop" {
 		t.Fatalf("message=%#v", result)

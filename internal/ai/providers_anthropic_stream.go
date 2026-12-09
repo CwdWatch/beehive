@@ -13,6 +13,29 @@ import (
 	"time"
 )
 
+var anthropicReadTimeout = providerReadTimeout
+
+type anthropicBodyReader struct {
+	response *HttpResponse
+	pending  []byte
+}
+
+func (r *anthropicBodyReader) Read(p []byte) (int, error) {
+	if len(r.pending) == 0 {
+		chunk, ok, err := r.response.NextBytes()
+		if err != nil {
+			return 0, err
+		}
+		if !ok {
+			return 0, io.EOF
+		}
+		r.pending = chunk
+	}
+	n := copy(p, r.pending)
+	r.pending = r.pending[n:]
+	return n, nil
+}
+
 var anthropicMessageEvents = map[string]bool{"message_start": true, "message_delta": true, "message_stop": true, "content_block_start": true, "content_block_delta": true, "content_block_stop": true}
 
 type anthropicBlockState struct {
@@ -110,10 +133,10 @@ func streamAnthropic(model Model, input Context, options *AnthropicOptions) *Ass
 		}
 		if isOAuth {
 			req.Header.Set("Authorization", "Bearer "+*apiKey)
-		} else if model.Provider != "cloudflare-ai-gateway" && model.Provider != "github-copilot" {
+		} else {
 			req.Header.Set("x-api-key", *apiKey)
 		}
-		response, err := http.DefaultClient.Do(req)
+		response, err := doProviderRequest(req)
 		if err != nil {
 			if ctx.Err() != nil {
 				output.StopReason = types.StopReasonAborted
@@ -146,6 +169,12 @@ func streamAnthropic(model Model, input Context, options *AnthropicOptions) *Ass
 			raw, _ := io.ReadAll(response.Body)
 			output.StopReason = types.StopReasonError
 			output.ErrorMessage = stringPointer(anthropicHTTPError(response.StatusCode, string(raw)))
+			headers := make(map[string]string, len(response.Header))
+			for key := range response.Header {
+				headers[key] = response.Header.Get(key)
+			}
+			failure := ProviderErrorFromHTTPStatusBody(uint16(response.StatusCode), string(raw), headers)
+			RecordStreamFailure(model.Provider, model.ID, model.Api, &output, &failure)
 			emitAnthropicEvent(writer, "error", map[string]any{"reason": "error", "error": output})
 			writer.End(&output)
 			return
@@ -159,7 +188,7 @@ func streamAnthropic(model Model, input Context, options *AnthropicOptions) *Ass
 		sawStart, sawStop := false, false
 		eventName := ""
 		data := make([]string, 0)
-		scanner := bufio.NewScanner(response.Body)
+		scanner := bufio.NewScanner(&anthropicBodyReader{response: &HttpResponse{body: response.Body, ctx: ctx, readTimeout: anthropicReadTimeout}})
 		scanner.Buffer(make([]byte, 4096), 8*1024*1024)
 		flush := func() bool {
 			if eventName == "" && len(data) == 0 {
@@ -224,7 +253,7 @@ func streamAnthropic(model Model, input Context, options *AnthropicOptions) *Ass
 			output.StopReason = types.StopReasonError
 			output.ErrorMessage = stringPointer(err.Error())
 		}
-		if sawStart && !sawStop && output.StopReason != types.StopReasonError {
+		if sawStart && !sawStop && output.StopReason != types.StopReasonError && output.StopReason != types.StopReasonAborted {
 			output.StopReason = types.StopReasonError
 			output.ErrorMessage = stringPointer("Anthropic stream ended before message_stop")
 		}
@@ -426,6 +455,9 @@ func handleAnthropicEvent(event map[string]json.RawMessage, out *AssistantMessag
 				out.ErrorMessage = stringPointer(StreamFailureFromStopReason(&stopReason, nil).Message)
 			}
 			if stopReason == "refusal" {
+				failure := StreamFailureFromStopReason(&stopReason, nil)
+				diagnostic, _ := json.Marshal(failure.Info)
+				AppendAssistantMessageDiagnostic(out, CreateAssistantMessageDiagnostic("provider_stream_failure", nil, diagnostic))
 				details := types.NewOrderedObject()
 				for key, value := range delta {
 					if key != "stop_reason" && key != "stop_sequence" {

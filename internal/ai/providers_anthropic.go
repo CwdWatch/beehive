@@ -294,37 +294,20 @@ func buildRequestHeaders(model *Model, apiKey string, interleavedThinking, useFi
 	}
 	modelHeaders := stringHeaders(model.Headers)
 	optionHeaders := stringHeaders(optionsHeaders)
-	var defaults map[string]any
-	switch model.Provider {
-	case "cloudflare-ai-gateway":
-		h := map[string]any{"accept": "application/json", "anthropic-dangerous-direct-browser-access": "true", "cf-aig-authorization": "Bearer " + apiKey, "x-api-key": nil, "Authorization": nil}
-		if beta != nil {
-			h["anthropic-beta"] = *beta
-		}
-		defaults = mergeHeaders(h, modelHeaders, optionHeaders)
-	case "github-copilot":
-		h := map[string]any{"accept": "application/json", "anthropic-dangerous-direct-browser-access": "true"}
-		if beta != nil {
-			h["anthropic-beta"] = *beta
-		}
-		defaults = mergeHeaders(h, modelHeaders, optionHeaders)
-	default:
-		h := map[string]any{"accept": "application/json", "anthropic-dangerous-direct-browser-access": "true"}
-		if oauth {
-			all := []string{"claude-code-20250219", oauthBeta}
-			all = append(all, betas...)
-			h["anthropic-beta"] = strings.Join(all, ",")
-			h["user-agent"] = "claude-cli/" + claudeCodeVersion
-			h["x-app"] = "cli"
-		} else if beta != nil {
-			h["anthropic-beta"] = *beta
-		}
-		defaults = mergeHeaders(h, modelHeaders, optionHeaders)
+	h := map[string]any{"accept": "application/json", "anthropic-dangerous-direct-browser-access": "true"}
+	if oauth {
+		all := []string{"claude-code-20250219", oauthBeta}
+		all = append(all, betas...)
+		h["anthropic-beta"] = strings.Join(all, ",")
+		h["user-agent"] = "claude-cli/" + claudeCodeVersion
+		h["x-app"] = "cli"
+	} else if beta != nil {
+		h["anthropic-beta"] = *beta
 	}
+	defaults := mergeHeaders(h, modelHeaders, optionHeaders)
 	pairs := headersToPairs(defaults)
-	ApplyOpenCodeHeaders(&pairs, model.Provider, sessionID)
 	pairs = append([][2]string{{"anthropic-version", anthropicVersion}}, pairs...)
-	if model.Provider == "cloudflare-ai-gateway" || model.Provider == "github-copilot" || oauth {
+	if oauth {
 		pairs = append(pairs, [2]string{"Authorization", "Bearer " + apiKey})
 	} else {
 		pairs = append(pairs, [2]string{"x-api-key", apiKey})

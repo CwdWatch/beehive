@@ -292,14 +292,6 @@ func responsesFailureMessage(event map[string]any) string {
 	return "Unknown error (no error details in response)"
 }
 
-// Finish enforces the xAI Responses protocol requirement for a terminal response event.
-func (s *ResponsesStreamState) Finish(provider string) error {
-	if provider == "xai" && !s.Terminal {
-		return fmt.Errorf("xAI Responses stream ended before a terminal response event")
-	}
-	return nil
-}
-
 func parseResponsesSSEEvent(data string) (map[string]any, error) {
 	parsed, err := ParseJSONWithRepair(data)
 	if err != nil {
@@ -598,9 +590,6 @@ func (p *ResponsesStreamProcessor) complete(event map[string]any) {
 			p.output.StopReasonRaw = &status
 		}
 	}
-	if p.model.Provider == "xai" {
-		p.restoreXAIReasoning(resp)
-	}
 	if usage, ok := resp["usage"].(map[string]any); ok {
 		p.applyUsage(usage)
 	}
@@ -613,35 +602,6 @@ func (p *ResponsesStreamProcessor) complete(event map[string]any) {
 		}
 	}
 }
-func (p *ResponsesStreamProcessor) restoreXAIReasoning(response map[string]any) {
-	output, _ := response["output"].([]any)
-	for _, raw := range output {
-		item, ok := raw.(map[string]any)
-		if !ok || item["type"] != "reasoning" {
-			continue
-		}
-		encrypted := item["encrypted_content"]
-		if encrypted == nil {
-			continue
-		}
-		id := responsesStringValue(item["id"])
-		for i := range p.output.Content {
-			block := &p.output.Content[i]
-			if block.Thinking == nil || block.Thinking.ThinkingSignature == nil {
-				continue
-			}
-			var stored map[string]any
-			if json.Unmarshal([]byte(*block.Thinking.ThinkingSignature), &stored) != nil || stored["id"] != id || stored["encrypted_content"] != nil {
-				continue
-			}
-			stored["encrypted_content"] = encrypted
-			b, _ := json.Marshal(stored)
-			sig := string(b)
-			block.Thinking.ThinkingSignature = &sig
-		}
-	}
-}
-
 func (p *ResponsesStreamProcessor) applyUsage(usage map[string]any) {
 	in := responseUint(usage["input_tokens"])
 	out := responseUint(usage["output_tokens"])
@@ -686,10 +646,9 @@ func responseUint(v any) uint64 {
 	}
 	return 0
 }
-func (p *ResponsesStreamProcessor) Finish() error { return p.state.Finish(p.model.Provider) }
-func responsesMustJSON(v any) json.RawMessage     { b, _ := json.Marshal(v); return b }
+func responsesMustJSON(v any) json.RawMessage { b, _ := json.Marshal(v); return b }
 
-// ResponsesRequest is the transport-independent request prepared by the OpenAI/Azure provider.
+// ResponsesRequest is the transport-independent request prepared by the OpenAI provider.
 type ResponsesRequest struct {
 	URL     string
 	Headers map[string]string
@@ -738,7 +697,7 @@ func StreamResponsesRequest(model Model, options StreamOptions, request Response
 	for k, v := range options.Headers {
 		req.Header.Set(k, v)
 	}
-	resp, err := http.DefaultClient.Do(req)
+	resp, err := doProviderRequest(req)
 	if err != nil {
 		return nil, err
 	}
@@ -805,10 +764,6 @@ func StreamResponsesRequest(model Model, options StreamOptions, request Response
 		return nil, err
 	}
 	if err := process(); err != nil {
-		processor.fail(err)
-		return nil, err
-	}
-	if err := processor.Finish(); err != nil {
 		processor.fail(err)
 		return nil, err
 	}

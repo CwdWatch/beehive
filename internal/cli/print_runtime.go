@@ -616,6 +616,9 @@ func selectHeadlessModel(options *RunOptions, manager *core.SessionManager, regi
 		}
 		return types.Model{}, fmt.Errorf("Configured default model %q is unavailable. Check settings.json, models.json, and provider authentication.", *savedModel)
 	}
+	if provider == nil {
+		provider = savedProvider
+	}
 	candidates := available
 	if provider != nil {
 		candidates = nil

@@ -19,7 +19,7 @@ func TestAIEnumWireValues(t *testing.T) {
 		t.Fatal("accepted unknown model input")
 	}
 	var provider KnownProvider
-	if err = json.Unmarshal([]byte(`"cloudflare-ai-gateway"`), &provider); err != nil || provider != KnownProviderCloudflareAiGateway {
+	if err = json.Unmarshal([]byte(`"orcarouter"`), &provider); err != nil || provider != KnownProviderOrcarouter {
 		t.Fatalf("provider=%q err=%v", provider, err)
 	}
 	var levels map[ModelThinkingLevel]*string

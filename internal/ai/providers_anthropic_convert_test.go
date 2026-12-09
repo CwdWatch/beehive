@@ -55,7 +55,7 @@ func TestNormalizeAnthropicToolCallID(t *testing.T) {
 	}
 }
 func TestMapAnthropicStopReason(t *testing.T) {
-	for reason, want := range map[string]StopReason{"end_turn": StopReasonStop, "pause_turn": StopReasonStop, "stop_sequence": StopReasonStop, "max_tokens": StopReasonLength, "tool_use": StopReasonToolUse, "refusal": StopReasonError, "sensitive": StopReasonError} {
+	for reason, want := range map[string]StopReason{"end_turn": types.StopReasonStop, "pause_turn": types.StopReasonStop, "stop_sequence": types.StopReasonStop, "max_tokens": types.StopReasonLength, "tool_use": types.StopReasonToolUse, "refusal": types.StopReasonError, "sensitive": types.StopReasonError} {
 		got, err := mapStopReason(reason)
 		if err != nil || got != want {
 			t.Fatalf("%s: %v %v", reason, got, err)
