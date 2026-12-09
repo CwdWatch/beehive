@@ -29,7 +29,16 @@ func (s *AgentCronJobStore) GetHeartbeat(activeSessionID string) *AgentCronJob {
 	return latest
 }
 func (s *AgentCronJobStore) singleHeartbeat(activeSessionID string) (*AgentCronJob, error) {
-	jobs := s.SessionHeartbeats(activeSessionID)
+	all, err := s.readJobsChecked()
+	if err != nil {
+		return nil, err
+	}
+	jobs := make([]AgentCronJob, 0)
+	for _, job := range all {
+		if job.ActiveSessionID == activeSessionID && job.Source != nil && *job.Source == "heartbeat" && (job.Status == JobStatusActive || job.Status == JobStatusPaused) {
+			jobs = append(jobs, job)
+		}
+	}
 	if len(jobs) > 1 {
 		return nil, fmt.Errorf("Multiple heartbeats: select one in /heartbeats.")
 	}
@@ -180,7 +189,10 @@ func (s *AgentCronJobStore) ManageHeartbeat(activeSessionID, id string, action H
 	if action != HeartbeatManagementPause && action != HeartbeatManagementResume && action != HeartbeatManagementStop {
 		return nil, fmt.Errorf("unknown heartbeat action")
 	}
-	jobs := s.readJobs()
+	jobs, err := s.readJobsChecked()
+	if err != nil {
+		return nil, err
+	}
 	nowISO := IsoFromMillis(now)
 	var updated *AgentCronJob
 	for i := range jobs {

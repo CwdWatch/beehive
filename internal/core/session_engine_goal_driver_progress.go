@@ -68,10 +68,21 @@ func (d *GoalDriver) progressGate(session *SessionManager, turn *agent.Assistant
 	newTurn := d.countedNoProgressTurnMS == nil || turn.Timestamp > *d.countedNoProgressTurnMS
 	if thisGoal {
 		if failure := TerminalProviderFailure(turn); failure != nil {
-			if err := d.recordFailedTurn(session, failure, stringPointerOrNil(ProviderStreamFailureKind(turn))); err != nil {
-				return false, err
+			kind := ProviderStreamFailureKind(turn)
+			if kind == "refusal" || kind == "safety" || ClassifyErrorMessage(*failure).Subtype == "refusal" {
+				if err := d.recordFailedTurn(session, failure, stringPointerOrNil(kind)); err != nil {
+					return false, err
+				}
+				return false, nil
 			}
-			return false, nil
+			if newTurn {
+				if err := d.recordFailedTurn(session, failure, stringPointerOrNil(kind)); err != nil {
+					return false, err
+				}
+				d.countedNoProgressTurnMS = int64Pointer(turn.Timestamp)
+				return false, nil
+			}
+			return true, nil
 		}
 	}
 	if thisGoal && newTurn {

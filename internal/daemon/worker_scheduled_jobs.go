@@ -203,7 +203,8 @@ func (w *Worker) QueueScheduledFire(ctx context.Context, job core.AgentCronJob) 
 		}
 	case <-ctx.Done():
 		if errors.Is(ctx.Err(), context.DeadlineExceeded) {
-			return ScheduledJobSkipped, nil
+			// The admitted item remains queued or running after this deadline.
+			return ScheduledJobRan, nil
 		}
 		if w.withdrawScheduledItem(func(item QueuedItem) bool {
 			return item.AdmissionID != nil && *item.AdmissionID == admissionID

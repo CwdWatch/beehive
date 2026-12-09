@@ -6,6 +6,22 @@ import (
 	"github.com/csmoke66/beehive/internal/types"
 )
 
+func TestGoalContinuationPersistenceFailureReturnsErrorDecision(t *testing.T) {
+	manager := NewSessionManager(t.TempDir())
+	engine := &SessionEngine{Session: &AgentSession{Session: manager}, GoalDriver: NewGoalDriver()}
+	if _, err := engine.GoalDriver.Start(manager, "work", nil); err != nil {
+		t.Fatal(err)
+	}
+	path := t.TempDir()
+	manager.persist = true
+	manager.flushed = true
+	manager.sessionFile = &path
+	decision := engine.ConsultGoalContinuation(ContinuationTriggerTurnEnd, GoalContinuationBlockers{})
+	if decision.Kind != "error" {
+		t.Fatalf("persistence failure was hidden: %+v", decision)
+	}
+}
+
 func TestGoalReloadSameTimelinePreservesInMemoryBudgetAndContinuation(t *testing.T) {
 	manager := NewSessionManager(t.TempDir())
 	driver := NewGoalDriver()

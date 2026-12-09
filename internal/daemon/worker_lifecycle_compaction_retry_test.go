@@ -53,3 +53,18 @@ func TestCompactionWaitFailureCanRetryAndResumeQueue(t *testing.T) {
 		t.Fatalf("replayed follow=%+v suspended=%v err=%v", follow, suspended, err)
 	}
 }
+
+func TestCompletedExternalCompactionResumesPendingInput(t *testing.T) {
+	base, err := NewScriptedEngine(json.RawMessage(`{}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	engine := &compactionOutcomeEngineForTest{ScriptedEngine: base, outcome: CompactionOutcome{Kind: "skipped", Message: "nothing to compact"}}
+	w := NewWorker(WorkerConfig{ActiveSessionID: "active"}, engine)
+	w.Core.Created = true
+	w.Core.FollowUp = []QueuedItem{{Message: "pending", QueueVisible: true}}
+	w.HandleCompaction(context.Background(), json.RawMessage(`{}`))
+	if w.Core.QueuedInputSuspended {
+		t.Fatal("completed compaction left pending input suspended")
+	}
+}
