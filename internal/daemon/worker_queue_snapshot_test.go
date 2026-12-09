@@ -7,6 +7,25 @@ import (
 	"testing"
 )
 
+func TestPromptRefusesFailedQueueCheckpoint(t *testing.T) {
+	dir := t.TempDir()
+	w := NewWorker(WorkerConfig{ActiveSessionID: "active", RecoveryJournalPath: filepath.Join(dir, "recovery")}, nil)
+	w.Core.Created = true
+	journal, err := w.recoveryJournalLocked()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer w.closeRecoveryJournal()
+	journal.path = dir
+	response := w.HandlePrompt(json.RawMessage(`{"message":"not durable"}`), false)
+	if response.Success {
+		t.Fatal("prompt accepted after queue checkpoint failed")
+	}
+	if len(w.Core.Steering) != 0 {
+		t.Fatalf("failed admission left queued work: %+v", w.Core.Steering)
+	}
+}
+
 func TestMixedQueueOrderingSurvivesWorkerCheckpoint(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "worker.jsonl")
 	journal, err := OpenWorkerRecoveryJournal(path)

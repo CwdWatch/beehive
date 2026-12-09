@@ -432,19 +432,24 @@ func (w *Worker) HandlePrompt(payload json.RawMessage, wait bool) DaemonResponse
 			}
 		}()
 	}
+	w.recoveryMu.Lock()
 	w.Mu.Lock()
 	if !w.Core.Created {
 		w.Mu.Unlock()
+		w.recoveryMu.Unlock()
 		return failure("Session is still initializing")
 	}
 	if w.Core.ShutdownRequested {
 		w.Mu.Unlock()
+		w.recoveryMu.Unlock()
 		return failure("Session is shutting down")
 	}
+	wasSuspended := w.Core.QueuedInputSuspended
 	if w.Core.QueuedInputSuspended && !w.Core.Busy {
 		var streamingBehavior *string
 		if err := json.Unmarshal(fields["streamingBehavior"], &streamingBehavior); err != nil || streamingBehavior == nil {
 			w.Mu.Unlock()
+			w.recoveryMu.Unlock()
 			return failure(QueuedInputSuspended)
 		}
 		w.Core.QueuedInputSuspended = false
@@ -458,6 +463,7 @@ func (w *Worker) HandlePrompt(payload json.RawMessage, wait bool) DaemonResponse
 	if admissionID != "" {
 		if !w.promptAdmissions.commit(admissionID) {
 			w.Mu.Unlock()
+			w.recoveryMu.Unlock()
 			return failure("Prompt admission was cancelled.")
 		}
 		item.AdmissionID = &admissionID
@@ -474,16 +480,27 @@ func (w *Worker) HandlePrompt(payload json.RawMessage, wait bool) DaemonResponse
 		done = make(chan TurnSettle, 1)
 		item.Done = done
 	}
+	oldSteering := append([]QueuedItem(nil), w.Core.Steering...)
+	oldFollowUp := append([]QueuedItem(nil), w.Core.FollowUp...)
 	w.Core.Enqueue(lane, item)
-	admissionQueued = admissionID != ""
-	close(w.stateChanged)
-	w.stateChanged = make(chan struct{})
-	w.Mu.Unlock()
 	operation := "steer_queued"
 	if lane == LaneFollowUp {
 		operation = "follow_up_queued"
 	}
-	w.checkpointQueueRecovery(QueueCheckpoint{Admitted: true, Operation: operation})
+	if journal := w.recoveryJournal; journal != nil {
+		if err := w.recordInboxQueue(journal, operation, true, w.Core.Steering, w.Core.FollowUp); err != nil {
+			w.Core.Steering, w.Core.FollowUp = oldSteering, oldFollowUp
+			w.Core.QueuedInputSuspended = wasSuspended
+			w.Mu.Unlock()
+			w.recoveryMu.Unlock()
+			return failure(fmt.Sprintf("Could not persist prompt: %v", err))
+		}
+	}
+	admissionQueued = admissionID != ""
+	close(w.stateChanged)
+	w.stateChanged = make(chan struct{})
+	w.Mu.Unlock()
+	w.recoveryMu.Unlock()
 	if busy {
 		w.emitActionUpdateFresh()
 	}
