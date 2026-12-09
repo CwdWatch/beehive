@@ -249,6 +249,7 @@ func (w *Worker) HandleAgentMessagesPause() DaemonResponse {
 	w.agentMessages.Pause(w.Core, inbox, inboxArrivalQueueKey)
 	hasWork := len(w.Core.Steering) > 0 || len(w.Core.FollowUp) > 0
 	w.Mu.Unlock()
+	w.checkpointQueueRecovery(QueueCheckpoint{Operation: "queue_purged"})
 	w.signalStateChanged()
 	if hasWork {
 		select {
@@ -277,6 +278,7 @@ func (w *Worker) HandleAgentMessagesClear() DaemonResponse {
 	data := ClearQueuedAgentMessages(w.Core, inbox, inboxArrivalQueueKey)
 	hasWork := len(w.Core.Steering) > 0 || len(w.Core.FollowUp) > 0
 	w.Mu.Unlock()
+	w.checkpointQueueRecovery(QueueCheckpoint{Operation: "queue_purged"})
 	w.signalStateChanged()
 	if hasWork {
 		select {
