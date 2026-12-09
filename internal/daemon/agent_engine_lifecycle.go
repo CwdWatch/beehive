@@ -677,6 +677,29 @@ func (e *AgentSessionEngine) registerExtraHostHandlers(handlers *core.HostReques
 			return nil, fmt.Errorf("unknown context op %v", data["op"])
 		}
 		result, err := e.link.RequestSuccess(command, 600*time.Second)
+		if err != nil && target != active && IsUnknownActiveSession(err.Error()) {
+			controller := NewLinkAgentMessageController(e.link, active, e.config.SupervisorLink.WorkerToken, &e.ownSummary, &e.ownSummaryMu, e.children)
+			family, familyErr := controller.Family()
+			if familyErr != nil {
+				return nil, fmt.Errorf("resolve session %q: %w", target, familyErr)
+			}
+			resolved := ""
+			for _, member := range family {
+				if member.MatchesSelector(target) || (target == "parent" && member.Relationship == core.AgentFamilyParent) {
+					if resolved != "" && resolved != member.ID {
+						return nil, fmt.Errorf("ambiguous family session %q", target)
+					}
+					resolved = member.ID
+				}
+			}
+			if resolved != "" {
+				if data["op"] == "compact" && resolved == active {
+					return nil, errors.New("use compact.run() to compact this session")
+				}
+				command["activeSessionId"] = resolved
+				result, err = e.link.RequestSuccess(command, 600*time.Second)
+			}
+		}
 		if err != nil {
 			return nil, err
 		}
