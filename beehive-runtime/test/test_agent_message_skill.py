@@ -23,6 +23,22 @@ class AgentMessageSkillTest(unittest.TestCase):
         self.assertEqual(host.await_args_list[0].args[1]["receiver_role"], "parent")
         self.assertEqual(host.await_args_list[1].args[1]["target"], "all")
 
+    def test_reply_and_context_advisory_propagate_receipts_and_errors(self) -> None:
+        spec = importlib.util.spec_from_file_location("agent_message_advisory", SKILL)
+        assert spec and spec.loader
+        module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+        receipt = {"deliveryStatus": "queued"}
+        host = AsyncMock(return_value=receipt)
+        with patch.object(module, "host_request", host), patch.object(module, "_emit_sent_message"):
+            self.assertEqual(asyncio.run(module.reply("done", priority="high")), receipt)
+            host.assert_awaited_with("agent_message.send", {"message": "done", "receiver_role": "parent", "receiver_name": None, "priority": "high"})
+            self.assertEqual(asyncio.run(module.remind_context("active", reason="release")), receipt)
+            host.assert_awaited_with("agent_message.remind_context", {"target": "active", "reason": "release"})
+            host.side_effect = RuntimeError("host failure")
+            with self.assertRaisesRegex(RuntimeError, "host failure"):
+                asyncio.run(module.reply("done"))
+
     def test_roled_selector_validation(self) -> None:
         spec = importlib.util.spec_from_file_location("agent_message_validation", SKILL)
         assert spec and spec.loader

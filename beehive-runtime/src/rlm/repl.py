@@ -111,8 +111,8 @@ _finishing_rid: str | None = None
 _handoff_interrupted = False
 
 
-def _send(event: dict[str, Any]) -> None:
-    """Write one protocol frame; the locked single write keeps frames atomic."""
+def _send(event: dict[str, Any]) -> bool:
+    """Write one protocol frame; return False if the protocol pipe fails."""
     data = (json.dumps(event, separators=(",", ":")) + "\n").encode()
     with _write_lock:
         view = memoryview(data)
@@ -124,6 +124,8 @@ def _send(event: dict[str, Any]) -> None:
                 os.write(_host_stderr_fd, f"rlm.repl: dropped protocol frame: {err}\n".encode())
             except OSError:
                 pass
+            return False
+    return True
 
 
 def _check_payload(event: str, data: dict[str, Any]) -> None:
@@ -216,7 +218,8 @@ async def host_request(data: dict[str, Any]) -> dict[str, Any]:
     future: asyncio.Future[dict[str, Any]] = _loop.create_future()
     _pending_host[rid] = future
     try:
-        _send({"event": "host_request", "id": rid, "data": data})
+        if _send({"event": "host_request", "id": rid, "data": data}) is False:
+            raise RuntimeError("host request failed to send: protocol connection closed")
         return await future
     finally:
         _pending_host.pop(rid, None)

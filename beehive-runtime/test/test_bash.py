@@ -44,6 +44,7 @@ class BashTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(activity_request("tail", activity_id, 1)["tail"], "second")
         self.assertEqual(activity_request("kill", activity_id)["killed"], True)
         await handle
+        await handle._wait_reaped()
         finished = next(
             row for row in activity_request("list")["activities"] if row["id"] == activity_id
         )
@@ -842,6 +843,79 @@ class PersistentBashTest(unittest.IsolatedAsyncioTestCase):
             self.assertLess(time.monotonic(), deadline)
             await asyncio.sleep(0.05)
 
+    def test_corrupt_persistent_record_does_not_hide_other_shells(self):
+        os.makedirs(self.home)
+        invalid = os.path.join(self.home, "bad.json")
+        with open(invalid, "w") as f:
+            f.write("{broken")
+        malformed = os.path.join(self.home, "malformed.json")
+        with open(malformed, "w") as f:
+            f.write('{}')
+        good = self.record("a" * 32, 424242, "proc:gone")
+        self.write_record(good)
+        stderr = io.StringIO()
+        with mock.patch.object(sys, "stderr", stderr):
+            records = bash_module._session_records(self.home, "own-session")
+        self.assertEqual(records, [good])
+        self.assertIn("bad.json", stderr.getvalue())
+        self.assertIn("malformed.json", stderr.getvalue())
+        self.assertTrue(os.path.exists(invalid))
+        self.assertTrue(os.path.exists(malformed))
+
+    async def test_unread_persistent_result_remains_listed_past_history_cap(self):
+        from collections import deque
+
+        evicted = threading.Event()
+
+        class TrackingOrder(deque):
+            def popleft(self):
+                value = super().popleft()
+                evicted.set()
+                return value
+
+        with mock.patch.object(bash_module, "_activity_handles", {}), \
+             mock.patch.object(bash_module, "_activity_order", TrackingOrder()), \
+             mock.patch.object(bash_module, "_ACTIVITY_HISTORY_CAP", 1):
+            first = bash("printf first", persistent=True)
+            second = bash("printf second", persistent=True)
+            self.pgids.extend((first.pid, second.pid))
+            self.assertTrue(await asyncio.wait_for(asyncio.to_thread(evicted.wait), 5))
+            self.assertEqual({h._activity_id for h in bash_module.persistent_shells()},
+                             {first._activity_id, second._activity_id})
+            await first
+            await second
+            self.assertLessEqual(len(bash_module.persistent_shells()), 1)
+
+    async def test_unread_persistent_result_survives_kernel_restart(self):
+        handle = bash("printf durable", persistent=True)
+        self.pgids.append(handle.pid)
+        self.assertTrue(await asyncio.wait_for(asyncio.to_thread(handle._done.wait), 5))
+        self.assertTrue(os.path.exists(os.path.join(self.home, f"{handle._activity_id}.json")))
+        # A fresh kernel reconstructs from the files, without reading the old handle.
+        with mock.patch.object(bash_module, "_reap_persistent_group", return_value=True):
+            bash_module._rehydrate_persistent_shells()
+            recovered = [h for h in bash_module.persistent_shells() if h._activity_id == handle._activity_id][-1]
+            self.assertEqual((await asyncio.wait_for(recovered, 5)).output, "durable")
+
+    async def test_rejected_persistent_completion_reports_failure(self):
+        from rlm import repl
+
+        handle = object.__new__(bash_module.PersistentBashHandle)
+        handle._wait = mock.AsyncMock(return_value=bash_module.BashResult(0, "result", 1.0))
+        handle._creating_cell_finished = None
+        handle._awaited_by_creating_cell = False
+        handle._result_consumed = False
+        handle.command = "echo result"
+        handle._pid = 123
+        stderr = io.StringIO()
+        with mock.patch.object(repl, "is_active", return_value=True), \
+             mock.patch.object(repl, "host_request", mock.AsyncMock(return_value={"status": "error", "error": "rejected"})), \
+             mock.patch.object(sys, "stderr", stderr):
+            await handle._notify_completion()
+        self.assertIn("not accepted", stderr.getvalue())
+        self.assertIn("rejected", stderr.getvalue())
+        self.assertIn("123", stderr.getvalue())
+
     async def test_systemd_scope_is_only_used_for_persistent_shells(self):
         runner = os.path.join(os.path.dirname(self.home), "systemd-run")
         with open(runner, "w") as f:
@@ -1063,6 +1137,19 @@ class PersistentBashTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual((await asyncio.wait_for(handle, 10)).exit_code, -1)
         self.assertIsNone(stranger.poll())
         await self.wait_for(lambda: self.files() == [])
+
+    async def test_missing_persistent_output_is_reported_and_record_retained(self):
+        shell_id = "d" * 32
+        gone = subprocess.Popen(["true"])
+        gone.wait()
+        self.write_record(self.record(shell_id, gone.pid, "proc:gone"), rc=0)
+        os.remove(os.path.join(self.home, f"{shell_id}.out"))
+        with mock.patch.object(bash_module, "_reap_persistent_group", return_value=True):
+            bash_module._rehydrate_persistent_shells()
+            handle = self.handle_for(gone.pid)
+            with self.assertRaises(FileNotFoundError):
+                await asyncio.wait_for(handle, 5)
+        self.assertTrue(os.path.exists(os.path.join(self.home, f"{shell_id}.json")))
 
     async def test_completed_file_errors_settle_waiters_and_leave_records_recoverable(self):
         for kind in ("output", "status"):
