@@ -95,17 +95,13 @@ func ReceiptFromWire(data map[string]any, input AgentMessageInput) (AgentMessage
 	if active != nil && *active != "" {
 		resolved = *active
 	}
-	status := "queued"
-	if raw, exists := data["deliveryStatus"]; exists {
-		value, ok := raw.(string)
-		if !ok || (value != "queued" && value != "delivered") {
-			return AgentMessageReceipt{}, false
-		}
-		status = value
+	status, ok := valueString(data["deliveryStatus"])
+	if !ok || (status != "queued" && status != "delivered") {
+		return AgentMessageReceipt{}, false
 	}
-	mode := "steer"
-	if s, _ := valueString(data["deliveryMode"]); s == "follow_up" {
-		mode = s
+	mode, ok := valueString(data["deliveryMode"])
+	if !ok || (mode != "steer" && mode != "follow_up") {
+		return AgentMessageReceipt{}, false
 	}
 	receiverRole := ""
 	if input.ReceiverRole != nil {
