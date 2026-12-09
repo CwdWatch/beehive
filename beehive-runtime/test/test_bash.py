@@ -1113,6 +1113,19 @@ class PersistentBashTest(unittest.IsolatedAsyncioTestCase):
         self.assertIsNone(stranger.poll())
         await self.wait_for(lambda: self.files() == [])
 
+    async def test_missing_persistent_output_is_reported_and_record_retained(self):
+        shell_id = "d" * 32
+        gone = subprocess.Popen(["true"])
+        gone.wait()
+        self.write_record(self.record(shell_id, gone.pid, "proc:gone"), rc=0)
+        os.remove(os.path.join(self.home, f"{shell_id}.out"))
+        with mock.patch.object(bash_module, "_reap_persistent_group", return_value=True):
+            bash_module._rehydrate_persistent_shells()
+            handle = self.handle_for(gone.pid)
+            with self.assertRaises(FileNotFoundError):
+                await asyncio.wait_for(handle, 5)
+        self.assertTrue(os.path.exists(os.path.join(self.home, f"{shell_id}.json")))
+
     async def test_completed_file_errors_settle_waiters_and_leave_records_recoverable(self):
         for kind in ("output", "status"):
             with self.subTest(kind=kind):

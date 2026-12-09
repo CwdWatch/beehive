@@ -1036,11 +1036,7 @@ class _OutputFile:
     def text(self) -> str:
         if self._kept is not None:
             return self._kept
-        try:
-            f = open(self._path, "rb")
-        except FileNotFoundError:
-            return ""
-        with f:
+        with open(self._path, "rb") as f:
             size = os.fstat(f.fileno()).st_size
             if size <= _HEAD_CAP + _TAIL_CAP:
                 return f.read(size).decode("utf-8", errors="replace")
