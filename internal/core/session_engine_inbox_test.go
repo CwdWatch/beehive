@@ -1,6 +1,7 @@
 package core
 
 import (
+	"bytes"
 	"encoding/json"
 	"os"
 	"path/filepath"
@@ -180,6 +181,19 @@ func TestInboxJournalRustBytesAndMalformedReplay(t *testing.T) {
 		t.Fatal(err)
 	}
 	reopened := OpenSessionInbox(dir)
+	if reopened.PersistenceError() == nil {
+		t.Fatal("corrupt journal must be reported")
+	}
+	if got, err := os.ReadFile(path); err != nil || string(got) != corrupt {
+		t.Fatalf("corrupt journal was overwritten: %q, %v", got, err)
+	}
+	var handlers HostRequestHandlers
+	RegisterInboxHostHandlers(reopened, &handlers)
+	count, _ := handlers.Get(InboxCountRequestType)
+	response, err := count(HostRequestPayload{})
+	if err != nil || !bytes.Contains(response, []byte("persistenceError")) {
+		t.Fatalf("inbox count hid journal corruption: %s, %v", response, err)
+	}
 	if got := reopened.WaitingMessages(); len(got) != 1 || got[0].Text != "keep" {
 		t.Fatalf("replay = %#v", got)
 	}

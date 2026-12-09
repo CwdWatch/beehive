@@ -487,15 +487,21 @@ func (s *SessionInbox) replay() {
 		return
 	}
 	for _, line := range bytes.Split(b, []byte{'\n'}) {
+		if len(bytes.TrimSpace(line)) == 0 {
+			continue
+		}
 		if !utf8.Valid(line) {
+			s.readable = false
 			continue
 		}
 		var fields map[string]json.RawMessage
 		if json.Unmarshal(line, &fields) != nil {
+			s.readable = false
 			continue
 		}
 		var kind string
 		if json.Unmarshal(fields["kind"], &kind) != nil {
+			s.readable = false
 			continue
 		}
 		required := []string{}
@@ -508,6 +514,10 @@ func (s *SessionInbox) replay() {
 			required = []string{"ids"}
 		case "counter":
 			required = []string{"nextId"}
+		case "drained":
+		default:
+			s.readable = false
+			continue
 		}
 		valid := true
 		for _, field := range required {
@@ -516,11 +526,13 @@ func (s *SessionInbox) replay() {
 			}
 		}
 		if !valid {
+			s.readable = false
 			continue
 		}
 		if kind == "read" {
 			var ids []json.RawMessage
 			if json.Unmarshal(fields["ids"], &ids) != nil {
+				s.readable = false
 				continue
 			}
 			for _, id := range ids {
@@ -529,6 +541,7 @@ func (s *SessionInbox) replay() {
 				}
 			}
 			if !valid {
+				s.readable = false
 				continue
 			}
 		}
@@ -542,12 +555,14 @@ func (s *SessionInbox) replay() {
 			}
 			cleaned, err := json.Marshal(messageFields)
 			if err != nil {
+				s.readable = false
 				continue
 			}
 			var message InboxMessage
 			decoder := json.NewDecoder(bytes.NewReader(cleaned))
 			decoder.UseNumber()
 			if decoder.Decode(&message) != nil {
+				s.readable = false
 				continue
 			}
 			if raw, ok := fields["meta"]; ok {
@@ -568,10 +583,13 @@ func (s *SessionInbox) replay() {
 			var id string
 			if json.Unmarshal(fields["id"], &id) == nil {
 				s.removeIDs(map[string]bool{id: true})
+			} else {
+				s.readable = false
 			}
 		case "read":
 			var values []string
 			if json.Unmarshal(fields["ids"], &values) != nil {
+				s.readable = false
 				continue
 			}
 			ids := make(map[string]bool, len(values))
@@ -581,7 +599,9 @@ func (s *SessionInbox) replay() {
 			s.removeIDs(ids)
 		case "counter":
 			var nextID uint64
-			if json.Unmarshal(fields["nextId"], &nextID) == nil && nextID > s.state.NextID {
+			if json.Unmarshal(fields["nextId"], &nextID) != nil {
+				s.readable = false
+			} else if nextID > s.state.NextID {
 				s.state.NextID = nextID
 			}
 		}
@@ -732,11 +752,19 @@ func RegisterInboxHostHandlers(inbox *SessionInbox, handlers *HostRequestHandler
 		if hook := inbox.ReadHook(); hook != nil {
 			hook(inbox)
 		}
-		return json.Marshal(map[string]any{"messages": messages, "drainedCount": len(messages)})
+		result := map[string]any{"messages": messages, "drainedCount": len(messages)}
+		if err := inbox.PersistenceError(); err != nil {
+			result["persistenceError"] = *err
+		}
+		return json.Marshal(result)
 	})
 	handlers.Register(InboxCountRequestType, func(HostRequestPayload) (json.RawMessage, error) {
 		count, oldest, classes := inbox.Count()
-		return json.Marshal(map[string]any{"count": count, "oldestArrivedAtMs": oldest, "classes": classes})
+		result := map[string]any{"count": count, "oldestArrivedAtMs": oldest, "classes": classes}
+		if err := inbox.PersistenceError(); err != nil {
+			result["persistenceError"] = *err
+		}
+		return json.Marshal(result)
 	})
 }
 
