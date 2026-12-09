@@ -86,6 +86,7 @@ func (f *e2eFixture) command(cmd map[string]any) map[string]any {
 }
 func TestE2EWorkersMessaging(t *testing.T) {
 	requests := make(chan string, 32)
+	stopProvider := make(chan struct{})
 	var spawnOnce, blockOnce, goalOnce, slashBusyOnce, goalAPIOnce, deleteOnce, nestedOnce, nestedChildOnce, siblingSetupOnce, siblingSendOnce, siblingPromptOnce, siblingAliasOnce atomic.Bool
 	deleteChildStarted := make(chan struct{}, 1)
 	releaseDeleteChild := make(chan struct{})
@@ -106,7 +107,10 @@ func TestE2EWorkersMessaging(t *testing.T) {
 		}
 		w.Header().Set("Content-Type", "text/event-stream")
 		if strings.Contains(string(body), "BLOCK_PARENT_TURN") && blockOnce.CompareAndSwap(false, true) {
-			<-r.Context().Done()
+			select {
+			case <-r.Context().Done():
+			case <-stopProvider:
+			}
 			return
 		}
 		if strings.Contains(string(body), "NESTED_GRANDCHILD_BLOCK") && !strings.Contains(string(body), "NESTED_CHILD_SPAWN") {
@@ -251,6 +255,7 @@ print("PYGOAL" + "SUCCESS")
 		fmt.Fprintf(w, "data: %s\n\ndata: [DONE]\n\n", event)
 	}))
 	defer provider.Close()
+	defer close(stopProvider)
 	dir := t.TempDir()
 	socket := filepath.Join(dir, "d.sock")
 	models := fmt.Sprintf(`{"providers":{"openai":{"api":"openai-completions","baseUrl":%q,"apiKey":"fixture","models":[{"id":"text","name":"Text"}]}}}`, provider.URL+"/v1")
@@ -482,6 +487,7 @@ print("PYGOAL" + "SUCCESS")
 		child := roster[0].(map[string]any)
 		childID := child["rlm_child_id"].(string)
 		childActiveID := child["active_session_id"].(string)
+		f.command(map[string]any{"type": "wait_for_idle", "activeSessionId": childActiveID})
 		grandchildren := f.command(map[string]any{"type": "get_rlm_children", "activeSessionId": childActiveID})["data"].(map[string]any)["children"].([]any)
 		grandActiveID := grandchildren[0].(map[string]any)["active_session_id"].(string)
 		f.command(map[string]any{"type": "prompt", "activeSessionId": childActiveID, "message": "NESTED_CHILD_BLOCK"})
@@ -672,14 +678,7 @@ print("PYGOAL" + "SUCCESS")
 	t.Run("message after abort", func(t *testing.T) {
 		f.t = t
 		f.command(map[string]any{"type": "prompt", "activeSessionId": id(parent), "message": "BLOCK_PARENT_TURN"})
-		select {
-		case body := <-requests:
-			if !strings.Contains(body, "BLOCK_PARENT_TURN") {
-				t.Fatal("unexpected request before abort")
-			}
-		case <-time.After(10 * time.Second):
-			t.Fatal("blocking request did not start")
-		}
+		nextRequestWith(t, requests, "BLOCK_PARENT_TURN")
 		f.command(map[string]any{"type": "abort", "activeSessionId": id(parent)})
 		f.command(map[string]any{"type": "wait_for_idle", "activeSessionId": id(parent)})
 		f.command(map[string]any{"type": "send_message", "fromActiveSessionId": id(children[0]), "targetActiveSessionId": id(parent), "message": "MESSAGE_AFTER_ABORT", "priority": "high"})
