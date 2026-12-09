@@ -261,6 +261,9 @@ func (e *AgentSessionEngine) mintGoalContinuation(ctx context.Context, trigger c
 		return nil, nil
 	}
 	decision := handles.AutonomousBoundary.Session.ConsultGoalContinuation(trigger, blockers)
+	if decision.Err != nil {
+		return nil, decision.Err
+	}
 	if decision.Message == nil {
 		if decision.BackoffWakeAt != nil {
 			if _, ok := e.ScheduleGoalBackoffWake(*decision.BackoffWakeAt); !ok {

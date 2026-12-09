@@ -109,11 +109,16 @@ func (w *Worker) handleHeartbeatManage(payload map[string]any) map[string]any {
 			}
 		}
 	} else {
-		mapped := core.HeartbeatManagementResume
-		if action == "pause" {
+		var mapped core.HeartbeatManagementAction
+		switch action {
+		case "pause":
 			mapped = core.HeartbeatManagementPause
-		} else if action == "stop" {
+		case "resume":
+			mapped = core.HeartbeatManagementResume
+		case "stop":
 			mapped = core.HeartbeatManagementStop
+		default:
+			return RPCError(nil, false, "heartbeat_manage", fmt.Sprintf("Unknown heartbeat action: %s", action))
 		}
 		job, err = w.scheduled.Store().ManageHeartbeat(active, id, mapped, core.NowMillis())
 	}
@@ -187,7 +192,10 @@ func (w *Worker) handleHeartbeatGet(payload map[string]any) map[string]any {
 	}
 	active, _ := payload["activeSessionId"].(string)
 	w.bindCurrentStoreArtifact()
-	jobs := w.scheduled.Store().SessionHeartbeats(active)
+	jobs, err := w.scheduled.Store().List()
+	if err != nil {
+		return RPCError(nil, false, "heartbeat_get", err.Error())
+	}
 	matches := make([]core.AgentCronJob, 0)
 	for _, job := range jobs {
 		if scheduledSessionHeartbeat(job, active) {
@@ -245,8 +253,10 @@ func (w *Worker) handleHeartbeatUpdate(payload map[string]any) map[string]any {
 		job, err = w.scheduled.Store().PauseHeartbeat(active, core.NowMillis())
 	case "resume":
 		job, err = w.scheduled.Store().ResumeHeartbeat(active, core.NowMillis())
-	default:
+	case "clear", "stop":
 		job, err = w.scheduled.Store().ClearHeartbeat(active, core.NowMillis())
+	default:
+		return RPCError(nil, false, "heartbeat_update", fmt.Sprintf("Unknown heartbeat action: %s", action))
 	}
 	if err != nil {
 		return RPCError(nil, false, "heartbeat_update", err.Error())
