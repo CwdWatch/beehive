@@ -62,7 +62,7 @@ func (w *Worker) queueChildTurnNotice(ctx context.Context, recovery bool) {
 	store, from := w.Core.Store, w.Core.ActiveSessionID
 	turnID, answer, pending := pendingChildTurnNotice(store.Branch())
 	w.Mu.Unlock()
-	if !pending && recovery {
+	if !pending && (recovery || strings.TrimSpace(answer) == "") {
 		return
 	}
 	go func() {
@@ -185,7 +185,9 @@ func pendingChildTurnNotice(rows []SessionStoreEntry) (string, string, bool) {
 			return "", "", false
 		}
 	}
-	return id, answer, id != ""
+	// A turn that ends without text is the child pausing for background work it will be woken
+	// for; notifying the parent about it only floods the parent's inbox.
+	return id, answer, id != "" && strings.TrimSpace(answer) != ""
 }
 
 func messageHasParentReceipt(value any) bool {

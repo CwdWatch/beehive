@@ -17,3 +17,4 @@
 - Fixed `/goal` freezing the session (and needing a daemon restart) when sent while the session was working, and subagents' automatic turn-end notices never reaching the parent.
 - Fixed a session with an active goal staying asleep after a daemon restart when it happened to be idle at the time.
 - Fixed a subagent failing to message its parent (`no parent agent matches receiver`) when the parent session was not running; the parent is now woken to receive it.
+- Stopped subagents flooding their parent with empty "finished its turn" notices while they wait for background work.

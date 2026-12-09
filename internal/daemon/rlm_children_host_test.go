@@ -317,3 +317,15 @@ func TestRecoverChildTurnNoticeOnlyOnce(t *testing.T) {
 		t.Fatal("already sent notice was recovered again")
 	}
 }
+
+// Children end text-free turns while they wait for background work; each one used to send the
+// parent an empty "finished its turn" notice.
+func TestTextFreeChildTurnSendsNoNotice(t *testing.T) {
+	rows := []SessionStoreEntry{
+		{Type: "message", ID: "user", Fields: map[string]json.RawMessage{"message": json.RawMessage(`{"role":"user","content":"follow up"}`)}},
+		{Type: "message", ID: "answer", Fields: map[string]json.RawMessage{"message": json.RawMessage(`{"role":"assistant","stopReason":"stop","content":[{"type":"text","text":"  "}]}`)}},
+	}
+	if _, _, ok := pendingChildTurnNotice(rows); ok {
+		t.Fatal("text-free turn produced a notice")
+	}
+}
