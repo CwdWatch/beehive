@@ -86,7 +86,7 @@ func (f *e2eFixture) command(cmd map[string]any) map[string]any {
 }
 func TestE2EWorkersMessaging(t *testing.T) {
 	requests := make(chan string, 32)
-	var spawnOnce, blockOnce, goalOnce, slashBusyOnce, goalAPIOnce, siblingSetupOnce, siblingSendOnce, siblingPromptOnce atomic.Bool
+	var spawnOnce, blockOnce, goalOnce, slashBusyOnce, goalAPIOnce, siblingSetupOnce, siblingSendOnce, siblingPromptOnce, siblingAliasOnce atomic.Bool
 	var goalAPITarget atomic.Value
 	goalChildStarted := make(chan struct{}, 1)
 	releaseGoalChild := make(chan struct{})
@@ -151,6 +151,21 @@ print("PYGOAL" + "SUCCESS")
 			code := `await rlm.spawn("SIBLING_IDLE_1", name="sib-first", model="local/text"); await rlm.spawn("SIBLING_IDLE_2", name="sib-second", model="local/text")`
 			args, _ := json.Marshal(map[string]any{"code": code})
 			event, _ := json.Marshal(map[string]any{"id": "fixture", "choices": []any{map[string]any{"index": 0, "delta": map[string]any{"tool_calls": []any{map[string]any{"index": 0, "id": "call_siblings", "type": "function", "function": map[string]any{"name": "python_repl", "arguments": string(args)}}}}, "finish_reason": "tool_calls"}}})
+			fmt.Fprintf(w, "data: %s\n\ndata: [DONE]\n\n", event)
+			return
+		}
+		const aliasPrefix = "SIBLING_SEND_ALIAS_FIXTURE:"
+		if index := strings.Index(string(body), aliasPrefix); index >= 0 && siblingAliasOnce.CompareAndSwap(false, true) {
+			value := string(body)[index+len(aliasPrefix):]
+			end := strings.IndexFunc(value, func(r rune) bool {
+				return !(r >= '0' && r <= '9' || r >= 'a' && r <= 'z' || r >= 'A' && r <= 'Z' || r == '-')
+			})
+			if end >= 0 {
+				value = value[:end]
+			}
+			code := fmt.Sprintf(`await agent_message.send("OLD_ID_DELIVERED", receiver_role="sibling", receiver_name=%q, priority="high")`, value)
+			args, _ := json.Marshal(map[string]any{"code": code})
+			event, _ := json.Marshal(map[string]any{"id": "fixture", "choices": []any{map[string]any{"index": 0, "delta": map[string]any{"tool_calls": []any{map[string]any{"index": 0, "id": "call_sibling_alias", "type": "function", "function": map[string]any{"name": "python_repl", "arguments": string(args)}}}}, "finish_reason": "tool_calls"}}})
 			fmt.Fprintf(w, "data: %s\n\ndata: [DONE]\n\n", event)
 			return
 		}
@@ -380,6 +395,7 @@ print("PYGOAL" + "SUCCESS")
 		for _, name := range []string{"sib-first", "sib-second"} {
 			f.command(map[string]any{"type": "wait_for_idle", "activeSessionId": childrenByName[name]})
 		}
+		oldSiblingID := childrenByName["sib-second"]
 		restart(t)
 		first := reopen(firstPath)
 		waitForRecipient := func(marker string) {
@@ -426,6 +442,16 @@ print("PYGOAL" + "SUCCESS")
 		first = reopen(firstPath)
 		f.command(map[string]any{"type": "prompt_and_wait", "activeSessionId": id(first), "message": "SIBLING_SEND_FIXTURE"})
 		waitForRecipient("PASSIVE_SIBLING_DELIVERED")
+		delete(childrenByName, "sib-second")
+		findFirst(f.command(map[string]any{"type": "list"}))
+		if childrenByName["sib-second"] == "" {
+			t.Fatal("messaged sibling missing from live roster")
+		}
+		f.command(map[string]any{"type": "wait_for_idle", "activeSessionId": childrenByName["sib-second"]})
+		restart(t)
+		first = reopen(firstPath)
+		f.command(map[string]any{"type": "prompt_and_wait", "activeSessionId": id(first), "message": "SIBLING_SEND_ALIAS_FIXTURE:" + oldSiblingID})
+		waitForRecipient("OLD_ID_DELIVERED")
 	})
 	f.t = t
 	t.Run("restart and messaging", func(t *testing.T) {
