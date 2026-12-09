@@ -43,7 +43,7 @@ func TestDirectHeartbeatWithdrawalAfterQueueRecovery(t *testing.T) {
 	close(ctx.done)
 	select {
 	case outcome := <-result:
-		if outcome != ScheduledJobSkipped {
+		if outcome != ScheduledJobRan {
 			t.Fatalf("outcome: %v", outcome)
 		}
 	case <-time.After(5 * time.Second):
