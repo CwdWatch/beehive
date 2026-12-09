@@ -8,18 +8,6 @@ import (
 	"github.com/csmoke66/beehive/internal/agent"
 )
 
-func TestTelemetrySwitchPrecedence(t *testing.T) {
-	t.Setenv("DO_NOT_TRACK", "")
-	setting := false
-	t.Setenv("BEEHIVE_TELEMETRY", "1")
-	if got := ResolveTelemetrySwitch(&setting); !got.Enabled() || got.Reason() != "forced on by BEEHIVE_TELEMETRY=1" {
-		t.Fatalf("explicit override: %#v", got)
-	}
-	t.Setenv("DO_NOT_TRACK", "1")
-	if got := ResolveTelemetrySwitch(&setting); got.Enabled() || got.Reason() != "forced off by DO_NOT_TRACK" {
-		t.Fatalf("privacy override: %#v", got)
-	}
-}
 func TestCompactionBudgets(t *testing.T) {
 	if HistorySummaryCompletionBudget(4) != 3 || TurnPrefixSummaryCompletionBudget(5) != 2 {
 		t.Fatal("summary completion budgets must floor at 80% and 50%")

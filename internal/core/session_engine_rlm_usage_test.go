@@ -37,9 +37,6 @@ func (*rlmUsageTestStore) ObserveBilledRows(context.Context, func(BilledRow)) er
 func TestRlmChildUsageAttributionsDeduplicatesReports(t *testing.T) {
 	store := &rlmUsageTestStore{aggregate: types.Usage{Input: 4, TotalTokens: 4}, rows: map[string]types.Usage{}}
 	producer := NewRlmChildUsageAttributions(store)
-	counters := &SessionCounters{}
-	telemetry := &SessionTelemetry{counters: counters}
-	producer.SetTelemetry(telemetry)
 	if err := producer.RegisterSpawn(context.Background(), "child"); err != nil {
 		t.Fatal(err)
 	}
@@ -55,9 +52,6 @@ func TestRlmChildUsageAttributionsDeduplicatesReports(t *testing.T) {
 	}
 	if store.aggregate.Input != 7 || store.aggregate.Output != 1 || store.aggregate.TotalTokens != 4 {
 		t.Fatalf("aggregate = %+v", store.aggregate)
-	}
-	if counters.values.rlmChildUsageCount != 1 {
-		t.Fatalf("attributed count = %d, want 1", counters.values.rlmChildUsageCount)
 	}
 }
 

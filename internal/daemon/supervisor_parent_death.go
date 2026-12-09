@@ -67,7 +67,6 @@ func SelectResidentChildren(parentWorkerID, parentActiveSessionID string, reside
 type DeadParentCloser interface {
 	ChildrenOf(string) []DeadParentChild
 	IsShuttingDown() bool
-	NoteChildrenClosed(int)
 }
 
 // CloseChildrenOfDeadParent kills captured RLM children before parent recovery. It is
@@ -78,16 +77,10 @@ func CloseChildrenOfDeadParent(ctx context.Context, owner DeadParentCloser, pare
 		return
 	}
 	pending := make([]DeadParentChild, 0, len(children))
-	closed := 0
 	for _, child := range children {
-		if closeDeadChild(ctx, child) {
-			closed++
-		} else {
+		if !closeDeadChild(ctx, child) {
 			pending = append(pending, child)
 		}
-	}
-	if closed > 0 {
-		owner.NoteChildrenClosed(closed)
 	}
 	if len(pending) > 0 {
 		go retryDeadChildren(ctx, owner, pending)
@@ -108,16 +101,10 @@ func retryDeadChildren(ctx context.Context, owner DeadParentCloser, children []D
 			return
 		}
 		next := make([]DeadParentChild, 0, len(pending))
-		closed := 0
 		for _, child := range pending {
-			if closeDeadChild(ctx, child) {
-				closed++
-			} else {
+			if !closeDeadChild(ctx, child) {
 				next = append(next, child)
 			}
-		}
-		if closed > 0 {
-			owner.NoteChildrenClosed(closed)
 		}
 		pending = next
 		if len(pending) == 0 {
@@ -168,15 +155,11 @@ func (s *Supervisor) closeChildrenOfDeadParent(ctx context.Context, parent *Resi
 	}
 	s.logLine(fmt.Sprintf("session worker %s died with %d resident RLM child(ren); closing them with the parent", parent.WorkerID, len(children)))
 	pending := make([]*ResidentWorker, 0, len(children))
-	closed := 0
 	for _, child := range children {
-		if s.closeDeadChild(ctx, child) {
-			closed++
-		} else {
+		if !s.closeDeadChild(ctx, child) {
 			pending = append(pending, child)
 		}
 	}
-	s.noteChildrenClosed(closed)
 	if len(pending) > 0 {
 		go s.retryCloseChildren(ctx, pending)
 	}
@@ -212,15 +195,11 @@ func (s *Supervisor) retryCloseChildren(ctx context.Context, children []*Residen
 			return
 		}
 		next := make([]*ResidentWorker, 0, len(pending))
-		closed := 0
 		for _, child := range pending {
-			if s.closeDeadChild(ctx, child) {
-				closed++
-			} else {
+			if !s.closeDeadChild(ctx, child) {
 				next = append(next, child)
 			}
 		}
-		s.noteChildrenClosed(closed)
 		pending = next
 		if len(pending) == 0 {
 			return

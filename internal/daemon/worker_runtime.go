@@ -130,7 +130,6 @@ func workerEngineFromConfig(config WorkerConfig, queuedSteeringProbe func() bool
 		Model:               model,
 		FauxScript:          fauxScript,
 		SupervisorLink:      &SupervisorLinkConfig{SocketPath: config.SupervisorSocketPath, ActiveSessionID: config.ActiveSessionID, WorkerToken: config.Token},
-		TelemetryDisabled:   config.TelemetryDisabled,
 		CronStore:           &KernelCronWiring{Store: core.NewSessionArtifactCronJobStore()},
 		QueuedSteeringProbe: queuedSteeringProbe,
 	})

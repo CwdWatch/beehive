@@ -48,25 +48,23 @@ var durableCreateConfigKeys = []string{
 // WorkerCreatePlan is the validated, durable subset of a create request required
 // to start or later respawn a worker. Client launch environment is transient.
 type WorkerCreatePlan struct {
-	ModelSelection    EngineModelSelection
-	NoSession         *bool
-	SessionPath       *string
-	SessionDir        *string
-	TelemetryDisabled bool
-	DurableRest       map[string]json.RawMessage
-	DurableRestKeys   []string
-	LaunchEnv         map[string]string
+	ModelSelection  EngineModelSelection
+	NoSession       *bool
+	SessionPath     *string
+	SessionDir      *string
+	DurableRest     map[string]json.RawMessage
+	DurableRestKeys []string
+	LaunchEnv       map[string]string
 }
 
 type WorkerCreateInput struct {
-	NoSession         *bool
-	ContinueRecent    *bool
-	SessionPath       *string
-	Config            map[string]json.RawMessage
-	TelemetryDisabled *bool
-	LaunchEnv         map[string]string
-	ClientEnv         map[string]string
-	RuntimeMetadata   json.RawMessage
+	NoSession       *bool
+	ContinueRecent  *bool
+	SessionPath     *string
+	Config          map[string]json.RawMessage
+	LaunchEnv       map[string]string
+	ClientEnv       map[string]string
+	RuntimeMetadata json.RawMessage
 }
 
 func configString(config map[string]json.RawMessage, key string) (string, bool, error) {
@@ -209,7 +207,6 @@ func PlanWorkerCreate(input WorkerCreateInput) (WorkerCreatePlan, error) {
 		setRest("runtimeMetadata", append(json.RawMessage(nil), raw...))
 	}
 	plan.DurableRestKeys = restKeys
-	plan.TelemetryDisabled = input.TelemetryDisabled != nil && *input.TelemetryDisabled
 	return plan, nil
 }
 
@@ -332,7 +329,6 @@ type WorkerProcessDescriptor struct {
 	RootSessionID            *string             `json:"rootSessionId,omitempty"`
 	SessionFile              *string             `json:"sessionFile,omitempty"`
 	SessionDir               *string             `json:"sessionDir,omitempty"`
-	TelemetryDisabled        *bool               `json:"telemetryDisabled,omitempty"`
 	CreatedAt                string              `json:"createdAt"`
 	UpdatedAt                string              `json:"updatedAt"`
 	Lifecycle                string              `json:"lifecycle"`

@@ -36,15 +36,6 @@ func (m *SettingsManager) SetRlmMaxDepth(depth uint64) error {
 	return m.save(before, "rlmMaxDepth")
 }
 
-func (m *SettingsManager) SetTelemetryEnabled(enabled bool) error {
-	before := DeepMerge(Settings{}, m.global)
-	if m.global.telemetry == nil {
-		m.global.telemetry = &TelemetrySettings{}
-	}
-	m.global.telemetry.Enabled = &enabled
-	return m.save(before, "telemetry.enabled")
-}
-
 func (m *SettingsManager) SetOnboardingShown(shown bool) error {
 	before := DeepMerge(Settings{}, m.global)
 	m.global.onboardingShown = &shown

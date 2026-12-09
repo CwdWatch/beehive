@@ -20,7 +20,6 @@ type AgentEngineConfig struct {
 	SessionFile         *string               `json:"sessionFile,omitempty"`
 	FauxScript          *string               `json:"fauxScript,omitempty"`
 	SupervisorLink      *SupervisorLinkConfig `json:"supervisorLink,omitempty"`
-	TelemetryDisabled   *bool                 `json:"telemetryDisabled,omitempty"`
 	CronStore           *KernelCronWiring     `json:"-"`
 	QueuedSteeringProbe func() bool           `json:"-"`
 }

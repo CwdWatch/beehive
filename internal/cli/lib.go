@@ -11,7 +11,6 @@ import (
 
 	"github.com/csmoke66/beehive/internal/core"
 	"github.com/csmoke66/beehive/internal/daemon"
-	"github.com/csmoke66/beehive/internal/telemetry"
 	"golang.org/x/term"
 )
 
@@ -29,7 +28,6 @@ func mainImplWithRuntime(args []string, runtime Runtime) (int, error) {
 		runtime = UnavailableRuntime{}
 	}
 	version := PackagedVersion()
-	telemetry.SetVersion(version)
 	if err := daemon.ConfigureAppVersion(version); err != nil {
 		return 0, err
 	}
@@ -154,7 +152,6 @@ func mainImplWithRuntime(args []string, runtime Runtime) (int, error) {
 		return 0, fmt.Errorf("cannot resolve agent directory")
 	}
 	settings := core.NewSettingsManager(core.NewFileSettingsStorage(cwd, agentDir))
-	telemetryDisabled := TelemetryDisabled(settings)
 	sessionDir := parsed.SessionDir
 	if sessionDir != nil {
 		v := ExpandTildePath(*sessionDir)
@@ -188,7 +185,7 @@ func mainImplWithRuntime(args []string, runtime Runtime) (int, error) {
 	for i := range images {
 		imageValues[i] = images[i]
 	}
-	options := RunOptions{AppMode: appMode, Config: RuntimeConfigFromArgs(parsed, cwd, agentDir, sessionDir, appMode, telemetryDisabled), Session: SessionOptions{ContinueRecent: parsed.Continue, ResumeBare: parsed.ResumeBare, Resume: parsed.Resume, Fork: parsed.Fork, NoSession: parsed.NoSession, SessionDir: sessionDir, CwdFromFlag: parsed.Cwd != nil}, Messages: messages, InitialMessage: initial, InitialImages: imageValues, FileArgs: append([]string(nil), parsed.FileArgs...), DaemonSocket: parsed.DaemonSocket, ListModels: parsed.ListModels, Verbose: parsed.Verbose, Offline: parsed.Offline, AgentsViewRequested: publicCommand.ExplicitAgentsView, AttachAgent: publicCommand.AttachAgent}
+	options := RunOptions{AppMode: appMode, Config: RuntimeConfigFromArgs(parsed, cwd, agentDir, sessionDir, appMode), Session: SessionOptions{ContinueRecent: parsed.Continue, ResumeBare: parsed.ResumeBare, Resume: parsed.Resume, Fork: parsed.Fork, NoSession: parsed.NoSession, SessionDir: sessionDir, CwdFromFlag: parsed.Cwd != nil}, Messages: messages, InitialMessage: initial, InitialImages: imageValues, FileArgs: append([]string(nil), parsed.FileArgs...), DaemonSocket: parsed.DaemonSocket, ListModels: parsed.ListModels, Verbose: parsed.Verbose, Offline: parsed.Offline, AgentsViewRequested: publicCommand.ExplicitAgentsView, AttachAgent: publicCommand.AttachAgent}
 	return runtime.Run(options)
 }
 func nodeStyleError(err error, operation, from, to string) string {

@@ -16,7 +16,6 @@ Module `github.com/csmoke66/beehive` (go.mod at the repo root, Go 1.27).
 | Rust crate | Go package |
 | --- | --- |
 | bh-types | `internal/types` |
-| bh-telemetry | `internal/telemetry` |
 | bh-agent | `internal/agent` |
 | bh-ai (incl. providers) | `internal/ai` |
 | bh-models | `internal/models` |

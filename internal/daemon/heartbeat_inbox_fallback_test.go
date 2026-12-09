@@ -59,7 +59,7 @@ func TestHeartbeatInboxWorkerFallback(t *testing.T) {
 					t.Fatal(err)
 				}
 			}
-			engine, err := NewAgentSessionEngine(AgentEngineConfig{CWD: dir, AgentDir: dir, TelemetryDisabled: new(true)})
+			engine, err := NewAgentSessionEngine(AgentEngineConfig{CWD: dir, AgentDir: dir})
 			if err != nil {
 				t.Fatal(err)
 			}
