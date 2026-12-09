@@ -1014,14 +1014,11 @@ func (e *AgentSessionEngine) SessionSummary() map[string]any {
 
 // ProgressNote returns the newest accepted note from the built session.
 func (e *AgentSessionEngine) ProgressNote() *string {
-	e.buildMu.Lock()
-	session := e.session
-	e.buildMu.Unlock()
-	engine, ok := session.(*core.SessionEngine)
-	if !ok || engine.RlmProgressNotes == nil {
+	handles := e.BuiltHandles()
+	if handles == nil || handles.ProgressNotes == nil {
 		return nil
 	}
-	note := engine.RlmProgressNotes.LatestNote()
+	note := handles.ProgressNotes.LatestNote()
 	if note == nil {
 		return nil
 	}
@@ -1031,11 +1028,8 @@ func (e *AgentSessionEngine) ProgressNote() *string {
 
 // ClearProgressNote clears the current note while retaining its throttle clock.
 func (e *AgentSessionEngine) ClearProgressNote() {
-	e.buildMu.Lock()
-	session := e.session
-	e.buildMu.Unlock()
-	if engine, ok := session.(*core.SessionEngine); ok && engine.RlmProgressNotes != nil {
-		engine.RlmProgressNotes.Clear()
+	if handles := e.BuiltHandles(); handles != nil && handles.ProgressNotes != nil {
+		handles.ProgressNotes.Clear()
 	}
 }
 

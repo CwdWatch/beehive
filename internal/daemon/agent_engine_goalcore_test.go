@@ -12,6 +12,40 @@ import (
 	"github.com/csmoke66/beehive/internal/types"
 )
 
+func TestProgressNotesDoNotWaitForSessionBuildLock(t *testing.T) {
+	notes := &core.RlmProgressNotes{}
+	notes.Note("working", 1)
+	engine := &AgentSessionEngine{}
+	engine.AdoptHandles(&core.SessionEngine{RlmProgressNotes: notes})
+	for _, operation := range []struct {
+		name string
+		run  func()
+	}{
+		{"read", func() { engine.ProgressNote() }},
+		{"clear", engine.ClearProgressNote},
+	} {
+		t.Run(operation.name, func(t *testing.T) {
+			engine.buildMu.Lock()
+			done := make(chan struct{})
+			go func() { operation.run(); close(done) }()
+			blocked := false
+			select {
+			case <-done:
+			case <-time.After(200 * time.Millisecond):
+				blocked = true
+			}
+			engine.buildMu.Unlock()
+			<-done
+			if blocked {
+				t.Fatal("progress note operation waited for buildMu, which can deadlock with goal queue purge")
+			}
+		})
+	}
+	if notes.LatestNote() != nil {
+		t.Fatal("clear did not clear the published progress note")
+	}
+}
+
 func TestQueuedGoalInputWaitsForNextBoundaryWithoutOwingContinuation(t *testing.T) {
 	session := &core.SessionEngine{
 		Session:    &core.AgentSession{Session: core.NewSessionManager(t.TempDir())},

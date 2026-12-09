@@ -189,6 +189,36 @@ func TestWorkflowResultDoesNotRewriteMemoryAfterSessionChange(t *testing.T) {
 	}
 }
 
+type workflowLockProbe struct {
+	*ScriptedEngine
+	worker *Worker
+	locked bool
+}
+
+func (e *workflowLockProbe) RebuildSessionContext(_ []types.FileEntry, _ core.GoalBranchReload) error {
+	if e.worker.Mu.TryLock() {
+		e.worker.Mu.Unlock()
+	} else {
+		e.locked = true
+	}
+	return nil
+}
+
+func TestWorkflowRebuildDoesNotHoldWorkerLock(t *testing.T) {
+	worker := &Worker{Core: NewSessionCore("session")}
+	engine := &workflowLockProbe{ScriptedEngine: &ScriptedEngine{}, worker: worker}
+	worker.Engine = engine
+	worker.Core.Generation = "session"
+	worker.Core.Store = NewSessionFile(t.TempDir(), nil, 0)
+	registry := NewWorkflowRunRegistry()
+	id, _ := registry.Begin("session", "rewrite", json.RawMessage(`{}`))
+	task := workflowTask{w: worker, runs: registry, session: "session", runID: id, name: "rewrite", contextField: "summary"}
+	task.complete(map[string]any{"summary": "context"}, nil)
+	if engine.locked {
+		t.Fatal("branch rebuild held worker lock while acquiring goal lock")
+	}
+}
+
 type workflowFailingRebuilder struct{ *ScriptedEngine }
 
 func (e *workflowFailingRebuilder) RebuildSessionContext(_ []types.FileEntry, _ core.GoalBranchReload) error {
@@ -276,8 +306,8 @@ func TestWorkflowResultBlocksSessionReplacementDuringRebuild(t *testing.T) {
 		close(done)
 	}()
 	<-engine.started
-	if worker.Mu.TryLock() {
-		worker.Mu.Unlock()
+	if worker.replacementGate.TryLock() {
+		worker.replacementGate.Unlock()
 		close(engine.release)
 		<-done
 		t.Fatal("session replacement could proceed during workflow branch rebuild")

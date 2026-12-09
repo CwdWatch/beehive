@@ -69,6 +69,8 @@ func (s *SessionEngine) ControlGoal(operation string, objective *string, tokenBu
 		if err != nil {
 			return types.GoalState{}, nil, err
 		}
+		s.PurgeQueuedGoalContexts()
+		s.GoalDriver.ContinuationConsumed()
 		if s.GoalDriver.State().Status == types.GoalStatusActive {
 			next = message
 		}
