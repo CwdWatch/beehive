@@ -37,7 +37,7 @@ func ParseAgentDeliveryInput(payload json.RawMessage, paused bool) (AgentDeliver
 		return result, fmt.Errorf("Agent messaging is paused")
 	}
 	result.Priority = "default"
-	if raw, ok := fields["priority"]; ok && string(raw) != "null" {
+	if raw, ok := fields["priority"]; ok {
 		priority, valid := rawJSONString(raw)
 		if !valid || (priority != "low" && priority != "default" && priority != "medium" && priority != "high") {
 			return result, fmt.Errorf("priority must be \"low\", \"default\", \"medium\", or \"high\"")

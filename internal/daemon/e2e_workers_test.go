@@ -203,6 +203,12 @@ func TestE2EWorkersMessaging(t *testing.T) {
 			}
 		}
 	}
+	// Automatic child notices omit the priority; the supervisor once forwarded it as null and the
+	// worker rejected every such message.
+	f.command(map[string]any{"type": "send_message", "fromActiveSessionId": id(children[0]), "targetActiveSessionId": id(parent), "message": "NO_PRIORITY_MARKER"})
+	if nextRequestWith(t, requests, "NO_PRIORITY_MARKER") == "" {
+		t.Fatal("message without a priority never reached the parent")
+	}
 	restart := func(t *testing.T) {
 		_ = f.conn.Close()
 		stop()

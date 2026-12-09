@@ -150,7 +150,9 @@ func (s *Supervisor) HandleSendMessage(ctx context.Context, commandID, clientID 
 		"message":               input.Message,
 		"sender":                sender,
 		"deliveryMode":          input.DeliveryMode,
-		"priority":              input.Priority,
+	}
+	if input.Priority != nil {
+		payloadFields["priority"] = *input.Priority
 	}
 	if input.InboxOnly {
 		payloadFields["inboxOnly"] = true
