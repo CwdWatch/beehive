@@ -148,7 +148,7 @@ func (s *SupervisorChildSessions) createChild(ctx context.Context, childID strin
 	if err != nil {
 		return createdChild{}, err
 	}
-	result, err := s.Command(DaemonCommand{Type: "create", Payload: raw}, rlmChildCreateTimeout)
+	result, err := s.CommandContext(ctx, DaemonCommand{Type: "create", Payload: raw}, rlmChildCreateTimeout)
 	if err != nil {
 		return createdChild{}, fmt.Errorf("spawn RLM child session %s: %w", childID, err)
 	}
@@ -210,7 +210,7 @@ func (s *SupervisorChildSessions) promptChild(ctx context.Context, activeID, pro
 	if err != nil {
 		return err
 	}
-	_, err = s.Command(DaemonCommand{Type: "prompt", Payload: payload}, rlmChildPromptTimeout)
+	_, err = s.CommandContext(ctx, DaemonCommand{Type: "prompt", Payload: payload}, rlmChildPromptTimeout)
 	if err == nil || !IsUnknownActiveSession(err.Error()) {
 		return err
 	}
@@ -223,7 +223,7 @@ func (s *SupervisorChildSessions) promptChild(ctx context.Context, activeID, pro
 	if marshalErr != nil {
 		return marshalErr
 	}
-	_, retryErr := s.Command(DaemonCommand{Type: "prompt", Payload: payload}, rlmChildPromptTimeout)
+	_, retryErr := s.CommandContext(ctx, DaemonCommand{Type: "prompt", Payload: payload}, rlmChildPromptTimeout)
 	if retryErr != nil {
 		return fmt.Errorf("prompt RLM child session %s (woken by %s): %w", activeID, selector, retryErr)
 	}
@@ -239,7 +239,7 @@ func (s *SupervisorChildSessions) killChild(ctx context.Context, activeID string
 	if err != nil {
 		return err
 	}
-	_, err = s.Command(DaemonCommand{Type: "kill", Payload: raw}, rlmChildKillTimeout)
+	_, err = s.CommandContext(ctx, DaemonCommand{Type: "kill", Payload: raw}, rlmChildKillTimeout)
 	return err
 }
 
@@ -262,7 +262,7 @@ func (s *SupervisorChildSessions) childState(ctx context.Context, activeID strin
 	if err != nil {
 		return nil, err
 	}
-	v, err := s.Command(DaemonCommand{Type: "get_state", Payload: raw}, rlmChildStateTimeout)
+	v, err := s.CommandContext(ctx, DaemonCommand{Type: "get_state", Payload: raw}, rlmChildStateTimeout)
 	if err != nil {
 		return nil, err
 	}
@@ -291,7 +291,7 @@ func (s *SupervisorChildSessions) childBusy(ctx context.Context, activeID string
 }
 func (s *SupervisorChildSessions) childAnswerRaw(ctx context.Context, activeID string) (*string, error) {
 	raw, _ := json.Marshal(map[string]any{"activeSessionId": activeID})
-	v, e := s.Command(DaemonCommand{Type: "get_last_assistant_text", Payload: raw}, rlmChildStateTimeout)
+	v, e := s.CommandContext(ctx, DaemonCommand{Type: "get_last_assistant_text", Payload: raw}, rlmChildStateTimeout)
 	if e != nil {
 		return nil, e
 	}
@@ -307,7 +307,7 @@ func (s *SupervisorChildSessions) waitForChild(ctx context.Context, activeID str
 		return
 	}
 	raw, _ := json.Marshal(map[string]any{"activeSessionId": activeID, "waitForRlmQuiescence": true})
-	_, _ = s.Command(DaemonCommand{Type: "wait_for_idle", Payload: raw}, budget+rlmChildIdleWaitGrace)
+	_, _ = s.CommandContext(ctx, DaemonCommand{Type: "wait_for_idle", Payload: raw}, budget+rlmChildIdleWaitGrace)
 }
 func childFollowUpEligible(r *ChildRecord) bool {
 	if r == nil || !r.State.FunnelFired() {
@@ -420,7 +420,7 @@ func (s *SupervisorChildSessions) watchChildSettle(ctx context.Context, childID 
 			unreachable = 0
 		} else if _, err := s.childBusy(ctx, r.ActiveSessionID); err != nil {
 			unreachable++
-			if unreachable >= rlmChildMaxUnreachable {
+			if unknownSession(err) || unreachable >= rlmChildMaxUnreachable {
 				s.emitChildUsage(r, true)
 				if s.settleFailed(childID, "Child worker unreachable") {
 					return
@@ -550,7 +550,12 @@ func (s *SupervisorChildSessions) completeChildDisplay(r *ChildRecord) {
 
 func (s *SupervisorChildSessions) deliverSettleNotice(r *ChildRecord) bool {
 	s.mu.Lock()
-	if r == nil || s.records[r.ChildID] != r || r.noticeDelivered || r.repliedSinceTask {
+	if r == nil || s.records[r.ChildID] != r || r.noticeDelivered {
+		s.mu.Unlock()
+		return true
+	}
+	verdict, hasVerdict := r.State.Verdict()
+	if r.repliedSinceTask && (!hasVerdict || verdict.Kind != "error") {
 		s.mu.Unlock()
 		return true
 	}

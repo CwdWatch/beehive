@@ -158,9 +158,11 @@ func (s *SupervisorChildSessions) Spawn(request core.RlmSpawnRequest) (core.RlmS
 	if identity.SessionFile == nil || *identity.SessionFile == "" {
 		return core.RlmSpawnHandle{}, errors.New("rlm.spawn requires a saved parent session to record the child")
 	}
-	if err := s.checkDepthLimit(identity); err != nil {
+	parentDepth, err := s.checkDepthLimit(identity)
+	if err != nil {
 		return core.RlmSpawnHandle{}, err
 	}
+	identity.RLMDepth = parentDepth
 	childID := "sub-" + strings.ReplaceAll(uuid.NewString(), "-", "")[:8]
 	name := core.CreateDefaultRlmSubagentSessionName(request.Prompt, childID)
 	if request.Name != nil {
@@ -447,18 +449,8 @@ func (s *SupervisorChildSessions) DeleteSubagent(target string) (core.RlmDeleteS
 	if (record.Retirement.ClosedByParent() || record.Retirement.Retiring()) && !alreadyTerminated {
 		return core.RlmDeleteSubagentResult{}, fmt.Errorf("No direct RLM subagent matches %q in the current parent session", target)
 	}
-	if !alreadyTerminated {
-		s.refreshRecord(context.Background(), record.ChildID)
-	}
-	if s.Find(record.ChildID) != record {
-		return core.RlmDeleteSubagentResult{}, fmt.Errorf("No direct RLM subagent matches %q in the current parent session", target)
-	}
 	wasRunning := record.State.IsRunning()
 	activeSessionID := record.ActiveSessionID
-	if wasRunning && !alreadyTerminated {
-		entry := record.Entry(uint64(time.Now().UnixMilli()))
-		return core.RlmDeleteSubagentResult{Subagent: entry, Outcome: stringPointer("running")}, nil
-	}
 	if !alreadyTerminated {
 		s.emitChildUsage(record, false)
 		payload, err := json.Marshal(map[string]any{"activeSessionId": activeSessionID, "rlmLedgerDelete": "user", "rlmChildId": record.ChildID})
@@ -569,6 +561,8 @@ func (s *SupervisorChildSessions) Collect(targets []string, timeoutMS uint64) ([
 		}
 	}
 	deadline := time.Now().Add(time.Duration(timeoutMS) * time.Millisecond)
+	ctx, cancel := context.WithDeadline(context.Background(), deadline)
+	defer cancel()
 	out := make([]core.RlmChildResult, 0, len(selected))
 	for _, child := range selected {
 		if child.deleted != nil {
@@ -578,13 +572,17 @@ func (s *SupervisorChildSessions) Collect(targets []string, timeoutMS uint64) ([
 		s.mu.RLock()
 		record := *child.record
 		s.mu.RUnlock()
-		if !record.State.FunnelFired() && timeoutMS > 0 {
+		if timeoutMS == 0 {
+			out = append(out, record.CollectResult(uint64(time.Now().UnixMilli())))
+			continue
+		}
+		if !record.State.FunnelFired() {
 			remaining := time.Until(deadline)
 			if remaining > 0 {
-				s.waitForChild(context.Background(), record.ActiveSessionID, remaining)
+				s.waitForChild(ctx, record.ActiveSessionID, remaining)
 			}
 		}
-		busy := s.refreshRecord(context.Background(), record.ChildID)
+		busy := s.refreshRecord(ctx, record.ChildID)
 		if live := s.Find(record.ChildID); live != nil {
 			if busy && !live.State.IsRunning() {
 				s.armUsageWatch(live)
@@ -708,7 +706,7 @@ func sessionFileCarriesSpawnKickoff(path *string, spawnRowID string) bool {
 
 // checkDepthLimit enforces the root session's depth limit, read from disk at admission time; the
 // parent's own depth comes from its session header. Neither depends on how the worker was launched.
-func (s *SupervisorChildSessions) checkDepthLimit(identity ParentIdentity) error {
+func (s *SupervisorChildSessions) checkDepthLimit(identity ParentIdentity) (uint32, error) {
 	cwd := ""
 	if identity.CWD != nil {
 		cwd = *identity.CWD
@@ -719,7 +717,7 @@ func (s *SupervisorChildSessions) checkDepthLimit(identity ParentIdentity) error
 		depth = uint64(info.RLMDepth)
 	}
 	if depth >= limit {
-		return core.RlmDepthLimitError(uint32(depth), uint32(min(limit, uint64(^uint32(0)))))
+		return 0, core.RlmDepthLimitError(uint32(depth), uint32(min(limit, uint64(^uint32(0)))))
 	}
-	return nil
+	return uint32(depth), nil
 }

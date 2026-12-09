@@ -25,7 +25,7 @@ func TestSpawnAdmissionUsesRootDepthLimit(t *testing.T) {
 		t.Fatal(err)
 	}
 	host := &SupervisorChildSessions{}
-	err := host.checkDepthLimit(ParentIdentity{RLMDepth: 0, RLMMaxDepth: 3, SessionFile: &child})
+	_, err := host.checkDepthLimit(ParentIdentity{RLMDepth: 0, RLMMaxDepth: 3, SessionFile: &child})
 	if err == nil || !strings.Contains(err.Error(), "depth") {
 		t.Fatalf("spawn admitted beyond the root's limit: %v", err)
 	}
