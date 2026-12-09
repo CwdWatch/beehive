@@ -40,6 +40,26 @@ func TestHighPriorityInboxMessageInterruptsFollowUp(t *testing.T) {
 	}
 }
 
+func TestFullInboxFollowUpKeepsDeliveryLane(t *testing.T) {
+	engine := &AgentSessionEngine{}
+	inbox := core.NewMemorySessionInbox()
+	engine.SetInbox(inbox)
+	worker := NewWorker(WorkerConfig{ActiveSessionID: "active", RecoveryJournalPath: t.TempDir() + "/recovery.jsonl"}, engine)
+	worker.recoveryJournalReady = true
+	defer worker.closeRecoveryJournal()
+	worker.Core.Busy = true
+	for i := 1; i < core.DefaultAgentMessageMaxPendingPerSession; i++ {
+		inbox.Push(core.InboxNotice{Class: core.InboxClassAgentMessage, Text: "held", Meta: map[string]any{"priority": "low"}}, uint64(i))
+	}
+	notice := core.InboxNotice{Class: core.InboxClassAgentMessage, Text: "follow up"}
+	if _, err := worker.AdmitInboxNotice(inbox, engine, notice, LaneFollowUp, nil); err != nil {
+		t.Fatal(err)
+	}
+	if len(worker.Core.Steering) != 0 || len(worker.Core.FollowUp) != 1 || !strings.Contains(worker.Core.FollowUp[0].Message, "follow up") {
+		t.Fatalf("full inbox ignored follow-up lane: steering=%+v follow-up=%+v", worker.Core.Steering, worker.Core.FollowUp)
+	}
+}
+
 func TestAgentInboxDeliveryResumesStoppedSession(t *testing.T) {
 	engine := &AgentSessionEngine{}
 	inbox := core.NewMemorySessionInbox()

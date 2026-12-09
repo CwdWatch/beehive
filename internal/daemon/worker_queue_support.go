@@ -175,7 +175,7 @@ func (w *Worker) AdmitGoalFollowUp(work GoalTurnEndWork) {
 }
 
 // flushFullInbox checkpoints the complete handoff before acknowledging inbox records.
-func flushFullInbox(w *Worker, journal *WorkerRecoveryJournal, inbox *core.SessionInbox) bool {
+func flushFullInbox(w *Worker, journal *WorkerRecoveryJournal, inbox *core.SessionInbox, lane Lane) bool {
 	accepted := false
 	if inbox == nil || journal == nil {
 		return false
@@ -186,10 +186,16 @@ func flushFullInbox(w *Worker, journal *WorkerRecoveryJournal, inbox *core.Sessi
 		if w.Core.Busy {
 			item.Policy = TurnQueued
 		}
-		steering := append([]QueuedItem{item}, w.Core.Steering...)
-		steering = removeInboxRows(steering, InboxArrivalQueueKey, InboxReminderQueueKey)
+		steering := removeInboxRows(append([]QueuedItem(nil), w.Core.Steering...), InboxArrivalQueueKey, InboxReminderQueueKey)
 		follow := removeInboxRows(append([]QueuedItem(nil), w.Core.FollowUp...), InboxArrivalQueueKey, InboxReminderQueueKey)
-		if w.recordInboxQueue(journal, "steer_queued", true, steering, follow) != nil {
+		operation := "steer_queued"
+		if lane == LaneFollowUp {
+			follow = EnqueuePriority(follow, item)
+			operation = "follow_up_queued"
+		} else {
+			steering = EnqueuePriority(steering, item)
+		}
+		if w.recordInboxQueue(journal, operation, true, steering, follow) != nil {
 			return false
 		}
 		w.Core.Steering, w.Core.FollowUp = steering, follow
@@ -264,7 +270,7 @@ func (w *Worker) admitInboxNotice(engine *AgentSessionEngine, inbox *core.Sessio
 		count := int(classes[core.InboxClassAgentMessage])
 		if pendingAgentMessages(count, w.Core.Steering, w.Core.FollowUp) >= core.DefaultAgentMessageMaxPendingPerSession {
 			engine.inboxMu.Unlock()
-			if withoutWake || journal == nil || !flushFullInbox(w, journal, inbox) {
+			if withoutWake || journal == nil || !flushFullInbox(w, journal, inbox, LaneSteering) {
 				return false, core.AssertAgentMessageQueueCapacity(pendingAgentMessages(count, w.Core.Steering, w.Core.FollowUp), core.DefaultAgentMessageMaxPendingPerSession)
 			}
 			engine.inboxMu.Lock()
@@ -290,7 +296,17 @@ func (w *Worker) admitInboxNotice(engine *AgentSessionEngine, inbox *core.Sessio
 	engine.inboxMu.Unlock()
 	queued := w.Core.Busy
 	if agentMessage && journal != nil && !withoutWake {
-		if flushFullInbox(w, journal, inbox) {
+		flushLane := lane
+		if priority == core.InboxPriorityHigh {
+			flushLane = LaneSteering
+		}
+		for _, queued := range w.Core.Steering {
+			if queued.QueueKey != nil && *queued.QueueKey == InboxArrivalQueueKey {
+				flushLane = LaneSteering
+				break
+			}
+		}
+		if flushFullInbox(w, journal, inbox, flushLane) {
 			engine.setInboxArrivalBatch(inbox, nil)
 			w.notifyInboxWork()
 			return queued, nil
