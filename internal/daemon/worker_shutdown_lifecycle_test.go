@@ -6,6 +6,7 @@ import (
 	"errors"
 	"path/filepath"
 	"reflect"
+	"sync"
 	"testing"
 	"testing/synctest"
 	"time"
@@ -129,10 +130,11 @@ func TestStopJoinsTurnCheckpoint(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	engine := &shutdownAdmissionEngine{ScriptedEngine: base, called: make(chan struct{})}
+	engine := &lockingTurnEngine{ScriptedEngine: base, called: make(chan struct{})}
 	w := NewWorker(WorkerConfig{ActiveSessionID: "active", AgentDir: t.TempDir()}, engine)
+	engine.lock = &w.recoveryMu
 	w.Core.Created = true
-	w.recoveryMu.Lock()
+	// The turn takes the recovery lock, so its turn-end checkpoint blocks until the test releases it.
 	locked := true
 	defer func() {
 		if locked {
@@ -181,4 +183,16 @@ func TestStopJoinsTurnCheckpoint(t *testing.T) {
 			t.Fatal("Stop did not join turn runner")
 		}
 	})
+}
+
+type lockingTurnEngine struct {
+	*ScriptedEngine
+	lock   *sync.Mutex
+	called chan struct{}
+}
+
+func (e *lockingTurnEngine) RunPrompt(context.Context, PromptRequest, func(EngineEvent) bool) error {
+	e.lock.Lock()
+	close(e.called)
+	return nil
 }
