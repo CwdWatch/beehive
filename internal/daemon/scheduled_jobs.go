@@ -2,7 +2,6 @@ package daemon
 
 import (
 	"context"
-	"errors"
 	"log"
 	"os"
 	"path/filepath"
@@ -318,9 +317,6 @@ func (s *AgentCronScheduler) runDispatch(ctx context.Context, dispatch core.Agen
 	}
 	fireCtx, cancel := context.WithTimeout(ctx, scheduledJobFireTimeout)
 	outcome, runErr := s.hooks.QueueScheduledFire(fireCtx, job)
-	if errors.Is(fireCtx.Err(), context.DeadlineExceeded) {
-		outcome, runErr = ScheduledJobSkipped, nil
-	}
 	cancel()
 	if runErr != nil {
 		s.hooks.OnScheduledJobError(job, runErr)
