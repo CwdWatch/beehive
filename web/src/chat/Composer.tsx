@@ -281,7 +281,7 @@ export function Composer() {
               aria-label="Message"
               placeholder={streaming ? "Steer…" : "Message…"}
               title="Use / for commands, @ for files, or ! for shell. Alt+Enter queues."
-              className="max-h-64 min-h-[1.75rem] flex-1 resize-none bg-transparent px-2 py-1 font-mono text-[13px] leading-5 outline-none transition-[min-height] duration-200 ease-out focus:min-h-24 placeholder:text-dim focus-visible:!outline-none"
+              className="max-h-64 min-h-[1.75rem] flex-1 resize-none bg-transparent px-2 py-2.5 font-mono text-[13px] leading-5 outline-none transition-[min-height] duration-200 ease-out focus:min-h-12 placeholder:text-dim focus-visible:!outline-none"
               onChange={(e) => { setText(e.target.value); setCaret(e.target.selectionStart); setDismissed(false); if (historyIndex.current !== null && e.target.value !== loadHistory()[historyIndex.current]) historyIndex.current = null; }}
               onSelect={(e) => setCaret(e.currentTarget.selectionStart)}
               onKeyDown={onKeyDown}
