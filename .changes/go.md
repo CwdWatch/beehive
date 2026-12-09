@@ -24,3 +24,5 @@
 - A worker whose turn writes nothing for 15 minutes now logs a goroutine dump to its stderr log, so hangs leave evidence.
 - Fixed a reopened subagent ignoring its root session's maximum subagent depth, and a message to a stopped subagent starting a second worker that lost the subagent's queued input.
 - Fixed follow-up prompts never reaching a busy session that kept receiving steering.
+- The subagent depth limit is now read from the root session at every spawn, so no relaunch path can raise it, and subagents can no longer change it.
+- A model refusal now reports "Model refused to respond" instead of "Unknown error".

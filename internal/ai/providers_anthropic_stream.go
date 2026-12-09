@@ -420,6 +420,11 @@ func handleAnthropicEvent(event map[string]json.RawMessage, out *AssistantMessag
 			if reason == types.StopReasonError {
 				out.StopReasonRaw = &stopReason
 			}
+			if reason == types.StopReasonError && out.ErrorMessage == nil {
+				// Without a message the session reports "Unknown error" and retries a refusal
+				// that will not change.
+				out.ErrorMessage = stringPointer(StreamFailureFromStopReason(&stopReason, nil).Message)
+			}
 			if stopReason == "refusal" {
 				details := types.NewOrderedObject()
 				for key, value := range delta {

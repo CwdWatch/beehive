@@ -94,7 +94,11 @@ func TestE2EWorkersMessaging(t *testing.T) {
 	defer releaseGoal.Do(func() { close(releaseGoalChild) })
 	provider := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		body, _ := io.ReadAll(r.Body)
-		requests <- string(body)
+		select {
+		case requests <- string(body):
+		case <-r.Context().Done():
+			return
+		}
 		w.Header().Set("Content-Type", "text/event-stream")
 		if strings.Contains(string(body), "BLOCK_PARENT_TURN") && blockOnce.CompareAndSwap(false, true) {
 			<-r.Context().Done()

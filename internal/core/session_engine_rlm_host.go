@@ -221,20 +221,40 @@ func rlmMaxDepthRow(line string) *uint64 {
 	return &depth
 }
 
+// ResolveRlmMaxDepth reports the subagent depth limit for display. A saved session always gets the
+// limit of its root session (EffectiveRlmMaxDepth); inherited only covers unsaved sessions.
 func ResolveRlmMaxDepth(sessionFile *string, inherited *uint32, cwd, agentDir string) (uint64, string) {
-	if depth := PersistedRlmMaxDepth(sessionFile); depth != nil {
-		return *depth, "chat"
+	if sessionFile != nil && *sessionFile != "" {
+		return EffectiveRlmMaxDepth(*sessionFile, cwd, agentDir)
 	}
 	if inherited != nil {
 		return uint64(*inherited), "inherited"
 	}
-	// A subagent reopened from its file (after a restart or a wake) has no inherited limit; the
-	// limit its root session set still applies.
-	for parent, seen := parentSessionPath(sessionFile), 0; parent != nil && seen < 64; parent, seen = parentSessionPath(parent), seen+1 {
-		if depth := PersistedRlmMaxDepth(parent); depth != nil {
-			return *depth, "inherited"
+	return configuredRlmMaxDepth(cwd, agentDir)
+}
+
+// EffectiveRlmMaxDepth is the one source of truth for the subagent depth limit: the limit set on
+// the root session of sessionFile's family, read from disk each time. Subagents never carry their
+// own copy, so no launch, restart, or wake path can lose or raise it.
+func EffectiveRlmMaxDepth(sessionFile, cwd, agentDir string) (uint64, string) {
+	root := sessionFile
+	for seen := 0; seen < 64; seen++ {
+		parent := parentSessionPath(&root)
+		if parent == nil {
+			break
 		}
+		root = *parent
 	}
+	if depth := PersistedRlmMaxDepth(&root); depth != nil {
+		if root == sessionFile {
+			return *depth, "chat"
+		}
+		return *depth, "inherited"
+	}
+	return configuredRlmMaxDepth(cwd, agentDir)
+}
+
+func configuredRlmMaxDepth(cwd, agentDir string) (uint64, string) {
 	if depth := CreateSettingsManager(cwd, agentDir).GetRlmMaxDepth(); depth != nil {
 		return *depth, "global"
 	}

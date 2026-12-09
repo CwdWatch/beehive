@@ -238,11 +238,11 @@ type WorkflowAdmission struct {
 // PrepareWorkflowAdmission validates all workflow inputs and writes its immutable worker policy before creation.
 func PrepareWorkflowAdmission(host *SupervisorChildSessions, name string, data any) (WorkflowAdmission, error) {
 	identity := host.Identity()
-	if identity.RLMDepth >= identity.RLMMaxDepth {
-		return WorkflowAdmission{}, core.RlmDepthLimitError(identity.RLMDepth, identity.RLMMaxDepth)
-	}
 	if identity.SessionFile == nil || *identity.SessionFile == "" {
 		return WorkflowAdmission{}, fmt.Errorf("workflows require a saved parent session")
+	}
+	if err := host.checkDepthLimit(identity); err != nil {
+		return WorkflowAdmission{}, err
 	}
 	if identity.CWD == nil || *identity.CWD == "" {
 		return WorkflowAdmission{}, fmt.Errorf("workflow requires a project directory")

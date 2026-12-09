@@ -77,3 +77,18 @@ func TestParseAnthropicPartialJSON(t *testing.T) {
 		t.Fatal("accepted mismatched JSON delimiters")
 	}
 }
+
+// A refusal used to reach the session with no message, shown as "Unknown error" and retried.
+func TestAnthropicRefusalCarriesAMessage(t *testing.T) {
+	var event map[string]json.RawMessage
+	if err := json.Unmarshal([]byte(`{"type":"message_delta","delta":{"stop_reason":"refusal"},"usage":{"output_tokens":0}}`), &event); err != nil {
+		t.Fatal(err)
+	}
+	out := AssistantMessage{}
+	writer, _ := CreateAssistantMessageEventStream()
+	var start, stop bool
+	handleAnthropicEvent(event, &out, &anthropicBlockState{}, writer, false, &Context{}, &Model{}, nil, &start, &stop)
+	if out.ErrorMessage == nil || *out.ErrorMessage != "Model refused to respond (refusal)" {
+		t.Fatalf("error message = %v", out.ErrorMessage)
+	}
+}
