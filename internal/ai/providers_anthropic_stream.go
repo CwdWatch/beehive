@@ -146,6 +146,12 @@ func streamAnthropic(model Model, input Context, options *AnthropicOptions) *Ass
 			raw, _ := io.ReadAll(response.Body)
 			output.StopReason = types.StopReasonError
 			output.ErrorMessage = stringPointer(anthropicHTTPError(response.StatusCode, string(raw)))
+			headers := make(map[string]string, len(response.Header))
+			for key := range response.Header {
+				headers[key] = response.Header.Get(key)
+			}
+			failure := ProviderErrorFromHTTPStatusBody(uint16(response.StatusCode), string(raw), headers)
+			RecordStreamFailure(model.Provider, model.ID, model.Api, &output, &failure)
 			emitAnthropicEvent(writer, "error", map[string]any{"reason": "error", "error": output})
 			writer.End(&output)
 			return
