@@ -561,6 +561,8 @@ func (s *SupervisorChildSessions) Collect(targets []string, timeoutMS uint64) ([
 		}
 	}
 	deadline := time.Now().Add(time.Duration(timeoutMS) * time.Millisecond)
+	ctx, cancel := context.WithDeadline(context.Background(), deadline)
+	defer cancel()
 	out := make([]core.RlmChildResult, 0, len(selected))
 	for _, child := range selected {
 		if child.deleted != nil {
@@ -577,10 +579,10 @@ func (s *SupervisorChildSessions) Collect(targets []string, timeoutMS uint64) ([
 		if !record.State.FunnelFired() {
 			remaining := time.Until(deadline)
 			if remaining > 0 {
-				s.waitForChild(context.Background(), record.ActiveSessionID, remaining)
+				s.waitForChild(ctx, record.ActiveSessionID, remaining)
 			}
 		}
-		busy := s.refreshRecord(context.Background(), record.ChildID)
+		busy := s.refreshRecord(ctx, record.ChildID)
 		if live := s.Find(record.ChildID); live != nil {
 			if busy && !live.State.IsRunning() {
 				s.armUsageWatch(live)
