@@ -58,7 +58,10 @@ func (w *Worker) HandleGetConnectionState() DaemonResponse {
 		state.LeafID = core.Store.ActiveLeafID()
 		state.MessageCount = uint32(core.Store.MessageCount())
 		state.CompactionCount = uint32(core.Store.CompactionCount())
-		state.Goal = rawJSON(GoalStateInSessionStore(core.Store))
+		// The live engine's goal wins; the worker's store copy only covers a session not built yet.
+		if live, ok := w.Engine.(interface{ CurrentGoalState() *types.GoalState }); !ok || live.CurrentGoalState() == nil {
+			state.Goal = rawJSON(GoalStateInSessionStore(core.Store))
+		}
 		if core.Store.Path != "" {
 			state.SessionFile = &core.Store.Path
 			dir := filepath.Dir(core.Store.Path)

@@ -217,6 +217,7 @@ func (w *Worker) Start(ctx context.Context) error {
 			}
 		})
 		spawn_inbox_reminder(runCtx, engine, w)
+		go w.runGoalWatchdog(runCtx, engine)
 	}
 	return nil
 }
