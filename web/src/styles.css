@@ -81,7 +81,7 @@ body {
   inset: -1px;
   padding: 2px;
   border-radius: inherit;
-  background: repeating-linear-gradient(45deg, var(--bh-primary) 0 8px, #0a0a0a 8px 16px);
+  background: repeating-linear-gradient(45deg, color-mix(in srgb, var(--bh-primary) 75%, #0a0a0a) 0, #1a1500 11.3px, color-mix(in srgb, var(--bh-primary) 75%, #0a0a0a) 22.6px);
   background-size: 45.25px 45.25px;
   -webkit-mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0);
   -webkit-mask-composite: xor;
@@ -89,10 +89,10 @@ body {
   opacity: 0;
   pointer-events: none;
   transition: opacity 0.3s ease;
-  animation: bh-march 1.6s linear infinite;
+  animation: bh-march 3s linear infinite;
 }
-.bh-glow:hover::before { opacity: 0.55; }
-.bh-glow:focus-within::before { opacity: 1; }
+.bh-glow:hover::before { opacity: 0.35; }
+.bh-glow:focus-within::before { opacity: 0.75; }
 @media (prefers-reduced-motion: reduce) { .bh-glow::before { animation: none; } }
 ::selection { background: color-mix(in srgb, var(--bh-primary) 30%, transparent); }
 * { scrollbar-width: thin; scrollbar-color: var(--bh-grid) transparent; }
