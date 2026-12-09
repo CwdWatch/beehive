@@ -510,7 +510,6 @@ func (s *SupervisorChildSessions) settleFailed(childID, failure string) bool {
 	if r.Retirement.ClosedByParent() || r.noticeDelivered || !r.State.IsRunning() {
 		return false
 	}
-	r.noticeDelivered = true
 	if exitText != nil && (!r.answerCaptured || r.AnswerPreview == nil) {
 		preview := CompactRLMText(*exitText)
 		r.AnswerPreview = &preview
@@ -523,7 +522,10 @@ func (s *SupervisorChildSessions) settleFailed(childID, failure string) bool {
 	s.EmitChildUpdate(childID)
 	s.recordChildReturn(r)
 	msg := core.CreateRlmChildFailureMessage(r.ChildID, r.SessionName, failure, uint64(time.Now().UnixMilli()))
-	s.deliverTerminalNotice(r, msg)
+	if !s.deliverTerminalNotice(r, msg) {
+		return false
+	}
+	r.noticeDelivered = true
 	s.SettleChild(childID)
 	return true
 }
