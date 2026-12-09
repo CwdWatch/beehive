@@ -287,6 +287,22 @@ func (r *TurnRunner) spawnCompactAutoRefine(ctx context.Context, engine *AgentSe
 	}()
 }
 
+// nextDeliveryLane prefers steering, but a follow-up that has already been passed over once runs
+// next: a busy session receives steering (notices, bash completions) at every turn boundary, and
+// follow-ups queued behind them were otherwise never delivered.
+func nextDeliveryLane(core *SessionCore) Lane {
+	lane := LaneSteering
+	if len(core.Steering) == 0 || len(core.FollowUp) != 0 && core.FollowUpPassedOver > 0 {
+		lane = LaneFollowUp
+	}
+	if lane == LaneSteering && len(core.FollowUp) != 0 {
+		core.FollowUpPassedOver++
+	} else if lane == LaneFollowUp {
+		core.FollowUpPassedOver = 0
+	}
+	return lane
+}
+
 func (r *TurnRunner) Run(ctx context.Context) {
 	if r.Mu == nil {
 		r.Mu = &sync.Mutex{}
@@ -340,10 +356,7 @@ func (r *TurnRunner) Run(ctx context.Context) {
 				r.Mu.Unlock()
 				break
 			}
-			lane := LaneSteering
-			if len(core.Steering) == 0 {
-				lane = LaneFollowUp
-			}
+			lane := nextDeliveryLane(core)
 			batch := gatherDeliveryBatch(core, lane)
 			if len(batch) == 0 {
 				core.Busy = false

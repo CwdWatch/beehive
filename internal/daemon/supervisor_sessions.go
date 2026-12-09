@@ -519,29 +519,17 @@ func (s *Supervisor) HandleCreate(ctx context.Context, command DaemonCommand, cl
 		return nil, err
 	}
 	if target != "" {
-		descriptors, err := LoadDescriptors(s.descriptorDir, s.options.SocketPath)
+		adopted, err := s.adoptDescriptorForSessionFile(ctx, target)
 		if err != nil {
 			return nil, err
 		}
-		for _, descriptor := range descriptors {
-			path := filepath.Join(s.descriptorDir, descriptor.WorkerID+".json")
-			file := descriptor.SessionFile
-			if _, pendingFile, _, ok := ReadIdentityPending(path); ok {
-				file = pendingFile
-			}
-			if file == "" || CanonicalSessionPath(file) != CanonicalSessionPath(target) || descriptor.StopRequestedAt != nil {
-				continue
-			}
-			outcome := s.adoptPersistedWorkerWithIntent(ctx, path, descriptor, adoptionForOpen)
-			if outcome != AdoptionAdoptedLive && outcome != AdoptionRevived {
-				return nil, fmt.Errorf("could not reopen session %q using worker %s", target, descriptor.WorkerID)
-			}
+		if adopted != "" {
 			if summary, reused, err := s.ReuseLiveWorkerForCreate(ctx, command, clientID, reuse); err != nil {
 				return nil, err
 			} else if reused {
 				return summary, nil
 			}
-			return nil, fmt.Errorf("reopened worker %s is unavailable", descriptor.WorkerID)
+			return nil, fmt.Errorf("reopened worker %s is unavailable", adopted)
 		}
 	}
 	reservation, err := s.ReserveSubagentCreateName(command)
@@ -890,4 +878,30 @@ func (s *Supervisor) workerSummary(ctx context.Context, resident *ResidentWorker
 		}
 	}
 	return OfflineSessionSummary(resident.WorkerID)
+}
+
+// adoptDescriptorForSessionFile reopens the persisted worker of a session file, if one exists, so
+// the session keeps its active id and its saved queue instead of starting a fresh worker. It
+// returns the adopted worker id, or "" when no descriptor belongs to the file.
+func (s *Supervisor) adoptDescriptorForSessionFile(ctx context.Context, target string) (string, error) {
+	descriptors, err := LoadDescriptors(s.descriptorDir, s.options.SocketPath)
+	if err != nil {
+		return "", err
+	}
+	for _, descriptor := range descriptors {
+		path := filepath.Join(s.descriptorDir, descriptor.WorkerID+".json")
+		file := descriptor.SessionFile
+		if _, pendingFile, _, ok := ReadIdentityPending(path); ok {
+			file = pendingFile
+		}
+		if file == "" || CanonicalSessionPath(file) != CanonicalSessionPath(target) || descriptor.StopRequestedAt != nil {
+			continue
+		}
+		outcome := s.adoptPersistedWorkerWithIntent(ctx, path, descriptor, adoptionForOpen)
+		if outcome != AdoptionAdoptedLive && outcome != AdoptionRevived {
+			return "", fmt.Errorf("could not reopen session %q using worker %s", target, descriptor.WorkerID)
+		}
+		return descriptor.WorkerID, nil
+	}
+	return "", nil
 }

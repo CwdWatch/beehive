@@ -36,13 +36,15 @@ type SessionCore struct {
 	ScopedModels                                                                        []json.RawMessage
 	RetryAbortRequested, QueuedInputSuspended                                           bool
 	IgnoredBackgroundWakes                                                              uint32
-	InboxReadSincePickup                                                                bool
-	ToolUsesAtPickup                                                                    uint64
-	PendingNextTurn                                                                     []json.RawMessage
-	ActiveAction                                                                        json.RawMessage
-	CompactionActiveMS                                                                  uint64
-	CompactionActiveSince                                                               time.Time
-	CompactionEpoch                                                                     *string
+	// FollowUpPassedOver counts turns that started from steering while follow-ups waited.
+	FollowUpPassedOver    uint32
+	InboxReadSincePickup  bool
+	ToolUsesAtPickup      uint64
+	PendingNextTurn       []json.RawMessage
+	ActiveAction          json.RawMessage
+	CompactionActiveMS    uint64
+	CompactionActiveSince time.Time
+	CompactionEpoch       *string
 }
 
 func NewSessionCore(activeSessionID string) *SessionCore {

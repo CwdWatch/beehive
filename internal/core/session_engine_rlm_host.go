@@ -1,6 +1,7 @@
 package core
 
 import (
+	"bufio"
 	"context"
 	"encoding/json"
 	"errors"
@@ -226,6 +227,13 @@ func ResolveRlmMaxDepth(sessionFile *string, inherited *uint32, cwd, agentDir st
 	}
 	if inherited != nil {
 		return uint64(*inherited), "inherited"
+	}
+	// A subagent reopened from its file (after a restart or a wake) has no inherited limit; the
+	// limit its root session set still applies.
+	for parent, seen := parentSessionPath(sessionFile), 0; parent != nil && seen < 64; parent, seen = parentSessionPath(parent), seen+1 {
+		if depth := PersistedRlmMaxDepth(parent); depth != nil {
+			return *depth, "inherited"
+		}
 	}
 	if depth := CreateSettingsManager(cwd, agentDir).GetRlmMaxDepth(); depth != nil {
 		return *depth, "global"
@@ -713,4 +721,27 @@ func isRlmNull(raw json.RawMessage) bool { return strings.TrimSpace(string(raw))
 func marshalRlmResponse(value any) (json.RawMessage, error) {
 	data, err := json.Marshal(value)
 	return json.RawMessage(data), err
+}
+
+// parentSessionPath reads the parentSession recorded in a session file's header.
+func parentSessionPath(path *string) *string {
+	if path == nil {
+		return nil
+	}
+	file, err := os.Open(*path)
+	if err != nil {
+		return nil
+	}
+	defer file.Close()
+	line, err := bufio.NewReader(file).ReadBytes('\n')
+	if err != nil && len(line) == 0 {
+		return nil
+	}
+	var header struct {
+		ParentSession string `json:"parentSession"`
+	}
+	if json.Unmarshal(line, &header) != nil || header.ParentSession == "" {
+		return nil
+	}
+	return &header.ParentSession
 }

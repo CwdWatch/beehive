@@ -22,3 +22,5 @@
 - Workers keep the previous run's stderr log after a relaunch and print every goroutine stack on SIGUSR1, so a hung session can be diagnosed without killing it.
 - Fixed sessions coming back under an older active id after a daemon restart when several worker records existed for the same session; the newest is kept and older ids still reach the session.
 - A worker whose turn writes nothing for 15 minutes now logs a goroutine dump to its stderr log, so hangs leave evidence.
+- Fixed a reopened subagent ignoring its root session's maximum subagent depth, and a message to a stopped subagent starting a second worker that lost the subagent's queued input.
+- Fixed follow-up prompts never reaching a busy session that kept receiving steering.

@@ -550,6 +550,23 @@ print("PYGOAL" + "SUCCESS")
 		}
 	})
 	f.t = t
+	t.Run("message wakes a stopped child under its own id", func(t *testing.T) {
+		f.t = t
+		home := create("wake-parent", nil)
+		child := create("wake-child", home)
+		childID := id(child)
+		restart(t)
+		home = reopen(home["sessionFile"].(string))
+		f.command(map[string]any{"type": "send_message", "fromActiveSessionId": id(home), "targetActiveSessionId": childID, "message": "WAKE_SAME_ID"})
+		if nextRequestWith(t, requests, "WAKE_SAME_ID") == "" {
+			t.Fatal("stopped child did not receive the message")
+		}
+		state := f.command(map[string]any{"type": "get_state", "activeSessionId": childID})["data"].(map[string]any)
+		if got := id(state); got != childID {
+			t.Fatalf("message woke the child under a new id %s, want %s", got, childID)
+		}
+	})
+	f.t = t
 	t.Run("reopen keeps active id across restart", func(t *testing.T) {
 		f.t = t
 		original := create("stable-restart-id", nil)

@@ -350,6 +350,13 @@ func (s *Supervisor) launchSavedSession(ctx context.Context, command DaemonComma
 	if resident := s.registry.FindBySessionFile(sessionPath); resident != nil {
 		return WakeOutcome{Kind: WakeOutcomeWoken, Resident: resident}
 	}
+	if adopted, err := s.adoptDescriptorForSessionFile(ctx, sessionPath); err != nil {
+		return WakeOutcome{Kind: WakeOutcomeFailed, Message: err.Error()}
+	} else if adopted != "" {
+		if resident := s.registry.FindBySessionFile(sessionPath); resident != nil {
+			return WakeOutcome{Kind: WakeOutcomeWoken, Resident: resident}
+		}
+	}
 	type result struct {
 		resident *ResidentWorker
 		err      error
