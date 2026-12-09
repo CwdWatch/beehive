@@ -35,16 +35,14 @@ type Supervisor struct {
 	launchDrain                admissionDrain
 	acceptExit                 atomic.Bool
 	shutdownNotify             chan struct{}
+	adoptionDone               chan struct{}
+	adoptionErr                error
 	openingFiles               map[string]*sync.Mutex
 	pendingSessionNames        map[string]struct{}
 	inputPauses                *SupervisorPauseTable
 	boundSocketIdentity        os.FileInfo
 	sessionBindings            *sessionBindingTable
 	log                        *RotatingLog
-	telemMu                    sync.Mutex
-	telem                      *TelemetryClient
-	daemonEventCountsMu        sync.Mutex
-	daemonEventCounts          DaemonEventCounts
 	rlmLedgerMu                sync.Mutex
 	rlmLedger                  *RLMChildLedger
 	lastPublishedRosterMu      sync.Mutex
@@ -113,7 +111,6 @@ func NewSupervisor(options SupervisorOptions) (*Supervisor, error) {
 		pendingSessionNames: make(map[string]struct{}), inputPauses: &SupervisorPauseTable{},
 		sessionBindings:     newSessionBindingTable(),
 		log:                 NewRotatingLog(DaemonLogPath(options.SocketPath, options.AgentDir)),
-		daemonEventCounts:   NewDaemonEventCounts(),
 		lastPublishedRoster: make(map[string]json.RawMessage),
 		roster:              NewAgentRoster(),
 	}
@@ -135,9 +132,6 @@ func NewSupervisor(options SupervisorOptions) (*Supervisor, error) {
 func (s *Supervisor) Run(ctx context.Context) error {
 	if _, err := core.RaiseOpenFileLimit(); err != nil {
 		s.logLine("open file limit raise failed: " + err.Error())
-	}
-	if err := s.initializeTelemetry(); err != nil {
-		s.logLine("daemon telemetry initialization failed: " + err.Error())
 	}
 	if ledger, err := s.rlmSpawnLedgerFor(nil); err == nil {
 		go func() { _, _, _ = ledger.Read() }()
@@ -172,6 +166,7 @@ func (s *Supervisor) Run(ctx context.Context) error {
 		s.mu.Unlock()
 		return fmt.Errorf("restrict supervisor socket: %w", err)
 	}
+	s.adoptionDone = make(chan struct{})
 	s.listener = listener
 	identity, _ := os.Stat(s.options.SocketPath)
 	s.boundSocketIdentity = identity
@@ -198,7 +193,6 @@ func (s *Supervisor) Run(ctx context.Context) error {
 		if current, err := os.Stat(s.options.SocketPath); err == nil && sameFileIdentity(identity, current) {
 			_ = os.Remove(s.options.SocketPath)
 		}
-		s.flushTelemetryOnExit(context.Background())
 		s.mu.Lock()
 		s.listener = nil
 		s.closed = true
@@ -216,11 +210,12 @@ func (s *Supervisor) Run(ctx context.Context) error {
 	}()
 	// Recovery runs concurrently with accept: adopted workers must be able to
 	// self-register while the descriptor scan is still in progress.
-	adopted := make(chan struct{})
+	adopted := s.adoptionDone
 	go func() {
 		defer close(adopted)
-		if err := s.AdoptPersistedWorkers(ctx); err != nil {
-			slogDaemonError("adopt persisted workers", err)
+		s.adoptionErr = s.AdoptPersistedWorkers(ctx)
+		if s.adoptionErr != nil {
+			slogDaemonError("adopt persisted workers", s.adoptionErr)
 		}
 	}()
 	go s.InstallSignalDrain(ctx)

@@ -29,15 +29,14 @@ func workerCreateInputFromCommand(command *DaemonCommand) (WorkerCreateInput, er
 		return WorkerCreateInput{}, errors.New("worker launch requires a create command")
 	}
 	var fields struct {
-		SessionPath       *string                    `json:"sessionPath"`
-		NoSession         *bool                      `json:"noSession"`
-		ContinueRecent    *bool                      `json:"continueRecent"`
-		Config            map[string]json.RawMessage `json:"config"`
-		Name              *string                    `json:"name"`
-		TelemetryDisabled *bool                      `json:"telemetryDisabled"`
-		LaunchEnv         map[string]string          `json:"launchEnv"`
-		ClientEnv         map[string]string          `json:"env"`
-		RuntimeMetadata   json.RawMessage            `json:"runtimeMetadata"`
+		SessionPath     *string                    `json:"sessionPath"`
+		NoSession       *bool                      `json:"noSession"`
+		ContinueRecent  *bool                      `json:"continueRecent"`
+		Config          map[string]json.RawMessage `json:"config"`
+		Name            *string                    `json:"name"`
+		LaunchEnv       map[string]string          `json:"launchEnv"`
+		ClientEnv       map[string]string          `json:"env"`
+		RuntimeMetadata json.RawMessage            `json:"runtimeMetadata"`
 	}
 	if err := json.Unmarshal(command.Payload, &fields); err != nil {
 		return WorkerCreateInput{}, fmt.Errorf("decode worker create command: %w", err)
@@ -57,7 +56,7 @@ func workerCreateInputFromCommand(command *DaemonCommand) (WorkerCreateInput, er
 	}
 	return WorkerCreateInput{
 		NoSession: fields.NoSession, ContinueRecent: fields.ContinueRecent,
-		SessionPath: fields.SessionPath, Config: config, TelemetryDisabled: fields.TelemetryDisabled,
+		SessionPath: fields.SessionPath, Config: config,
 		LaunchEnv: fields.LaunchEnv, ClientEnv: fields.ClientEnv, RuntimeMetadata: fields.RuntimeMetadata,
 	}, nil
 }
@@ -121,10 +120,6 @@ func (operations supervisorWorkerLaunchOperations) NewResident(plan WorkerCreate
 		SessionFile: valueOrEmpty(sessionPath), SessionDir: valueOrEmpty(sessionDir),
 		CreatedAt: createdAt, UpdatedAt: createdAt, Lifecycle: "starting",
 		CreateCommand: WorkerCreateCommand{SessionPath: sessionPath, NoSession: noSession, Rest: rest, RestKeys: append([]string(nil), plan.DurableRestKeys...)},
-	}
-	if plan.TelemetryDisabled {
-		telemetryDisabled := true
-		descriptor.TelemetryDisabled = &telemetryDisabled
 	}
 	resident := NewResidentWorker(workerID, descriptor, filepath.Join(supervisor.descriptorDir, workerID+".json"))
 	resident.SetRosterFamilySeedOwnedByCreate(operations.familySeedOwner == RosterFamilySeedCreate)

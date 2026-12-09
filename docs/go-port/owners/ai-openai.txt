@@ -1,9 +1,0 @@
-crates/bh-ai/src/providers/azure_openai_responses.rs
-crates/bh-ai/src/providers/openai_codex_responses/catalog.rs
-crates/bh-ai/src/providers/openai_codex_responses/errors.rs
-crates/bh-ai/src/providers/openai_codex_responses/request.rs
-crates/bh-ai/src/providers/openai_codex_responses/session.rs
-crates/bh-ai/src/providers/openai_codex_responses/web_search.rs
-crates/bh-ai/src/providers/openai_completions/errors.rs
-crates/bh-ai/src/providers/openai_responses_hooks.rs
-crates/bh-ai/src/providers/opencode_headers.rs

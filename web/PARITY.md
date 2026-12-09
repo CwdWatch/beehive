@@ -9,7 +9,6 @@ Owner: **L** = lead (backend, shell, wire), **A** = chat/session view (`web/src/
 - [x] Ensure daemon running (same as TUI start)
 - [x] Embedded static assets, SPA fallback
 - [x] Settings read/write endpoint (`settings.json`) and keybindings endpoint (`keybindings.json` overrides, legacy names, applied to the web shortcuts and `/hotkeys`; `/reload` rereads them). No theme endpoint: the TUI has no theme setting either
-- [x] Adoption telemetry event `web_started`
 - [x] Connection status + automatic reconnect + session re-attach
 - [x] Command palette (Ctrl/Cmd+K), global shortcuts, responsive layout
 

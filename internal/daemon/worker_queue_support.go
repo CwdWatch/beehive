@@ -290,6 +290,11 @@ func (w *Worker) admitInboxNotice(engine *AgentSessionEngine, inbox *core.Sessio
 	message := inbox.Push(notice, uint64(time.Now().UnixMilli()))
 	if agentMessage && !withoutWake {
 		w.Core.QueuedInputSuspended = false
+	}
+	// A new arrival is new information: the ignored-wake pause only covers re-waking for notices
+	// the session has already seen. Without this, a session that ended its turn to wait for a
+	// bash completion never woke when it arrived.
+	if !withoutWake && priority != core.InboxPriorityLow {
 		w.Core.IgnoredBackgroundWakes = 0
 	}
 	engine.inboxArrivals = append(engine.inboxArrivals, message)

@@ -59,7 +59,6 @@ type AgentSessionEngine struct {
 	fauxModel               *types.Model
 	fauxModelErr            error
 	modelApply              func(types.Model, string) error
-	modelRefusalTelemetry   core.TelemetryEventSink
 	liveModelMu             sync.RWMutex
 	providerTargetModel     *types.Model
 	providerTargetSlot      *core.ProviderTargetSlot

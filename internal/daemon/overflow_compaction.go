@@ -211,10 +211,6 @@ func (e *AgentSessionEngine) finishOverflowCompaction(run *CompactionRun, instru
 		e.overflowRecovery.Finish()
 		return OverflowFinished
 	}
-	if session := handles.AutonomousBoundary.Session; session != nil && session.Telemetry != nil {
-		duration := run.DurationMS
-		session.Telemetry.NoteCompaction(&duration)
-	}
 	if len(run.IpythonState) > 0 {
 		var notice any
 		if err := json.Unmarshal(run.IpythonState, &notice); err != nil {

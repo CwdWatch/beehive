@@ -49,9 +49,6 @@ func WorkerLaunchEnv(agentDir, supervisorSocket, instanceID string, d WorkerDesc
 	if d.SessionDir != "" {
 		env[SessionDirEnv] = d.SessionDir
 	}
-	if d.TelemetryDisabled != nil && *d.TelemetryDisabled {
-		env[WorkerTelemetryDisabledEnv] = "1"
-	}
 	return env
 }
 func CreateCommandPayload(d WorkerCreateCommand) map[string]any {
@@ -213,7 +210,7 @@ func workerProcessDescriptor(d WorkerDescriptor) WorkerProcessDescriptor {
 		v := d.SessionDir
 		sessDir = &v
 	}
-	return WorkerProcessDescriptor{Version: d.Version, WorkerID: d.WorkerID, PID: d.PID, ProcessStartID: d.ProcessStartID, SocketPath: d.SocketPath, RecoveryJournalPath: d.RecoveryJournalPath, OrphanProcessJournalPath: d.OrphanProcessJournalPath, SupervisorSocketPath: d.SupervisorSocketPath, AuthenticationToken: d.AuthenticationToken, WorkerInstanceID: d.WorkerInstanceID, RootActiveSessionID: d.RootActiveSessionID, OwnerClientID: d.OwnerClientID, RootSessionID: d.RootSessionID, SessionFile: sessFile, SessionDir: sessDir, TelemetryDisabled: d.TelemetryDisabled, CreatedAt: d.CreatedAt, UpdatedAt: d.UpdatedAt, Lifecycle: d.Lifecycle, CreateCommand: cc, ConsecutiveFailures: d.ConsecutiveFailures, StopRequestedAt: d.StopRequestedAt, ArchiveOnStop: d.ArchiveOnStop, LastFailureAt: d.LastFailureAt, LastError: d.LastError, Rest: rest}
+	return WorkerProcessDescriptor{Version: d.Version, WorkerID: d.WorkerID, PID: d.PID, ProcessStartID: d.ProcessStartID, SocketPath: d.SocketPath, RecoveryJournalPath: d.RecoveryJournalPath, OrphanProcessJournalPath: d.OrphanProcessJournalPath, SupervisorSocketPath: d.SupervisorSocketPath, AuthenticationToken: d.AuthenticationToken, WorkerInstanceID: d.WorkerInstanceID, RootActiveSessionID: d.RootActiveSessionID, OwnerClientID: d.OwnerClientID, RootSessionID: d.RootSessionID, SessionFile: sessFile, SessionDir: sessDir, CreatedAt: d.CreatedAt, UpdatedAt: d.UpdatedAt, Lifecycle: d.Lifecycle, CreateCommand: cc, ConsecutiveFailures: d.ConsecutiveFailures, StopRequestedAt: d.StopRequestedAt, ArchiveOnStop: d.ArchiveOnStop, LastFailureAt: d.LastFailureAt, LastError: d.LastError, Rest: rest}
 }
 func orderedKeys(m map[string]json.RawMessage) []string {
 	keys := make([]string, 0, len(m))
@@ -325,6 +322,7 @@ func decodeWorkerDescriptor(data []byte) (WorkerDescriptor, error) {
 					_ = json.Unmarshal(create.Values[k], &cc.SessionPath)
 				case "noSession":
 					_ = json.Unmarshal(create.Values[k], &cc.NoSession)
+				case "telemetryDisabled":
 				default:
 					cc.Rest[k] = create.Values[k]
 					cc.RestKeys = append(cc.RestKeys, k)
@@ -332,36 +330,68 @@ func decodeWorkerDescriptor(data []byte) (WorkerDescriptor, error) {
 			}
 		}
 	}
-	d := WorkerDescriptor{Version: p.Version, WorkerID: p.WorkerID, PID: p.PID, ProcessStartID: p.ProcessStartID, SocketPath: p.SocketPath, RecoveryJournalPath: p.RecoveryJournalPath, OrphanProcessJournalPath: p.OrphanProcessJournalPath, SupervisorSocketPath: p.SupervisorSocketPath, AuthenticationToken: p.AuthenticationToken, WorkerInstanceID: p.WorkerInstanceID, RootActiveSessionID: p.RootActiveSessionID, OwnerClientID: p.OwnerClientID, RootSessionID: p.RootSessionID, SessionFile: descriptorValueString(p.SessionFile), SessionDir: descriptorValueString(p.SessionDir), TelemetryDisabled: p.TelemetryDisabled, CreatedAt: p.CreatedAt, UpdatedAt: p.UpdatedAt, Lifecycle: p.Lifecycle, CreateCommand: cc, ConsecutiveFailures: p.ConsecutiveFailures, StopRequestedAt: p.StopRequestedAt, ArchiveOnStop: p.ArchiveOnStop, LastFailureAt: p.LastFailureAt, LastError: p.LastError, Rest: p.Rest.Values, RestKeys: p.Rest.Keys}
+	d := WorkerDescriptor{Version: p.Version, WorkerID: p.WorkerID, PID: p.PID, ProcessStartID: p.ProcessStartID, SocketPath: p.SocketPath, RecoveryJournalPath: p.RecoveryJournalPath, OrphanProcessJournalPath: p.OrphanProcessJournalPath, SupervisorSocketPath: p.SupervisorSocketPath, AuthenticationToken: p.AuthenticationToken, WorkerInstanceID: p.WorkerInstanceID, RootActiveSessionID: p.RootActiveSessionID, OwnerClientID: p.OwnerClientID, RootSessionID: p.RootSessionID, SessionFile: descriptorValueString(p.SessionFile), SessionDir: descriptorValueString(p.SessionDir), CreatedAt: p.CreatedAt, UpdatedAt: p.UpdatedAt, Lifecycle: p.Lifecycle, CreateCommand: cc, ConsecutiveFailures: p.ConsecutiveFailures, StopRequestedAt: p.StopRequestedAt, ArchiveOnStop: p.ArchiveOnStop, LastFailureAt: p.LastFailureAt, LastError: p.LastError, Rest: p.Rest.Values, RestKeys: p.Rest.Keys}
 	return d, nil
 }
 
 func LoadDescriptors(dir, socketPath string) ([]WorkerDescriptor, error) {
+	return loadDescriptors(dir, socketPath, "")
+}
+
+// loadDescriptors scopes errors to a session when target is non-empty. A descriptor whose
+// damaged contents do not expose a session path is reported by the boot scan instead.
+func loadDescriptors(dir, socketPath, target string) ([]WorkerDescriptor, error) {
 	entries, err := os.ReadDir(dir)
 	if err != nil {
-		return nil, nil
+		return nil, fmt.Errorf("read worker descriptor directory %s: %w", dir, err)
 	}
 	out := make([]WorkerDescriptor, 0)
+	var failures []error
 	for _, entry := range entries {
 		name := entry.Name()
 		if name == SupervisorConfigFileName || filepath.Ext(name) != ".json" {
 			continue
 		}
-		data, e := os.ReadFile(filepath.Join(dir, name))
-		if e != nil {
+		path := filepath.Join(dir, name)
+		data, err := os.ReadFile(path)
+		if err != nil {
+			if target == "" {
+				failures = append(failures, fmt.Errorf("read worker descriptor %s: %w", path, err))
+			}
 			continue
+		}
+		if target != "" {
+			var identity struct {
+				SessionFile   string `json:"sessionFile"`
+				CreateCommand struct {
+					SessionPath *string `json:"sessionPath"`
+				} `json:"createCommand"`
+			}
+			_ = json.Unmarshal(data, &identity)
+			file := identity.SessionFile
+			if file == "" && identity.CreateCommand.SessionPath != nil {
+				file = *identity.CreateCommand.SessionPath
+			}
+			if _, pendingFile, _, ok := ReadIdentityPending(path); ok {
+				file = pendingFile
+			}
+			if file == "" || CanonicalSessionPath(file) != CanonicalSessionPath(target) {
+				continue
+			}
 		}
 		d, err := decodeWorkerDescriptor(data)
 		if err != nil {
+			failures = append(failures, fmt.Errorf("decode worker descriptor %s: %w", path, err))
 			continue
 		}
-		if ValidateDescriptor(d, socketPath) != nil {
+		if err := ValidateDescriptor(d, socketPath); err != nil {
+			failures = append(failures, fmt.Errorf("validate worker descriptor %s: %w", path, err))
 			continue
 		}
 		BackfillOrphanJournalPath(dir, &d)
 		out = append(out, d)
 	}
-	return out, nil
+	return out, errors.Join(failures...)
 }
 func descriptorValueString(p *string) string {
 	if p == nil {
