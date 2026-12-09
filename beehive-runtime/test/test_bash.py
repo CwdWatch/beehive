@@ -44,6 +44,7 @@ class BashTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(activity_request("tail", activity_id, 1)["tail"], "second")
         self.assertEqual(activity_request("kill", activity_id)["killed"], True)
         await handle
+        await handle._wait_reaped()
         finished = next(
             row for row in activity_request("list")["activities"] if row["id"] == activity_id
         )
