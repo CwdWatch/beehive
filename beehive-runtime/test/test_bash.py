@@ -842,6 +842,24 @@ class PersistentBashTest(unittest.IsolatedAsyncioTestCase):
             self.assertLess(time.monotonic(), deadline)
             await asyncio.sleep(0.05)
 
+    async def test_rejected_persistent_completion_reports_failure(self):
+        from rlm import repl
+
+        handle = object.__new__(bash_module.PersistentBashHandle)
+        handle._wait = mock.AsyncMock(return_value=bash_module.BashResult(0, "result", 1.0))
+        handle._creating_cell_finished = None
+        handle._awaited_by_creating_cell = False
+        handle._result_consumed = False
+        handle.command = "echo result"
+        handle._pid = 123
+        stderr = io.StringIO()
+        with mock.patch.object(repl, "is_active", return_value=True), \
+             mock.patch.object(repl, "host_request", mock.AsyncMock(return_value={"status": "error", "error": "rejected"})), \
+             mock.patch.object(sys, "stderr", stderr):
+            await handle._notify_completion()
+        self.assertIn("not accepted", stderr.getvalue())
+        self.assertIn("123", stderr.getvalue())
+
     async def test_systemd_scope_is_only_used_for_persistent_shells(self):
         runner = os.path.join(os.path.dirname(self.home), "systemd-run")
         with open(runner, "w") as f:
