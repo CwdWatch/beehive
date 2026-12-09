@@ -269,8 +269,6 @@ func (w *Worker) HandleWorkerDeliverMessage(payload json.RawMessage) DaemonRespo
 	if err := w.requireCreated(command); err != nil {
 		return responseFailure(nil, command, err.Error(), nil)
 	}
-	// A stopped session still accepts agent messages: they wait in its queue, which stays parked
-	// until the user resumes, instead of bouncing and leaving its subagents unable to report.
 	delivery, err := ParseAgentDeliveryInput(payload, w.agentMessages.Paused())
 	if err != nil {
 		return responseFailure(nil, command, err.Error(), nil)
@@ -282,9 +280,13 @@ func (w *Worker) HandleWorkerDeliverMessage(payload json.RawMessage) DaemonRespo
 	engine, hasEngine := w.Engine.(*AgentSessionEngine)
 	var senderMap map[string]json.RawMessage
 	_ = json.Unmarshal(delivery.Sender, &senderMap)
-	if senderActive, ok := rawJSONString(senderMap["activeSessionId"]); hasEngine && ok && senderActive != "" && engine.MarkChildReply(senderActive) {
-		// Let delivery finish routing before the reply wakes an owed goal.
-		defer engine.RetryGoalContinuation()
+	if hasEngine {
+		senderActive, _ := rawJSONString(senderMap["activeSessionId"])
+		senderSession, _ := rawJSONString(senderMap["sessionId"])
+		if engine.MarkChildReply(senderActive) || senderSession != "" && engine.MarkChildReply(senderSession) {
+			// Let delivery finish routing before the reply wakes an owed goal.
+			defer engine.RetryGoalContinuation()
+		}
 	}
 	inboxOn := hasEngine && inbox_enabled(engine.config.CWD, w.Config.AgentDir)
 	var inbox *core.SessionInbox
@@ -372,6 +374,8 @@ func (w *Worker) HandleWorkerDeliverMessage(payload json.RawMessage) DaemonRespo
 		w.Mu.Unlock()
 		return responseFailure(nil, command, err.Error(), nil)
 	}
+	w.Core.QueuedInputSuspended = false
+	w.Core.IgnoredBackgroundWakes = 0
 	preview := core.AgentMessageReceivedPreviewLabel + ": " + delivery.Message
 	w.Core.Enqueue(lane, QueuedItem{Message: prompt, Priority: PriorityBackground, Preview: &preview, CustomMessage: custom, AgentMessage: &delivery.Message, QueueVisible: true, Policy: TurnInjected})
 	w.Mu.Unlock()

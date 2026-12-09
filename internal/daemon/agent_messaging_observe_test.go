@@ -34,6 +34,15 @@ func TestDescendantDepthsIgnoresMissingParentEdges(t *testing.T) {
 	}
 }
 
+func TestObserveParentRelationshipAlias(t *testing.T) {
+	parent := core.AgentFamilyParent
+	rows := []core.AgentObserveSummary{{SessionID: "parent-id", Relationship: &parent}}
+	got, err := findObserveTarget(rows, "parent")
+	if err != nil || got == nil || got.SessionID != "parent-id" {
+		t.Fatalf("parent alias = %#v, %v", got, err)
+	}
+}
+
 func TestObserveMessagePreviewAndTargetAmbiguity(t *testing.T) {
 	full := MessagePreviewText(map[string]any{"content": []any{map[string]any{"text": "ab"}, map[string]any{"text": "cd"}}})
 	if full != "abcd" || TruncateChars(full, 3) != "abc" {
