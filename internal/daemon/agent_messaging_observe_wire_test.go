@@ -59,3 +59,15 @@ func TestObserveRejectsMissingRoster(t *testing.T) {
 	}
 }
 
+func TestObserveRecentMessagesIncludesToolNames(t *testing.T) {
+	roster := map[string]any{"sessions": []any{map[string]any{"id": "child", "activeSessionId": "child", "sessionId": "child-session", "parentSessionId": "parent-session"}}}
+	messages := map[string]any{"total": 1, "messages": []any{map[string]any{"index": 0, "message": map[string]any{"role": "assistant", "content": []any{map[string]any{"type": "toolCall", "id": "call", "name": "python_repl", "arguments": map[string]any{"code": "secret"}}}}}}}
+	controller := observeFixture(t, roster, messages)
+	got, err := controller.RecentMessages("child", 1, 100)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(got.Messages) != 1 || len(got.Messages[0].ToolCalls) != 1 || got.Messages[0].ToolCalls[0] != "python_repl" {
+		t.Fatalf("tool name missing: %#v", got.Messages)
+	}
+}

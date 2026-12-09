@@ -229,7 +229,17 @@ func (c *LinkAgentObserveController) RecentMessages(target string, limit, maxCha
 		if s, ok := message["customType"].(string); ok {
 			custom = &s
 		}
-		messages = append(messages, core.AgentObserveMessagePreview{Index: index, Role: nonemptyString(message["role"]), Timestamp: timestamp, Text: TruncateChars(text, int(maxChars)), Truncated: uint64(len([]rune(text))) > maxChars, ToolCalls: []string{}, CustomType: custom})
+		toolCalls := []string{}
+		if blocks, ok := message["content"].([]any); ok {
+			for _, value := range blocks {
+				if block, ok := value.(map[string]any); ok && block["type"] == "toolCall" {
+					if name := nonemptyString(block["name"]); name != "" {
+						toolCalls = append(toolCalls, name)
+					}
+				}
+			}
+		}
+		messages = append(messages, core.AgentObserveMessagePreview{Index: index, Role: nonemptyString(message["role"]), Timestamp: timestamp, Text: TruncateChars(text, int(maxChars)), Truncated: uint64(len([]rune(text))) > maxChars, ToolCalls: toolCalls, CustomType: custom})
 	}
 	return core.AgentObserveRecentMessagesResult{Agent: agent, Messages: messages, Limit: limit, MaxChars: maxChars, Truncated: total > uint64(len(rows))}, nil
 }
