@@ -367,7 +367,7 @@ func (s *SupervisorChildSessions) ListSubagents() ([]core.RlmSubagentEntry, erro
 				current.followUpRunning = false
 				continue
 			}
-			current.followUpRunning = current.State.IsRunning() && current.promptAdmitted && live["isStreaming"] == true
+			current.followUpRunning = childFollowUpEligible(current) && live["isStreaming"] == true
 			s.ObserveLiveState(current.ChildID, live, order, childObservationRoster)
 		}
 	}

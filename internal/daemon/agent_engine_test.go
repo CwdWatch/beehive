@@ -241,3 +241,16 @@ func TestArtifactReferenceUsesRelativeLogicalPath(t *testing.T) {
 		t.Fatalf("synthetic path=%q", got)
 	}
 }
+
+func TestChildTurnReplyTrackingResetsBetweenTurns(t *testing.T) {
+	e := &AgentSessionEngine{}
+	e.beginChildTurn()
+	e.noteParentMessage()
+	if e.childTurnNeedsNotice() {
+		t.Fatal("turn with parent message requested a notice")
+	}
+	e.beginChildTurn()
+	if !e.childTurnNeedsNotice() {
+		t.Fatal("later turn without a reply needs a notice")
+	}
+}

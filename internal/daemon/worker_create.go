@@ -539,6 +539,14 @@ func (w *Worker) HandleCreate(ctx context.Context, payload json.RawMessage) Daem
 		})
 	}
 	w.wireCreateChildNotifiers()
+	if opened {
+		w.runnerMu.Lock()
+		runCtx := w.runContext
+		w.runnerMu.Unlock()
+		if runCtx != nil {
+			w.queueChildTurnNotice(runCtx, true)
+		}
+	}
 	data := map[string]any{"sessionId": store.SessionID(), "activeSessionId": w.Config.ActiveSessionID, "sessionFile": optionalString(store.Path), "cwd": request.CWD, "rlmDepth": w.Snapshot().RLMDepth}
 	if interruptedCompactionRequested {
 		data["interruptedCompactionPersisted"] = interruptedCompactionPersisted

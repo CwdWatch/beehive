@@ -71,6 +71,7 @@ type Worker struct {
 	scheduledDispatches     sync.Map
 	runnerMu                sync.Mutex
 	cancel                  context.CancelFunc
+	runContext              context.Context
 	runnerDone              chan struct{}
 	turnCancel              context.CancelFunc
 	shutdownInterrupted     bool
@@ -164,6 +165,7 @@ func (w *Worker) Start(ctx context.Context) error {
 	runCtx, cancel := context.WithCancel(ctx)
 	w.runnerMu.Lock()
 	w.cancel = cancel
+	w.runContext = runCtx
 	w.runnerDone = make(chan struct{})
 	done := w.runnerDone
 	w.runnerMu.Unlock()
@@ -174,6 +176,9 @@ func (w *Worker) Start(ctx context.Context) error {
 	}
 	var activeTurnSink *WorkerTurnEventSink
 	runner := &TurnRunner{Worker: w, Core: w.Core, Mu: &w.Mu, Work: w.Work, BeforeExecute: func(_ Lane, batch []QueuedItem) {
+		if engine, ok := w.Engine.(*AgentSessionEngine); ok {
+			engine.beginChildTurn()
+		}
 		w.Mu.Lock()
 		for _, item := range batch {
 			if item.AdmissionID != nil {
@@ -196,6 +201,7 @@ func (w *Worker) Start(ctx context.Context) error {
 			activeTurnSink = nil
 		}
 		w.checkpointQueueRecovery(QueueCheckpoint{Operation: "turn_end"})
+		w.reportChildTurnEnd(runCtx, batch, settle)
 		w.signalStateChanged()
 	}, Execute: func(ctx context.Context, lane Lane, batch []QueuedItem) TurnSettle {
 		return w.executeTurn(ctx, lane, batch, &activeTurnSink)

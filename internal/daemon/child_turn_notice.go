@@ -1,0 +1,210 @@
+package daemon
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"os"
+	"strings"
+	"time"
+)
+
+// sendChildTurnNotice uses the ordinary agent-message path so the parent is woken.
+func sendChildTurnNotice(ctx context.Context, link *SupervisorLink, from, parent, answer string) error {
+	message := "Automatic child turn-end notice: the child finished its turn without sending a message to its parent."
+	if answer != "" {
+		message += "\nFinal assistant text: " + CapText(answer, AnswerTextMaxChars)
+	}
+	_, err := link.RequestSuccessContext(ctx, map[string]any{"type": "send_message", "targetActiveSessionId": parent, "fromActiveSessionId": from, "message": message, "agentOrigin": true}, 30*time.Second)
+	return err
+}
+
+func spawnTaskBatch(batch []QueuedItem) bool {
+	for _, item := range batch {
+		var row struct {
+			Details struct {
+				ID string `json:"id"`
+			} `json:"details"`
+		}
+		if json.Unmarshal(item.CustomMessage, &row) == nil && strings.HasPrefix(row.Details.ID, "spawn:") {
+			return true
+		}
+	}
+	return false
+}
+
+func (w *Worker) reportChildTurnEnd(ctx context.Context, batch []QueuedItem, settle TurnSettle) {
+	engine, ok := w.Engine.(*AgentSessionEngine)
+	if !ok || engine.link == nil || !engine.childTurnNeedsNotice() || spawnTaskBatch(batch) || settle.Kind != TurnCompleted {
+		return
+	}
+	w.queueChildTurnNotice(ctx, false)
+}
+
+func (w *Worker) queueChildTurnNotice(ctx context.Context, recovery bool) {
+	engine, ok := w.Engine.(*AgentSessionEngine)
+	if !ok || engine.link == nil {
+		return
+	}
+	w.Mu.Lock()
+	if w.Core.RLMChildID == nil || w.Core.Store == nil {
+		w.Mu.Unlock()
+		return
+	}
+	parent := valueOr(w.Core.ParentSessionID, "")
+	if parent == "" {
+		parent = valueOr(w.Core.ParentActiveSessionID, "")
+	}
+	if parent == "" {
+		w.Mu.Unlock()
+		return
+	}
+	store, from := w.Core.Store, w.Core.ActiveSessionID
+	turnID, answer, pending := pendingChildTurnNotice(store.Branch())
+	w.Mu.Unlock()
+	if !pending && recovery {
+		return
+	}
+	go func() {
+		sent := false
+		for {
+			if !sent {
+				if err := sendChildTurnNotice(ctx, engine.link, from, parent, answer); err != nil {
+					fmt.Fprintf(os.Stderr, "bh-daemon: child turn-end notice delivery failed: %v\n", err)
+				} else {
+					sent = true
+				}
+			}
+			if sent {
+				if turnID == "" {
+					return
+				}
+				w.Mu.Lock()
+				if w.Core.Store != store {
+					w.Mu.Unlock()
+					return
+				}
+				start := len(store.Entries)
+				data, _ := json.Marshal(map[string]string{"turnId": turnID})
+				store.AppendEntry("custom", map[string]json.RawMessage{"customType": json.RawMessage(`"rlm_turn_end_notice"`), "data": data}, time.Now().UTC().Format(time.RFC3339Nano))
+				err := store.PersistAppended(start)
+				w.Mu.Unlock()
+				if err == nil {
+					return
+				}
+				fmt.Fprintf(os.Stderr, "bh-daemon: child turn-end notice marker failed: %v\n", err)
+				return
+			}
+			timer := time.NewTimer(time.Second)
+			select {
+			case <-ctx.Done():
+				timer.Stop()
+				return
+			case <-timer.C:
+			}
+		}
+	}()
+}
+
+// pendingChildTurnNotice reconstructs the latest unanswered completed turn from the active branch.
+func pendingChildTurnNotice(rows []SessionStoreEntry) (string, string, bool) {
+	answerIndex := -1
+	answer := ""
+	for i := len(rows) - 1; i >= 0; i-- {
+		if rows[i].Type == "custom_message" {
+			return "", "", false
+		}
+		if rows[i].Type != "message" {
+			continue
+		}
+		var message struct {
+			Role       string          `json:"role"`
+			StopReason string          `json:"stopReason"`
+			Content    json.RawMessage `json:"content"`
+		}
+		if json.Unmarshal(rows[i].Fields["message"], &message) != nil {
+			continue
+		}
+		if message.Role == "user" {
+			return "", "", false
+		}
+		if message.Role != "assistant" || message.StopReason != "stop" {
+			continue
+		}
+		var text string
+		if json.Unmarshal(message.Content, &text) != nil {
+			var blocks []struct {
+				Type string `json:"type"`
+				Text string `json:"text"`
+			}
+			if json.Unmarshal(message.Content, &blocks) == nil {
+				for _, block := range blocks {
+					if block.Type == "text" {
+						text += block.Text
+					}
+				}
+			}
+		}
+		if text == "" {
+			return "", "", false
+		}
+		answerIndex, answer = i, text
+		break
+	}
+	if answerIndex < 0 {
+		return "", "", false
+	}
+	id := rows[answerIndex].ID
+	for _, row := range rows[answerIndex+1:] {
+		var typ string
+		_ = json.Unmarshal(row.Fields["customType"], &typ)
+		var marker struct {
+			TurnID string `json:"turnId"`
+		}
+		_ = json.Unmarshal(row.Fields["data"], &marker)
+		if row.Type == "custom" && typ == "rlm_turn_end_notice" && marker.TurnID == id {
+			return "", "", false
+		}
+	}
+	for i := answerIndex - 1; i >= 0; i-- {
+		row := rows[i]
+		if row.Type == "custom_message" {
+			break
+		}
+		if row.Type != "message" {
+			continue
+		}
+		var message map[string]any
+		if json.Unmarshal(row.Fields["message"], &message) != nil {
+			continue
+		}
+		if message["role"] == "user" {
+			break
+		}
+		if messageHasParentReceipt(message) {
+			return "", "", false
+		}
+	}
+	return id, answer, id != ""
+}
+
+func messageHasParentReceipt(value any) bool {
+	switch v := value.(type) {
+	case map[string]any:
+		if v["receiverRole"] == "parent" && v["id"] != nil {
+			return true
+		}
+		for _, child := range v {
+			if messageHasParentReceipt(child) {
+				return true
+			}
+		}
+	case []any:
+		for _, child := range v {
+			if messageHasParentReceipt(child) {
+				return true
+			}
+		}
+	}
+	return false
+}

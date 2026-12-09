@@ -1047,6 +1047,10 @@ func (e *AgentSessionEngine) NoteBackgroundWakesPaused() {
 	}
 }
 
+func (e *AgentSessionEngine) beginChildTurn()            { e.childTurnReplied.Store(false) }
+func (e *AgentSessionEngine) noteParentMessage()         { e.childTurnReplied.Store(true) }
+func (e *AgentSessionEngine) childTurnNeedsNotice() bool { return !e.childTurnReplied.Load() }
+
 // SetTurnLifecycleHooks installs worker-specific child wake and reply signals.
 func (e *AgentSessionEngine) SetTurnLifecycleHooks(start, done func(), markReply func(string)) {
 	e.wiringMu.Lock()

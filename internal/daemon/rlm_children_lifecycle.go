@@ -405,7 +405,14 @@ func (s *SupervisorChildSessions) watchChildSettle(ctx context.Context, childID 
 			}
 			s.EmitChildUpdate(childID)
 			s.completeChildDisplay(r)
-			s.deliverSettleNotice(r)
+			if !s.deliverSettleNotice(r) {
+				select {
+				case <-ctx.Done():
+					return
+				case <-ticker.C:
+					continue
+				}
+			}
 			s.SettleChild(childID)
 			return
 		}
@@ -539,13 +546,12 @@ func (s *SupervisorChildSessions) completeChildDisplay(r *ChildRecord) {
 	}
 }
 
-func (s *SupervisorChildSessions) deliverSettleNotice(r *ChildRecord) {
+func (s *SupervisorChildSessions) deliverSettleNotice(r *ChildRecord) bool {
 	s.mu.Lock()
 	if r == nil || s.records[r.ChildID] != r || r.noticeDelivered || r.repliedSinceTask {
 		s.mu.Unlock()
-		return
+		return true
 	}
-	r.noticeDelivered = true
 	record := *r
 	s.mu.Unlock()
 	var message types.CustomMessage
@@ -554,16 +560,24 @@ func (s *SupervisorChildSessions) deliverSettleNotice(r *ChildRecord) {
 	} else {
 		message = core.CreateRlmChildTerminalNotice(core.RlmChildTerminalNotice{Kind: core.RlmChildCompletedWithoutReply, ChildID: record.ChildID, SessionName: record.SessionName, LastAssistantTextPreview: record.AnswerPreview}, uint64(time.Now().UnixMilli()))
 	}
-	s.deliverTerminalNotice(&record, message)
+	if s.deliverTerminalNotice(&record, message) {
+		s.mu.Lock()
+		if s.records[record.ChildID] == r {
+			r.noticeDelivered = true
+		}
+		s.mu.Unlock()
+		return true
+	}
+	return false
 }
 
-func (s *SupervisorChildSessions) deliverTerminalNotice(r *ChildRecord, message types.CustomMessage) {
+func (s *SupervisorChildSessions) deliverTerminalNotice(r *ChildRecord, message types.CustomMessage) bool {
 	if r == nil || r.factory {
-		return
+		return true
 	}
 	content := types.UserContentText(message.Content)
 	if content == "" {
-		return
+		return false
 	}
 	var details any
 	if raw, ok := message.Rest.Values["details"]; ok {
@@ -577,5 +591,7 @@ func (s *SupervisorChildSessions) deliverTerminalNotice(r *ChildRecord, message 
 	payload, _ := json.Marshal(map[string]any{"activeSessionId": s.parentActiveSessionID, "message": content, "customMessage": custom, "rlmNoticeNonce": nonce})
 	if _, err := s.Command(DaemonCommand{Type: "follow_up", Payload: payload}, rlmChildNoticeTimeout); err != nil {
 		fmt.Fprintf(os.Stderr, "bh-daemon: RLM child terminal notice was not delivered to the parent session: %v\n", err)
+		return false
 	}
+	return true
 }

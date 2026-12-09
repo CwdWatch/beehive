@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/csmoke66/beehive/internal/core"
 )
@@ -158,5 +159,161 @@ func TestConfiguredChildThinkingOverridesRequestAndParent(t *testing.T) {
 	}
 	if got == nil || *got != string(configured) {
 		t.Fatalf("resolved thinking = %v, want %q", got, configured)
+	}
+}
+
+func TestListSubagentsShowsStreamingFollowUp(t *testing.T) {
+	listener, err := net.Listen("unix", filepath.Join(t.TempDir(), "supervisor.sock"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer listener.Close()
+	go func() {
+		conn, err := listener.Accept()
+		if err != nil {
+			return
+		}
+		defer conn.Close()
+		fmt.Fprintln(conn, `{"type":"daemon_hello"}`)
+		_, _ = bufio.NewReader(conn).ReadString('\n')
+		fmt.Fprintln(conn, `{"id":"link-1","success":true,"data":{"peers":[{"rlmChildId":"child","isStreaming":true}]}}`)
+	}()
+	host := NewSupervisorChildSessions(NewSupervisorLink(listener.Addr().String()), "", "parent", "token")
+	host.Register(ChildRecord{ChildID: "child", ActiveSessionID: "active", State: ReseededRunState(RunVerdict{Kind: "done"}), rlmChildRecordExtra: rlmChildRecordExtra{promptAdmitted: true}})
+	rows, err := host.ListSubagents()
+	if err != nil || len(rows) != 1 || rows[0].Status != "running" {
+		t.Fatalf("follow-up roster = %#v, error %v", rows, err)
+	}
+}
+
+func TestSettleNoticeRetriesFailedDelivery(t *testing.T) {
+	listener, err := net.Listen("unix", filepath.Join(t.TempDir(), "supervisor.sock"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer listener.Close()
+	go func() {
+		for _, success := range []bool{false, true} {
+			conn, err := listener.Accept()
+			if err != nil {
+				return
+			}
+			fmt.Fprintln(conn, `{"type":"daemon_hello"}`)
+			_, _ = bufio.NewReader(conn).ReadString('\n')
+			if success {
+				fmt.Fprintln(conn, `{"id":"link-1","success":true}`)
+			} else {
+				fmt.Fprintln(conn, `{"id":"link-1","success":false,"error":"unavailable"}`)
+			}
+			conn.Close()
+		}
+	}()
+	host := NewSupervisorChildSessions(NewSupervisorLink(listener.Addr().String()), "", "parent", "token")
+	host.Register(ChildRecord{ChildID: "child", State: ReseededRunState(RunVerdict{Kind: "done"})})
+	record := host.Find("child")
+	host.deliverSettleNotice(record)
+	if record.noticeDelivered {
+		t.Fatal("failed notice marked delivered")
+	}
+	host.deliverSettleNotice(record)
+	if !record.noticeDelivered {
+		t.Fatal("successful notice not marked delivered")
+	}
+}
+
+func TestChildTurnNoticeReachesSupervisor(t *testing.T) {
+	listener, err := net.Listen("unix", filepath.Join(t.TempDir(), "supervisor.sock"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer listener.Close()
+	commands := make(chan ParsedDaemonCommand, 1)
+	go func() {
+		conn, err := listener.Accept()
+		if err != nil {
+			return
+		}
+		defer conn.Close()
+		fmt.Fprintln(conn, `{"type":"daemon_hello"}`)
+		line, _ := bufio.NewReader(conn).ReadString('\n')
+		command, err := ParseDaemonCommandLine(line)
+		if err == nil {
+			commands <- command
+		}
+		fmt.Fprintln(conn, `{"id":"link-1","success":true}`)
+	}()
+	err = sendChildTurnNotice(context.Background(), NewSupervisorLink(listener.Addr().String()), "child", "parent", "final answer")
+	if err != nil {
+		t.Fatal(err)
+	}
+	cmd := <-commands
+	var payload map[string]any
+	if err := json.Unmarshal(cmd.Command, &payload); err != nil {
+		t.Fatal(err)
+	}
+	if cmd.Type != "send_message" || payload["targetActiveSessionId"] != "parent" || !strings.Contains(payload["message"].(string), "final answer") {
+		t.Fatalf("notice command: %#v", payload)
+	}
+}
+
+func TestChildFollowUpWithoutReplySendsAnswer(t *testing.T) {
+	listener, err := net.Listen("unix", filepath.Join(t.TempDir(), "supervisor.sock"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer listener.Close()
+	commands := make(chan ParsedDaemonCommand, 1)
+	go func() {
+		conn, err := listener.Accept()
+		if err != nil {
+			return
+		}
+		defer conn.Close()
+		fmt.Fprintln(conn, `{"type":"daemon_hello"}`)
+		line, _ := bufio.NewReader(conn).ReadString('\n')
+		command, err := ParseDaemonCommandLine(line)
+		if err == nil {
+			commands <- command
+		}
+		fmt.Fprintln(conn, `{"id":"link-1","success":true}`)
+	}()
+	path := filepath.Join(t.TempDir(), "child.jsonl")
+	if err := os.WriteFile(path, []byte(`{"type":"message","message":{"role":"assistant","content":[{"type":"text","text":"follow-up answer"}]}}`+"\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	engine := &AgentSessionEngine{link: NewSupervisorLink(listener.Addr().String())}
+	worker := NewWorker(WorkerConfig{ActiveSessionID: "child-active"}, engine)
+	child, parent := "sub-child", "parent-durable"
+	worker.Core.RLMChildID, worker.Core.ParentSessionID = &child, &parent
+	worker.Core.Store = &SessionFile{Path: path}
+	worker.Core.Store.AppendMessage(json.RawMessage(`{"role":"assistant","stopReason":"stop","content":[{"type":"text","text":"follow-up answer"}]}`), "")
+	engine.beginChildTurn()
+	worker.reportChildTurnEnd(context.Background(), []QueuedItem{{Message: "follow-up"}}, TurnSettle{Kind: TurnCompleted})
+	select {
+	case command := <-commands:
+		var payload map[string]any
+		if err := json.Unmarshal(command.Command, &payload); err != nil {
+			t.Fatal(err)
+		}
+		if command.Type != "send_message" || payload["targetActiveSessionId"] != parent || !strings.Contains(payload["message"].(string), "follow-up answer") {
+			t.Fatalf("notice: %#v", payload)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("child follow-up did not send a notice")
+	}
+}
+
+func TestRecoverChildTurnNoticeOnlyOnce(t *testing.T) {
+	rows := []SessionStoreEntry{
+		{Type: "message", ID: "user", Fields: map[string]json.RawMessage{"message": json.RawMessage(`{"role":"user","content":"follow up"}`)}},
+		{Type: "message", ID: "answer", Fields: map[string]json.RawMessage{"message": json.RawMessage(`{"role":"assistant","stopReason":"stop","content":[{"type":"text","text":"the answer"}]}`)}},
+	}
+	id, answer, ok := pendingChildTurnNotice(rows)
+	if !ok || id != "answer" || answer != "the answer" {
+		t.Fatalf("pending notice = %q %q %v", id, answer, ok)
+	}
+	rows = append(rows, SessionStoreEntry{Type: "custom", Fields: map[string]json.RawMessage{"customType": json.RawMessage(`"rlm_turn_end_notice"`), "data": json.RawMessage(`{"turnId":"answer"}`)}})
+	if _, _, ok := pendingChildTurnNotice(rows); ok {
+		t.Fatal("already sent notice was recovered again")
 	}
 }

@@ -12,7 +12,7 @@ func TestSettleWatcherCompletesChildDisplay(t *testing.T) {
 		t.Fatal(err)
 	}
 	children := NewSupervisorChildSessions(nil, "", "", "")
-	children.Register(ChildRecord{ChildID: "child", SessionDir: dir, State: ReseededRunState(RunVerdict{Kind: "done"})})
+	children.Register(ChildRecord{ChildID: "child", SessionDir: dir, State: ReseededRunState(RunVerdict{Kind: "done"}), rlmChildRecordExtra: rlmChildRecordExtra{noticeDelivered: true}})
 	children.watchChildSettle(context.Background(), "child")
 	got := ReadRLMSubagentDisplay(dir)
 	if got == nil || got.Status != "completed" {

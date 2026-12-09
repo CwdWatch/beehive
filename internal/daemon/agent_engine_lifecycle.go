@@ -793,6 +793,9 @@ func (e *AgentSessionEngine) registerExtraHostHandlers(handlers *core.HostReques
 			if err != nil {
 				return nil, err
 			}
+			if role == core.AgentFamilyParent {
+				e.noteParentMessage()
+			}
 			receiptJSON, err := json.Marshal(receipt)
 			if err != nil {
 				return nil, err

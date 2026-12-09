@@ -106,6 +106,7 @@ type AgentSessionEngine struct {
 	goalChildBusyRetry      atomic.Bool
 	rlmMaxDepthSource       string
 	factoryChild            atomic.Bool
+	childTurnReplied        atomic.Bool
 	semanticIdentity        *core.SemanticEdgeIdentity
 	childScript             *string
 	pendingMaxDepthMu       sync.Mutex
