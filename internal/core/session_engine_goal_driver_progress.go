@@ -12,6 +12,15 @@ const continuationNoProgressBackoffMaxMS uint64 = 5 * 60 * 1_000
 const GoalBackoffWakeCronLabel = "goal-backoff-wake"
 const GoalBackoffWakeMarkerText = "<goal_backoff_wake>\nThe goal continuation backoff window has elapsed; this wake is automatic. Continue the goal work from where it stopped.\n</goal_backoff_wake>"
 
+// TurnActivity says whether a settled turn called any tool. A goal turn that only talks (for
+// example "waiting on the workers") makes no progress and backs the continuation off.
+type TurnActivity uint8
+
+const (
+	TurnUsedTools TurnActivity = iota
+	TurnWithoutTools
+)
+
 // TurnProducedNoOutput reports whether every content block is empty.
 func TurnProducedNoOutput(message *agent.AssistantMessage) bool {
 	for _, part := range message.Content {
@@ -54,7 +63,7 @@ func TerminalProviderFailure(message *agent.AssistantMessage) *string {
 	return &value
 }
 
-func (d *GoalDriver) progressGate(session *SessionManager, turn *agent.AssistantMessage) (bool, error) {
+func (d *GoalDriver) progressGate(session *SessionManager, turn *agent.AssistantMessage, activity TurnActivity) (bool, error) {
 	thisGoal := d.state.CreatedAt == nil || turn.Timestamp > int64(*d.state.CreatedAt)
 	newTurn := d.countedNoProgressTurnMS == nil || turn.Timestamp > *d.countedNoProgressTurnMS
 	if thisGoal {
@@ -72,7 +81,7 @@ func (d *GoalDriver) progressGate(session *SessionManager, turn *agent.Assistant
 			d.parkedRefusalUntilMS = nowMillis() + continuationNoProgressBackoffBaseMS
 			return false, nil
 		}
-		if TurnProducedNoOutput(turn) {
+		if TurnProducedNoOutput(turn) || activity == TurnWithoutTools {
 			d.countedNoProgressTurnMS = int64Pointer(turn.Timestamp)
 			if d.noProgressStreak < math.MaxUint32 {
 				d.noProgressStreak++

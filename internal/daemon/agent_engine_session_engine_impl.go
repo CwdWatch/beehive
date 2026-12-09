@@ -1414,28 +1414,35 @@ func (e *AgentSessionEngine) ReleaseGoalContinuationHandle(handle *atomic.Bool) 
 	}
 }
 
-// SetGoalControlHandler binds the live goal driver operations.
-func (e *AgentSessionEngine) SetGoalControlHandler(handler func(context.Context, GoalControlRequest) (GoalControlOutcome, error)) {
-	e.wiringMu.Lock()
-	e.goalControl = handler
-	e.wiringMu.Unlock()
-}
-
-// ControlGoal applies a pause/resume/update/stop request through the built goal driver.
-func (e *AgentSessionEngine) ControlGoal(ctx context.Context, request GoalControlRequest) (GoalControlOutcome, error) {
-	e.stateMu.Lock()
-	built := e.coreState.state == coreBuilt
-	e.stateMu.Unlock()
-	if !built {
+// ControlGoal applies a get/pause/resume/update/stop request through the built goal driver.
+func (e *AgentSessionEngine) ControlGoal(_ context.Context, request GoalControlRequest) (GoalControlOutcome, error) {
+	handles := e.LiveHandles()
+	if handles == nil || handles.Session == nil {
 		return GoalControlOutcome{}, errors.New("this session is not running")
 	}
-	e.wiringMu.RLock()
-	handler := e.goalControl
-	e.wiringMu.RUnlock()
-	if handler == nil {
-		return GoalControlOutcome{}, errors.New("goal control is not configured")
+	state, next, err := handles.Session.ControlGoal(request.Operation, request.Objective, request.TokenBudget)
+	if err != nil {
+		return GoalControlOutcome{}, err
 	}
-	return handler(ctx, request)
+	if state.Status != types.GoalStatusActive {
+		e.CancelGoalBackoffWake()
+	}
+	if next != nil {
+		customMessage, err := json.Marshal(next)
+		if err != nil {
+			return GoalControlOutcome{}, err
+		}
+		e.AdmitGoal(GoalTurnEndWork{Request: PromptRequest{Source: "user", CustomMessage: customMessage}})
+	}
+	response, err := json.Marshal(core.GoalHostResult(state, false))
+	if err != nil {
+		return GoalControlOutcome{}, err
+	}
+	update := handles.publishGoal(&state)
+	if update == nil {
+		return GoalControlOutcome{Response: response}, nil
+	}
+	return GoalControlOutcome{Response: response, GoalUpdate: &update}, nil
 }
 
 // GoalStateValue returns the current goal projection, if a live session supplied one.

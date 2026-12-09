@@ -125,7 +125,7 @@ func TestPrintGoalBoundaryReportsActualTurns(t *testing.T) {
 				t.Fatal(err)
 			}
 			emptyTurn := &agent.AssistantMessage{StopReason: agent.StopReasonStop, Timestamp: int64(*state.CreatedAt) + 1}
-			if row, err := driver.NextContinuationMessage(manager, emptyTurn); row != nil || err != nil || driver.BackoffWakeAt() == nil {
+			if row, err := driver.NextContinuationMessage(manager, emptyTurn, core.TurnUsedTools); row != nil || err != nil || driver.BackoffWakeAt() == nil {
 				t.Fatalf("no-progress turn did not arm backoff: row=%v, err=%v", row, err)
 			}
 			engine := &core.SessionEngine{Session: core.NewAgentSession(loop, manager, nil), GoalDriver: driver, TurnBoundary: core.NewTurnBoundaryRequests()}

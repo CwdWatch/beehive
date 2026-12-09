@@ -6,3 +6,4 @@
 - Fixed deleted sessions staying in the session list, and made the chat box taller while it is selected.
 - Restored provider usage (balances and plan limits) as a Usage window, with Providers and Usage links on the home screen.
 - Fixed agents hanging for many minutes: Python cells again stop at the session time limit when no timeout is given, and a still-running `await bash()` snapshot now reports when the command finishes.
+- Fixed goal sessions spending a turn every few seconds while waiting on workers: a goal turn that calls no tools now backs the next continuation off. Fixed pausing, resuming, updating, and stopping another session's goal, which always failed with "goal control is not configured".

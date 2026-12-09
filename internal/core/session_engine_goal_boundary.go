@@ -2,6 +2,7 @@ package core
 
 import (
 	"errors"
+	"fmt"
 
 	"github.com/csmoke66/beehive/internal/agent"
 	"github.com/csmoke66/beehive/internal/types"
@@ -29,6 +30,57 @@ func (s *SessionEngine) SeedInitialGoal(objective string, tokenBudget *uint64) (
 	}
 	s.Session.QueueNextTurnRow(GoalContextMessage(state, GoalContextContinuation))
 	return true, nil
+}
+
+// ControlGoal applies another agent's pause, resume, update, or stop to the goal. A pause or stop
+// withdraws queued goal contexts; a resume or an edit of an active goal returns the one message the
+// session must see next.
+func (s *SessionEngine) ControlGoal(operation string, objective *string, tokenBudget *uint64) (types.GoalState, *types.CustomMessage, error) {
+	s.goalMu.Lock()
+	defer s.goalMu.Unlock()
+	if s.Session == nil || s.Session.Session == nil || s.GoalDriver == nil {
+		return types.GoalState{}, nil, errors.New("this session is not running")
+	}
+	persistence := s.Session.Session
+	var next *types.CustomMessage
+	switch operation {
+	case "get":
+	case "pause":
+		if s.GoalDriver.State().Status != types.GoalStatusActive {
+			return types.GoalState{}, nil, errors.New("only an active goal can be paused")
+		}
+		s.PurgeQueuedGoalContexts()
+		if err := s.GoalDriver.Pause(persistence, "Paused by another agent"); err != nil {
+			return types.GoalState{}, nil, err
+		}
+	case "resume":
+		switch s.GoalDriver.State().Status {
+		case types.GoalStatusPaused, types.GoalStatusBudgetLimited, types.GoalStatusError:
+		case types.GoalStatusActive, types.GoalStatusIdle, types.GoalStatusComplete:
+			return types.GoalState{}, nil, errors.New("this thread has no paused goal to resume")
+		}
+		message, err := s.GoalDriver.Resume(persistence)
+		if err != nil {
+			return types.GoalState{}, nil, err
+		}
+		next = message
+	case "update":
+		message, err := s.GoalDriver.Update(persistence, objective, tokenBudget)
+		if err != nil {
+			return types.GoalState{}, nil, err
+		}
+		if s.GoalDriver.State().Status == types.GoalStatusActive {
+			next = message
+		}
+	case "stop":
+		s.PurgeQueuedGoalContexts()
+		if err := s.GoalDriver.Clear(persistence); err != nil {
+			return types.GoalState{}, nil, err
+		}
+	default:
+		return types.GoalState{}, nil, fmt.Errorf("unknown goal control operation %q", operation)
+	}
+	return s.GoalDriver.StateWithCreationElapsed(), next, nil
 }
 
 // RecordGoalUsage accounts one settled assistant turn against the active goal.
@@ -81,7 +133,7 @@ func (s *SessionEngine) ConsultGoalContinuation(trigger ContinuationTrigger, blo
 	}
 	lastTurn := s.LatestSettledAssistant()
 	runtime := &SessionRuntime{goalDriver: s.GoalDriver}
-	decision := ConsultGoalContinuation(runtime, s.Session.Session, lastTurn, trigger, blockers)
+	decision := ConsultGoalContinuation(runtime, s.Session.Session, lastTurn, s.Session.LastTurnActivity(), trigger, blockers)
 	if decision.DropFailedPair {
 		s.Session.DropFailedGoalContinuation()
 	}

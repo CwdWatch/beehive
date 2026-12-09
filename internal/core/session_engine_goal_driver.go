@@ -378,12 +378,12 @@ func valueOrEmpty(p *string) string {
 	}
 	return *p
 }
-func (d *GoalDriver) NextContinuationMessage(session *SessionManager, lastTurn *agent.AssistantMessage) (*types.CustomMessage, error) {
+func (d *GoalDriver) NextContinuationMessage(session *SessionManager, lastTurn *agent.AssistantMessage, activity TurnActivity) (*types.CustomMessage, error) {
 	if d.state.Status != types.GoalStatusActive || d.state.Objective == nil {
 		return nil, nil
 	}
 	if lastTurn != nil {
-		ok, err := d.progressGate(session, lastTurn)
+		ok, err := d.progressGate(session, lastTurn, activity)
 		if err != nil {
 			return nil, err
 		}
@@ -406,12 +406,12 @@ func (d *GoalDriver) NextContinuationMessage(session *SessionManager, lastTurn *
 	d.pendingContinuation.Store(true)
 	return &m, nil
 }
-func (d *GoalDriver) TakeOwedContinuation(session *SessionManager, lastTurn *agent.AssistantMessage) (*types.CustomMessage, error) {
+func (d *GoalDriver) TakeOwedContinuation(session *SessionManager, lastTurn *agent.AssistantMessage, activity TurnActivity) (*types.CustomMessage, error) {
 	if !d.owedContinuationForRLMWork || d.PendingContinuation() {
 		return nil, nil
 	}
 	d.owedContinuationForRLMWork = false
-	m, e := d.NextContinuationMessage(session, lastTurn)
+	m, e := d.NextContinuationMessage(session, lastTurn, activity)
 	if e != nil || m == nil && d.state.Status == types.GoalStatusActive {
 		d.owedContinuationForRLMWork = true
 	}

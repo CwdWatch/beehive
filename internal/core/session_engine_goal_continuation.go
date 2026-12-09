@@ -48,13 +48,13 @@ type GoalContinuationBlockers struct {
 }
 
 // ConsultGoalContinuation applies goal ownership, queued-input, unsettled-work, and mint gates in order.
-func ConsultGoalContinuation(runtime *SessionRuntime, session *SessionManager, lastTurn *agent.AssistantMessage, trigger ContinuationTrigger, blockers GoalContinuationBlockers) GoalContinuationDecision {
+func ConsultGoalContinuation(runtime *SessionRuntime, session *SessionManager, lastTurn *agent.AssistantMessage, activity TurnActivity, trigger ContinuationTrigger, blockers GoalContinuationBlockers) GoalContinuationDecision {
 	runtime.mu.Lock()
 	defer runtime.mu.Unlock()
 	driver := runtime.GoalDriver()
 	if !driver.OwnsContinuationWakeup() {
 		if driver.OwesContinuation() {
-			_, _ = driver.TakeOwedContinuation(session, nil)
+			_, _ = driver.TakeOwedContinuation(session, nil, activity)
 		}
 		return GoalNotOwned()
 	}
@@ -73,9 +73,9 @@ func ConsultGoalContinuation(runtime *SessionRuntime, session *SessionManager, l
 	var err error
 	wasOwed := driver.OwesContinuation()
 	if wasOwed {
-		message, err = driver.TakeOwedContinuation(session, lastTurn)
+		message, err = driver.TakeOwedContinuation(session, lastTurn, activity)
 	} else {
-		message, err = driver.NextContinuationMessage(session, lastTurn)
+		message, err = driver.NextContinuationMessage(session, lastTurn, activity)
 	}
 	if err == nil {
 		if message == nil {

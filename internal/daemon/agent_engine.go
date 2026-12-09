@@ -124,7 +124,6 @@ type AgentSessionEngine struct {
 	reloadedGoalUpdate      json.RawMessage
 	ownSummary              map[string]any
 	ownSummaryMu            sync.Mutex
-	goalControl             func(context.Context, GoalControlRequest) (GoalControlOutcome, error)
 	goalContinuationMint    func(context.Context) (*GoalContinuation, error)
 	goalContinuationClear   func()
 	goalContinuationHandle  func() *atomic.Bool

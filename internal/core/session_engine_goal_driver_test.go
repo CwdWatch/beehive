@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"reflect"
 	"testing"
+	"time"
 
 	"github.com/csmoke66/beehive/internal/agent"
 	"github.com/csmoke66/beehive/internal/types"
@@ -15,12 +16,33 @@ func TestRestoreGoalWithoutStreakResetsPreviousProgress(t *testing.T) {
 	driver.noProgressStreak = 5
 	objective := "finish work"
 	driver.RestoreFromPersisted(types.GoalState{Status: types.GoalStatusActive, Objective: &objective})
-	_, err := driver.NextContinuationMessage(manager, &agent.AssistantMessage{Timestamp: 1})
+	_, err := driver.NextContinuationMessage(manager, &agent.AssistantMessage{Timestamp: 1}, TurnUsedTools)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if got := driver.NoProgressStreak(); got != 1 {
 		t.Fatalf("first empty turn after restoring a goal without a streak: got %d, want 1", got)
+	}
+}
+
+// A goal turn that only reported "waiting on the workers" used to mint the next continuation at
+// once, so a waiting parent burned a turn every few seconds.
+func TestTalkOnlyGoalTurnBacksOff(t *testing.T) {
+	manager := NewSessionManager(t.TempDir())
+	driver := NewGoalDriver()
+	if _, err := driver.Start(manager, "work", nil); err != nil {
+		t.Fatal(err)
+	}
+	text := "Waiting on the workers."
+	turn := &agent.AssistantMessage{Timestamp: time.Now().UnixMilli() + 1, Content: []agent.AssistantContent{{Type: "text", Text: &agent.TextContent{Text: text}}}}
+	message, err := driver.NextContinuationMessage(manager, turn, TurnWithoutTools)
+	if err != nil || message != nil || driver.BackoffWakeAt() == nil {
+		t.Fatalf("talk-only turn: message=%v err=%v backoff=%v", message, err, driver.BackoffWakeAt())
+	}
+	turn.Timestamp++
+	driver.noProgressBackoffUntilMS = 0
+	if message, err := driver.NextContinuationMessage(manager, turn, TurnUsedTools); err != nil || message == nil {
+		t.Fatalf("tool turn: message=%v err=%v", message, err)
 	}
 }
 
@@ -35,7 +57,7 @@ func TestGoalAccountingSurvivesReopen(t *testing.T) {
 	if _, err := driver.RecordAssistantUsage(manager, "a1", types.Usage{Input: 40, Output: 10}); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := driver.NextContinuationMessage(manager, nil); err != nil {
+	if _, err := driver.NextContinuationMessage(manager, nil, TurnUsedTools); err != nil {
 		t.Fatal(err)
 	}
 	reopened := OpenSession(dir, dir, manager.SessionFile())
@@ -43,7 +65,7 @@ func TestGoalAccountingSurvivesReopen(t *testing.T) {
 	if got := restored.State(); got.TokensUsed != 50 || got.ContinuationsUsed != 1 || got.TokenBudget == nil || *got.TokenBudget != 100 {
 		t.Fatalf("restored state: %+v", got)
 	}
-	message, err := restored.NextContinuationMessage(reopened, nil)
+	message, err := restored.NextContinuationMessage(reopened, nil, TurnUsedTools)
 	if err != nil || message == nil {
 		t.Fatalf("mint: %v, %v", message, err)
 	}

@@ -195,6 +195,35 @@ func (s *AgentSession) DropFailedGoalContinuation() {
 		*messages = result
 	})
 }
+// LastTurnActivity reports whether the assistant called a tool since the latest user message or
+// goal context row.
+func (s *AgentSession) LastTurnActivity() TurnActivity {
+	if s.Agent == nil {
+		return TurnUsedTools
+	}
+	messages := s.Agent.State().Messages
+	for i := len(messages) - 1; i >= 0; i-- {
+		row := messages[i]
+		switch row.RoleName() {
+		case "user":
+			return TurnWithoutTools
+		case "custom":
+			if customType, _ := row.Payload["customType"].(string); customType == "goal_context" {
+				return TurnWithoutTools
+			}
+		case "assistant":
+			if row.Assistant != nil && !TurnProducedNoOutput(row.Assistant) {
+				for _, part := range row.Assistant.Content {
+					if part.Type == "toolCall" || part.ToolCall != nil {
+						return TurnUsedTools
+					}
+				}
+			}
+		}
+	}
+	return TurnWithoutTools
+}
+
 func (s *AgentSession) LastAssistantMessage() *SessionAgentMessage {
 	if s.Agent == nil {
 		return nil
