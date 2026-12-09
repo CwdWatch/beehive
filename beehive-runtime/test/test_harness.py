@@ -857,6 +857,16 @@ class HarnessStateTest(unittest.TestCase):
                 state.create_memory("Unrelated", "do not discard broken entry")
             self.assertEqual(json.loads(state_path.read_text(encoding="utf-8")), damaged)
 
+    def test_externally_removed_state_does_not_resurrect_old_entries(self) -> None:
+        with tempfile.TemporaryDirectory() as temp_dir:
+            state_path = Path(temp_dir) / "harness_state.json"
+            state = HarnessState(state_path)
+            state.create_memory("Old", "Deleted", id="old")
+            state_path.unlink()
+            state.create_memory("New", "Current", id="new")
+            restored = HarnessState(state_path)
+            self.assertEqual([entry.id for entry in restored.list("memory")], ["new"])
+
     def test_unknown_top_level_fields_are_not_discarded_by_mutation(self) -> None:
         with tempfile.TemporaryDirectory() as temp_dir:
             state_path = Path(temp_dir) / "harness_state.json"

@@ -565,7 +565,11 @@ class HarnessState:
 
     def load(self) -> "HarnessState":
         _require_refinements_enabled()
-        if self.file_path is None or not self.file_path.exists():
+        if self.file_path is None:
+            return self
+        if not self.file_path.exists():
+            self.entries = {kind: {} for kind in _KINDS}
+            self.refinements = []
             self._loaded_mtime = None
             self._unreadable_records = False
             return self
