@@ -529,22 +529,22 @@ print("PYGOAL" + "SUCCESS")
 	f.t = t
 	t.Run("goal resumes after restart", func(t *testing.T) {
 		f.t = t
-		goalPath := ""
-		for _, row := range f.command(map[string]any{"type": "list"})["data"].(map[string]any)["sessions"].([]any) {
-			if session := row.(map[string]any); session["sessionName"] == "goal-parent" {
-				goalPath = session["sessionFile"].(string)
-			}
+		// Do not reuse an earlier goal: its no-progress backoff may already be minutes long.
+		goalParent := create("restart-goal-parent", nil)
+		f.command(map[string]any{"type": "prompt", "activeSessionId": id(goalParent), "message": "/goal RESTART_GOAL_OBJECTIVE", "queueIfBusy": true})
+		if nextRequestWith(t, requests, "RESTART_GOAL_OBJECTIVE") == "" {
+			t.Fatal("goal did not start")
 		}
-		if goalPath == "" {
-			t.Fatal("goal-parent session not listed")
+		for len(requests) > 0 {
+			<-requests
 		}
-		restartAfter(t, graceful)
-		timer := time.NewTimer(15 * time.Second)
+		restart(t)
+		timer := time.NewTimer(40 * time.Second)
 		defer timer.Stop()
 		for {
 			select {
 			case body := <-requests:
-				if strings.Contains(body, "GOAL_OBJECTIVE_FIXTURE") {
+				if strings.Contains(body, "RESTART_GOAL_OBJECTIVE") {
 					return
 				}
 			case <-timer.C:
