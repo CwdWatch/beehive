@@ -301,6 +301,10 @@ func extractHTTP(e *StreamFailureProviderHttpError) (StreamFailureInfo, *string)
 			}
 		}
 	}
+	if bm == nil && e.Body != nil && strings.TrimSpace(*e.Body) != "" {
+		detail := TruncateRawPayload(strings.TrimSpace(*e.Body))
+		bm = &detail
+	}
 	rid := e.RequestID
 	if rid == nil {
 		if value, ok := retryHeaderValue(e.Headers, "request-id"); ok {
