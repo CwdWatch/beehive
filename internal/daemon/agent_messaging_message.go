@@ -210,6 +210,11 @@ func (c *LinkAgentMessageController) Family() ([]core.AgentFamilyMember, error) 
 	}
 	sort.Slice(siblings, func(i, j int) bool { return siblings[i].MemberName() < siblings[j].MemberName() })
 	sort.Slice(childMembers, func(i, j int) bool { return childMembers[i].MemberName() < childMembers[j].MemberName() })
+	// A parent that is not running is still the parent: address it by its durable session id and
+	// the supervisor wakes it to deliver.
+	if parent == nil && identity.RLMDepth > 0 && identity.ParentSessionID != "" {
+		parent = &core.AgentFamilyMember{Relationship: core.AgentFamilyParent, ID: identity.ParentSessionID, Aliases: []string{identity.ParentSessionID}}
+	}
 	out := make([]core.AgentFamilyMember, 0, 1+len(siblings)+len(childMembers))
 	if parent != nil {
 		out = append(out, *parent)
