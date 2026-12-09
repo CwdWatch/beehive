@@ -31,6 +31,7 @@ type mailboxRecord struct {
 	Action string `json:"action"`
 	Input  *Input `json:"input,omitempty"`
 	ID     string `json:"id,omitempty"`
+	State  string `json:"state,omitempty"`
 }
 type mailboxLine struct {
 	Record   json.RawMessage `json:"record"`
@@ -43,7 +44,7 @@ type Mailbox struct {
 	file     *os.File
 	order    []string
 	pending  map[string]Input
-	seen     map[string]bool
+	seen     map[string]string
 	failed   error
 	write    func(*os.File, []byte) (int, error)
 	syncFile func(*os.File) error
@@ -69,7 +70,7 @@ func OpenMailbox(path string) (*Mailbox, error) {
 	if err != nil {
 		return nil, err
 	}
-	m := &Mailbox{path: path, file: f, pending: map[string]Input{}, seen: map[string]bool{}, write: (*os.File).Write, syncFile: (*os.File).Sync, rename: os.Rename, syncDir: syncMailboxDir}
+	m := &Mailbox{path: path, file: f, pending: map[string]Input{}, seen: map[string]string{}, write: (*os.File).Write, syncFile: (*os.File).Sync, rename: os.Rename, syncDir: syncMailboxDir}
 	// Sync even for an existing file: a previous create may have failed its directory sync.
 	if err = m.syncDir(filepath.Dir(path)); err != nil {
 		f.Close()
@@ -125,17 +126,23 @@ func (m *Mailbox) load() error {
 func (m *Mailbox) apply(r mailboxRecord) error {
 	switch r.Action {
 	case "accepted":
-		if r.Input == nil || r.Input.ID == "" || m.seen[r.Input.ID] {
+		if r.Input == nil || r.Input.ID == "" || m.seen[r.Input.ID] != "" {
 			return errors.New("invalid or duplicate accepted id")
 		}
-		m.seen[r.Input.ID] = true
+		m.seen[r.Input.ID] = "accepted"
 		m.pending[r.Input.ID] = *r.Input
 		m.order = append(m.order, r.Input.ID)
 	case "withdrawn", "delivered":
-		if !m.seen[r.ID] {
+		if m.seen[r.ID] == "" {
 			return errors.New("unknown settled id")
 		}
+		m.seen[r.ID] = r.Action
 		delete(m.pending, r.ID)
+	case "settled":
+		if r.ID == "" || m.seen[r.ID] != "" || (r.State != "delivered" && r.State != "withdrawn") {
+			return errors.New("invalid settled id")
+		}
+		m.seen[r.ID] = r.State
 	default:
 		return errors.New("invalid mailbox action")
 	}
@@ -176,7 +183,7 @@ func (m *Mailbox) append(r mailboxRecord) error {
 	return m.apply(r)
 }
 
-// Accept assigns an ID when absent and durably accepts an input.
+// Accept assigns an ID when absent and durably accepts an input. Retrying a known ID is a no-op.
 func (m *Mailbox) Accept(item *Input) error {
 	if item == nil {
 		return errors.New("nil input")
@@ -188,8 +195,11 @@ func (m *Mailbox) Accept(item *Input) error {
 		}
 		item.ID = hex.EncodeToString(b[:])
 	}
-	if m.seen[item.ID] {
-		return fmt.Errorf("duplicate input id %q", item.ID)
+	if m.failed != nil {
+		return fmt.Errorf("mailbox requires reopening: %w", m.failed)
+	}
+	if m.seen[item.ID] != "" {
+		return nil
 	}
 	// Copy variable-length JSON so callers cannot mutate the mailbox state.
 	copyItem := *item
@@ -204,7 +214,7 @@ func (m *Mailbox) Withdraw(id string) error { return m.settle(id, "withdrawn") }
 // Delivered durably marks a pending input as delivered.
 func (m *Mailbox) Delivered(id string) error { return m.settle(id, "delivered") }
 func (m *Mailbox) settle(id, action string) error {
-	if !m.seen[id] {
+	if m.seen[id] == "" {
 		return fmt.Errorf("unknown input id %q", id)
 	}
 	if _, ok := m.pending[id]; !ok {
@@ -238,7 +248,7 @@ func (m *Mailbox) Recover(transcriptHasID func(string) bool) error {
 	return nil
 }
 
-// Compact atomically replaces the log with its pending inputs.
+// Compact atomically replaces the log with pending inputs and settled ID markers.
 func (m *Mailbox) Compact() error {
 	if m.failed != nil {
 		return fmt.Errorf("mailbox requires reopening: %w", m.failed)
@@ -252,6 +262,24 @@ func (m *Mailbox) Compact() error {
 	defer os.Remove(name)
 	for _, item := range m.Pending() {
 		b, e := encodeMailboxRecord(mailboxRecord{Action: "accepted", Input: &item})
+		if e != nil {
+			f.Close()
+			return e
+		}
+		n, e := m.write(f, b)
+		if e == nil && n != len(b) {
+			e = io.ErrShortWrite
+		}
+		if e != nil {
+			f.Close()
+			return e
+		}
+	}
+	for id, state := range m.seen {
+		if state == "accepted" {
+			continue
+		}
+		b, e := encodeMailboxRecord(mailboxRecord{Action: "settled", ID: id, State: state})
 		if e != nil {
 			f.Close()
 			return e
@@ -290,7 +318,6 @@ func (m *Mailbox) Compact() error {
 	}
 	m.file = newFile
 	m.failed = nil
-	// Keep settled IDs reserved until the next open; compacted logs intentionally discard them.
 	return nil
 }
 

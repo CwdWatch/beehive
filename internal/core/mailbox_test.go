@@ -169,3 +169,35 @@ func TestMailboxCrashPoints(t *testing.T) {
 		})
 	}
 }
+
+func TestMailboxRetryAfterCompaction(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "mailbox")
+	m, err := OpenMailbox(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	a := Input{ID: "a", Text: "original"}
+	if err := m.Accept(&a); err != nil {
+		t.Fatal(err)
+	}
+	if err := m.Delivered(a.ID); err != nil {
+		t.Fatal(err)
+	}
+	if err := m.Compact(); err != nil {
+		t.Fatal(err)
+	}
+	if err := m.Close(); err != nil {
+		t.Fatal(err)
+	}
+	m, err = OpenMailbox(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer m.Close()
+	if err := m.Accept(&a); err != nil {
+		t.Fatal(err)
+	}
+	if got := m.Pending(); len(got) != 0 {
+		t.Fatalf("redelivered: %#v", got)
+	}
+}
