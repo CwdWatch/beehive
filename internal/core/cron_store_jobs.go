@@ -11,6 +11,7 @@ import (
 	"sort"
 	"strings"
 	"time"
+	"unicode/utf8"
 )
 
 type newCronJob struct {
@@ -90,7 +91,10 @@ func normalizeCronLabel(label *string) *string {
 	return &v
 }
 func (s *AgentCronJobStore) Due(now uint64) ([]AgentCronJob, error) {
-	jobs := s.readJobs()
+	jobs, err := s.readJobsChecked()
+	if err != nil {
+		return nil, err
+	}
 	due := make([]AgentCronJob, 0)
 	for _, job := range jobs {
 		if IsDueJob(job, now) {
@@ -120,7 +124,11 @@ func (s *AgentCronJobStore) RebindSessionJobs(input SessionBinding) ([]AgentCron
 		return nil
 	}
 	if s.sessionArtifactMode {
-		state := CronJobsState{Jobs: s.readJobs()}
+		jobs, err := s.readJobsChecked()
+		if err != nil {
+			return nil, err
+		}
+		state := CronJobsState{Jobs: jobs}
 		rebind(&state)
 		if len(rebound) == 0 {
 			return rebound, nil
@@ -334,12 +342,10 @@ func (s *AgentCronJobStore) recordDispatchResult(dispatchID string, result Dispa
 				continue
 			}
 			if result.Outcome == "skipped" && result.Error == nil {
-				if job.Schedule.Kind == ScheduleKindOnce {
-					job.Status = JobStatusCompleted
-				}
-				next, e := NextRunAtForSchedule(job.Schedule, now)
 				job.NextRunAt = nil
-				if e == nil && next != nil {
+				if job.Schedule.Kind == ScheduleKindOnce {
+					job.NextRunAt = stringPtr(IsoFromMillis(saturatingAdd(now, failureBackoffBaseMs)))
+				} else if next, e := NextRunAtForSchedule(job.Schedule, now); e == nil && next != nil {
 					job.NextRunAt = stringPtr(IsoFromMillis(*next))
 				}
 				job.LastSkippedAt = stringPtr(nowISO)
@@ -412,7 +418,11 @@ func (s *AgentCronJobStore) recoverInterruptedDispatches(now uint64) ([]AgentCro
 }
 func (s *AgentCronJobStore) nextActiveRunAt() (*uint64, error) {
 	var earliest *uint64
-	for _, job := range s.readJobs() {
+	jobs, err := s.readJobsChecked()
+	if err != nil {
+		return nil, err
+	}
+	for _, job := range jobs {
 		if job.Status != JobStatusActive || job.NextRunAt == nil {
 			continue
 		}
@@ -423,6 +433,21 @@ func (s *AgentCronJobStore) nextActiveRunAt() (*uint64, error) {
 		}
 	}
 	return earliest, nil
+}
+
+func (s *AgentCronJobStore) readJobsChecked() ([]AgentCronJob, error) {
+	s.mu.Lock()
+	paths := s.statePathsLocked()
+	s.mu.Unlock()
+	jobs := make([]AgentCronJob, 0)
+	for _, path := range paths {
+		state, err := readCronState(path)
+		if err != nil {
+			return nil, err
+		}
+		jobs = append(jobs, state.Jobs...)
+	}
+	return jobs, nil
 }
 
 func (s *AgentCronJobStore) readJobs() []AgentCronJob {
@@ -481,17 +506,22 @@ func (s *AgentCronJobStore) mutateStatesForPath(mutator func(string, *CronJobsSt
 		defer s.mu.Unlock()
 		paths := s.statePathsLocked()
 		err = s.withFileLocks(paths, func() error {
-			for _, path := range paths {
+			states := make([]CronJobsState, len(paths))
+			for i, path := range paths {
 				state, e := readCronState(path)
 				if e != nil {
 					return e
 				}
+				states[i] = state
+			}
+			for i, path := range paths {
+				state := states[i]
 				before, _ := json.Marshal(state)
 				result = append(result, mutator(path, &state)...)
 				after, _ := json.Marshal(state)
 				if string(before) != string(after) {
-					if e = WriteJobsState(path, state); e != nil {
-						return e
+					if err := WriteJobsState(path, state); err != nil {
+						return err
 					}
 				}
 			}
@@ -532,7 +562,29 @@ func (s *AgentCronJobStore) withFileLocks(paths []string, fn func() error) error
 	return fn()
 }
 func readCronState(path string) (CronJobsState, error) {
-	return ReadJobsState(path), nil
+	raw, err := os.ReadFile(path)
+	if errors.Is(err, os.ErrNotExist) {
+		return CronJobsState{Jobs: []AgentCronJob{}, Dispatches: []AgentCronDispatchRecord{}}, nil
+	}
+	if err != nil {
+		return CronJobsState{}, fmt.Errorf("read scheduled jobs %s: %w", path, err)
+	}
+	var fields map[string]json.RawMessage
+	if !utf8.Valid(raw) || json.Unmarshal(raw, &fields) != nil || fields == nil {
+		return CronJobsState{}, fmt.Errorf("invalid scheduled jobs JSON in %s", path)
+	}
+	var jobs, dispatches []json.RawMessage
+	if string(fields["jobs"]) == "null" || json.Unmarshal(fields["jobs"], &jobs) != nil {
+		return CronJobsState{}, fmt.Errorf("invalid scheduled jobs schema in %s", path)
+	}
+	if rawDispatches, ok := fields["dispatches"]; ok && (string(rawDispatches) == "null" || json.Unmarshal(rawDispatches, &dispatches) != nil) {
+		return CronJobsState{}, fmt.Errorf("invalid scheduled jobs schema in %s", path)
+	}
+	state := decodeJobsState(raw)
+	if len(state.Jobs) != len(jobs) || len(state.Dispatches) != len(dispatches) {
+		return CronJobsState{}, fmt.Errorf("invalid scheduled jobs row in %s", path)
+	}
+	return state, nil
 }
 func mergeFreshCronJobs(current, next []AgentCronJob) []AgentCronJob {
 	byID := make(map[string]AgentCronJob, len(current)+len(next))

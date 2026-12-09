@@ -267,7 +267,10 @@ func ShouldDeferHeartbeatCronJob(j AgentCronJob, a HeartbeatSessionActivity) boo
 	return a.IsStreaming && ResolveHeartbeatStreamingBehavior(j.DeliveryMode) == "followUp"
 }
 
-type cronFields struct{ minute, hour, dayOfMonth, month, dayOfWeek map[uint32]struct{} }
+type cronFields struct {
+	minute, hour, dayOfMonth, month, dayOfWeek map[uint32]struct{}
+	dayOfMonthWildcard, dayOfWeekWildcard      bool
+}
 
 func nextCronRunAfter(expression string, after uint64) (uint64, error) {
 	fields, err := parseCronExpression(expression)
@@ -280,7 +283,12 @@ func nextCronRunAfter(expression string, after uint64) (uint64, error) {
 		t := time.UnixMilli(int64(candidate)).UTC()
 		weekday := uint32(t.Weekday())
 		dayWeekMatch := containsCron(fields.dayOfWeek, weekday) || (weekday == 0 && containsCron(fields.dayOfWeek, 7))
-		if containsCron(fields.minute, uint32(t.Minute())) && containsCron(fields.hour, uint32(t.Hour())) && containsCron(fields.dayOfMonth, uint32(t.Day())) && containsCron(fields.month, uint32(t.Month())) && dayWeekMatch {
+		dayMonthMatch := containsCron(fields.dayOfMonth, uint32(t.Day()))
+		dayMatches := dayMonthMatch && dayWeekMatch
+		if !fields.dayOfMonthWildcard && !fields.dayOfWeekWildcard {
+			dayMatches = dayMonthMatch || dayWeekMatch
+		}
+		if containsCron(fields.minute, uint32(t.Minute())) && containsCron(fields.hour, uint32(t.Hour())) && containsCron(fields.month, uint32(t.Month())) && dayMatches {
 			return candidate, nil
 		}
 		candidate += oneMinuteMs
@@ -302,7 +310,7 @@ func parseCronExpression(expression string) (cronFields, error) {
 		}
 		parsed[i] = v
 	}
-	return cronFields{parsed[0], parsed[1], parsed[2], parsed[3], parsed[4]}, nil
+	return cronFields{minute: parsed[0], hour: parsed[1], dayOfMonth: parsed[2], month: parsed[3], dayOfWeek: parsed[4], dayOfMonthWildcard: strings.HasPrefix(parts[2], "*"), dayOfWeekWildcard: strings.HasPrefix(parts[4], "*")}, nil
 }
 func parseCronField(field string, min, max uint32) (map[uint32]struct{}, error) {
 	values := map[uint32]struct{}{}

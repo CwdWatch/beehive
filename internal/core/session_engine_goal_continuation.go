@@ -1,6 +1,7 @@
 package core
 
 import (
+	"fmt"
 	"log"
 
 	"github.com/csmoke66/beehive/internal/agent"
@@ -21,6 +22,7 @@ type GoalContinuationDecision struct {
 	Message        *types.CustomMessage
 	DropFailedPair bool
 	BackoffWakeAt  *uint64
+	Err            error
 	mint           *goalContinuationMint
 }
 
@@ -93,5 +95,5 @@ func ConsultGoalContinuation(runtime *SessionRuntime, session *SessionManager, l
 	if finishErr := driver.FinishForTerminalMessage(session, agent.StopReasonError, &failure, nil); finishErr != nil {
 		log.Printf("beehive: goal error finish also failed: %v", finishErr)
 	}
-	return GoalNotMinted(dropFailedPair)
+	return GoalContinuationDecision{Kind: "error", DropFailedPair: dropFailedPair, Err: fmt.Errorf("persist goal continuation: %w", err)}
 }

@@ -41,6 +41,29 @@ func TestRlmHeartbeatManagement(t *testing.T) {
 	}
 }
 
+func TestDeleteDuplicateRlmHeartbeatStopsEveryCopy(t *testing.T) {
+	const now uint64 = 1_700_000_000_000
+	path := t.TempDir() + "/jobs.json"
+	store := NewAgentCronJobStore(path)
+	job, err := store.CreateRlmHeartbeat(CreateAgentCronJobInput{
+		ActiveSessionID: "live", SessionID: "session", SessionFile: "/work/session.jsonl", Cwd: "/work",
+		Prompt: "check", ScheduleText: "every 10m", Now: ptrUint64(now),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := WriteJobsState(path, CronJobsState{Jobs: []AgentCronJob{job, job}}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := store.DeleteRlmHeartbeat("live", job.ID, now+1); err != nil {
+		t.Fatal(err)
+	}
+	jobs, err := store.ListRlmHeartbeats("live", false)
+	if err != nil || len(jobs) != 0 {
+		t.Fatalf("deleted heartbeat remains active: %+v, %v", jobs, err)
+	}
+}
+
 func statusPtr(status RlmHeartbeatStatusUpdate) *RlmHeartbeatStatusUpdate { return &status }
 
 func TestRlmHeartbeatUpdateDuplicatePersistedIDs(t *testing.T) {

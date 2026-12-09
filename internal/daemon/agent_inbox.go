@@ -158,7 +158,7 @@ func (w *Worker) AdmitInboxReminder(inbox *core.SessionInbox, engine *AgentSessi
 	if !ok {
 		return
 	}
-	if journal != nil && flushFullInbox(w, journal, inbox) {
+	if journal != nil && flushFullInbox(w, journal, inbox, LaneSteering) {
 		engine.inboxArrivals = nil
 		w.notifyInboxWork()
 		return

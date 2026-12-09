@@ -226,6 +226,9 @@ func TestUnreadableInboxReusesMemoryQueue(t *testing.T) {
 	}
 	inbox := OpenSessionInbox(dir)
 	inbox.Push(InboxNotice{Class: "agent-message", Text: "retain in memory"}, 1)
+	if _, err := inbox.PushDurable(InboxNotice{Class: "agent-message", Text: "must reject"}, 2); err == nil {
+		t.Fatal("durable push accepted an unreadable journal")
+	}
 	reused := OpenOrReuseSessionInbox(inbox, dir)
 	if reused != inbox || len(reused.WaitingMessages()) != 1 || reused.WaitingMessages()[0].Text != "retain in memory" {
 		t.Fatalf("unreadable inbox reopened and lost memory-only messages: %#v", reused.WaitingMessages())

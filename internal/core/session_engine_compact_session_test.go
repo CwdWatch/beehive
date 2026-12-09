@@ -5,6 +5,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -18,6 +19,7 @@ func TestSplitSummaryJoinsPrefixAfterHistoryError(t *testing.T) {
 			prefixStarted := make(chan struct{})
 			release := make(chan struct{})
 			historyResponded := make(chan struct{})
+			var historyOnce sync.Once
 			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				body, _ := io.ReadAll(r.Body)
 				if strings.Contains(string(body), "## Original Request") {
@@ -30,7 +32,7 @@ func TestSplitSummaryJoinsPrefixAfterHistoryError(t *testing.T) {
 				<-prefixStarted
 				w.WriteHeader(http.StatusBadRequest)
 				_, _ = io.WriteString(w, "history failed")
-				close(historyResponded)
+				historyOnce.Do(func() { close(historyResponded) })
 			}))
 			defer server.Close()
 			controller := agent.NewAbortController()
@@ -59,8 +61,8 @@ func TestSplitSummaryJoinsPrefixAfterHistoryError(t *testing.T) {
 					if !agent.IsAbortError(err) {
 						t.Fatalf("expected abort, got %v", err)
 					}
-				} else if err == nil || !strings.Contains(err.Error(), "Summarization failed") {
-					t.Fatalf("expected history error, got %v", err)
+				} else if err != nil {
+					t.Fatalf("expected fallback, got %v", err)
 				}
 			case <-time.After(5 * time.Second):
 				if abort {
@@ -69,5 +71,69 @@ func TestSplitSummaryJoinsPrefixAfterHistoryError(t *testing.T) {
 				t.Fatal("summarization did not finish")
 			}
 		})
+	}
+}
+
+func TestSummaryRefusalFallsBackToRecordedHistory(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "text/event-stream")
+		_, _ = io.WriteString(w, "event: message_start\ndata: {\"type\":\"message_start\",\"message\":{\"id\":\"msg\",\"usage\":{\"input_tokens\":1,\"output_tokens\":0}}}\n\nevent: message_delta\ndata: {\"type\":\"message_delta\",\"delta\":{\"stop_reason\":\"refusal\"},\"usage\":{\"output_tokens\":0}}\n\nevent: message_stop\ndata: {\"type\":\"message_stop\"}\n\n")
+	}))
+	defer server.Close()
+	key := "test"
+	attempt := CompactionAttempt{History: []AgentMessage{{Role: "user", User: &agent.UserMessage{Content: "important original request"}}}}
+	options := CompactOptions{Model: types.Model{ID: "test", Name: "test", Api: "anthropic-messages", Provider: "anthropic", BaseURL: server.URL, Input: []types.ModelInput{types.ModelInputText}, MaxTokens: 1024}, APIKey: &key}
+	prepared, err := SummarizeAttempt(attempt, options, nil)
+	if err != nil {
+		t.Fatalf("refusal should recover: %v", err)
+	}
+	for _, want := range []string{"refus", "important original request"} {
+		if !strings.Contains(strings.ToLower(prepared.Result.Summary), want) {
+			t.Errorf("summary missing %q: %s", want, prepared.Result.Summary)
+		}
+	}
+}
+
+func TestSummaryFailureRetriesSmallerHistory(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		body, _ := io.ReadAll(r.Body)
+		if strings.Contains(string(body), "first item") && strings.Contains(string(body), "second item") {
+			w.WriteHeader(http.StatusBadRequest)
+			_, _ = io.WriteString(w, "request too large")
+			return
+		}
+		w.Header().Set("Content-Type", "text/event-stream")
+		_, _ = io.WriteString(w, "data: {\"choices\":[{\"delta\":{\"content\":\"slice summary\"},\"finish_reason\":null}]}\n\ndata: {\"choices\":[{\"delta\":{},\"finish_reason\":\"stop\"}]}\n\ndata: [DONE]\n\n")
+	}))
+	defer server.Close()
+	key := "test"
+	attempt := CompactionAttempt{History: []AgentMessage{{Role: "user", User: &agent.UserMessage{Content: "first item"}}, {Role: "user", User: &agent.UserMessage{Content: "second item"}}}}
+	options := CompactOptions{Model: types.Model{ID: "test", Name: "test", Api: "openai-completions", Provider: "openai", BaseURL: server.URL, Input: []types.ModelInput{types.ModelInputText}, MaxTokens: 1024}, APIKey: &key}
+	prepared, err := SummarizeAttempt(attempt, options, nil)
+	if err != nil {
+		t.Fatalf("failed to recover: %v", err)
+	}
+	if !strings.Contains(prepared.Result.Summary, "slice summary") {
+		t.Fatalf("missing slice summary: %s", prepared.Result.Summary)
+	}
+}
+
+func TestSummaryFailureFallsBackToRecordedHistory(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusBadRequest)
+		_, _ = io.WriteString(w, "provider rejected request")
+	}))
+	defer server.Close()
+	key := "test"
+	attempt := CompactionAttempt{History: []AgentMessage{{Role: "user", User: &agent.UserMessage{Content: "important original request"}}}}
+	options := CompactOptions{Model: types.Model{ID: "test", Name: "test", Api: "openai-completions", Provider: "openai", BaseURL: server.URL, Input: []types.ModelInput{types.ModelInputText}, MaxTokens: 1024}, APIKey: &key}
+	prepared, err := SummarizeAttempt(attempt, options, nil)
+	if err != nil {
+		t.Fatalf("failed to recover: %v", err)
+	}
+	for _, want := range []string{"provider rejected request", "important original request"} {
+		if !strings.Contains(prepared.Result.Summary, want) {
+			t.Errorf("summary missing %q: %s", want, prepared.Result.Summary)
+		}
 	}
 }

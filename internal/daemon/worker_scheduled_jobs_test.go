@@ -189,7 +189,7 @@ func (c scheduledDeadlineContext) Err() error {
 }
 func (c scheduledDeadlineContext) Value(any) any { return nil }
 
-func TestScheduledFireDeadlineLeavesQueueAndCoalescesHeartbeat(t *testing.T) {
+func TestScheduledFireDeadlineRecordsAdmissionAndCoalescesHeartbeat(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "sessions", "session.jsonl")
 	store := writeWorkerSavedSession(t, path, "test")
 	f, err := os.OpenFile(path, os.O_APPEND|os.O_WRONLY, 0)
@@ -222,8 +222,8 @@ func TestScheduledFireDeadlineLeavesQueueAndCoalescesHeartbeat(t *testing.T) {
 			t.Fatalf("early return %v", got)
 		}
 		close(ctx.done)
-		if got := <-result; got != ScheduledJobSkipped {
-			t.Fatalf("deadline outcome %v", got)
+		if got := <-result; got != ScheduledJobRan {
+			t.Fatalf("deadline outcome %v, want admitted", got)
 		}
 		w.Mu.Lock()
 		count := len(w.Core.Steering)
@@ -247,7 +247,7 @@ func TestScheduledFireDeadlineLeavesQueueAndCoalescesHeartbeat(t *testing.T) {
 	w.turnCancel = func() { cancelled = true }
 	w.Mu.Unlock()
 	close(ctx.done)
-	if got := <-result; got != ScheduledJobSkipped || cancelled {
+	if got := <-result; got != ScheduledJobRan || cancelled {
 		t.Fatalf("running deadline: outcome %v, cancelled %v", got, cancelled)
 	}
 }
