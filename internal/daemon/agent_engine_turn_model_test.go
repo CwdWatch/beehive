@@ -474,3 +474,41 @@ func TestRunModelTurnResumesQuotaParkAfterSuccess(t *testing.T) {
 		})
 	}
 }
+
+func TestRequestedCompactionContinuesTurnWithoutGoal(t *testing.T) {
+	var calls atomic.Int32
+	provider := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		calls.Add(1)
+		w.Header().Set("Content-Type", "text/event-stream")
+		fmt.Fprint(w, "data: {\"id\":\"test\",\"choices\":[{\"index\":0,\"delta\":{\"role\":\"assistant\",\"content\":\"reply\"},\"finish_reason\":\"stop\"}]}\n\ndata: [DONE]\n\n")
+	}))
+	defer provider.Close()
+	dir := t.TempDir()
+	engine, err := NewAgentSessionEngine(AgentEngineConfig{CWD: dir, AgentDir: dir, Provider: new("local"), Model: new("text"), APIKey: new("fixture"), TelemetryDisabled: new(true)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() {
+		engine.Close()
+		if handles := engine.BuiltHandles(); handles != nil && handles.Session != nil && handles.Session.Provisioner != nil {
+			handles.Session.Provisioner.KillAndWait()
+		}
+	}()
+	model := types.Model{Provider: "local", ID: "text", Name: "Text", Api: "openai-completions", BaseURL: provider.URL, Input: []types.ModelInput{"text"}, ContextWindow: 100000, MaxTokens: 1000}
+	engine.SetModelRegistry(core.NewModelRegistryWithAuth([]types.Model{model}, engine.requestAuthStore()))
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	if err := engine.EnsureCoreSessionAsync(ctx, model); err != nil {
+		t.Fatal(err)
+	}
+	engine.BuiltHandles().AutonomousBoundary.TurnBoundary.ScheduleCompaction(nil)
+	engine.BindSessionOperations(nil, func(context.Context, CompactionRequest) (CompactionOutcome, error) {
+		return CompactionOutcome{Kind: "compacted", Run: &CompactionRun{Result: json.RawMessage(`{"summary":"short","tokensBefore":20}`), Entry: json.RawMessage(`{"type":"compaction","summary":"short"}`)}}, nil
+	}, nil, nil)
+	if err := engine.RunPromptWithOverflow(ctx, PromptRequest{Message: "continue after compaction", Source: "user"}, func(EngineEvent) bool { return true }); err != nil {
+		t.Fatal(err)
+	}
+	if calls.Load() != 2 {
+		t.Fatalf("provider calls = %d, want resumed model turn", calls.Load())
+	}
+}
