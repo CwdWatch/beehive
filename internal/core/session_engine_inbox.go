@@ -696,7 +696,8 @@ func ArrivalNotice(batch []InboxMessage, total int) (string, string) {
 	}
 	text := fmt.Sprintf("[inbox %s UTC] %s; %d unread. rlm.inbox.read()", window, summary, total)
 	for _, message := range batch {
-		if message.Class == InboxClassAgentMessage {
+		switch message.Class {
+		case InboxClassAgentMessage, InboxClassChildExited, InboxClassChildFailed:
 			text += "\n" + message.Text
 		}
 	}
