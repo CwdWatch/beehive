@@ -88,9 +88,9 @@ def _note_degrade(handle: "BashHandle", bound: float) -> None:
     _degrade_hints_written += 1
     sys.stderr.write(
         f"bash: still running after {bound:g}s (pid {handle._pid}); "
-        "returned a snapshot: r.running is True, r.output is the output so "
-        "far, r.handle is the live handle. End the turn — a [bash-done] "
-        "notification arrives when it finishes.\n"
+        "returned a live snapshot: r.running turns False when it finishes, "
+        "r.output is the output so far, r.handle is the live handle. Prefer "
+        "ending the turn — a [bash-done] notification arrives when it finishes.\n"
     )
 
 
@@ -282,24 +282,40 @@ class BashResult:
         return False
 
 
-@dataclass(frozen=True)
 class BashSnapshot:
-    """A degraded await's still-running snapshot (`BashHandle.__await__`).
+    """A degraded await's snapshot of a command that was still running (`BashHandle.__await__`).
 
-    `r.output`/`r.exit_code` read like a BashResult's — output so far and
-    None while running — and `r.running` is True; `r.handle` is the live
-    handle: collect the final result on the [bash-done] notification or with
-    `await r.handle`. The snapshot itself is not awaitable (that was #3076's
-    rejected wrapper shape).
+    It reads like a BashResult and stays live: `r.running` turns False once the
+    command finishes, then `r.exit_code` and `r.output` hold the final result.
+    `r.handle` is the live handle. The snapshot itself is not awaitable (that was
+    #3076's rejected wrapper shape).
     """
 
-    output: str
-    exit_code: None
-    running: bool
-    duration: float
-    handle: "BashHandle"
+    def __init__(self, handle: "BashHandle") -> None:
+        self.handle = handle
+
+    @property
+    def running(self) -> bool:
+        return not self.handle._done.is_set()
+
+    @property
+    def exit_code(self) -> int | None:
+        result = self.handle._result if self.handle._done.is_set() else None
+        return None if result is None else result.exit_code
+
+    @property
+    def output(self) -> str:
+        result = self.handle._result if self.handle._done.is_set() else None
+        return self.handle._buffer.text() if result is None else result.output
+
+    @property
+    def duration(self) -> float:
+        result = self.handle._result if self.handle._done.is_set() else None
+        return time.monotonic() - self.handle._started if result is None else result.duration
 
     def __repr__(self) -> str:
+        if not self.running:
+            return f"<BashSnapshot finished pid={self.handle._pid} exit={self.exit_code}>"
         return (
             f"<BashSnapshot running pid={self.handle._pid} "
             f"after {self.duration:g}s: collect on the [bash-done] "
@@ -991,13 +1007,7 @@ class BashHandle:
         """Read the internal buffer directly: the public readers count as a
         result read, which would withdraw the [bash-done] notice the degrade
         must keep alive."""
-        return BashSnapshot(
-            output=self._buffer.text(),
-            exit_code=None,
-            running=True,
-            duration=time.monotonic() - self._started,
-            handle=self,
-        )
+        return BashSnapshot(self)
 
     def __reduce__(self) -> NoReturn:
         # Reviving a handle would resurrect a stale pid and raw fd numbers: dill

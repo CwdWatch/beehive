@@ -147,4 +147,34 @@ func TestExecuteIpythonRestartsTimedOutAbortedKernel(t *testing.T) {
 	}
 }
 
+type recordingIpythonExecutor struct{ limits *[]*uint64 }
+
+func (executor recordingIpythonExecutor) Execute(_ string, options ExecuteOptions) (ExecuteResult, error) {
+	*executor.limits = append(*executor.limits, options.CellTimeoutMS)
+	return ExecuteResult{}, nil
+}
+
+// A cell without a model timeout must still stop at the session limit; before this, a stuck
+// cell (a poll loop on a bash snapshot) ran for 14 minutes.
+func TestSessionCellLimitArmsTheDefault(t *testing.T) {
+	var limits []*uint64
+	kernel := recordingIpythonExecutor{limits: &limits}
+	for _, tc := range []struct {
+		defaultMS, callMS *uint64
+	}{
+		{defaultMS: uint64PointerForTest(60_000)},
+		{defaultMS: uint64PointerForTest(60_000), callMS: uint64PointerForTest(5_000)},
+		{defaultMS: nil, callMS: uint64PointerForTest(5_000)},
+		{defaultMS: uint64PointerForTest(0), callMS: uint64PointerForTest(5_000)},
+	} {
+		if _, err := (sessionCellLimit{kernel: kernel, defaultMS: tc.defaultMS}).Execute("", ExecuteOptions{CellTimeoutMS: tc.callMS}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	want := []*uint64{uint64PointerForTest(60_000), uint64PointerForTest(5_000), nil, nil}
+	if !reflect.DeepEqual(limits, want) {
+		t.Fatalf("limits = %v, want %v", limits, want)
+	}
+}
+
 func uint64PointerForTest(value uint64) *uint64 { return &value }

@@ -191,7 +191,27 @@ type ipythonKernelRuntimeAdapter struct {
 }
 
 func (runtime ipythonKernelRuntimeAdapter) Ensure(progress KernelBootstrapProgressHandler, signal *AbortSignal) (KernelExecutor, error) {
-	return runtime.provisioner.Ensure(progress, signal)
+	kernel, err := runtime.provisioner.Ensure(progress, signal)
+	if err != nil {
+		return nil, err
+	}
+	return sessionCellLimit{kernel: kernel, defaultMS: runtime.provisioner.CellTimeoutMS()}, nil
+}
+
+// sessionCellLimit applies the session's cell time limit. The session decides whether cells are
+// limited at all (nil or 0 never arms); the model's per-call `timeout` only replaces the default.
+type sessionCellLimit struct {
+	kernel    KernelExecutor
+	defaultMS *uint64
+}
+
+func (limit sessionCellLimit) Execute(code string, options ExecuteOptions) (ExecuteResult, error) {
+	if limit.defaultMS == nil || *limit.defaultMS == 0 {
+		options.CellTimeoutMS = nil
+	} else if options.CellTimeoutMS == nil {
+		options.CellTimeoutMS = limit.defaultMS
+	}
+	return limit.kernel.Execute(code, options)
 }
 
 func (runtime ipythonKernelRuntimeAdapter) Kill() {

@@ -5,3 +5,4 @@
 - Added a moving bee-striped border on focused message boxes, flying bees with colorful trails on the home screen, and a home message box that widens when selected.
 - Fixed deleted sessions staying in the session list, and made the chat box taller while it is selected.
 - Restored provider usage (balances and plan limits) as a Usage window, with Providers and Usage links on the home screen.
+- Fixed agents hanging for many minutes: Python cells again stop at the session time limit when no timeout is given, and a still-running `await bash()` snapshot now reports when the command finishes.

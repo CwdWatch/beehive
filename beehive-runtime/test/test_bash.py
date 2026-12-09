@@ -702,6 +702,21 @@ class BoundedAwaitTest(unittest.IsolatedAsyncioTestCase):
         result = await returned.handle
         self.assertEqual(result.exit_code, 0)
 
+    @mock.patch.object(bash_module, "_YIELD_AFTER_SECONDS", 0.2)
+    async def test_snapshot_running_turns_false_when_the_command_finishes(self):
+        # Agents poll `while r.running: await asyncio.sleep(...)`; a frozen
+        # snapshot made that loop spin forever.
+        self._wire_notices()
+        snapshot = await bash("sleep 0.4; printf done")
+        self.assertTrue(snapshot.running)
+        for _ in range(50):
+            if not snapshot.running:
+                break
+            await asyncio.sleep(0.1)
+        self.assertFalse(snapshot.running)
+        self.assertEqual(snapshot.exit_code, 0)
+        self.assertIn("done", snapshot.output)
+
     async def test_bounded_await_returns_the_result_within_the_window(self):
         self._wire_notices()
         result = await bash("printf quick")
