@@ -7,6 +7,13 @@ import (
 	"testing"
 )
 
+func TestFormatExecuteTextIncludesErrorWithoutTraceback(t *testing.T) {
+	result := ExecuteResult{Status: ExecuteStatusError, Error: &KernelErrorInfo{Ename: "KernelError", Evalue: "host connection closed"}}
+	if got := FormatExecuteText(result, nil, false); got != "KernelError: host connection closed" {
+		t.Fatalf("FormatExecuteText() = %q, want kernel error", got)
+	}
+}
+
 func TestFormatExecuteTextEmptyResultBeforeError(t *testing.T) {
 	empty := ""
 	result := ExecuteResult{Status: ExecuteStatusError, Result: &empty, Error: &KernelErrorInfo{Traceback: []string{"trace"}}}
@@ -110,6 +117,19 @@ func (runtime *testIpythonRuntime) Ensure(progress KernelBootstrapProgressHandle
 
 func (runtime *testIpythonRuntime) Kill() {
 	runtime.killCalls++
+}
+
+func TestExecuteIpythonFailedEndTurnDoesNotTerminate(t *testing.T) {
+	runtime := &testIpythonRuntime{executor: testIpythonExecutor{result: ExecuteResult{
+		Status: ExecuteStatusError, EndedTurn: true, Error: &KernelErrorInfo{Traceback: []string{"failure"}},
+	}}}
+	result, err := ExecuteIpython(&IpythonToolOptions{Provisioner: runtime}, "code", nil, nil, nil, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if result.Terminate != nil || !result.IsError {
+		t.Fatalf("result = %#v", result)
+	}
 }
 
 func TestExecuteIpythonRestartsTimedOutAbortedKernel(t *testing.T) {

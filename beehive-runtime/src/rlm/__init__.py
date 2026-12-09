@@ -798,21 +798,21 @@ class _HarnessProxy:
     """Resolve the harness state against the current environment on every access.
 
     Session env vars may be applied after import, so a state bound at import
-    time could freeze an env-less resolution. Resolution must never raise (a
-    failure inside the kernel namespace would take down the kernel). When the
-    local store is genuinely unconfigured (no session env, e.g. --no-session)
-    reads see an empty view but local writes raise instructively instead of
-    vanishing on kernel exit; any other resolution failure degrades to a shared
-    in-memory store until local resolution starts succeeding.
+    time could freeze an env-less resolution. When the local store is genuinely
+    unconfigured, reads see an empty view and local writes raise instructively.
+    Other resolution failures propagate rather than producing volatile writes.
     """
-
-    _fallback: HarnessState | None = None
     _unpersisted: HarnessState | None = None
+    _disabled: HarnessState | None = None
 
     def _resolve(self) -> HarnessState:
         try:
             return get_harness_state()
         except RuntimeError as exc:
+            if str(exc) == "Harness refinements are disabled in /settings":
+                if _HarnessProxy._disabled is None:
+                    _HarnessProxy._disabled = HarnessState(in_memory=True)
+                return _HarnessProxy._disabled
             if "Local harness state requires" in str(exc):
                 if _HarnessProxy._unpersisted is None:
                     _HarnessProxy._unpersisted = HarnessState(
@@ -823,15 +823,7 @@ class _HarnessProxy:
                         ),
                     )
                 return _HarnessProxy._unpersisted
-            return self._degraded()
-        except Exception:  # pragma: no cover - harness access must never raise
-            return self._degraded()
-
-    @staticmethod
-    def _degraded() -> HarnessState:
-        if _HarnessProxy._fallback is None:
-            _HarnessProxy._fallback = HarnessState(in_memory=True)
-        return _HarnessProxy._fallback
+            raise
 
     def __getattr__(self, name: str) -> Any:
         return getattr(self._resolve(), name)
