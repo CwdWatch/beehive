@@ -412,7 +412,11 @@ func (s *AgentCronJobStore) recoverInterruptedDispatches(now uint64) ([]AgentCro
 }
 func (s *AgentCronJobStore) nextActiveRunAt() (*uint64, error) {
 	var earliest *uint64
-	for _, job := range s.readJobs() {
+	jobs, err := s.readJobsChecked()
+	if err != nil {
+		return nil, err
+	}
+	for _, job := range jobs {
 		if job.Status != JobStatusActive || job.NextRunAt == nil {
 			continue
 		}
@@ -423,6 +427,21 @@ func (s *AgentCronJobStore) nextActiveRunAt() (*uint64, error) {
 		}
 	}
 	return earliest, nil
+}
+
+func (s *AgentCronJobStore) readJobsChecked() ([]AgentCronJob, error) {
+	s.mu.Lock()
+	paths := s.statePathsLocked()
+	s.mu.Unlock()
+	jobs := make([]AgentCronJob, 0)
+	for _, path := range paths {
+		state, err := readCronState(path)
+		if err != nil {
+			return nil, err
+		}
+		jobs = append(jobs, state.Jobs...)
+	}
+	return jobs, nil
 }
 
 func (s *AgentCronJobStore) readJobs() []AgentCronJob {
@@ -532,6 +551,16 @@ func (s *AgentCronJobStore) withFileLocks(paths []string, fn func() error) error
 	return fn()
 }
 func readCronState(path string) (CronJobsState, error) {
+	raw, err := os.ReadFile(path)
+	if errors.Is(err, os.ErrNotExist) {
+		return CronJobsState{Jobs: []AgentCronJob{}, Dispatches: []AgentCronDispatchRecord{}}, nil
+	}
+	if err != nil {
+		return CronJobsState{}, fmt.Errorf("read scheduled jobs %s: %w", path, err)
+	}
+	if !json.Valid(raw) {
+		return CronJobsState{}, fmt.Errorf("invalid scheduled jobs JSON in %s", path)
+	}
 	return ReadJobsState(path), nil
 }
 func mergeFreshCronJobs(current, next []AgentCronJob) []AgentCronJob {
