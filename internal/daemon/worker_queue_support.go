@@ -15,6 +15,10 @@ import (
 type QueueCheckpoint struct {
 	Admitted  bool
 	Operation string
+	// TurnStarted records a turn that has taken its input from the queue: a crash before the
+	// turn ends resumes it with the restart continuation prompt instead of replaying input the
+	// transcript already holds.
+	TurnStarted bool
 }
 
 // checkpointQueueRecovery records the lane snapshot and its busy verdict from
@@ -33,6 +37,9 @@ func (w *Worker) checkpointQueueRecovery(checkpoint QueueCheckpoint) {
 		return
 	}
 	lanes := queueLanes(core)
+	if checkpoint.TurnStarted {
+		lanes.Steering = append(queueLaneRecords([]QueuedItem{{Message: restartContinuationPrompt, Priority: PriorityHuman, Policy: TurnDirect}}), lanes.Steering...)
+	}
 	busy := checkpoint.Admitted || core.Busy || len(lanes.Steering) != 0 || len(lanes.FollowUp) != 0
 	activeID := core.ActiveSessionID
 	sessionID := ""

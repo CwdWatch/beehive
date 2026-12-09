@@ -186,6 +186,7 @@ func (w *Worker) Start(ctx context.Context) error {
 			}
 		}
 		w.Mu.Unlock()
+		w.checkpointQueueRecovery(QueueCheckpoint{Admitted: true, Operation: "turn_started", TurnStarted: true})
 		w.signalStateChanged()
 	}, AfterExecute: func(_ Lane, batch []QueuedItem, settle TurnSettle, moreQueued bool) {
 		w.Mu.Lock()

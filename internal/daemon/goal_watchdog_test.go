@@ -18,6 +18,7 @@ func TestGoalWatchdogDue(t *testing.T) {
 		{"busy", goalWatchdogState{goalActive: true, busy: true, idleFor: time.Hour}, false},
 		{"input queued", goalWatchdogState{goalActive: true, queued: true, idleFor: time.Hour}, false},
 		{"child working, soon", goalWatchdogState{goalActive: true, childBusy: true, idleFor: time.Minute}, false},
+		{"child working, first check after start", goalWatchdogState{goalActive: true, childBusy: true, sinceStart: true, idleFor: goalIdleRetryAfter}, true},
 		{"child working, long", goalWatchdogState{goalActive: true, childBusy: true, idleFor: goalChildBusyInterval}, true},
 	} {
 		if got := goalWatchdogDue(tc.state); got != tc.want {

@@ -19,6 +19,7 @@ import (
 
 func TestMain(m *testing.M) {
 	if len(os.Args) > 1 && os.Args[1] == "worker" {
+		goalWatchdogTick, goalIdleRetryAfter = 100*time.Millisecond, 500*time.Millisecond
 		if err := RunWorker(context.Background()); err != nil {
 			fmt.Fprintln(os.Stderr, err)
 			os.Exit(1)
@@ -202,9 +203,7 @@ func TestE2EWorkersMessaging(t *testing.T) {
 			}
 		}
 	}
-	t.Run("restart and messaging", func(t *testing.T) {
-		f.t = t
-		paths := []string{parent["sessionFile"].(string), children[0]["sessionFile"].(string), children[1]["sessionFile"].(string)}
+	restart := func(t *testing.T) {
 		_ = f.conn.Close()
 		stop()
 		supervisor, err = NewSupervisor(SupervisorOptions{AgentDir: dir, SocketPath: socket})
@@ -234,10 +233,15 @@ func TestE2EWorkersMessaging(t *testing.T) {
 		if err := f.dec.Decode(&hello); err != nil {
 			t.Fatal(err)
 		}
-		reopen := func(path string) map[string]any {
-			row := f.command(map[string]any{"type": "create", "sessionPath": path, "config": map[string]any{"provider": "local", "model": "text"}})
-			return row["data"].(map[string]any)
-		}
+	}
+	reopen := func(path string) map[string]any {
+		row := f.command(map[string]any{"type": "create", "sessionPath": path, "config": map[string]any{"provider": "local", "model": "text"}})
+		return row["data"].(map[string]any)
+	}
+	t.Run("restart and messaging", func(t *testing.T) {
+		f.t = t
+		paths := []string{parent["sessionFile"].(string), children[0]["sessionFile"].(string), children[1]["sessionFile"].(string)}
+		restart(t)
 		parent = reopen(paths[0])
 		roster := f.command(map[string]any{"type": "get_rlm_children", "activeSessionId": id(parent)})
 		rosterJSON, _ := json.Marshal(roster["data"])
@@ -342,6 +346,36 @@ func TestE2EWorkersMessaging(t *testing.T) {
 				}
 			case <-timer.C:
 				t.Fatal("goal parent did not receive continuation after child completed")
+			}
+		}
+	})
+	f.t = t
+	t.Run("goal resumes after restart", func(t *testing.T) {
+		f.t = t
+		goalPath := ""
+		for _, row := range f.command(map[string]any{"type": "list"})["data"].(map[string]any)["sessions"].([]any) {
+			if session := row.(map[string]any); session["sessionName"] == "goal-parent" {
+				goalPath = session["sessionFile"].(string)
+			}
+		}
+		if goalPath == "" {
+			t.Fatal("goal-parent session not listed")
+		}
+		restart(t)
+		for len(requests) > 0 {
+			<-requests
+		}
+		reopen(goalPath)
+		timer := time.NewTimer(15 * time.Second)
+		defer timer.Stop()
+		for {
+			select {
+			case body := <-requests:
+				if strings.Contains(body, "GOAL_OBJECTIVE_FIXTURE") {
+					return
+				}
+			case <-timer.C:
+				t.Fatal("idle goal session did not resume after restart")
 			}
 		}
 	})

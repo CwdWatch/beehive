@@ -13,3 +13,4 @@
 - Fixed agent messages and finished-subagent reports arriving as a bare inbox count, messages to a stopped session never being delivered, subagents ending later turns silently, and parent/child tracking breaking after a daemon restart.
 - Fixed sessions on Codex models hanging forever when the provider stopped sending mid-response: a silent stream now fails after 5 minutes and the turn is retried.
 - Fixed an idle session with an active goal never resuming after a daemon restart or a missed retry, and `get_state` reporting no goal while one was active.
+- Fixed a daemon restart replaying a message the recipient had already received, and a session with an active goal waiting up to 5 minutes after a restart before it resumed.
