@@ -570,7 +570,11 @@ func (s *SupervisorChildSessions) Collect(targets []string, timeoutMS uint64) ([
 		s.mu.RLock()
 		record := *child.record
 		s.mu.RUnlock()
-		if !record.State.FunnelFired() && timeoutMS > 0 {
+		if timeoutMS == 0 {
+			out = append(out, record.CollectResult(uint64(time.Now().UnixMilli())))
+			continue
+		}
+		if !record.State.FunnelFired() {
 			remaining := time.Until(deadline)
 			if remaining > 0 {
 				s.waitForChild(context.Background(), record.ActiveSessionID, remaining)
