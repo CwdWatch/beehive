@@ -162,6 +162,19 @@ func TestCronCancelFindsChildJobInWorkerCatalog(t *testing.T) {
 		}
 		workerResult <- nil
 	}()
+	stopUpdates, updatesDone := make(chan struct{}), make(chan struct{})
+	go func() {
+		defer close(updatesDone)
+		for {
+			select {
+			case <-stopUpdates:
+				return
+			default:
+				_ = worker.UpdateDescriptor(func(d *WorkerDescriptor) error { d.ConsecutiveFailures++; return nil }, func(string, WorkerDescriptor) error { return nil })
+			}
+		}
+	}()
+	defer func() { close(stopUpdates); <-updatesDone }()
 	request := clientCommandContext{ctx: context.Background(), envelope: ParsedDaemonCommand{ID: "request", Type: "cron_cancel", Command: json.RawMessage(`{"jobId":"child-job"}`)}}
 	result, handled := supervisor.executeScheduleClientCommand(request)
 	if !handled || len(result.Frames) != 1 {

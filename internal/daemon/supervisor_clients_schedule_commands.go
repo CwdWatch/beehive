@@ -222,7 +222,7 @@ func (s *Supervisor) executeScheduleClientCommand(request clientCommandContext) 
 			if !owns {
 				continue
 			}
-			payload, _ := json.Marshal(map[string]any{"type": "cron_cancel", "activeSessionId": worker.Descriptor.RootActiveSessionID, "jobId": cancel.JobID})
+			payload, _ := json.Marshal(map[string]any{"type": "cron_cancel", "activeSessionId": worker.DescriptorSnapshot().RootActiveSessionID, "jobId": cancel.JobID})
 			reply, err := s.RouteCommandReady(request.ctx, worker, "cron_cancel", payload, 5*time.Second, ClientRequest)
 			if err != nil {
 				return ClientDispatchResult{Frames: [][]byte{marshalClientFailure(request.envelope.ID, command, err.Error())}}, true
