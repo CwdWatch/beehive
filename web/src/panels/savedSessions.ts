@@ -2,6 +2,9 @@ import { useEffect, useMemo, useReducer, useRef } from "react";
 import { wire, type Frame } from "../wire";
 import { errorText } from "./toasts";
 
+/** Fired after a saved session file is deleted, so every saved-session list drops it. */
+export const SAVED_REMOVED_EVENT = "bh:saved-removed";
+
 export type SavedSession = {
   path: string;
   id: string;
@@ -130,6 +133,12 @@ export function useSavedSessions(sessionDir?: string) {
       }),
     [],
   );
+
+  useEffect(() => {
+    const onRemoved = (event: Event) => dispatch({ type: "remove", path: String((event as CustomEvent).detail) });
+    window.addEventListener(SAVED_REMOVED_EVENT, onRemoved);
+    return () => window.removeEventListener(SAVED_REMOVED_EVENT, onRemoved);
+  }, []);
 
   useEffect(() => {
     if (wire.status === "ready") void load(false);

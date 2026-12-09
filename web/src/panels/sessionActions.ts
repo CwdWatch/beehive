@@ -1,5 +1,6 @@
 import { wire, WireError, send, type CommandBody } from "../wire";
 import { navigate } from "../app/router";
+import { SAVED_REMOVED_EVENT } from "./savedSessions";
 
 export type CreateOptions = {
   cwd: string;
@@ -125,5 +126,8 @@ export async function startNewSession(options: CreateOptions & { prompt?: string
 
 export const renameLive = (activeSessionId: string, name: string) => wire.call({ type: "rename", activeSessionId, name });
 export const renameSaved = (sessionPath: string, name: string) => wire.call({ type: "rename_saved_session", sessionPath, name });
-export const deleteSaved = (sessionPath: string) => wire.call({ type: "delete_saved_session", sessionPath });
+export async function deleteSaved(sessionPath: string): Promise<void> {
+  await wire.call({ type: "delete_saved_session", sessionPath });
+  window.dispatchEvent(new CustomEvent(SAVED_REMOVED_EVENT, { detail: sessionPath }));
+}
 export const killSession = (activeSessionId: string) => wire.call({ type: "kill", activeSessionId });

@@ -1,7 +1,8 @@
 import { beforeEach, expect, it, vi } from "vitest";
 import { wire } from "../wire";
 import { openEntry } from "../agents/useAgentActions";
-import { openSelectedSession, resumeSaved } from "./sessionActions";
+import { deleteSaved, openSelectedSession, resumeSaved } from "./sessionActions";
+import { SAVED_REMOVED_EVENT } from "./savedSessions";
 
 vi.mock("../wire", async (importOriginal) => ({
   ...await importOriginal<typeof import("../wire")>(),
@@ -179,4 +180,12 @@ it.each([
   } finally {
     vi.unstubAllGlobals();
   }
+});
+
+it("announces a deleted saved session so open lists drop it", async () => {
+  vi.mocked(wire.call).mockResolvedValueOnce({});
+  const removed: unknown[] = [];
+  window.addEventListener(SAVED_REMOVED_EVENT, (event) => removed.push((event as CustomEvent).detail));
+  await deleteSaved("/gone.jsonl");
+  expect(removed).toEqual(["/gone.jsonl"]);
 });
