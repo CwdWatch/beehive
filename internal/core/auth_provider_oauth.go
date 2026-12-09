@@ -12,10 +12,8 @@ import (
 )
 
 const (
-	OPENAI_CODEX_PROVIDER_ID   = "openai-codex"
-	ANTHROPIC_PROVIDER_ID      = "anthropic"
-	GITHUB_COPILOT_PROVIDER_ID = "github-copilot"
-	XAI_PROVIDER_ID            = "xai"
+	OPENAI_CODEX_PROVIDER_ID = "openai-codex"
+	ANTHROPIC_PROVIDER_ID    = "anthropic"
 )
 
 // ProviderOAuth refreshes the built-in subscription-provider credentials.
