@@ -8,3 +8,4 @@
 - Fixed agents hanging for many minutes: Python cells again stop at the session time limit when no timeout is given, and a still-running `await bash()` snapshot now reports when the command finishes.
 - Fixed goal sessions spending a turn every few seconds while waiting on workers: a goal turn that calls no tools now backs the next continuation off. Fixed pausing, resuming, updating, and stopping another session's goal, which always failed with "goal control is not configured".
 - Fixed a goal session minting a new turn every few seconds while its subagents were still working on its messages.
+- Fixed subagents being unable to message a parent after the user pressed Stop: their messages now wait in the parent's queue instead of bouncing.

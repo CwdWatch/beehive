@@ -23,7 +23,7 @@ type AgentDeliveryInput struct {
 }
 
 // ParseAgentDeliveryInput validates fields whose refusal order is part of the wire contract.
-func ParseAgentDeliveryInput(payload json.RawMessage, paused, suspended bool) (AgentDeliveryInput, error) {
+func ParseAgentDeliveryInput(payload json.RawMessage, paused bool) (AgentDeliveryInput, error) {
 	var fields map[string]json.RawMessage
 	if err := json.Unmarshal(payload, &fields); err != nil && !json.Valid(payload) {
 		return AgentDeliveryInput{}, fmt.Errorf("invalid payload: %w", err)
@@ -35,9 +35,6 @@ func ParseAgentDeliveryInput(payload json.RawMessage, paused, suspended bool) (A
 	}
 	if paused {
 		return result, fmt.Errorf("Agent messaging is paused")
-	}
-	if suspended {
-		return result, fmt.Errorf("%s", QueuedInputSuspended)
 	}
 	result.Priority = "default"
 	if raw, ok := fields["priority"]; ok {
@@ -272,10 +269,9 @@ func (w *Worker) HandleWorkerDeliverMessage(payload json.RawMessage) DaemonRespo
 	if err := w.requireCreated(command); err != nil {
 		return responseFailure(nil, command, err.Error(), nil)
 	}
-	w.Mu.Lock()
-	suspended := w.Core.QueuedInputSuspended && !w.Core.Busy && !w.Core.Compacting
-	w.Mu.Unlock()
-	delivery, err := ParseAgentDeliveryInput(payload, w.agentMessages.Paused(), suspended)
+	// A stopped session still accepts agent messages: they wait in its queue, which stays parked
+	// until the user resumes, instead of bouncing and leaving its subagents unable to report.
+	delivery, err := ParseAgentDeliveryInput(payload, w.agentMessages.Paused())
 	if err != nil {
 		return responseFailure(nil, command, err.Error(), nil)
 	}

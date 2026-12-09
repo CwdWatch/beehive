@@ -15,10 +15,10 @@ import (
 )
 
 func TestAgentDeliveryDistinguishesNullFromOmittedPriority(t *testing.T) {
-	if _, err := ParseAgentDeliveryInput(json.RawMessage(`{"message":"hello","priority":null}`), false, false); err == nil {
+	if _, err := ParseAgentDeliveryInput(json.RawMessage(`{"message":"hello","priority":null}`), false); err == nil {
 		t.Fatal("accepted explicit null priority")
 	}
-	input, err := ParseAgentDeliveryInput(json.RawMessage(`{"message":"hello"}`), false, false)
+	input, err := ParseAgentDeliveryInput(json.RawMessage(`{"message":"hello"}`), false)
 	if err != nil || input.Priority != "default" {
 		t.Fatalf("omitted priority = %q, %v", input.Priority, err)
 	}
@@ -239,6 +239,23 @@ func TestClearQueueBouncesAgentMessageAndUpdatesActions(t *testing.T) {
 	}
 }
 
+// After the user pressed Stop, a subagent's report used to bounce with "queued session input is
+// suspended", so the parent never heard from its workers again.
+func TestStoppedSessionParksAgentMessages(t *testing.T) {
+	worker := NewWorker(WorkerConfig{ActiveSessionID: "stopped"}, nil)
+	worker.Core.Created = true
+	worker.Core.QueuedInputSuspended = true
+	response := worker.HandleWorkerDeliverMessage(json.RawMessage(`{"message":"report","sender":{"activeSessionId":"child"}}`))
+	if !response.Success {
+		t.Fatalf("delivery refused: %+v", response)
+	}
+	worker.Mu.Lock()
+	defer worker.Mu.Unlock()
+	if len(worker.Core.Steering) != 1 || !worker.Core.QueuedInputSuspended {
+		t.Fatalf("steering=%d suspended=%v", len(worker.Core.Steering), worker.Core.QueuedInputSuspended)
+	}
+}
+
 func TestPromptQueuedBehindBusyTurnPublishesQueue(t *testing.T) {
 	worker := NewWorker(WorkerConfig{ActiveSessionID: "busy"}, nil)
 	worker.Core.Created = true
@@ -326,17 +343,17 @@ func TestParseCustomMessageAndPromptImages(t *testing.T) {
 
 func TestParseAgentDeliveryInputValidationAndSenderPrecedence(t *testing.T) {
 	payload := json.RawMessage(`{"message":"hello","priority":"low","inboxOnly":true,"deliveryMode":"follow_up","sender":{"sessionName":"named","sessionId":"id"}}`)
-	got, err := ParseAgentDeliveryInput(payload, false, false)
+	got, err := ParseAgentDeliveryInput(payload, false)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if got.Priority != "low" || !got.InboxOnly || got.DeliveryMode != "follow_up" || got.SenderName != "named" {
 		t.Fatalf("got=%+v", got)
 	}
-	if _, err := ParseAgentDeliveryInput(payload, true, false); err == nil {
+	if _, err := ParseAgentDeliveryInput(payload, true); err == nil {
 		t.Fatal("paused delivery accepted")
 	}
-	if _, err := ParseAgentDeliveryInput(json.RawMessage(`{"message":"x","inboxOnly":true}`), false, false); err == nil {
+	if _, err := ParseAgentDeliveryInput(json.RawMessage(`{"message":"x","inboxOnly":true}`), false); err == nil {
 		t.Fatal("non-low inbox-only accepted")
 	}
 }
@@ -361,7 +378,7 @@ func TestAgentDeliveryUsesFirstStringSenderLabel(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			payload := json.RawMessage(`{"message":"hello","sender":` + tc.sender + `}`)
-			input, err := ParseAgentDeliveryInput(payload, false, false)
+			input, err := ParseAgentDeliveryInput(payload, false)
 			if err != nil || input.SenderName != tc.label {
 				t.Errorf("sender label = %q, %v; want %q", input.SenderName, err, tc.label)
 			}
