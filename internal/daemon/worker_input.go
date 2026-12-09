@@ -49,8 +49,11 @@ func ParseAgentDeliveryInput(payload json.RawMessage, paused bool) (AgentDeliver
 		return result, fmt.Errorf("Inbox-only agent messages must use low priority")
 	}
 	result.DeliveryMode = "steer"
-	var mode string
-	if json.Unmarshal(fields["deliveryMode"], &mode) == nil && mode == "follow_up" {
+	if raw, exists := fields["deliveryMode"]; exists {
+		mode, ok := rawJSONString(raw)
+		if !ok || (mode != "steer" && mode != "follow_up") {
+			return result, fmt.Errorf("deliveryMode must be \"steer\" or \"follow_up\"")
+		}
 		result.DeliveryMode = mode
 	}
 	result.Sender = append(json.RawMessage(nil), fields["sender"]...)

@@ -1,6 +1,7 @@
 package core
 
 import (
+	"bytes"
 	"encoding/json"
 	"os"
 	"path/filepath"
@@ -180,6 +181,19 @@ func TestInboxJournalRustBytesAndMalformedReplay(t *testing.T) {
 		t.Fatal(err)
 	}
 	reopened := OpenSessionInbox(dir)
+	if reopened.PersistenceError() == nil {
+		t.Fatal("corrupt journal must be reported")
+	}
+	if got, err := os.ReadFile(path); err != nil || string(got) != corrupt {
+		t.Fatalf("corrupt journal was overwritten: %q, %v", got, err)
+	}
+	var handlers HostRequestHandlers
+	RegisterInboxHostHandlers(reopened, &handlers)
+	count, _ := handlers.Get(InboxCountRequestType)
+	response, err := count(HostRequestPayload{})
+	if err != nil || !bytes.Contains(response, []byte("persistenceError")) {
+		t.Fatalf("inbox count hid journal corruption: %s, %v", response, err)
+	}
 	if got := reopened.WaitingMessages(); len(got) != 1 || got[0].Text != "keep" {
 		t.Fatalf("replay = %#v", got)
 	}
@@ -202,5 +216,21 @@ func TestInboxReadStrictFieldAndEmptyResponse(t *testing.T) {
 	}
 	if string(response) != `{"drainedCount":0,"messages":[]}` {
 		t.Fatalf("response = %s", response)
+	}
+}
+
+func TestUnreadableInboxReusesMemoryQueue(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, InboxJournalFile), []byte("{bad json}\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	inbox := OpenSessionInbox(dir)
+	inbox.Push(InboxNotice{Class: "agent-message", Text: "retain in memory"}, 1)
+	if _, err := inbox.PushDurable(InboxNotice{Class: "agent-message", Text: "must reject"}, 2); err == nil {
+		t.Fatal("durable push accepted an unreadable journal")
+	}
+	reused := OpenOrReuseSessionInbox(inbox, dir)
+	if reused != inbox || len(reused.WaitingMessages()) != 1 || reused.WaitingMessages()[0].Text != "retain in memory" {
+		t.Fatalf("unreadable inbox reopened and lost memory-only messages: %#v", reused.WaitingMessages())
 	}
 }

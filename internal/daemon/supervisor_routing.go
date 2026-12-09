@@ -284,8 +284,10 @@ func (s *Supervisor) wakeRosterSession(ctx context.Context, selector string) (Wa
 			continue
 		}
 		active, _ := summary["activeSessionId"].(string)
+		id, _ := summary["id"].(string)
+		sessionID, _ := summary["sessionId"].(string)
 		file, _ := summary["sessionFile"].(string)
-		if active == selector && file != "" {
+		if (active == selector || id == selector || sessionID == selector) && file != "" {
 			candidates = append(candidates, rosterCandidate{file: file, summary: summary})
 		}
 	}
