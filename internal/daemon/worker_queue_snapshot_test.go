@@ -2,10 +2,39 @@ package daemon
 
 import (
 	"encoding/json"
+	"fmt"
 	"path/filepath"
 	"reflect"
 	"testing"
 )
+
+func TestQueueAdmissionsRefuseFailedCheckpoint(t *testing.T) {
+	for _, agent := range []bool{false, true} {
+		t.Run(fmt.Sprint(agent), func(t *testing.T) {
+			dir := t.TempDir()
+			w := NewWorker(WorkerConfig{ActiveSessionID: "active", RecoveryJournalPath: filepath.Join(dir, "recovery")}, nil)
+			w.Core.Created = true
+			journal, err := w.recoveryJournalLocked()
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer w.closeRecoveryJournal()
+			journal.path = dir
+			var response DaemonResponse
+			if agent {
+				response = w.HandleWorkerDeliverMessage(json.RawMessage(`{"message":"not durable"}`))
+			} else {
+				response = w.HandleQueue(json.RawMessage(`{"message":"not durable"}`), LaneFollowUp)
+			}
+			if response.Success {
+				t.Fatal("input accepted after queue checkpoint failed")
+			}
+			if len(w.Core.Steering) != 0 || len(w.Core.FollowUp) != 0 {
+				t.Fatalf("failed admission left queued work: %+v", w.Core)
+			}
+		})
+	}
+}
 
 func TestPromptRefusesFailedQueueCheckpoint(t *testing.T) {
 	dir := t.TempDir()

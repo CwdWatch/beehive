@@ -368,26 +368,40 @@ func (w *Worker) HandleWorkerDeliverMessage(payload json.RawMessage) DaemonRespo
 	if err != nil {
 		return responseFailure(nil, command, err.Error(), nil)
 	}
+	w.recoveryMu.Lock()
 	w.Mu.Lock()
 	if w.agentMessages.Paused() {
 		w.Mu.Unlock()
+		w.recoveryMu.Unlock()
 		return responseFailure(nil, command, "Agent messaging is paused", nil)
 	}
 	queued = w.Core.Busy
 	if err := core.AssertAgentMessageQueueCapacity(len(w.Core.Steering)+len(w.Core.FollowUp), core.DefaultAgentMessageMaxPendingPerSession); err != nil {
 		w.Mu.Unlock()
+		w.recoveryMu.Unlock()
 		return responseFailure(nil, command, err.Error(), nil)
 	}
+	wasSuspended, ignored := w.Core.QueuedInputSuspended, w.Core.IgnoredBackgroundWakes
+	oldSteering, oldFollowUp := append([]QueuedItem(nil), w.Core.Steering...), append([]QueuedItem(nil), w.Core.FollowUp...)
 	w.Core.QueuedInputSuspended = false
 	w.Core.IgnoredBackgroundWakes = 0
 	preview := core.AgentMessageReceivedPreviewLabel + ": " + delivery.Message
 	w.Core.Enqueue(lane, QueuedItem{Message: prompt, Priority: PriorityBackground, Preview: &preview, CustomMessage: custom, AgentMessage: &delivery.Message, QueueVisible: true, Policy: TurnInjected})
-	w.Mu.Unlock()
 	operation := "steer_queued"
 	if lane == LaneFollowUp {
 		operation = "follow_up_queued"
 	}
-	w.checkpointQueueRecovery(QueueCheckpoint{Admitted: true, Operation: operation})
+	if journal := w.recoveryJournal; journal != nil {
+		if err := w.recordInboxQueue(journal, operation, true, w.Core.Steering, w.Core.FollowUp); err != nil {
+			w.Core.Steering, w.Core.FollowUp = oldSteering, oldFollowUp
+			w.Core.QueuedInputSuspended, w.Core.IgnoredBackgroundWakes = wasSuspended, ignored
+			w.Mu.Unlock()
+			w.recoveryMu.Unlock()
+			return responseFailure(nil, command, fmt.Sprintf("Could not persist agent message: %v", err), nil)
+		}
+	}
+	w.Mu.Unlock()
+	w.recoveryMu.Unlock()
 	w.emitActionUpdateFresh()
 	w.notifyInboxWork()
 	return responseSuccess(nil, command, agentMessageReceipt(id, target, delivery.Message, lane, queued, delivery.Sender))
@@ -557,21 +571,34 @@ func (w *Worker) HandleQueue(payload json.RawMessage, lane Lane) DaemonResponse 
 		return failure(inboxNoticeIntakeError())
 	}
 	images := parsePromptImages(payload)
+	w.recoveryMu.Lock()
 	w.Mu.Lock()
 	if !w.Core.Created {
 		w.Mu.Unlock()
+		w.recoveryMu.Unlock()
 		return failure("Session is still initializing")
 	}
+	wasSuspended := w.Core.QueuedInputSuspended
+	oldSteering, oldFollowUp := append([]QueuedItem(nil), w.Core.Steering...), append([]QueuedItem(nil), w.Core.FollowUp...)
 	w.Core.QueuedInputSuspended = false
 	item := QueuedItem{Message: message, Priority: PriorityHuman, CustomMessage: custom, Images: images, QueueVisible: true, Policy: TurnQueued}
 	if custom != nil {
 		item.Priority = PriorityBackground
 	}
 	w.Core.Enqueue(lane, item)
+	if journal := w.recoveryJournal; journal != nil {
+		if err := w.recordInboxQueue(journal, command+"_queued", true, w.Core.Steering, w.Core.FollowUp); err != nil {
+			w.Core.Steering, w.Core.FollowUp = oldSteering, oldFollowUp
+			w.Core.QueuedInputSuspended = wasSuspended
+			w.Mu.Unlock()
+			w.recoveryMu.Unlock()
+			return failure(fmt.Sprintf("Could not persist queued input: %v", err))
+		}
+	}
 	close(w.stateChanged)
 	w.stateChanged = make(chan struct{})
 	w.Mu.Unlock()
-	w.checkpointQueueRecovery(QueueCheckpoint{Admitted: true, Operation: command + "_queued"})
+	w.recoveryMu.Unlock()
 	select {
 	case w.Work <- struct{}{}:
 	default:
