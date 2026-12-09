@@ -180,7 +180,8 @@ func CompleteSummaryCall(model *types.Model, sessionID string, apiKey *string, h
 	case types.StopReasonLength:
 		truncated = true
 	case types.StopReasonError:
-		return SummarySlice{}, fmt.Errorf("%s: %s", failure, stringValue(assistant.ErrorMessage, "Unknown error"))
+		message := stringValue(assistant.ErrorMessage, "Unknown error")
+		return SummarySlice{}, fmt.Errorf("%s: %s", failure, message)
 	default:
 		return SummarySlice{}, fmt.Errorf("%s: the summary stopped with reason %s", failure, assistant.StopReason)
 	}
