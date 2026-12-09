@@ -287,7 +287,17 @@ func (w *Worker) admitInboxNotice(engine *AgentSessionEngine, inbox *core.Sessio
 			}
 		}
 	}
-	message := inbox.Push(notice, uint64(time.Now().UnixMilli()))
+	var message core.InboxMessage
+	if agentMessage {
+		var err error
+		message, err = inbox.PushDurable(notice, uint64(time.Now().UnixMilli()))
+		if err != nil {
+			engine.inboxMu.Unlock()
+			return false, fmt.Errorf("Could not persist agent message: %w", err)
+		}
+	} else {
+		message = inbox.Push(notice, uint64(time.Now().UnixMilli()))
+	}
 	if agentMessage && !withoutWake {
 		w.Core.QueuedInputSuspended = false
 	}
@@ -389,7 +399,13 @@ func (w *Worker) AdmitClosedSessionInboxNotice(inbox *core.SessionInbox, engine 
 		return false, core.AssertAgentMessageQueueCapacity(pendingAgentMessages(count, w.Core.Steering, w.Core.FollowUp), core.DefaultAgentMessageMaxPendingPerSession)
 	}
 	queued := w.Core.Busy
-	inbox.Push(notice, uint64(time.Now().UnixMilli()))
+	if notice.Class == core.InboxClassAgentMessage {
+		if _, err := inbox.PushDurable(notice, uint64(time.Now().UnixMilli())); err != nil {
+			return false, fmt.Errorf("Could not persist agent message: %w", err)
+		}
+	} else {
+		inbox.Push(notice, uint64(time.Now().UnixMilli()))
+	}
 	return queued, nil
 }
 

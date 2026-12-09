@@ -2,6 +2,8 @@ package daemon
 
 import (
 	"encoding/json"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -57,6 +59,28 @@ func TestFullInboxFollowUpKeepsDeliveryLane(t *testing.T) {
 	}
 	if len(worker.Core.Steering) != 0 || len(worker.Core.FollowUp) != 1 || !strings.Contains(worker.Core.FollowUp[0].Message, "follow up") {
 		t.Fatalf("full inbox ignored follow-up lane: steering=%+v follow-up=%+v", worker.Core.Steering, worker.Core.FollowUp)
+	}
+}
+
+func TestInboxAdmissionRejectsPersistenceFailure(t *testing.T) {
+	dir := t.TempDir()
+	engine := &AgentSessionEngine{}
+	inbox := core.OpenSessionInbox(dir)
+	engine.SetInbox(inbox)
+	path := filepath.Join(dir, core.InboxJournalFile)
+	if err := os.Remove(path); err != nil && !os.IsNotExist(err) {
+		t.Fatal(err)
+	}
+	if err := os.Mkdir(path, 0700); err != nil {
+		t.Fatal(err)
+	}
+	worker := NewWorker(WorkerConfig{}, engine)
+	_, err := worker.AdmitInboxNotice(inbox, engine, core.InboxNotice{Class: core.InboxClassAgentMessage, Text: "must persist"}, LaneSteering, nil)
+	if err == nil {
+		t.Fatal("agent message accepted despite inbox persistence failure")
+	}
+	if count, _, _ := inbox.Count(); count != 0 {
+		t.Fatalf("failed message retained: %d", count)
 	}
 }
 
