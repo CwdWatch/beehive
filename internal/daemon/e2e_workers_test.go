@@ -307,6 +307,23 @@ print("PYGOAL" + "SUCCESS")
 			}
 		}
 	}
+	invalidID := "invalid-mode"
+	invalidCommand := map[string]any{"type": "send_message", "targetActiveSessionId": id(children[0]), "message": "invalid mode", "deliveryMode": ""}
+	if err := f.enc.Encode(map[string]any{"type": "command", "id": invalidID, "protocol": map[string]any{"name": "beehive.daemon", "version": 7}, "command": invalidCommand}); err != nil {
+		t.Fatal(err)
+	}
+	for {
+		var response map[string]any
+		if err := f.dec.Decode(&response); err != nil {
+			t.Fatal(err)
+		}
+		if response["id"] == invalidID {
+			if response["success"] == true {
+				t.Fatalf("empty delivery mode was accepted: %#v", response)
+			}
+			break
+		}
+	}
 	// Automatic child notices omit the priority; the supervisor once forwarded it as null and the
 	// worker rejected every such message.
 	f.command(map[string]any{"type": "send_message", "fromActiveSessionId": id(children[0]), "targetActiveSessionId": id(parent), "message": "NO_PRIORITY_MARKER"})

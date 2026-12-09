@@ -162,7 +162,9 @@ func (s *Supervisor) HandleSendMessage(ctx context.Context, commandID, clientID 
 		"targetActiveSessionId": target.WorkerID,
 		"message":               input.Message,
 		"sender":                sender,
-		"deliveryMode":          input.DeliveryMode,
+	}
+	if mode, exists := fields["deliveryMode"]; exists {
+		payloadFields["deliveryMode"] = mode
 	}
 	if input.Priority != nil {
 		payloadFields["priority"] = *input.Priority
