@@ -23,18 +23,18 @@ type QueueCheckpoint struct {
 
 // checkpointQueueRecovery records the lane snapshot and its busy verdict from
 // the same core-lock read, under the journal-before-core lock order.
-func (w *Worker) checkpointQueueRecovery(checkpoint QueueCheckpoint) {
+func (w *Worker) checkpointQueueRecovery(checkpoint QueueCheckpoint) error {
 	w.recoveryMu.Lock()
 	defer w.recoveryMu.Unlock()
 	journal := w.recoveryJournal
 	if journal == nil {
-		return
+		return nil
 	}
 	w.Mu.Lock()
 	core := w.Core
 	if core == nil {
 		w.Mu.Unlock()
-		return
+		return nil
 	}
 	lanes := queueLanes(core)
 	if checkpoint.TurnStarted {
@@ -51,7 +51,7 @@ func (w *Worker) checkpointQueueRecovery(checkpoint QueueCheckpoint) {
 	}
 	suspended := core.QueuedInputSuspended
 	w.Mu.Unlock()
-	_ = journal.RecordQueueCheckpoint(activeID, sessionID, sessionFile, busy, checkpoint.Operation, lanes.Steering, lanes.FollowUp, suspended)
+	return journal.RecordQueueCheckpoint(activeID, sessionID, sessionFile, busy, checkpoint.Operation, lanes.Steering, lanes.FollowUp, suspended)
 }
 
 // clearWithdrawnProgressNoteLocked removes a note only after its reported queue is empty.

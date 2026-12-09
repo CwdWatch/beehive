@@ -63,6 +63,25 @@ func TestAgentMessageCommandsDispatchAndClearOnlyAgentItems(t *testing.T) {
 	}
 }
 
+func TestAgentMessageClearReportsCheckpointFailure(t *testing.T) {
+	for _, command := range []string{"agent_messages_pause", "agent_messages_clear"} {
+		t.Run(command, func(t *testing.T) {
+			dir := t.TempDir()
+			worker := NewWorker(WorkerConfig{ActiveSessionID: "s", RecoveryJournalPath: filepath.Join(dir, "recovery")}, nil)
+			worker.Core.Created = true
+			journal, err := worker.recoveryJournalLocked()
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer worker.closeRecoveryJournal()
+			journal.path = dir
+			if response := worker.DispatchCommand(context.Background(), command, json.RawMessage(`{}`)); response.Success {
+				t.Fatal("clear falsely reported durable success")
+			}
+		})
+	}
+}
+
 func TestAgentMessageClearPersistsQueueRemoval(t *testing.T) {
 	for _, command := range []string{"agent_messages_pause", "agent_messages_clear"} {
 		t.Run(command, func(t *testing.T) {

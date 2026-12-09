@@ -249,13 +249,16 @@ func (w *Worker) HandleAgentMessagesPause() DaemonResponse {
 	w.agentMessages.Pause(w.Core, inbox, inboxArrivalQueueKey)
 	hasWork := len(w.Core.Steering) > 0 || len(w.Core.FollowUp) > 0
 	w.Mu.Unlock()
-	w.checkpointQueueRecovery(QueueCheckpoint{Operation: "queue_purged"})
+	checkpointErr := w.checkpointQueueRecovery(QueueCheckpoint{Operation: "queue_purged"})
 	w.signalStateChanged()
 	if hasWork {
 		select {
 		case w.Work <- struct{}{}:
 		default:
 		}
+	}
+	if checkpointErr != nil {
+		return responseFailure(nil, command, "Could not persist cleared agent messages: "+checkpointErr.Error(), nil)
 	}
 	return DaemonResponse{Type: command, Success: true, Data: w.agentMessages.SafetyStatus()}
 }
@@ -278,13 +281,16 @@ func (w *Worker) HandleAgentMessagesClear() DaemonResponse {
 	data := ClearQueuedAgentMessages(w.Core, inbox, inboxArrivalQueueKey)
 	hasWork := len(w.Core.Steering) > 0 || len(w.Core.FollowUp) > 0
 	w.Mu.Unlock()
-	w.checkpointQueueRecovery(QueueCheckpoint{Operation: "queue_purged"})
+	checkpointErr := w.checkpointQueueRecovery(QueueCheckpoint{Operation: "queue_purged"})
 	w.signalStateChanged()
 	if hasWork {
 		select {
 		case w.Work <- struct{}{}:
 		default:
 		}
+	}
+	if checkpointErr != nil {
+		return responseFailure(nil, command, "Could not persist cleared agent messages: "+checkpointErr.Error(), nil)
 	}
 	return DaemonResponse{Type: command, Success: true, Data: data}
 }
