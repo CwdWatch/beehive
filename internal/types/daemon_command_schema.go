@@ -70,6 +70,7 @@ var daemonCommandFieldKinds = map[string][]daemonCommandFieldSchema{
 	"get_worker_peer_transport":     []daemonCommandFieldSchema{{"id", "?string"}, {"workerToken", "string"}, {"targetActiveSessionId", "string"}},
 	"get_workflow_run":              []daemonCommandFieldSchema{{"id", "?string"}, {"activeSessionId", "string"}, {"runId", "string"}},
 	"goal_control":                  []daemonCommandFieldSchema{{"id", "?string"}, {"activeSessionId", "string"}, {"op", "string"}, {"objective", "?string"}, {"tokenBudget", "?uint64"}},
+	"heartbeat_parse":               []daemonCommandFieldSchema{{"id", "?string"}, {"activeSessionId", "string"}, {"text", "string"}},
 	"heartbeat_get":                 []daemonCommandFieldSchema{{"id", "?string"}, {"activeSessionId", "string"}},
 	"heartbeat_manage":              []daemonCommandFieldSchema{{"id", "?string"}, {"activeSessionId", "string"}, {"jobId", "string"}, {"action", "any"}},
 	"heartbeat_set":                 []daemonCommandFieldSchema{{"id", "?string"}, {"activeSessionId", "string"}, {"schedule", "string"}, {"prompt", "string"}, {"deliveryMode", "?any"}, {"promoteOwnedSession", "?bool"}},

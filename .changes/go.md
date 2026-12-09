@@ -1,1 +1,1 @@
-- Fixed Go daemon goal persistence, agent activity, roster and service-tier selection, plus Python kernel checkpoints, startup diagnostics, skill dependencies, workflows, and heartbeat creation; also fixed the chat’s Compact button.
+- Fixed Go daemon goal persistence, agent activity, roster and service-tier selection, plus Python kernel checkpoints, startup diagnostics, skill dependencies, workflows, and heartbeat creation; also fixed the Compact button, typed slash commands, and command palette dispatch.

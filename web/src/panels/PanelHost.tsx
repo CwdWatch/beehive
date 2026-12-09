@@ -1,5 +1,5 @@
 import { lazy, Suspense, useEffect } from "react";
-import { wire } from "../wire";
+import { wire, WorkflowInput } from "../wire";
 import { resolveSessionId } from "../wire/sessionIds";
 import { ErrorBoundary } from "../app/ErrorBoundary";
 import { navigate, parseRoute } from "../app/router";
@@ -7,6 +7,7 @@ import { usePanel, openPanel, type PanelName } from "./store";
 import { useToasts, toast, errorText } from "./toasts";
 import { SLASH_COMMANDS, resolveSlash } from "./slashCommands";
 import { resetKeybindings } from "../app/keybindings";
+import { runSlash } from "../chat/slash";
 import { InlineRename } from "./InlineRename";
 import { Modal } from "./ui/Modal";
 import { createSession, renameLive } from "./sessionActions";
@@ -69,15 +70,49 @@ function runPanelSlash(name: string, args: string, activeSessionId?: string): vo
       else openPanel("rename", { activeSessionId: session });
       return;
     case "heartbeat":
-      return openPanel("heartbeats", { args, activeSessionId: session });
-    case "run":
+      if (!args.trim()) return openPanel("heartbeats", { activeSessionId: session });
       if (!session) return void toast.info("Open a session first");
-      return openPanel("workflows", { args, activeSessionId: session });
+      void runHeartbeat(session, args);
+      return;
+    case "run": {
+      if (!session) return void toast.info("Open a session first");
+      const match = args.trim().match(/^(\S+)\s+([\s\S]+)$/);
+      if (!match) return openPanel("workflows", { args, activeSessionId: session });
+      const [, name, json] = match;
+      try {
+        const input: unknown = JSON.parse(json);
+        if (!input || typeof input !== "object" || Array.isArray(input)) throw new Error("Workflow input must be a JSON object");
+      } catch (error) {
+        return void toast.error(`Invalid workflow input: ${errorText(error)}`);
+      }
+      void wire.call({ type: "run_workflow", activeSessionId: session, name, input: new WorkflowInput(json), interrupt: false, continueTurn: false })
+        .then((receipt) => toast.success(receipt?.deduplicated ? `Workflow ${name} is already queued or running` : `Workflow ${name} started`), (error) => toast.error(errorText(error)));
+      return;
+    }
     default: {
       const panel = name as PanelName;
       if (NEEDS_SESSION.has(panel) && !session) return void toast.info("Open a session first");
       openPanel(panel, { args, activeSessionId: session });
     }
+  }
+}
+
+async function runHeartbeat(activeSessionId: string, text: string): Promise<void> {
+  try {
+    const parsed = await wire.call<{ action: string; schedule: string; instruction: string; deliveryMode: string | null }>({ type: "heartbeat_parse", activeSessionId, text });
+    if (!parsed) throw new Error("No heartbeat command returned");
+    if (parsed.action === "status") {
+      const result = await wire.call<{ heartbeat: { status: string; prompt: string } | null }>({ type: "heartbeat_get", activeSessionId });
+      toast.info(result?.heartbeat ? `Heartbeat ${result.heartbeat.status}: ${result.heartbeat.prompt}` : "No heartbeat for this session");
+    } else if (parsed.action === "set") {
+      await wire.call({ type: "heartbeat_set", activeSessionId, schedule: parsed.schedule, prompt: parsed.instruction, ...(parsed.deliveryMode ? { deliveryMode: parsed.deliveryMode } : {}) });
+      toast.success("Heartbeat set");
+    } else {
+      const result = await wire.call<{ heartbeat: unknown }>({ type: "heartbeat_update", activeSessionId, action: parsed.action });
+      toast.info(result?.heartbeat ? `Heartbeat ${parsed.action === "clear" ? "stopped" : parsed.action === "pause" ? "paused" : "resumed"}` : "No heartbeat for this session");
+    }
+  } catch (error) {
+    toast.error(errorText(error));
   }
 }
 
@@ -96,7 +131,10 @@ async function resumeBySelector(selector: string): Promise<void> {
 export function dispatchSlash(name: string, args: string, activeSessionId?: string): void {
   const command = resolveSlash(name);
   if (command?.owner === "panel") runPanelSlash(command.name, args, activeSessionId);
-  else window.dispatchEvent(new CustomEvent("bh:run-slash", { detail: { name: command?.name ?? name, args, activeSessionId: activeSessionId ?? currentSession() } }));
+  else if (command?.owner === "chat") {
+    if (!(activeSessionId ?? currentSession())) return toast.info("Open a session first");
+    void runSlash(args ? `/${command.name} ${args}` : `/${command.name}`, "steer");
+  }
 }
 
 const PANEL_SLASH = new Set(SLASH_COMMANDS.filter((c) => c.owner === "panel").flatMap((c) => [c.name, ...(c.aliases ?? [])]));

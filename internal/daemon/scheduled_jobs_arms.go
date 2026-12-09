@@ -167,6 +167,20 @@ func (w *Worker) handleCronCancel(payload map[string]any) map[string]any {
 	return RPCSuccess(nil, false, "cron_cancel", RPCResponseData{Present: true, Value: map[string]any{"job": job}})
 }
 
+func (w *Worker) handleHeartbeatParse(payload map[string]any) map[string]any {
+	if err := w.requireCreated("heartbeat_parse"); err != nil {
+		return RPCError(nil, false, "heartbeat_parse", err.Error())
+	}
+	text, _ := payload["text"].(string)
+	parsed, err := core.ParseHeartbeatCommand(text)
+	if err != nil {
+		return RPCError(nil, false, "heartbeat_parse", err.Error())
+	}
+	return RPCSuccess(nil, false, "heartbeat_parse", RPCResponseData{Present: true, Value: map[string]any{
+		"action": parsed.Action, "schedule": parsed.Schedule, "instruction": parsed.Instruction, "deliveryMode": parsed.DeliveryMode,
+	}})
+}
+
 func (w *Worker) handleHeartbeatGet(payload map[string]any) map[string]any {
 	if err := w.requireCreated("heartbeat_get"); err != nil {
 		return RPCError(nil, false, "heartbeat_get", err.Error())

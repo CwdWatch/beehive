@@ -1,5 +1,6 @@
 import { formatCost, formatTokens, parseSlash, resolveCommand, type SlashCommand } from "./model";
 import { errorText } from "../panels/toasts";
+import { wire } from "../wire";
 import { command, note, openInfo, sendPrompt, startSideQuestion, toast, useChat, type SendMode } from "./store";
 
 /** Event the panels owner listens for: client slash commands that open a panel or leave the chat. */
@@ -59,9 +60,11 @@ async function chatCommand(name: string, args: string): Promise<void> {
   switch (name) {
     case "copy": {
       const data = await command("get_last_assistant_text");
-      const text = String(data?.text ?? "").trim();
+      if (!data) return;
+      const text = String(data.text ?? "").trim();
       if (!text) return note("No agent messages to copy yet.", "error");
-      await navigator.clipboard?.writeText(text);
+      if (!navigator.clipboard) throw new Error("Clipboard is unavailable");
+      await navigator.clipboard.writeText(text);
       return toast("Copied last agent message to clipboard");
     }
     case "btw":
@@ -122,7 +125,8 @@ async function chatCommand(name: string, args: string): Promise<void> {
     case "reload": {
       const state = useChat.getState().data.state;
       if (state.isStreaming) return note("Wait for the current response to finish before reloading.", "warning");
-      await command("reload");
+      if (!id) throw new Error("no session attached");
+      await wire.call({ type: "reload", activeSessionId: id });
       return toast("Reloaded keybindings, skills, and prompts");
     }
   }

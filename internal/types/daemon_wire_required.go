@@ -69,6 +69,7 @@ var daemonCommandRequiredFields = map[string][]string{
 	"get_worker_peer_transport":     {"workerToken", "targetActiveSessionId"},
 	"get_workflow_run":              {"activeSessionId", "runId"},
 	"goal_control":                  {"activeSessionId", "op"},
+	"heartbeat_parse":               {"activeSessionId", "text"},
 	"heartbeat_get":                 {"activeSessionId"},
 	"heartbeat_manage":              {"activeSessionId", "jobId", "action"},
 	"heartbeat_set":                 {"activeSessionId", "schedule", "prompt"},

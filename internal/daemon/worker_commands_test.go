@@ -189,8 +189,8 @@ func TestWorkerCommandRouting(t *testing.T) {
 	if got, ok := RouteWorkerCommand("not_a_worker_command"); ok {
 		t.Fatalf("unknown command routed to %q", got)
 	}
-	if len(workerCommandHandlers) != 110 {
-		t.Fatalf("routing table has %d commands, want all 110 worker commands", len(workerCommandHandlers))
+	if len(workerCommandHandlers) != 111 {
+		t.Fatalf("routing table has %d commands, want all 111 worker commands", len(workerCommandHandlers))
 	}
 }
 

@@ -120,6 +120,7 @@ const (
 	WorkerHandlerHandleHeartbeatManage                   WorkerCommandHandler = "handleHeartbeatManage"
 	WorkerHandlerHandleCronAdd                           WorkerCommandHandler = "handleCronAdd"
 	WorkerHandlerHandleCronCancel                        WorkerCommandHandler = "handleCronCancel"
+	WorkerHandlerHandleHeartbeatParse                    WorkerCommandHandler = "handleHeartbeatParse"
 	WorkerHandlerHandleHeartbeatGet                      WorkerCommandHandler = "handleHeartbeatGet"
 	WorkerHandlerHandleHeartbeatSet                      WorkerCommandHandler = "handleHeartbeatSet"
 	WorkerHandlerHandleHeartbeatUpdate                   WorkerCommandHandler = "handleHeartbeatUpdate"
@@ -233,6 +234,7 @@ var workerCommandHandlers = map[WorkerCommand]WorkerCommandHandler{
 	"heartbeat_manage":              WorkerHandlerHandleHeartbeatManage,
 	"cron_add":                      WorkerHandlerHandleCronAdd,
 	"cron_cancel":                   WorkerHandlerHandleCronCancel,
+	"heartbeat_parse":               WorkerHandlerHandleHeartbeatParse,
 	"heartbeat_get":                 WorkerHandlerHandleHeartbeatGet,
 	"heartbeat_set":                 WorkerHandlerHandleHeartbeatSet,
 	"heartbeat_update":              WorkerHandlerHandleHeartbeatUpdate,
@@ -481,6 +483,12 @@ func (w *Worker) DispatchCommand(ctx context.Context, command string, payload js
 			return *failure
 		}
 		return workerHandlerResponse(command, w.handleCronCancel(request))
+	case WorkerHandlerHandleHeartbeatParse:
+		request, failure := workerCommandObject(payload, command, "heartbeat parse")
+		if failure != nil {
+			return *failure
+		}
+		return workerHandlerResponse(command, w.handleHeartbeatParse(request))
 	case WorkerHandlerHandleHeartbeatGet:
 		request, failure := workerCommandObject(payload, command, "heartbeat get")
 		if failure != nil {
