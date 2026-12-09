@@ -26,3 +26,4 @@
 - Fixed follow-up prompts never reaching a busy session that kept receiving steering.
 - The subagent depth limit is now read from the root session at every spawn, so no relaunch path can raise it, and subagents can no longer change it.
 - A model refusal now reports "Model refused to respond" instead of "Unknown error".
+- Fixed agents that ended their turn to wait for a bash command never waking when it finished (the ignored-wake pause held new completions too).
