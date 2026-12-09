@@ -146,7 +146,17 @@ func FormatExecuteText(result ExecuteResult, backgroundOutput *string, kernelRes
 	if result.TimedOutAfterMS != nil {
 		appendPart(pythonTimeoutMessage(*result.TimedOutAfterMS, kernelRestarted))
 	} else if result.Status == ExecuteStatusError && result.Error != nil {
-		appendPart(strings.Join(result.Error.Traceback, "\n"))
+		traceback := strings.Join(result.Error.Traceback, "\n")
+		if traceback == "" {
+			traceback = result.Error.Ename
+			if result.Error.Evalue != "" {
+				if traceback != "" {
+					traceback += ": "
+				}
+				traceback += result.Error.Evalue
+			}
+		}
+		appendPart(traceback)
 	}
 	if backgroundOutput != nil {
 		prefix := ""

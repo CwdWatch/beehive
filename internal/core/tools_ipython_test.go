@@ -7,6 +7,13 @@ import (
 	"testing"
 )
 
+func TestFormatExecuteTextIncludesErrorWithoutTraceback(t *testing.T) {
+	result := ExecuteResult{Status: ExecuteStatusError, Error: &KernelErrorInfo{Ename: "KernelError", Evalue: "host connection closed"}}
+	if got := FormatExecuteText(result, nil, false); got != "KernelError: host connection closed" {
+		t.Fatalf("FormatExecuteText() = %q, want kernel error", got)
+	}
+}
+
 func TestFormatExecuteTextEmptyResultBeforeError(t *testing.T) {
 	empty := ""
 	result := ExecuteResult{Status: ExecuteStatusError, Result: &empty, Error: &KernelErrorInfo{Traceback: []string{"trace"}}}
