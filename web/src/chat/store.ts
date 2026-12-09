@@ -395,8 +395,8 @@ export const abortAndSendQueued = () => command("abort_and_send_queued");
 export const abortCompaction = () => command("abort_compaction");
 
 /** Compact a running session at its next step instead of aborting the turn. */
-export async function compactAtNextStep(): Promise<void> {
-  const result = await command<{ scheduled?: boolean }>("compact", { whenBusy: "boundary" });
+export async function compactNow(): Promise<void> {
+  const result = await command<{ scheduled?: boolean }>("compact", { whenBusy: "boundary" }, 600_000);
   if (result?.scheduled) note("Compaction scheduled for the agent's next step", "info");
 }
 export const abortRetry = () => command("abort_retry");

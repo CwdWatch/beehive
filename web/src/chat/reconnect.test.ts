@@ -51,7 +51,7 @@ vi.stubGlobal("WebSocket", FakeSocket);
 
 import { wire } from "../wire";
 import { resolveSessionId } from "../wire/sessionIds";
-import { attachSession, handleFrame, loadOlder, reconnectSession, setServiceTier, useChat } from "./store";
+import { attachSession, compactNow, handleFrame, loadOlder, reconnectSession, setServiceTier, useChat } from "./store";
 import { useToasts } from "../panels/toasts";
 
 const creates = () => received.filter((c) => c.type === "create").map((c) => c.sessionPath);
@@ -105,6 +105,18 @@ describe("a daemon restart", () => {
     known = new Set();
     await expect(wire.call({ type: "kill", activeSessionId: "other-id" })).rejects.toThrow(/Unknown active session/);
     expect(creates()).toEqual([]);
+  });
+});
+
+describe("manual compaction", () => {
+  it("lets the daemon decide whether to compact now or at the next step", async () => {
+    known = new Set(["compact-id"]);
+    wire.connect();
+    await vi.waitFor(() => expect(wire.status).toBe("ready"));
+    await attachSession("compact-id");
+    received.length = 0;
+    await compactNow();
+    expect(received).toEqual([{ type: "compact", activeSessionId: "compact-id", whenBusy: "boundary" }]);
   });
 });
 
