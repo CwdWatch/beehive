@@ -54,11 +54,9 @@ def env_for(root):
     env.update(HOME=str(root / "home"), TMPDIR=str(root / "tmp"),
                XDG_CONFIG_HOME=str(root / "xdg"),
                BEEHIVE_CODING_AGENT_DIR=str(root / "agent"), TERM="xterm-256color",
-               BEEHIVE_MODEL_PROVIDER="parity-local", BEEHIVE_MODEL="parity-1",
-               DO_NOT_TRACK="1")
+               BEEHIVE_MODEL_PROVIDER="parity-local", BEEHIVE_MODEL="parity-1")
     (root / "agent/settings.json").write_text(json.dumps({
-        "onboardingCompleted": True, "onboardingShown": True,
-        "telemetry": {"noticeShown": True}}))
+        "onboardingCompleted": True, "onboardingShown": True}))
     (root / "agent/models.json").write_text(json.dumps({"providers": {
         "parity-local": {"api": "openai-completions", "baseUrl": "http://127.0.0.1:1/v1",
                          "apiKey": "fixture-only", "models": [{"id": "parity-1",

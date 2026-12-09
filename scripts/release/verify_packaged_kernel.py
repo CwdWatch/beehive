@@ -58,7 +58,6 @@ def isolated_environment(root: Path, *, uv_cache_dir: Path | None = None,
         "BEEHIVE_SOURCE_CHECKOUT": str(root / "no-source-checkout"),
         "BEEHIVE_CODING_AGENT_DIR": str(root / "agent"),
         "BEEHIVE_KERNEL_VENV": str(root / "kernel"),
-        "DO_NOT_TRACK": "1",
         "BEEHIVE_OFFLINE": "1",
     }
     if offline:

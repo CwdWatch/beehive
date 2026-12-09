@@ -33,7 +33,6 @@ type WorkerDescriptor struct {
 	RootActiveSessionID             string
 	OwnerClientID, RootSessionID    *string
 	SessionFile, SessionDir         string
-	TelemetryDisabled               *bool
 	CreatedAt, UpdatedAt, Lifecycle string
 	CreateCommand                   WorkerCreateCommand
 	ConsecutiveFailures             uint64

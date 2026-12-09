@@ -62,7 +62,7 @@ func checkBusyCustomFollowUps(t *testing.T, count int, failPrimary bool) {
 	if err := os.WriteFile(filepath.Join(dir, "settings.json"), []byte(`{"retry":{"enabled":false,"failover":{"enabled":false}}}`), 0600); err != nil {
 		t.Fatal(err)
 	}
-	engine, err := NewAgentSessionEngine(AgentEngineConfig{CWD: dir, AgentDir: dir, Provider: new("local"), Model: new("text"), TelemetryDisabled: new(true)})
+	engine, err := NewAgentSessionEngine(AgentEngineConfig{CWD: dir, AgentDir: dir, Provider: new("local"), Model: new("text")})
 	if err != nil {
 		t.Fatal(err)
 	}

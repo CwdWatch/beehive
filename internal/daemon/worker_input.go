@@ -997,7 +997,6 @@ func (w *Worker) HandleShutdown(ctx context.Context, payload json.RawMessage) (r
 		}
 	}
 	if engine, ok := w.Engine.(*AgentSessionEngine); ok {
-		engine.EndTelemetry()
 		engine.Close()
 	}
 	if engine, ok := w.Engine.(interface{ DisposeKernel(context.Context) error }); ok {

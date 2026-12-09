@@ -306,7 +306,6 @@ func (s *Supervisor) declareCompactionTerminal(resident *ResidentWorker, take fu
 	if err != nil {
 		s.logLine(fmt.Sprintf("terminal compaction journal declare failed for %s (kept retryable for the replacement replay): %v", terminal.ActiveSessionID, err))
 	}
-	s.noteCompactionAbortDeclared()
 	var severity *string
 	if terminal.Reason == "manual" {
 		severity = new("error")

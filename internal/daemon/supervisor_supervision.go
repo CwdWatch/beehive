@@ -118,7 +118,6 @@ func (g *WorkerMonitorGeneration) IsCurrent(epoch uint64) bool { return g.epoch.
 // WorkerWatchOperations are the ordered crash-path effects performed only by
 // the monitor that still owns the resident generation.
 type WorkerWatchOperations interface {
-	NoteWorkerExited(string)
 	CloseChildrenOfDeadParent(context.Context, *ResidentWorker)
 	PersistFailureCount(*ResidentWorker, uint32)
 	GiveUpWorker(context.Context, *ResidentWorker)
@@ -133,18 +132,15 @@ type WorkerWatchOperations interface {
 func HandleWorkerExit(ctx context.Context, ops WorkerWatchOperations, resident *ResidentWorker, epoch uint64, decision WorkerExitDecision) {
 	switch decision.Action {
 	case WorkerExitIntentional:
-		ops.NoteWorkerExited("normal")
 		return
 	case WorkerExitSuperseded:
 		return
 	case WorkerExitGiveUp:
-		ops.NoteWorkerExited("crash")
 		ops.CloseChildrenOfDeadParent(ctx, resident)
 		ops.PersistFailureCount(resident, decision.Failure.Consecutive)
 		ops.GiveUpWorker(ctx, resident)
 		return
 	case WorkerExitRestart:
-		ops.NoteWorkerExited("crash")
 		ops.CloseChildrenOfDeadParent(ctx, resident)
 		ops.PersistFailureCount(resident, decision.Failure.Consecutive)
 		timer := time.NewTimer(ops.RestartDelay(decision.Failure.BackoffMS))

@@ -32,7 +32,7 @@ func TestSemanticRetryUsesSameRequestIDAfterReplacement(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(dir, "settings.json"), []byte(`{"retry":{"maxRetries":1,"baseDelayMs":1}}`), 0600); err != nil {
 		t.Fatal(err)
 	}
-	engine, err := NewAgentSessionEngine(AgentEngineConfig{CWD: dir, AgentDir: dir, Provider: new("local"), Model: new("fixture"), APIKey: new("fixture"), TelemetryDisabled: new(true)})
+	engine, err := NewAgentSessionEngine(AgentEngineConfig{CWD: dir, AgentDir: dir, Provider: new("local"), Model: new("fixture"), APIKey: new("fixture")})
 	if err != nil {
 		t.Fatal(err)
 	}

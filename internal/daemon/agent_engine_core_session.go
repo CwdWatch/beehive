@@ -136,7 +136,6 @@ func (e *AgentSessionEngine) buildCoreSession(ctx context.Context, model types.M
 		OnLateSentAgentMessage:    lateAgentMessage,
 		Daemonless:                false,
 		DeferInitialHarnessDigest: true,
-		Telemetry:                 e.sessionTelemetryWiring(resources),
 		SemanticEdges:             e.BuildWiring().SemanticEdges,
 	})
 }
@@ -180,13 +179,4 @@ func (e *AgentSessionEngine) fauxScriptModel() (types.Model, error) {
 		return types.Model{}, fmt.Errorf("faux model is not configured")
 	}
 	return *e.fauxModel, nil
-}
-
-// sessionTelemetryWiring is the session's telemetry wiring unless telemetry is disabled for it.
-func (e *AgentSessionEngine) sessionTelemetryWiring(resources CreateSessionResources) *core.TelemetryWiring {
-	if e.config.TelemetryDisabled != nil && *e.config.TelemetryDisabled {
-		return nil
-	}
-	settings := core.NewSettingsManager(core.NewFileSettingsStorage(e.CWD(), e.config.AgentDir))
-	return &core.TelemetryWiring{Client: core.BuildTelemetryClient(settings, e.config.AgentDir), ExecutionMode: resources.ExecutionMode, TelemetryEnabled: core.TelemetryEnabledSwitch(e.CWD(), e.config.AgentDir)}
 }
