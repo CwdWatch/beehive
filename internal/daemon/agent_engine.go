@@ -120,7 +120,6 @@ type AgentSessionEngine struct {
 	goalContinuation        *GoalContinuationGate
 	autonomousContinuation  *AutonomousContinuationGate
 	goalQueuePurge          func()
-	goalStateSnapshot       func() any
 	pendingBranch           *sessionBranchRebuild
 	reloadedGoalUpdate      json.RawMessage
 	ownSummary              map[string]any

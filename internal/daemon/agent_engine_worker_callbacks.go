@@ -24,7 +24,7 @@ func (e *AgentSessionEngine) SetWorkerCallbacks(callbacks EngineCallbacks) {
 		})
 	}
 	if callbacks.GoalQueuePurge != nil {
-		e.SetSessionEngineHooks(callbacks.GoalQueuePurge, nil)
+		e.SetGoalQueuePurge(callbacks.GoalQueuePurge)
 	}
 	if callbacks.SummaryDelta != nil {
 		e.SetCompactionSummarySink(func(delta string) bool { callbacks.SummaryDelta(delta); return true })

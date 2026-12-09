@@ -1311,11 +1311,10 @@ func (e *AgentSessionEngine) RLMDepth() uint32 { return e.rlmDepth.Load() }
 // FactoryChild reports whether this worker was launched for a factory child.
 func (e *AgentSessionEngine) FactoryChild() bool { return e.factoryChild.Load() }
 
-// SetSessionEngineHooks installs live goal and kernel lifecycle observations.
-func (e *AgentSessionEngine) SetSessionEngineHooks(purge func(), goalState func() any) {
+// SetGoalQueuePurge installs the worker's removal of queued goal contexts.
+func (e *AgentSessionEngine) SetGoalQueuePurge(purge func()) {
 	e.wiringMu.Lock()
 	e.goalQueuePurge = purge
-	e.goalStateSnapshot = goalState
 	e.wiringMu.Unlock()
 }
 
@@ -1445,15 +1444,10 @@ func (e *AgentSessionEngine) ControlGoal(_ context.Context, request GoalControlR
 	return GoalControlOutcome{Response: response, GoalUpdate: &update}, nil
 }
 
-// GoalStateValue returns the current goal projection, if a live session supplied one.
+// GoalStateValue returns the live session's goal, or an idle goal before the session is built.
 func (e *AgentSessionEngine) GoalStateValue() any {
-	e.wiringMu.RLock()
-	snapshot := e.goalStateSnapshot
-	e.wiringMu.RUnlock()
-	if snapshot != nil {
-		if state := snapshot(); state != nil {
-			return state
-		}
+	if state, ok := goalSnapshot(e.LiveHandles(), true); ok {
+		return state
 	}
 	return types.GoalState{Status: types.GoalStatusIdle}
 }

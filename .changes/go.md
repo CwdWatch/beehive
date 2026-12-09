@@ -9,3 +9,4 @@
 - Fixed goal sessions spending a turn every few seconds while waiting on workers: a goal turn that calls no tools now backs the next continuation off. Fixed pausing, resuming, updating, and stopping another session's goal, which always failed with "goal control is not configured".
 - Fixed a goal session minting a new turn every few seconds while its subagents were still working on its messages.
 - Fixed subagents being unable to message a parent after the user pressed Stop: their messages now wait in the parent's queue instead of bouncing.
+- Fixed the session goal never appearing in the web UI or TUI: clients always saw no goal even while one was active.
