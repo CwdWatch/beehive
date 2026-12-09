@@ -420,7 +420,7 @@ func (s *SupervisorChildSessions) watchChildSettle(ctx context.Context, childID 
 			unreachable = 0
 		} else if _, err := s.childBusy(ctx, r.ActiveSessionID); err != nil {
 			unreachable++
-			if unreachable >= rlmChildMaxUnreachable {
+			if unknownSession(err) || unreachable >= rlmChildMaxUnreachable {
 				s.emitChildUsage(r, true)
 				if s.settleFailed(childID, "Child worker unreachable") {
 					return
