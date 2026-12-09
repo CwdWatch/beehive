@@ -2,6 +2,8 @@ package core
 
 import (
 	"encoding/json"
+	"errors"
+	"strings"
 	"sync"
 
 	"github.com/csmoke66/beehive/internal/agent"
@@ -308,7 +310,25 @@ func SummarizeAttempt(attempt CompactionAttempt, options CompactOptions, bill *S
 		}
 	}
 	if err != nil {
-		return PreparedCompaction{}, err
+		var refusal *summaryRefusalError
+		if !errors.As(err, &refusal) {
+			return PreparedCompaction{}, err
+		}
+		if abortErr := agent.ThrowIfAbortedSignal(options.Abort); abortErr != nil {
+			return PreparedCompaction{}, abortErr
+		}
+		var fallback strings.Builder
+		fallback.WriteString("[Compaction summary request failed: " + err.Error() + ". The following is a truncated copy of the prior conversation, not a model-generated summary. Full history remains in the session transcript.]\n\n")
+		if attempt.PreviousSummary != nil {
+			fallback.WriteString("[Previous summary]: " + *attempt.PreviousSummary + "\n\n")
+		}
+		fallback.WriteString(SerializeSummaryConversation(attempt.History))
+		fallback.WriteString("\n\n" + SerializeSummaryConversation(attempt.TurnPrefixMessages))
+		history = SummarySlice{Summary: truncateForSummary(fallback.String(), 48000)}
+		turnPrefix = nil
+		if options.SummaryDelta != nil {
+			options.SummaryDelta(history.Summary)
+		}
 	}
 	if err := agent.ThrowIfAbortedSignal(options.Abort); err != nil {
 		return PreparedCompaction{}, err
