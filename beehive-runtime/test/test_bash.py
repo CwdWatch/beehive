@@ -861,6 +861,17 @@ class PersistentBashTest(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(os.path.exists(invalid))
         self.assertTrue(os.path.exists(malformed))
 
+    async def test_unread_persistent_result_survives_kernel_restart(self):
+        handle = bash("printf durable", persistent=True)
+        self.pgids.append(handle.pid)
+        self.assertTrue(await asyncio.wait_for(asyncio.to_thread(handle._done.wait), 5))
+        self.assertTrue(os.path.exists(os.path.join(self.home, f"{handle._activity_id}.json")))
+        # A fresh kernel reconstructs from the files, without reading the old handle.
+        with mock.patch.object(bash_module, "_reap_persistent_group", return_value=True):
+            bash_module._rehydrate_persistent_shells()
+            recovered = [h for h in bash_module.persistent_shells() if h._activity_id == handle._activity_id][-1]
+            self.assertEqual((await asyncio.wait_for(recovered, 5)).output, "durable")
+
     async def test_rejected_persistent_completion_reports_failure(self):
         from rlm import repl
 
