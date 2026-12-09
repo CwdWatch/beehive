@@ -1,9 +1,72 @@
 package ai
 
 import (
+	"context"
 	"encoding/json"
+	"fmt"
+	"net/http"
+	"net/http/httptest"
+	"strings"
 	"testing"
+	"time"
+
+	"github.com/csmoke66/beehive/internal/types"
 )
+
+func TestAnthropicStalledStreamTimesOutOrAborts(t *testing.T) {
+	previous := anthropicReadTimeout
+	anthropicReadTimeout = 100 * time.Millisecond
+	defer func() { anthropicReadTimeout = previous }()
+	for _, abort := range []bool{false, true} {
+		name := "idle timeout"
+		if abort {
+			name = "abort"
+		}
+		t.Run(name, func(t *testing.T) {
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				w.Header().Set("Content-Type", "text/event-stream")
+				fmt.Fprint(w, "event: message_start\ndata: {\"type\":\"message_start\",\"message\":{}}\n\nevent: content_block_start\ndata: {\"type\":\"content_block_start\",\"index\":0,\"content_block\":{\"type\":\"text\"}}\n\n")
+				w.(http.Flusher).Flush()
+				<-r.Context().Done()
+			}))
+			defer server.Close()
+			ctx, cancel := context.WithCancel(context.Background())
+			defer cancel()
+			key := "test"
+			model := Model{ID: "test", Api: APIAnthropicMessages, Provider: "anthropic", BaseURL: server.URL}
+			stream := streamAnthropic(model, Context{}, &AnthropicOptions{Base: StreamOptions{APIKey: &key, Signal: ctx}})
+			result := make(chan *AssistantMessage, 1)
+			go func() { result <- stream.Result() }()
+			readyCtx, readyCancel := context.WithTimeout(context.Background(), 2*time.Second)
+			defer readyCancel()
+			for _, want := range []string{"start", "text_start"} {
+				event, ok := stream.NextEventContext(readyCtx)
+				if !ok || event.Type != want {
+					t.Fatalf("event = %v, want %s", event.Type, want)
+				}
+			}
+			if abort {
+				cancel()
+			}
+			select {
+			case message := <-result:
+				if message == nil || message.ErrorMessage == nil {
+					t.Fatalf("missing failure: %#v", message)
+				}
+				if abort {
+					if message.StopReason != types.StopReasonAborted {
+						t.Fatalf("abort result: %#v", message)
+					}
+				} else if message.StopReason != types.StopReasonError || !strings.Contains(*message.ErrorMessage, "timed out") {
+					t.Fatalf("timeout result: %#v", message)
+				}
+			case <-time.After(2 * time.Second):
+				cancel()
+				t.Fatal("stalled stream did not end")
+			}
+		})
+	}
+}
 
 func TestAnthropicUsageDeltaIgnoresInvalidCounters(t *testing.T) {
 	var event map[string]json.RawMessage

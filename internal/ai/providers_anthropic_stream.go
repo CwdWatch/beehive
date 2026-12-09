@@ -13,6 +13,29 @@ import (
 	"time"
 )
 
+var anthropicReadTimeout = providerReadTimeout
+
+type anthropicBodyReader struct {
+	response *HttpResponse
+	pending  []byte
+}
+
+func (r *anthropicBodyReader) Read(p []byte) (int, error) {
+	if len(r.pending) == 0 {
+		chunk, ok, err := r.response.NextBytes()
+		if err != nil {
+			return 0, err
+		}
+		if !ok {
+			return 0, io.EOF
+		}
+		r.pending = chunk
+	}
+	n := copy(p, r.pending)
+	r.pending = r.pending[n:]
+	return n, nil
+}
+
 var anthropicMessageEvents = map[string]bool{"message_start": true, "message_delta": true, "message_stop": true, "content_block_start": true, "content_block_delta": true, "content_block_stop": true}
 
 type anthropicBlockState struct {
@@ -165,7 +188,7 @@ func streamAnthropic(model Model, input Context, options *AnthropicOptions) *Ass
 		sawStart, sawStop := false, false
 		eventName := ""
 		data := make([]string, 0)
-		scanner := bufio.NewScanner(response.Body)
+		scanner := bufio.NewScanner(&anthropicBodyReader{response: &HttpResponse{body: response.Body, ctx: ctx, readTimeout: anthropicReadTimeout}})
 		scanner.Buffer(make([]byte, 4096), 8*1024*1024)
 		flush := func() bool {
 			if eventName == "" && len(data) == 0 {
@@ -230,7 +253,7 @@ func streamAnthropic(model Model, input Context, options *AnthropicOptions) *Ass
 			output.StopReason = types.StopReasonError
 			output.ErrorMessage = stringPointer(err.Error())
 		}
-		if sawStart && !sawStop && output.StopReason != types.StopReasonError {
+		if sawStart && !sawStop && output.StopReason != types.StopReasonError && output.StopReason != types.StopReasonAborted {
 			output.StopReason = types.StopReasonError
 			output.ErrorMessage = stringPointer("Anthropic stream ended before message_stop")
 		}
