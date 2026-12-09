@@ -578,6 +578,7 @@ print("PYGOAL" + "SUCCESS")
 		restartAfterPrepared(t, graceful, func(next *Supervisor) {
 			release = next.registry.AdoptionGuard(id(original))
 		})
+		release = sync.OnceFunc(release)
 		defer release()
 		ctx, cancel := context.WithCancel(context.Background())
 		cancel()
@@ -586,6 +587,28 @@ print("PYGOAL" + "SUCCESS")
 		var response map[string]any
 		if len(result.Frames) != 1 || json.Unmarshal(result.Frames[0], &response) != nil || response["success"] != false {
 			t.Fatalf("session command ran before adoption: %s", result.Frames)
+		}
+		release()
+		state := f.command(map[string]any{"type": "get_state", "activeSessionId": id(original)})["data"].(map[string]any)
+		if id(state) != id(original) {
+			t.Fatalf("adoption changed worker identity: %#v", state)
+		}
+	})
+	t.Run("roster wake reuses dormant worker", func(t *testing.T) {
+		f.t = t
+		original := create("roster-dormant", nil)
+		originalID := id(original)
+		supervisor.registry.Remove(originalID)
+		raw, err := json.Marshal(original)
+		if err != nil {
+			t.Fatal(err)
+		}
+		supervisor.rosterMu.Lock()
+		supervisor.roster.WriteSeeded(raw, false)
+		supervisor.rosterMu.Unlock()
+		outcome, found := supervisor.wakeRosterSession(context.Background(), originalID)
+		if !found || outcome.Kind != WakeOutcomeWoken || outcome.Resident.WorkerID != originalID {
+			t.Fatalf("roster wake did not reuse %s: found=%v outcome=%+v", originalID, found, outcome)
 		}
 	})
 	t.Run("reopen keeps active id across restart", func(t *testing.T) {
