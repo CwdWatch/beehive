@@ -38,13 +38,9 @@ ROOT = Path(__file__).resolve().parent.parent.parent
 # The two bundled asset names (spec §3.2; TS bundledCatalogFiles).
 BUNDLED_CATALOG_FILES = ("models.bundled.json", "mcp-services.bundled.json")
 
-# Release-gate minimums (spec §3.2/§3.9): sanity floors that catch a
-# truncated, emptied or wrong catalog file. They gate the live catalog, and
-# beehive-catalog's own validator has no minimums, so they sit below the
-# live counts (42 transport tuples and 69 services on 2026-10-23): removing a
-# provider endpoint or a few services there must not block every build. The
-# shipped TS tool carries MIN_BUNDLED_MCP_SERVICES = 20.
-MIN_MODEL_TRANSPORT_TUPLES = 30
+# Release-gate minimums catch truncated, empty or wrong catalog files. The
+# model floor matches the six supported transport tuples in the fallback catalog.
+MIN_MODEL_TRANSPORT_TUPLES = 6
 MIN_MCP_SERVICES = 50
 # The offline fixture's generated service count (plus the special entries).
 FIXTURE_MCP_SERVICES = 68
@@ -373,55 +369,15 @@ def validate_bundled_catalog_dir(directory, allow_small_fixture: bool = False) -
 # Fixture: a synthetic snapshot that passes the FULL gates (offline builds)
 # --------------------------------------------------------------------------
 
-# The compiled transport tuples of the shipped registry (43 distinct
-# (provider, api, baseUrl) triples across 32 providers, from the compiled
-# model catalog, now the hand-maintained fallback table
-# the former Rust fallback catalog). Fixture models use real tuples so
-# they survive runtime transport pinning; nothing here can introduce a
-# transport the client does not implement.
+# Transport tuples in the compiled fallback catalog. Fixture models use
+# shipped tuples so they survive runtime transport pinning.
 FIXTURE_TRANSPORT_TUPLES = [
-    ("amazon-bedrock", "bedrock-converse-stream", "https://bedrock-runtime.ap-northeast-1.amazonaws.com"),
-    ("amazon-bedrock", "bedrock-converse-stream", "https://bedrock-runtime.ap-southeast-2.amazonaws.com"),
-    ("amazon-bedrock", "bedrock-converse-stream", "https://bedrock-runtime.eu-central-1.amazonaws.com"),
-    ("amazon-bedrock", "bedrock-converse-stream", "https://bedrock-runtime.us-east-1.amazonaws.com"),
     ("anthropic", "anthropic-messages", "https://api.anthropic.com"),
-    ("azure-openai-responses", "azure-openai-responses", ""),
-    ("cerebras", "openai-completions", "https://api.cerebras.ai/v1"),
-    ("cloudflare-ai-gateway", "anthropic-messages", "https://gateway.ai.cloudflare.com/v1/{CLOUDFLARE_ACCOUNT_ID}/{CLOUDFLARE_GATEWAY_ID}/anthropic"),
-    ("cloudflare-ai-gateway", "openai-responses", "https://gateway.ai.cloudflare.com/v1/{CLOUDFLARE_ACCOUNT_ID}/{CLOUDFLARE_GATEWAY_ID}/openai"),
-    ("cloudflare-workers-ai", "openai-completions", "https://api.cloudflare.com/client/v4/accounts/{CLOUDFLARE_ACCOUNT_ID}/ai/v1"),
     ("deepseek", "openai-completions", "https://api.deepseek.com"),
-    ("fireworks", "anthropic-messages", "https://api.fireworks.ai/inference"),
-    ("github-copilot", "anthropic-messages", "https://api.individual.githubcopilot.com"),
-    ("github-copilot", "openai-completions", "https://api.individual.githubcopilot.com"),
-    ("github-copilot", "openai-responses", "https://api.individual.githubcopilot.com"),
-    ("google", "google-generative-ai", "https://generativelanguage.googleapis.com/v1beta"),
-    ("google-vertex", "google-vertex", "https://{location}-aiplatform.googleapis.com"),
-    ("groq", "openai-completions", "https://api.groq.com/openai/v1"),
-    ("huggingface", "openai-completions", "https://router.huggingface.co/v1"),
-    ("kimi-coding", "anthropic-messages", "https://api.kimi.com/coding"),
-    ("minimax", "anthropic-messages", "https://api.minimax.io/anthropic"),
-    ("minimax-cn", "anthropic-messages", "https://api.minimaxi.com/anthropic"),
-    ("mistral", "mistral-conversations", "https://api.mistral.ai"),
-    ("moonshotai", "openai-completions", "https://api.moonshot.ai/v1"),
-    ("moonshotai-cn", "openai-completions", "https://api.moonshot.cn/v1"),
     ("openai", "openai-responses", "https://api.openai.com/v1"),
     ("openai-codex", "openai-codex-responses", "https://chatgpt.com/backend-api"),
-    ("opencode", "anthropic-messages", "https://opencode.ai/zen"),
-    ("opencode", "google-generative-ai", "https://opencode.ai/zen/v1"),
-    ("opencode", "openai-completions", "https://opencode.ai/zen/v1"),
-    ("opencode", "openai-responses", "https://opencode.ai/zen/v1"),
-    ("opencode-go", "anthropic-messages", "https://opencode.ai/zen/go"),
-    ("opencode-go", "openai-completions", "https://opencode.ai/zen/go/v1"),
-    ("opencode-go", "openai-responses", "https://opencode.ai/zen/go/v1"),
     ("openrouter", "openai-completions", "https://openrouter.ai/api/v1"),
-    ("vercel-ai-gateway", "anthropic-messages", "https://ai-gateway.vercel.sh"),
-    ("xai", "openai-completions", "https://api.x.ai/v1"),
-    ("xiaomi", "anthropic-messages", "https://api.xiaomimimo.com/anthropic"),
-    ("xiaomi-token-plan-ams", "anthropic-messages", "https://token-plan-ams.xiaomimimo.com/anthropic"),
-    ("xiaomi-token-plan-cn", "anthropic-messages", "https://token-plan-cn.xiaomimimo.com/anthropic"),
-    ("xiaomi-token-plan-sgp", "anthropic-messages", "https://token-plan-sgp.xiaomimimo.com/anthropic"),
-    ("zai", "openai-completions", "https://api.z.ai/api/coding/paas/v4")
+    ("orcarouter", "openai-completions", "https://api.orcarouter.ai/v1"),
 ]
 
 
