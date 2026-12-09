@@ -1,7 +1,7 @@
 import { rest } from "../panels/api";
 
 /**
- * Browser-safe subset of the TUI keybinding table (crates/bh-tui/src/keybindings/definitions.rs), with
+ * Browser keybinding defaults, with
  * the user's `keybindings.json` overrides applied: an action id maps to a key or a list of keys, and an
  * empty list disables it. Web-only extra defaults are listed after the TUI default.
  */

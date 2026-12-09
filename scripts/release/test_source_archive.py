@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Exercise the source assembler against a committed Go/Rust fixture tree."""
+"""Exercise the source assembler against a committed Go fixture tree."""
 
 import contextlib
 import hashlib
@@ -16,7 +16,7 @@ RELEASE = Path(__file__).resolve().parent
 
 
 class SourceArchiveTest(unittest.TestCase):
-    def test_assembler_exports_committed_go_tree_without_rust(self):
+    def test_assembler_exports_committed_go_tree(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             repo, catalogs = root / "repo", root / "catalogs"
@@ -30,9 +30,7 @@ class SourceArchiveTest(unittest.TestCase):
             for name in ("go.mod", "go.sum", "catalog_embed.go", "changelog_embed.go",
                          "CHANGELOG.md", "LICENSE", "README.md", "cmd/main.go",
                          "internal/code.go", "catalog/models.json", *runtime_files,
-                         "skills/skill.md", "workflows/workflow.md", "plugins/plugin.py",
-                         ".cargo/config.toml", "Cargo.toml", "Cargo.lock", "crates/lib.rs",
-                         "deny.toml", "vendor/library.rs"):
+                         "skills/skill.md", "workflows/workflow.md", "plugins/plugin.py"):
                 path = repo / name
                 path.parent.mkdir(parents=True, exist_ok=True)
                 path.write_text(f"committed {name}\n")
@@ -99,7 +97,6 @@ class SourceArchiveTest(unittest.TestCase):
                         self.assertEqual(tar.extractfile(name).read(), f"committed {name}\n".encode(), name)
                     self.assertTrue({"go.mod", "cmd/main.go", "internal/code.go", "catalog/models.json",
                                      "catalog/mcp-services.json", "catalog/model_prompts.json"} <= names)
-                    self.assertFalse({".cargo", "Cargo.toml", "Cargo.lock", "crates", "deny.toml", "vendor"} & names)
                     self.assertEqual(tar.extractfile("go.mod").read(), b"committed go.mod\n")
                     for name in notices:
                         self.assertEqual(tar.extractfile(name).read(),

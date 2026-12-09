@@ -55,7 +55,7 @@ class ReleaseTagValidation(unittest.TestCase):
                     if tag.startswith("v"):
                         packed = subprocess.run(
                             [sys.executable, str(root / "scripts/package_release.py"),
-                             "--go-binary", "--version", tag[1:], "--platform", "linux-x64",
+                             "--version", tag[1:], "--platform", "linux-x64",
                              "--binary", str(Path(directory) / "missing"), "--out-dir", directory],
                             capture_output=True, text=True,
                         )
@@ -140,7 +140,7 @@ class GoDependencyLicenses(unittest.TestCase):
             for name in ("models.bundled.json", "mcp-services.bundled.json"):
                 (catalogs / name).write_text("{}")
             staged = base / "staged"
-            stage(root, binary, "1.2.3", staged, catalogs, "beehive", build="Go")
+            stage(root, binary, "1.2.3", staged, catalogs, "beehive")
             archive = base / "release.tar.gz"
             write_tar(staged, archive)
             with tarfile.open(archive) as tar:
@@ -356,7 +356,7 @@ class GoAssetPromotion(unittest.TestCase):
 
 
 class SourceTreeInputs(unittest.TestCase):
-    def test_source_archive_excludes_rust_inputs_and_is_deterministic(self):
+    def test_source_archive_is_deterministic(self):
         release_dir = Path(__file__).resolve().parent
         sys.path.insert(0, str(release_dir))
         try:
@@ -371,12 +371,6 @@ class SourceTreeInputs(unittest.TestCase):
             files = {
                 "go.mod": "module example\n",
                 "cmd/beehive/main.go": "package main\n",
-                ".cargo/config.toml": "rust config\n",
-                "Cargo.toml": "rust workspace\n",
-                "Cargo.lock": "rust lock\n",
-                "crates/example/src/lib.rs": "rust code\n",
-                "deny.toml": "rust policy\n",
-                "vendor/example/lib.rs": "rust vendor\n",
             }
             for name, contents in files.items():
                 path = repo / name

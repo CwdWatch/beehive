@@ -69,8 +69,6 @@ jobs:
                   i += 2
           findings = []
           for path, source in changed:
-              if path == 'crates/bh-ai/src/models_generated.rs':
-                  continue
               before_path = source or path
               old = subprocess.run(git + ['show', f'{base}:{before_path}'],
                   stdout=subprocess.PIPE, stderr=subprocess.DEVNULL).stdout

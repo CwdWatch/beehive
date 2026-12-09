@@ -108,7 +108,7 @@ UI_ANIM=0
 if [ "$UI_TTY" = 1 ] && [ "$VERBOSE" != 1 ]; then UI_ANIM=1; fi
 UI_COLOR=0
 if [ "$UI_TTY" = 1 ] && [ -z "${NO_COLOR:-}" ]; then UI_COLOR=1; fi
-# The Beehive palette (crates/bh-types/themes/beehive.json), 24-bit.
+# The Beehive palette, 24-bit.
 C_BOLD="" C_DIM="" C_ACCENT="" C_WARN="" C_RESET=""
 if [ "$UI_COLOR" = 1 ]; then
   esc="$(printf '\033')"
@@ -127,10 +127,7 @@ say() { printf '%s%s%s\n' "$SAY_DIM" "$*" "$SAY_RESET" >&3; }
 # The program text is awk, not shell: its "$BEEHIVE_UI_DIR" expands later.
 # shellcheck disable=SC2016
 banner_awk='# BANNER_AWK_BEGIN
-# The installer banner: the TUI first-run splash (crates/bh-tui/src/
-# onboarding.rs mark_rows + draw_field), ported cell for cell so the same
-# frame at the same width draws the same canvas; the parity test in that
-# file runs this program (-v parity=1) against the Rust renderer.
+# The installer banner uses an awk renderer.
 function remeu(a, m) { a = a % m; if (a < 0) a += m; return a }
 function absv(a) { return a < 0 ? -a : a }
 function put(x, y, ch, tone, pri,   k) {
