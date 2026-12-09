@@ -13,6 +13,25 @@ import (
 	"github.com/csmoke66/beehive/internal/types"
 )
 
+func TestAnthropicStalledResponseHeaders(t *testing.T) {
+	previous := providerHeaderTimeout
+	providerHeaderTimeout = 100 * time.Millisecond
+	defer func() { providerHeaderTimeout = previous }()
+	release := make(chan struct{})
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { <-release }))
+	defer server.Close()
+	defer close(release)
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	defer cancel()
+	key := "test"
+	model := Model{ID: "test", Api: APIAnthropicMessages, Provider: "anthropic", BaseURL: server.URL}
+	stream := streamAnthropic(model, Context{}, &AnthropicOptions{Base: StreamOptions{APIKey: &key, Signal: ctx}})
+	message := stream.ResultContext(ctx)
+	if message == nil || message.StopReason != types.StopReasonError || message.ErrorMessage == nil || !strings.Contains(*message.ErrorMessage, "headers timed out") {
+		t.Fatalf("header timeout result: %#v", message)
+	}
+}
+
 func TestAnthropicStalledStreamTimesOutOrAborts(t *testing.T) {
 	previous := anthropicReadTimeout
 	anthropicReadTimeout = 100 * time.Millisecond

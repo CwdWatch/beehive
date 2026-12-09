@@ -136,7 +136,7 @@ func streamAnthropic(model Model, input Context, options *AnthropicOptions) *Ass
 		} else {
 			req.Header.Set("x-api-key", *apiKey)
 		}
-		response, err := http.DefaultClient.Do(req)
+		response, err := doProviderRequest(req)
 		if err != nil {
 			if ctx.Err() != nil {
 				output.StopReason = types.StopReasonAborted

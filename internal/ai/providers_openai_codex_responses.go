@@ -296,7 +296,7 @@ func runCodexSSE(model Model, input Context, options StreamOptions, reasoning *M
 	for _, header := range BuildSSEHeaders(model.Headers, options.Headers, account, token, options.SessionID) {
 		request.Header.Set(header[0], header[1])
 	}
-	response, err := http.DefaultClient.Do(request)
+	response, err := doProviderRequest(request)
 	if err != nil {
 		if options.SessionID != nil && (options.Transport == nil || *options.Transport != Transport("sse")) {
 			ClearFailedFallback(*options.SessionID)
