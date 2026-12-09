@@ -135,7 +135,7 @@ print("PYGOAL" + "SUCCESS")
 			return
 		}
 		if strings.Contains(string(body), "GOAL_SPAWN_FIXTURE") && goalOnce.CompareAndSwap(false, true) {
-			code := `await goal.create("GOAL_OBJECTIVE_FIXTURE"); child = await rlm.spawn("GOAL_CHILD_BLOCK", name="goal-child", model="local/text")`
+			code := `await goal.create("GOAL_OBJECTIVE_FIXTURE"); child = await rlm.spawn("GOAL_CHILD_BLOCK", name="goal-child", model="openai/text")`
 			args, _ := json.Marshal(map[string]any{"code": code})
 			event, _ := json.Marshal(map[string]any{"id": "fixture", "choices": []any{map[string]any{"index": 0, "delta": map[string]any{"tool_calls": []any{map[string]any{"index": 0, "id": "call_goal", "type": "function", "function": map[string]any{"name": "python_repl", "arguments": string(args)}}}}, "finish_reason": "tool_calls"}}})
 			fmt.Fprintf(w, "data: %s\n\ndata: [DONE]\n\n", event)
@@ -148,7 +148,7 @@ print("PYGOAL" + "SUCCESS")
 			return
 		}
 		if strings.Contains(string(body), "PASSIVE_SIBLING_SETUP") && siblingSetupOnce.CompareAndSwap(false, true) {
-			code := `await rlm.spawn("SIBLING_IDLE_1", name="sib-first", model="local/text"); await rlm.spawn("SIBLING_IDLE_2", name="sib-second", model="local/text")`
+			code := `await rlm.spawn("SIBLING_IDLE_1", name="sib-first", model="openai/text"); await rlm.spawn("SIBLING_IDLE_2", name="sib-second", model="openai/text")`
 			args, _ := json.Marshal(map[string]any{"code": code})
 			event, _ := json.Marshal(map[string]any{"id": "fixture", "choices": []any{map[string]any{"index": 0, "delta": map[string]any{"tool_calls": []any{map[string]any{"index": 0, "id": "call_siblings", "type": "function", "function": map[string]any{"name": "python_repl", "arguments": string(args)}}}}, "finish_reason": "tool_calls"}}})
 			fmt.Fprintf(w, "data: %s\n\ndata: [DONE]\n\n", event)
@@ -184,7 +184,7 @@ print("PYGOAL" + "SUCCESS")
 			return
 		}
 		if strings.Contains(string(body), "SPAWN_FIXTURE_CHILD") && spawnOnce.CompareAndSwap(false, true) {
-			code := `child = await rlm.spawn("CHILD_PROMPT_FIXTURE", name="spawned-child", model="local/text")`
+			code := `child = await rlm.spawn("CHILD_PROMPT_FIXTURE", name="spawned-child", model="openai/text")`
 			args, _ := json.Marshal(map[string]any{"code": code})
 			event, _ := json.Marshal(map[string]any{"id": "fixture", "choices": []any{map[string]any{"index": 0, "delta": map[string]any{"tool_calls": []any{map[string]any{"index": 0, "id": "call_1", "type": "function", "function": map[string]any{"name": "python_repl", "arguments": string(args)}}}}, "finish_reason": "tool_calls"}}})
 			fmt.Fprintf(w, "data: %s\n\ndata: [DONE]\n\n", event)
@@ -200,11 +200,11 @@ print("PYGOAL" + "SUCCESS")
 	defer provider.Close()
 	dir := t.TempDir()
 	socket := filepath.Join(dir, "d.sock")
-	models := fmt.Sprintf(`{"providers":{"local":{"api":"openai-completions","baseUrl":%q,"apiKey":"fixture","models":[{"id":"text","name":"Text"}]}}}`, provider.URL+"/v1")
+	models := fmt.Sprintf(`{"providers":{"openai":{"api":"openai-completions","baseUrl":%q,"apiKey":"fixture","models":[{"id":"text","name":"Text"}]}}}`, provider.URL+"/v1")
 	if err := os.WriteFile(filepath.Join(dir, "models.json"), []byte(models), 0600); err != nil {
 		t.Fatal(err)
 	}
-	t.Setenv("BEEHIVE_MODEL_PROVIDER", "local")
+	t.Setenv("BEEHIVE_MODEL_PROVIDER", "openai")
 	t.Setenv("BEEHIVE_MODEL", "text")
 	supervisor, err := NewSupervisor(SupervisorOptions{AgentDir: dir, SocketPath: socket})
 	if err != nil {
@@ -267,7 +267,7 @@ print("PYGOAL" + "SUCCESS")
 		t.Fatal(err)
 	}
 	create := func(name string, parent map[string]any) map[string]any {
-		config := map[string]any{"cwd": dir, "provider": "local", "model": "text"}
+		config := map[string]any{"cwd": dir, "provider": "openai", "model": "text"}
 		command := map[string]any{"type": "create", "name": name, "config": config}
 		if parent != nil {
 			config["parentSessionPath"] = parent["sessionFile"]
@@ -373,7 +373,7 @@ print("PYGOAL" + "SUCCESS")
 		<-done
 	}
 	reopen := func(path string) map[string]any {
-		row := f.command(map[string]any{"type": "create", "sessionPath": path, "config": map[string]any{"provider": "local", "model": "text"}})
+		row := f.command(map[string]any{"type": "create", "sessionPath": path, "config": map[string]any{"provider": "openai", "model": "text"}})
 		return row["data"].(map[string]any)
 	}
 	t.Run("passive sibling after restart", func(t *testing.T) {
@@ -737,7 +737,7 @@ print("PYGOAL" + "SUCCESS")
 			t.Fatalf("unaffected id = %s, want %s", got, originalID)
 		}
 		requestID := "open-invalid-descriptor"
-		if err := f.enc.Encode(map[string]any{"type": "command", "id": requestID, "protocol": map[string]any{"name": "beehive.daemon", "version": 7}, "command": map[string]any{"type": "create", "sessionPath": badPath, "config": map[string]any{"provider": "local", "model": "text"}}}); err != nil {
+		if err := f.enc.Encode(map[string]any{"type": "command", "id": requestID, "protocol": map[string]any{"name": "beehive.daemon", "version": 7}, "command": map[string]any{"type": "create", "sessionPath": badPath, "config": map[string]any{"provider": "openai", "model": "text"}}}); err != nil {
 			t.Fatal(err)
 		}
 		for {
@@ -815,7 +815,7 @@ print("PYGOAL" + "SUCCESS")
 			releaseAdoption = next.registry.AdoptionGuard(originalID)
 		})
 		requestID := "reopen-during-adoption"
-		if err := f.enc.Encode(map[string]any{"type": "command", "id": requestID, "protocol": map[string]any{"name": "beehive.daemon", "version": 7}, "command": map[string]any{"type": "create", "sessionPath": path, "config": map[string]any{"provider": "local", "model": "text"}}}); err != nil {
+		if err := f.enc.Encode(map[string]any{"type": "command", "id": requestID, "protocol": map[string]any{"name": "beehive.daemon", "version": 7}, "command": map[string]any{"type": "create", "sessionPath": path, "config": map[string]any{"provider": "openai", "model": "text"}}}); err != nil {
 			releaseAdoption()
 			t.Fatal(err)
 		}
