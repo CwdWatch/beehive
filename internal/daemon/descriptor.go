@@ -339,7 +339,7 @@ func decodeWorkerDescriptor(data []byte) (WorkerDescriptor, error) {
 func LoadDescriptors(dir, socketPath string) ([]WorkerDescriptor, error) {
 	entries, err := os.ReadDir(dir)
 	if err != nil {
-		return nil, nil
+		return nil, fmt.Errorf("read worker descriptor directory %s: %w", dir, err)
 	}
 	out := make([]WorkerDescriptor, 0)
 	for _, entry := range entries {
@@ -347,16 +347,17 @@ func LoadDescriptors(dir, socketPath string) ([]WorkerDescriptor, error) {
 		if name == SupervisorConfigFileName || filepath.Ext(name) != ".json" {
 			continue
 		}
-		data, e := os.ReadFile(filepath.Join(dir, name))
-		if e != nil {
-			continue
+		path := filepath.Join(dir, name)
+		data, err := os.ReadFile(path)
+		if err != nil {
+			return nil, fmt.Errorf("read worker descriptor %s: %w", path, err)
 		}
 		d, err := decodeWorkerDescriptor(data)
 		if err != nil {
-			continue
+			return nil, fmt.Errorf("decode worker descriptor %s: %w", path, err)
 		}
-		if ValidateDescriptor(d, socketPath) != nil {
-			continue
+		if err := ValidateDescriptor(d, socketPath); err != nil {
+			return nil, fmt.Errorf("validate worker descriptor %s: %w", path, err)
 		}
 		BackfillOrphanJournalPath(dir, &d)
 		out = append(out, d)

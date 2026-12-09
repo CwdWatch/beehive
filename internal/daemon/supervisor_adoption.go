@@ -87,6 +87,9 @@ func (s *Supervisor) AdoptPersistedWorkers(ctx context.Context) error {
 	}
 	s.SpawnRosterBootSeed(ctx)
 	s.logLine(fmt.Sprintf("boot adoption settled: %d adopted, %d revived, %d idle, %d stopped, %d failed", counts[AdoptionAdoptedLive].Load(), counts[AdoptionRevived].Load(), counts[AdoptionSkippedIdle].Load(), counts[AdoptionStopped].Load(), counts[AdoptionFailed].Load()))
+	if failed := counts[AdoptionFailed].Load(); failed != 0 {
+		return fmt.Errorf("%d worker descriptor adoptions failed; see daemon log for details", failed)
+	}
 	return nil
 }
 
@@ -186,7 +189,7 @@ func (s *Supervisor) adoptPersistedWorkerWithIntent(ctx context.Context, path st
 		records, readErr := ReadLatestWorkerRecords(descriptor.RecoveryJournalPath)
 		if readErr != nil {
 			s.logLine(fmt.Sprintf("could not read recovery journal for %s: %v", workerID, readErr))
-			return AdoptionSkippedIdle
+			return AdoptionFailed
 		}
 		interrupted := false
 		for _, record := range records {
