@@ -245,7 +245,7 @@ func TestAdoptionChecksArchiveStateOfRepairedIdentity(t *testing.T) {
 	}
 	path := filepath.Join(dir, "worker.json")
 	descriptor := WorkerDescriptor{
-		WorkerID: "worker", PID: uint64(os.Getpid()), SocketPath: filepath.Join(dir, "missing.sock"),
+		WorkerID: "worker", PID: uint64(os.Getpid()), ProcessStartID: new("not-the-current-process"), SocketPath: filepath.Join(dir, "missing.sock"),
 		SessionFile: filepath.Join(dir, "old.jsonl"), RecoveryJournalPath: journalPath,
 		UpdatedAt: "2026-12-04T00:00:00.000Z",
 	}
@@ -268,18 +268,18 @@ func TestAdoptionChecksArchiveStateOfRepairedIdentity(t *testing.T) {
 	}
 }
 
-func TestAdoptionTreatsUnreadableRecoveryJournalAsIdle(t *testing.T) {
+func TestAdoptionReportsUnreadableRecoveryJournal(t *testing.T) {
 	dir := t.TempDir()
 	supervisor, err := NewSupervisor(SupervisorOptions{AgentDir: dir, SocketPath: filepath.Join(dir, "daemon.sock")})
 	if err != nil {
 		t.Fatal(err)
 	}
 	descriptor := WorkerDescriptor{
-		WorkerID: "worker", PID: uint64(os.Getpid()), SocketPath: filepath.Join(dir, "missing.sock"),
+		WorkerID: "worker", PID: uint64(os.Getpid()), ProcessStartID: new("not-the-current-process"), SocketPath: filepath.Join(dir, "missing.sock"),
 		RecoveryJournalPath: dir,
 	}
-	if got := supervisor.adoptPersistedWorker(t.Context(), filepath.Join(dir, "worker.json"), descriptor); got != AdoptionSkippedIdle {
-		t.Fatalf("adoption = %v, want idle for an unreadable recovery journal", got)
+	if got := supervisor.adoptPersistedWorker(t.Context(), filepath.Join(dir, "worker.json"), descriptor); got != AdoptionFailed {
+		t.Fatalf("adoption = %v, want failure for an unreadable recovery journal", got)
 	}
 	if supervisor.registry.Get(descriptor.WorkerID) != nil {
 		t.Fatal("worker with unreadable recovery journal was registered")
@@ -302,7 +302,7 @@ func TestAdoptionReadsBusyJournalWhileWriterLockIsHeld(t *testing.T) {
 		t.Fatal(err)
 	}
 	descriptor := WorkerDescriptor{
-		WorkerID: "worker", PID: uint64(os.Getpid()), SocketPath: filepath.Join(dir, "missing.sock"),
+		WorkerID: "worker", PID: uint64(os.Getpid()), ProcessStartID: new("not-the-current-process"), SocketPath: filepath.Join(dir, "missing.sock"),
 		Lifecycle: "failed", RecoveryJournalPath: journalPath,
 	}
 	if got := supervisor.adoptPersistedWorker(t.Context(), filepath.Join(dir, "worker.json"), descriptor); got != AdoptionSkippedIdle {
