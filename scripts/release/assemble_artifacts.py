@@ -265,53 +265,14 @@ def copy_runtime_tree(source: Path, target: Path) -> None:
     shutil.copytree(source, target, ignore=ignore)
 
 
-def deny_allowed_licenses(deny_toml: Path) -> list[str]:
-    """The `[licenses] allow` list of deny.toml, the one license allowlist.
-
-    Read with a minimal parser: the release build hosts run Python 3.9/3.10,
-    which have no tomllib, and the list is a flat array of strings.
-    """
-    text = "\n".join(line.split("#", 1)[0] for line in deny_toml.read_text().splitlines())
-    section = re.search(r"^\[licenses\]$(.*?)(?=^\[|\Z)", text, re.MULTILINE | re.DOTALL)
-    array = section and re.search(r"^allow\s*=\s*\[(.*?)\]", section.group(1),
-                                  re.MULTILINE | re.DOTALL)
-    if not array:
-        fail(f"no [licenses] allow list in {deny_toml}")
-    return re.findall(r'"([^"]+)"', array.group(1))
-
-
 def write_third_party_notices(repo_root: Path, target: str, out: Path) -> None:
-    """Render the licenses of every crate the shipped binary links for
-    `target` (cargo-about over bh-cli's normal dependency graph) to `out`.
+    from go_assets import GO_LICENSE_FILES
 
-    cargo-about accepts exactly the licenses deny.toml allows, so a crate
-    under any other license fails the release here as it fails cargo-deny.
-    """
-    accepted = deny_allowed_licenses(repo_root / "deny.toml")
-    template = Path(__file__).resolve().parent / "third-party-notices.hbs"
-    with tempfile.TemporaryDirectory(prefix="beehive-about-") as tmp:
-        config = Path(tmp) / "about.toml"
-        config.write_text(
-            f"accepted = {json.dumps(accepted)}\n"
-            f"targets = {json.dumps([target])}\n"
-            "ignore-build-dependencies = true\n"
-            "ignore-dev-dependencies = true\n"
-        )
-        command = [
-            "cargo-about", "generate", "--locked", "--fail",
-            "--config", str(config),
-            "--manifest-path", str(repo_root / "crates" / "bh-cli" / "Cargo.toml"),
-            "--output-file", str(out), str(template),
-        ]
-        try:
-            result = subprocess.run(command, capture_output=True, text=True)
-        except FileNotFoundError:
-            fail("cargo-about not found on PATH (install the version "
-                 ".github/actions/install-cargo-about pins)")
-    if result.returncode != 0:
-        fail(f"cargo-about failed for {target}:\n{result.stderr.strip()}")
-    text = out.read_bytes().decode("utf-8")
-    out.write_bytes(CONTROL_CHARACTERS.sub("", text).encode("utf-8"))
+    notices = []
+    for name in GO_LICENSE_FILES:
+        path = repo_root / name
+        notices.append(f"{name}\n\n{path.read_text()}")
+    out.write_text(CONTROL_CHARACTERS.sub("", "\n\n".join(notices)))
 
 
 def stage_tree(staging: Path, args: argparse.Namespace, stamped_version: str | None) -> dict:

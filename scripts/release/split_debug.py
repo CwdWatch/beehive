@@ -2,7 +2,7 @@
 """Produce the shipped binary and its split-debug decoder from one build.
 
 Kevin's Option C shipping posture: the release build emits line tables and
-does not strip at link (see [profile.release] in Cargo.toml). This step
+does not strip at link. This step
 splits that ONE linked image so the decoder's DWARF addresses match the
 shipped binary exactly:
 

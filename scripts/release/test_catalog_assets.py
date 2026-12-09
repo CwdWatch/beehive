@@ -35,8 +35,6 @@ BUNDLER = SCRIPTS_DIR / "bundle_catalog.py"
 ASSEMBLER = SCRIPTS_DIR / "assemble_artifacts.py"
 VERIFIER = SCRIPTS_DIR / "verify_release.py"
 PACKER = REPO / "scripts" / "package_release.py"
-# The synthetic repos have no Cargo workspace for cargo-about to scan.
-FAKE_CARGO_ABOUT_DIR = SCRIPTS_DIR / "testdata" / "bin"
 
 HOST_TARGET = "x86_64-unknown-linux-gnu"
 # Archives carry the TS platform alias (the name the update flow's channel
@@ -47,7 +45,6 @@ HOST_ARCHIVE_PLATFORM = TARGET_ALIASES[HOST_TARGET]
 def run_cli(script, args, env_extra=None, cwd=None):
     env = dict(os.environ)
     env.pop("GITHUB_TOKEN", None)
-    env["PATH"] = f"{FAKE_CARGO_ABOUT_DIR}{os.pathsep}{env['PATH']}"
     if env_extra:
         env.update(env_extra)
     return subprocess.run(
@@ -73,7 +70,6 @@ class SyntheticRepo:
             notice = root / name
             notice.parent.mkdir(parents=True, exist_ok=True)
             notice.write_text("fixture notice\n")
-        (root / "deny.toml").write_text('[licenses]\nallow = ["MIT"]\n')
         (root / "README.md").write_text("readme\n")
         runtime = root / "runtime"
         runtime.mkdir()
@@ -91,7 +87,7 @@ class SyntheticRepo:
         (runtime / "src" / "repl.py").write_text("# repl\n")
         source = root / "beehive.c"
         source.write_text(f'#include <stdio.h>\nint main(void) {{ puts("{printed}"); return 0; }}\n')
-        self.raw_binary = root / "bin" / "cargo-beehive"
+        self.raw_binary = root / "bin" / "unstripped-beehive"
         self.raw_binary.parent.mkdir()
         subprocess.run(["gcc", "-g", "-Wl,--build-id", "-o",
                         str(self.raw_binary), str(source)], check=True)
@@ -546,7 +542,7 @@ class PackerGates(unittest.TestCase):
         wrong_dir.mkdir()
         wrong_source = wrong_dir / "wrong.c"
         wrong_source.write_text('int main(void) { return 17; }\n')
-        wrong_raw = wrong_dir / "cargo-beehive"
+        wrong_raw = wrong_dir / "unstripped-beehive"
         subprocess.run(["gcc", "-g", "-Wl,--build-id", "-o", str(wrong_raw),
                         str(wrong_source)], check=True)
         split = run_cli(SCRIPTS_DIR / "split_debug.py", [

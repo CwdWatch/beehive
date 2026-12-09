@@ -16,14 +16,12 @@ ASSEMBLER = HERE / "assemble_artifacts.py"
 SPLITTER = HERE / "split_debug.py"
 VERIFIER = HERE / "verify_decoders.py"
 CATALOG = HERE / "bundle_catalog.py"
-# The synthetic repo has no Cargo workspace for cargo-about to scan.
-FAKE_CARGO_ABOUT_DIR = HERE / "testdata" / "bin"
 TARGETS = (("x86_64-unknown-linux-gnu", "linux-x64"),
            ("aarch64-unknown-linux-gnu", "linux-arm64"))
 
 
 def run(*args: str, success: bool = True) -> subprocess.CompletedProcess:
-    env = {**os.environ, "PATH": f"{FAKE_CARGO_ABOUT_DIR}{os.pathsep}{os.environ['PATH']}"}
+    env = dict(os.environ)
     result = subprocess.run(args, capture_output=True, text=True, env=env)
     if success and result.returncode:
         raise AssertionError(f"{' '.join(args)} failed: {result.stderr[-1200:]}")
@@ -40,7 +38,12 @@ class DecoderManifest(unittest.TestCase):
                 (repo / directory).mkdir()
             (repo / "beehive-runtime/pyproject.toml").write_text("[project]\nname = 'fixture'\nversion = '0.1.0'\n")
             (repo / "LICENSE").write_text("fixture\n")
-            (repo / "deny.toml").write_text('[licenses]\nallow = ["MIT"]\n')
+            sys.path.insert(0, str(HERE))
+            from go_assets import GO_LICENSE_FILES
+            for name in GO_LICENSE_FILES:
+                notice = repo / name
+                notice.parent.mkdir(parents=True, exist_ok=True)
+                notice.write_text("fixture\n")
             (repo / "README.md").write_text("fixture\n")
             catalog = root / "catalog"
             run(sys.executable, str(CATALOG), "generate", "--fixture", "--out", str(catalog))

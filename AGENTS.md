@@ -1,6 +1,6 @@
 # AGENTS.md
 
-Development rules for Beehive (Rust) on csmoke66/beehive, branch `main`.
+Development rules for Beehive (Go) on csmoke66/beehive, branch `main`.
 Every contributor (human or agent) must read this before working on this repo.
 
 ## Repository
@@ -16,48 +16,23 @@ Every contributor (human or agent) must read this before working on this repo.
   suggestions, not as attribution for work merged from branches. A PR's commits carry
   one identity: the ambient git config's. Fabricated or hand-written trailers (including
   noreply forms) misattribute commits to unrelated GitHub accounts.
-- The repo is csmoke66/beehive; the Rust implementation lives on the `main` branch.
+- The repo is csmoke66/beehive; the Go implementation is the product.
 - CI runs `.github/workflows/ci.yml` on pushes and PRs, and `release.yml` on version tags
   (releases are published to this repo's GitHub Releases only).
 
 ## Style and structure
 
-- Workspace crates are prefixed `bh-`. The hard ownership rules: one owned area per crate,
-  bh-types is the only shared crate, cycle-free dependency direction, minimal public APIs,
-  no god-modules. The dependency direction is pinned in the Crates table below; each crate's
-  README.md states its scope, non-goals, and public API surface.
-- Prefer private modules with an explicitly exported public crate API. Internals are `pub(crate)`.
-- Aim for files under 2,000 lines, tests included. The 2,000-2,100 range is a soft review
-  signal, not a merge limit: when adding to an already-large file, consider splitting by
-  responsibility rather than growing it further. Move related tests and docs with extracted code.
-- Name modules for what they own, not `utils` or `common`. Follow existing structure: in
-  `crates/bh-core/src/kernel/manager/`, `mod.rs` connects `execution.rs`, `requests.rs`, and
-  `teardown.rs`; put a new kernel-manager concern beside them. In
-  `crates/bh-core/src/cron/store/`, `mod.rs` connects `heartbeat.rs`, `jobs.rs`, and
-  `session_artifacts.rs`; keep storage work there rather than growing the scheduler.
-- Inline format args: always prefer `format!("{x}")` over positional.
-- Collapse if statements per clippy::collapsible_if.
-- Prefer method references over closures per clippy::redundant_closure_for_method_calls.
-- Make `match` statements exhaustive; avoid wildcard arms.
-- New traits need doc comments explaining their role and how implementations are expected to behave.
-- No opaque positional `bool`/`Option` parameters (`foo(false)` is unreadable). Prefer enums,
-  named methods, or newtypes. If you must pass an opaque literal by position, use an exact
-  `/*param_name*/` comment matching the callee signature.
-- Prefer native RPITIT trait methods with explicit `Send` bounds
-  (`fn foo(&self) -> impl Future<Output = T> + Send;`) over `#[async_trait]` or
-  `#[allow(async_fn_in_trait)]`. Implementations may use `async fn` when they satisfy the contract.
-- No single-use helper methods. Do not create a helper referenced only once.
-- Instrument async work at the definition (`#[tracing::instrument(...)]`), not with
-  `.instrument(...)` at call sites. Check whether the callee is already instrumented first.
+- Keep each package focused on one owned area, with cycle-free dependencies and a minimal exported API.
+- Use gofmt; document exported APIs and new interfaces. Handle errors and avoid opaque positional booleans.
+- Aim for files under 2,000 lines including tests. This is advisory; split by responsibility and move related tests and docs with extracted code.
+- No single-use helper methods. Name files and packages for their responsibilities.
 
 ## Change hygiene
 
 - One logical change per PR. Fixes ride with the change that introduced them when possible; a PR
   that mixes a feature with unrelated lint fixes or refactors hides both from review.
-- If you change dependencies (`Cargo.toml`), regenerate/commit `Cargo.lock` in the same change.
-  A new dependency is an architectural change: state in the PR why the existing crates cannot
-  host the functionality, and `make deny` must stay clean for it.
-- If a change starts forcing edits across many crate internals, stop and fix the boundary instead.
+- If dependencies change, update go.mod and go.sum together and explain why existing dependencies cannot host the functionality.
+- If a change forces edits across many package internals, fix the boundary instead.
 - Do not commit scripts or tools that no workflow, Makefile target, or other code runs (one-off review, parity, or reproduction scripts). Put their results in the PR body as a one-off run with its command and result, not as coverage.
 - Do not commit evidence logs, reports, generated outputs, or local venvs and caches that no code or test reads.
 
@@ -76,76 +51,13 @@ Every contributor (human or agent) must read this before working on this repo.
   test must be disabled, give a reason at the test. Use isolated ports and temporary paths, and
   restore shared state. Run focused tests when changing their behavior.
 
-## Lint discipline
+## Performance and merge gates
 
-- Zero-warning posture: the merge gates run fmt + clippy + tests at `-D warnings`, so a `warn`
-  lint is a merge blocker. Keep the enabled set deliberate and selective; enable a new lint family
-  only with every current site fixed in the same change.
-- Explain lint exceptions next to the `#[allow(...)]` or workspace configuration; keep
-  exceptions narrow. Advisory ignores in `deny.toml` need a reason and review date.
-
-## Performance and the critical path
-
-The UI critical path is paint-latency-critical. First paint, and every
-frame the user waits on, must never block on network, disk sync, or
-background bookkeeping. The launch benchmarks measure this surface
-(cold/warm ready, first paint); a merge that regresses them undoes the
-product's core claim.
-
-Rules:
-
-- Nothing user-visible awaits the network. Any HTTP/socket call on a
-  render path (telemetry, catalog fetch, update check) runs on a
-  background worker; the paint path hands the work off and returns
-  immediately. Delivery semantics (timeout, retry, ordering) live with
-  the worker, not the caller.
-- Telemetry is fire-and-forget from user-facing code. `bh-telemetry`'s
-  background worker owns delivery end to end; no startup, session
-  create, tab open, or first-render path may hold a flush or await a
-  sink.
-- Fire-and-forget boundaries need a red-first test: a hanging sink
-  (one that never replies) must not delay paint. The test fails if any
-  await on the critical path reaches the worker's delivery.
-- Tests that mock a sink or run offline cannot prove the above (the
-  benchmark's mock hides the POST). The regression test with a hanging
-  sink is the required verifier.
-
-Example (the #3288 regression this rule exists to prevent): the
-telemetry startup flush was awaited on the interactive launch path, so
-the analytics POST — a real HTTPS round-trip, ~157 ms — ran before the
-first frame. Every CI check passed because tests set DO_NOT_TRACK=1 and
-the benchmark mocked the provider offline; only real-network launches
-paid the cost. The fix moved the flush to the background worker and
-added `the_startup_flush_never_blocks_the_first_frame` (a hanging sink
-must not delay paint) as the permanent guard. Any change touching the
-launch path must keep that test red-first.
-
-
-## Merge gates
-
-- `cargo fmt --all --check`, `cargo clippy --workspace --exclude bh-tui --all-targets -- -D warnings`,
-  `make test` must pass before every merge. Run `make check` — the local mirror of
-  the same gates; CI runs `.github/workflows/ci.yml` and `release.yml` on version tags. The PR-only codebase-health check reports growth
-  past 2,000 lines as review guidance; it never blocks a merge.
-- PRs that change shipped paths need a `.changes/<branch-slug>.md` fragment (one user-facing
-  bullet; see `.changes/README.md`) or the `no-changelog` label; the changelog-fragment check enforces it.
-- PRs must state ownership compliance (crate README scope/non-goals/public API, dependency
-  direction) and classify the change: internals, new `pub` surface, or a new
-  dependency/cross-crate re-export. The latter two are architectural changes — an innocent-looking
-  `pub use` is a very simple way to break encapsulation.
-- The model catalog `catalog/models.json` and the MCP service catalog
-  `catalog/mcp-services.json` are hand-maintained data compiled into the
-  binary; edit them by hand. The compiled fallback model list
-  `crates/bh-ai/src/models_generated.rs` is hand-maintained Rust (there is no generator).
-  Bulk data files are exempt from the size guidance.
-
-## Adoption telemetry
-
-Every user-visible feature ships its adoption telemetry event in the same PR as the feature:
-the event name + properties join the versioned schema (`bh-telemetry`), and a
-seam emits it from day one. Telemetry properties never carry prompt, session, or file content
-(primitives only; see `bh-telemetry`); delivery is fire-and-forget from user-facing code
-(see Performance and the critical path).
+- Nothing user-visible awaits the network. Move network calls off the paint path.
+- Run `make check`: it checks gofmt, runs `go vet ./...`, `go test ./...`, and `go build ./...`.
+- PRs that change shipped paths need a `.changes/<branch-slug>.md` fragment or the `no-changelog` label.
+- State package ownership, dependency direction and any new exported API or dependency in the PR.
+- `catalog/models.json` and `catalog/mcp-services.json` are hand-maintained and compiled into the binary. Bulk data files are exempt from size guidance.
 
 ## Naming
 
@@ -153,7 +65,7 @@ The product is Beehive; the repo is csmoke66/beehive. Use Beehive naming everywh
 (binary `beehive`, `BEEHIVE_*` environment variables, `~/.beehive`).
 
 Persisted data written by older builds stays readable: a few old spellings are accepted as
-serde aliases (package manifest key `pi`, MCP catalog source/readiness
+read-only aliases (package manifest key `pi`, MCP catalog source/readiness
 `prime`/`prime-restricted`). Keep those aliases read-only; always write the Beehive spelling.
 
 ## Surface contract (must not change)
@@ -163,37 +75,22 @@ serde aliases (package manifest key `pi`, MCP catalog source/readiness
 - System prompt structure: layered — cache-stable static layer files (core harness description with the full API surface, mandatory usage rules, opinionated guidelines, per-model additions from the model-prompts TOML rule map) followed by one dynamic tail (packages, project context, skills inventory, MCP servers, environment, session role); the harness digest stays a separate `[harness-digest]` user message. `beehive prompt` dumps the assembled prompt with its layer breakdown.
 - CLI shape: `beehive` keeps its existing commands and flags; headless modes (RPC/daemon/session-worker) keep their behavior.
 
-## Crates
+## Packages
 
-One owned area per crate; `bh-types` is the only shared vocabulary crate.
-Dependencies flow from the composition root toward lower crates, never back upward.
-The table summarizes each crate's current direct workspace dependencies:
+- `internal/types`: shared wire and domain types.
+- `internal/agent`: provider-independent agent loop.
+- `internal/ai`, `internal/models`: providers, streaming and model catalog.
+- `internal/core`: session engine, tools, skills, kernel and settings.
+- `internal/daemon`: supervisor, workers and wire protocol.
+- `internal/web`: web server and embedded frontend.
+- `internal/cli` and `cmd/beehive`: command interface and composition.
 
-| Crate | Purpose | Direct workspace dependencies |
-| --- | --- | --- |
-| `bh-types` | Shared wire and domain types | none |
-| `bh-telemetry` | Events and sinks | none |
-| `bh-agent` | Provider-independent agent loop | none |
-| `bh-ai` | Providers, model registry, streaming | `bh-types` |
-| `bh-models` | Live model catalog and transport | `bh-ai`, `bh-types` |
-| `bh-core` | Session engine, tools, skills, kernel, settings | `bh-types`, `bh-ai`, `bh-models`, `bh-agent`, `bh-telemetry` |
-| `bh-daemon` | Supervisor, workers, wire protocol | `bh-types`, `bh-core`, `bh-agent`, `bh-ai`, `bh-telemetry`, `bh-models` |
-| `bh-tui` | Terminal UI, daemon-wire client | `bh-types` |
-| `bh-cli` | `beehive` binary, composition root | `bh-types`, `bh-core`, `bh-ai`, `bh-agent`, `bh-daemon`, `bh-tui`, `bh-telemetry` |
-| `bh-perf` | Performance corpora + pty bench harness (dev/CI tooling, never shipped) | `bh-types`, `bh-core`, `bh-daemon` |
-
-Layering rules:
-
-- Dependencies only point from higher crates to lower crates shown above. No cycles or
-  reverse edges. The leaf crates are peers; add only the dependencies needed for their work.
-  Shared wire/domain vocabulary belongs in `bh-types`, not in a higher crate or a duplicate.
-- `bh-tui` renders from wire types and events; it does not link the session engine.
-- `bh-cli` is a composition root: it wires crates together and contains no business logic.
+Keep imports cycle-free and dependencies directed toward lower-level packages. Shared wire and domain vocabulary belongs in `internal/types`. Keep exported surfaces minimal.
 
 ## Reliability model
 
 - The daemon is a supervisor: it spawns one worker process per active session instead of hosting sessions in-process. Workers are supervised, restarted with backoff, and sessions persist on disk (append-only JSONL, same layout as `~/.beehive/sessions`) so reattach works even if the supervisor restarts.
-- No stubs, no `todo!()`, no swallowed errors (`anyhow` bubbling to UI is fine).
+- No stubs, no `todo!()`, no swallowed errors (return errors to the caller).
 
 ## References
 

@@ -78,11 +78,6 @@ from go_assets import GO_LICENSE_FILES
 # suffix hard-fails here regardless of how the script is invoked.
 BARE_VERSION_RE = re.compile(r"^\d+\.\d+\.\d+$")
 
-# Legacy Rust workspace inputs are not part of the Go source release.
-RUST_TREE_ENTRIES = frozenset(
-    (".cargo", "Cargo.toml", "Cargo.lock", "crates", "deny.toml", "vendor")
-)
-
 # The tagged tree must contain the Go module, its embedded assets, and the
 # shipped payload installed beside the binary. Rust workspace files are not
 # build inputs for the Go release.
@@ -147,8 +142,6 @@ def export_tree(repo_root: Path, staging: Path) -> None:
         for member in archive.getmembers():
             if member.name.startswith("/") or ".." in Path(member.name).parts:
                 fail(f"git archive carries an escaping member {member.name!r}")
-            if Path(member.name).parts[0] in RUST_TREE_ENTRIES:
-                continue
             target = staging / member.name
             if member.isdir():
                 target.mkdir(parents=True, exist_ok=True)

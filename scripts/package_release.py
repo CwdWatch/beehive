@@ -97,7 +97,7 @@ TREE_ASSETS = ("beehive-runtime", "skills", "workflows", "plugins")
 
 def parse_args(argv):
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    parser.add_argument("--version", help="release version (default: workspace Cargo.toml)")
+    parser.add_argument("--version", help="release version (default: Go version)")
     parser.add_argument("--binary", type=Path, help="stage this binary instead of building")
     parser.add_argument("--decoder", type=Path, help="separate Linux decoder for --binary")
     parser.add_argument("--go-binary", action="store_true",
@@ -117,15 +117,11 @@ def parse_args(argv):
 
 
 def workspace_version(root):
-    """The [workspace.package] version from Cargo.toml."""
-    in_workspace = False
-    for line in (root / "Cargo.toml").read_text().splitlines():
-        if line.startswith("["):
-            in_workspace = line.strip() == "[workspace.package]"
-            continue
-        if in_workspace and line.strip().startswith("version"):
-            return line.split("=", 1)[1].strip().strip('"')
-    raise SystemExit("error: could not read the workspace version from Cargo.toml")
+    text = (root / "internal/cli/config.go").read_text()
+    match = re.search(r'^var Version = "([^"]+)"', text, re.MULTILINE)
+    if match is None:
+        raise SystemExit("error: could not read the Go version")
+    return match.group(1)
 
 
 def release_platform():

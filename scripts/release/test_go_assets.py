@@ -356,7 +356,7 @@ class GoAssetPromotion(unittest.TestCase):
 
 
 class SourceTreeInputs(unittest.TestCase):
-    def test_source_archive_excludes_rust_inputs_and_is_deterministic(self):
+    def test_source_archive_is_deterministic(self):
         release_dir = Path(__file__).resolve().parent
         sys.path.insert(0, str(release_dir))
         try:
@@ -371,12 +371,6 @@ class SourceTreeInputs(unittest.TestCase):
             files = {
                 "go.mod": "module example\n",
                 "cmd/beehive/main.go": "package main\n",
-                ".cargo/config.toml": "rust config\n",
-                "Cargo.toml": "rust workspace\n",
-                "Cargo.lock": "rust lock\n",
-                "crates/example/src/lib.rs": "rust code\n",
-                "deny.toml": "rust policy\n",
-                "vendor/example/lib.rs": "rust vendor\n",
             }
             for name, contents in files.items():
                 path = repo / name
