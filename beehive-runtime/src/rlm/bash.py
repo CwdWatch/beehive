@@ -1431,10 +1431,15 @@ def _spawn_persistent(command: str) -> PersistentBashHandle:
     shell = _shell()
     script = f'{{\n{_with_prefix(command)}\n}}\n__beehive_status=$?\nwait\nexit "$__beehive_status"\n'
     out_fd = os.open(_persistent_file(home, shell_id, "out"), os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+    argv = [shell, "-c", _PERSISTENT_WRAPPER, "beehive-persistent", shell, script,
+            _persistent_file(home, shell_id, "rc")]
+    systemd_run = shutil.which("systemd-run") if os.environ.get("INVOCATION_ID") else None
+    if systemd_run:
+        argv = [systemd_run, "--user", "--scope", "--quiet", "--collect",
+                "--unit", f"beehive-shell-{shell_id}", *argv]
     with open(out_fd, "wb") as out:
         proc = subprocess.Popen(
-            [shell, "-c", _PERSISTENT_WRAPPER, "beehive-persistent", shell, script,
-             _persistent_file(home, shell_id, "rc")],
+            argv,
             cwd=os.getcwd(),
             env=_child_env(),
             stdin=subprocess.PIPE,

@@ -842,6 +842,38 @@ class PersistentBashTest(unittest.IsolatedAsyncioTestCase):
             self.assertLess(time.monotonic(), deadline)
             await asyncio.sleep(0.05)
 
+    async def test_systemd_scope_is_only_used_for_persistent_shells(self):
+        runner = os.path.join(os.path.dirname(self.home), "systemd-run")
+        with open(runner, "w") as f:
+            f.write("#!/bin/sh\nshift 6\nexec \"$@\"\n")
+        os.chmod(runner, 0o700)
+        popen = subprocess.Popen
+        with mock.patch.dict(os.environ, {"INVOCATION_ID": "test", "BEEHIVE_BASH_SHELL": "/bin/sh"}), \
+             mock.patch.object(bash_module.shutil, "which", return_value=runner), \
+             mock.patch.object(bash_module.subprocess, "Popen", wraps=popen) as spawn:
+            handle = bash("true", persistent=True)
+            self.pgids.append(handle.pid)
+            argv = spawn.call_args.args[0]
+            self.assertEqual(argv[:5], [runner, "--user", "--scope", "--quiet", "--collect"])
+            self.assertEqual(argv[5:7], ["--unit", "beehive-shell-" + handle._activity_id])
+            self.assertEqual(argv[7:9], ["/bin/sh", "-c"])
+            await handle
+            ordinary = bash("true")
+            self.pgids.append(ordinary.pid)
+            self.assertEqual(spawn.call_args.args[0][0], "/bin/sh")
+            await ordinary
+            with mock.patch.object(bash_module.shutil, "which", return_value=None):
+                unscoped = bash("true", persistent=True)
+                self.pgids.append(unscoped.pid)
+                self.assertEqual(spawn.call_args.args[0][0], "/bin/sh")
+                await unscoped
+            with mock.patch.dict(os.environ):
+                os.environ.pop("INVOCATION_ID")
+                unscoped = bash("true", persistent=True)
+                self.pgids.append(unscoped.pid)
+                self.assertEqual(spawn.call_args.args[0][0], "/bin/sh")
+                await unscoped
+
     async def test_persistent_shell_survives_its_kernel_and_is_reattached(self):
         journal = self.journal
         child = (
