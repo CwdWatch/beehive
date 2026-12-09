@@ -94,9 +94,21 @@ type persistedWorkerDescriptor struct {
 	Descriptor WorkerDescriptor
 }
 
+type adoptionIntent uint8
+
+const (
+	adoptionAtBoot adoptionIntent = iota
+	adoptionForOpen
+)
+
 // adoptPersistedWorker serializes descriptor adoption against self-registration and either
 // connects the live socket, revives journal-proven interrupted work, or leaves idle workers down.
 func (s *Supervisor) adoptPersistedWorker(ctx context.Context, path string, descriptor WorkerDescriptor) AdoptionOutcome {
+	return s.adoptPersistedWorkerWithIntent(ctx, path, descriptor, adoptionAtBoot)
+}
+
+func (s *Supervisor) adoptPersistedWorkerWithIntent(ctx context.Context, path string, descriptor WorkerDescriptor, intent adoptionIntent) AdoptionOutcome {
+	explicitOpen := intent == adoptionForOpen
 	if !s.launchDrain.admit() {
 		return AdoptionFailed
 	}
@@ -147,15 +159,19 @@ func (s *Supervisor) adoptPersistedWorker(ctx context.Context, path string, desc
 		input := s.revivalInput(resident.DescriptorSnapshot(), records)
 		activeGoal := activeGoalPersisted(descriptor.SessionFile)
 		if !interrupted {
-			if !activeGoal {
+			if !activeGoal && !explicitOpen {
 				s.logLine(fmt.Sprintf("session worker %s was idle at exit; not revived", workerID))
 				return AdoptionSkippedIdle
 			}
 			// An idle session with an active goal is still working toward it; only its own
 			// restart brings the goal back.
 		}
-		if activeGoal {
+		if activeGoal || explicitOpen {
 			input.BusyRecordedAt = nil
+		}
+		if explicitOpen {
+			input.Lifecycle = ""
+			input.SessionArchived = false
 		}
 		if veto := CheckRevival(input); veto != nil {
 			s.logLine(fmt.Sprintf("session worker %s not revived: %s", workerID, veto.LogReason()))

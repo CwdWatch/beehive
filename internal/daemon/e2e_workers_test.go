@@ -252,12 +252,15 @@ func TestE2EWorkersMessaging(t *testing.T) {
 		t.Fatal("message without a priority never reached the parent")
 	}
 	// restartAfter stops the daemon with shutdown, then starts a fresh one on the same state.
-	restartAfter := func(t *testing.T, shutdown func()) {
+	restartAfterPrepared := func(t *testing.T, shutdown func(), prepare func(*Supervisor)) {
 		_ = f.conn.Close()
 		shutdown()
 		supervisor, err = NewSupervisor(SupervisorOptions{AgentDir: dir, SocketPath: socket})
 		if err != nil {
 			t.Fatal(err)
+		}
+		if prepare != nil {
+			prepare(supervisor)
 		}
 		ctx, cancel = context.WithCancel(context.Background())
 		done = make(chan error, 1)
@@ -283,6 +286,7 @@ func TestE2EWorkersMessaging(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
+	restartAfter := func(t *testing.T, shutdown func()) { restartAfterPrepared(t, shutdown, nil) }
 	restart := func(t *testing.T) { restartAfter(t, stop) }
 	// graceful leaves workers running, as a real restart does; the next stop kills them.
 	graceful := func() {
@@ -335,13 +339,9 @@ func TestE2EWorkersMessaging(t *testing.T) {
 		f.command(map[string]any{"type": "abort", "activeSessionId": id(parent)})
 		f.command(map[string]any{"type": "wait_for_idle", "activeSessionId": id(parent)})
 		f.command(map[string]any{"type": "send_message", "fromActiveSessionId": id(children[0]), "targetActiveSessionId": id(parent), "message": "MESSAGE_AFTER_ABORT", "priority": "high"})
-		select {
-		case body := <-requests:
-			if strings.Count(body, "MESSAGE_AFTER_ABORT") != 1 {
-				t.Fatal("message after abort missing from next request")
-			}
-		case <-time.After(10 * time.Second):
-			t.Fatal("message after abort did not start turn")
+		body := nextRequestWith(t, requests, "MESSAGE_AFTER_ABORT")
+		if strings.Count(body, "MESSAGE_AFTER_ABORT") != 1 {
+			t.Fatal("message after abort did not reach the next request exactly once")
 		}
 	})
 	f.t = t
@@ -458,6 +458,87 @@ func TestE2EWorkersMessaging(t *testing.T) {
 			case <-timer.C:
 				t.Fatal("idle goal session was not revived and resumed after restart")
 			}
+		}
+	})
+	f.t = t
+	t.Run("reopen keeps active id across restart", func(t *testing.T) {
+		f.t = t
+		original := create("stable-restart-id", nil)
+		dormant := create("stable-dormant-id", nil)
+		path, originalID := original["sessionFile"].(string), id(original)
+		dormantPath, dormantID := dormant["sessionFile"].(string), id(dormant)
+		logPath := supervisor.log.Path
+		before, err := os.ReadFile(logPath)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var releaseAdoption func()
+		restartAfterPrepared(t, stop, func(next *Supervisor) {
+			releaseAdoption = next.registry.AdoptionGuard(originalID)
+		})
+		requestID := "reopen-during-adoption"
+		if err := f.enc.Encode(map[string]any{"type": "command", "id": requestID, "protocol": map[string]any{"name": "beehive.daemon", "version": 7}, "command": map[string]any{"type": "create", "sessionPath": path, "config": map[string]any{"provider": "local", "model": "text"}}}); err != nil {
+			releaseAdoption()
+			t.Fatal(err)
+		}
+		releaseAdoption()
+		var reply map[string]any
+		for {
+			if err := f.dec.Decode(&reply); err != nil {
+				t.Fatal(err)
+			}
+			if reply["id"] == requestID {
+				break
+			}
+		}
+		if reply["success"] != true {
+			t.Fatalf("reopen failed: %#v", reply)
+		}
+		reopened := reply["data"].(map[string]any)
+		if got := id(reopened); got != originalID {
+			t.Fatalf("reopen changed active id: got %s, want %s", got, originalID)
+		}
+		deadline := time.NewTimer(15 * time.Second)
+		defer deadline.Stop()
+		var bootLog string
+		for {
+			contents, err := os.ReadFile(logPath)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if len(contents) >= len(before) {
+				bootLog = string(contents[len(before):])
+			}
+			if strings.Contains(bootLog, "boot adoption settled:") {
+				break
+			}
+			select {
+			case <-deadline.C:
+				t.Fatal("boot adoption did not settle")
+			case <-time.After(10 * time.Millisecond):
+			}
+		}
+		if strings.Contains(bootLog, "could not adopt worker "+originalID) {
+			t.Fatalf("boot adoption failed for reopened worker: %s", bootLog)
+		}
+		if got := id(reopen(path)); got != originalID {
+			t.Fatalf("reopen after boot changed active id: got %s, want %s", got, originalID)
+		}
+		if got := id(reopen(dormantPath)); got != dormantID {
+			t.Fatalf("dormant reopen after boot changed active id: got %s, want %s", got, dormantID)
+		}
+		descriptors, err := LoadDescriptors(supervisor.descriptorDir, socket)
+		if err != nil {
+			t.Fatal(err)
+		}
+		count := 0
+		for _, descriptor := range descriptors {
+			if CanonicalSessionPath(descriptor.SessionFile) == CanonicalSessionPath(path) {
+				count++
+			}
+		}
+		if count != 1 {
+			t.Fatalf("session has %d worker descriptors, want 1", count)
 		}
 	})
 	f.t = t

@@ -514,6 +514,36 @@ func (s *Supervisor) HandleCreate(ctx context.Context, command DaemonCommand, cl
 	} else if reused {
 		return summary, nil
 	}
+	target, err := CreateTarget(command)
+	if err != nil {
+		return nil, err
+	}
+	if target != "" {
+		descriptors, err := LoadDescriptors(s.descriptorDir, s.options.SocketPath)
+		if err != nil {
+			return nil, err
+		}
+		for _, descriptor := range descriptors {
+			path := filepath.Join(s.descriptorDir, descriptor.WorkerID+".json")
+			file := descriptor.SessionFile
+			if _, pendingFile, _, ok := ReadIdentityPending(path); ok {
+				file = pendingFile
+			}
+			if file == "" || CanonicalSessionPath(file) != CanonicalSessionPath(target) || descriptor.StopRequestedAt != nil {
+				continue
+			}
+			outcome := s.adoptPersistedWorkerWithIntent(ctx, path, descriptor, adoptionForOpen)
+			if outcome != AdoptionAdoptedLive && outcome != AdoptionRevived {
+				return nil, fmt.Errorf("could not reopen session %q using worker %s", target, descriptor.WorkerID)
+			}
+			if summary, reused, err := s.ReuseLiveWorkerForCreate(ctx, command, clientID, reuse); err != nil {
+				return nil, err
+			} else if reused {
+				return summary, nil
+			}
+			return nil, fmt.Errorf("reopened worker %s is unavailable", descriptor.WorkerID)
+		}
+	}
 	reservation, err := s.ReserveSubagentCreateName(command)
 	if err != nil {
 		return nil, err
