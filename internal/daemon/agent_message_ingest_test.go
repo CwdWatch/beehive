@@ -3,6 +3,7 @@ package daemon
 import (
 	"context"
 	"encoding/json"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -59,6 +60,54 @@ func TestAgentMessageCommandsDispatchAndClearOnlyAgentItems(t *testing.T) {
 	}
 	if len(worker.Core.Steering) != 1 || worker.Core.Steering[0].Message != "client" {
 		t.Fatalf("clear removed client prompt: %#v", worker.Core.Steering)
+	}
+}
+
+func TestAgentMessageClearReportsCheckpointFailure(t *testing.T) {
+	for _, command := range []string{"agent_messages_pause", "agent_messages_clear"} {
+		t.Run(command, func(t *testing.T) {
+			dir := t.TempDir()
+			worker := NewWorker(WorkerConfig{ActiveSessionID: "s", RecoveryJournalPath: filepath.Join(dir, "recovery")}, nil)
+			worker.Core.Created = true
+			journal, err := worker.recoveryJournalLocked()
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer worker.closeRecoveryJournal()
+			journal.path = dir
+			if response := worker.DispatchCommand(context.Background(), command, json.RawMessage(`{}`)); response.Success {
+				t.Fatal("clear falsely reported durable success")
+			}
+		})
+	}
+}
+
+func TestAgentMessageClearPersistsQueueRemoval(t *testing.T) {
+	for _, command := range []string{"agent_messages_pause", "agent_messages_clear"} {
+		t.Run(command, func(t *testing.T) {
+			path := filepath.Join(t.TempDir(), "recovery.jsonl")
+			worker := NewWorker(WorkerConfig{ActiveSessionID: "s", RecoveryJournalPath: path}, nil)
+			worker.Core.Created = true
+			sender := "peer"
+			row := json.RawMessage(`{"role":"custom","customType":"agent_message","details":{"message":"peer"}}`)
+			worker.Core.Steering = []QueuedItem{{Message: "peer", AgentMessage: &sender, CustomMessage: row}}
+			journal, err := worker.recoveryJournalLocked()
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer worker.closeRecoveryJournal()
+			worker.checkpointQueueRecovery(QueueCheckpoint{Admitted: true, Operation: "steer_queued"})
+			if response := worker.DispatchCommand(context.Background(), command, json.RawMessage(`{}`)); !response.Success {
+				t.Fatalf("clear: %+v", response)
+			}
+			steering, _, _, err := restoreQueueSnapshot(journal, "s")
+			if err != nil {
+				t.Fatal(err)
+			}
+			if len(steering) != 0 {
+				t.Fatalf("cleared message restored: %+v", steering)
+			}
+		})
 	}
 }
 

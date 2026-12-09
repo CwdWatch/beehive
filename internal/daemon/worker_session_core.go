@@ -81,14 +81,11 @@ func (c *SessionCore) HoldsBackgroundWakes() bool {
 	if !c.BackgroundWakesPaused() {
 		return false
 	}
-	for _, item := range c.Steering {
-		if item.Priority != PriorityBackground {
-			return false
-		}
-	}
-	for _, item := range c.FollowUp {
-		if item.Priority != PriorityBackground {
-			return false
+	for _, lane := range [][]QueuedItem{c.Steering, c.FollowUp} {
+		for _, item := range lane {
+			if item.Priority != PriorityBackground || item.QueueKey == nil || (*item.QueueKey != InboxArrivalQueueKey && *item.QueueKey != InboxReminderQueueKey) {
+				return false
+			}
 		}
 	}
 	return true

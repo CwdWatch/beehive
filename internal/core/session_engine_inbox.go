@@ -275,13 +275,29 @@ func (s *SessionInbox) WithPersistenceErrorClause(text string) string {
 	return text
 }
 func (s *SessionInbox) Push(n InboxNotice, at uint64) InboxMessage {
+	m, _ := s.push(n, at, false)
+	return m
+}
+
+// PushDurable rejects a notice if its configured journal cannot record it.
+func (s *SessionInbox) PushDurable(n InboxNotice, at uint64) (InboxMessage, error) {
+	return s.push(n, at, true)
+}
+
+func (s *SessionInbox) push(n InboxNotice, at uint64, durable bool) (InboxMessage, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if durable && s.journal == "" && s.persistErr != "" {
+		return InboxMessage{}, fmt.Errorf("%s", s.persistErr)
+	}
 	s.state.NextID++
 	m := InboxMessage{ID: fmt.Sprintf("inbox-%d", s.state.NextID), Class: n.Class, ArrivedAtMS: at, Sender: n.Sender, Text: n.Text, Meta: n.Meta, metaRaw: n.metaRaw, metaSnapshot: n.metaSnapshot}
-	s.append(inboxMessageRecord(m))
+	if err := s.append(inboxMessageRecord(m)); err != nil && durable {
+		s.state.NextID--
+		return InboxMessage{}, err
+	}
 	s.state.Messages = append(s.state.Messages, m)
-	return m
+	return m, nil
 }
 func (s *SessionInbox) WithdrawBashCompletion(pid uint32, command string) *InboxMessage {
 	s.mu.Lock()
@@ -440,9 +456,9 @@ func inboxMessageRecord(m InboxMessage) any {
 	}{"message", m.ID, m.Class, m.ArrivedAtMS, m.Sender, m.Text, m.serializedMeta()}
 }
 
-func (s *SessionInbox) append(v any) {
+func (s *SessionInbox) append(v any) error {
 	if s.journal == "" {
-		return
+		return nil
 	}
 	var encoded bytes.Buffer
 	encoder := json.NewEncoder(&encoded)
@@ -475,7 +491,9 @@ func (s *SessionInbox) append(v any) {
 	}
 	if e != nil {
 		s.persistErr = s.journal + ": " + e.Error()
+		return fmt.Errorf("%s", s.persistErr)
 	}
+	return nil
 }
 func (s *SessionInbox) replay() {
 	b, err := os.ReadFile(s.journal)

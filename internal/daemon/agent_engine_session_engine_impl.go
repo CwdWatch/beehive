@@ -538,62 +538,67 @@ func (e *AgentSessionEngine) runPromptInner(ctx context.Context, admission TurnA
 		e.modelRegistryMu.RUnlock()
 		candidates = resolveModelTurnCandidates(model, registry, e.modelSelectionPolicy(), nil)
 	}
-	var promptErr error
-	park := e.QuotaParkCallback(settings.GetProviderParkPolicy())
-	if len(candidates) == 0 {
-		_, promptErr = core.RunTurnWithAutoRetry(ctx, retry, model.ContextWindow, runAttempt, emitRetry, nil, park, e.recoverRejectedProviderAuth)
-	} else {
-		retryCtx, cancelRetry := context.WithCancel(ctx)
-		defer cancelRetry()
-		state := NewFailoverState(FailoverTarget{Provider: model.Provider, Model: model.ID}, nil)
-		_, promptErr = e.RunWithProviderFailover(retryCtx, state, retry, failover, candidates, func() (*agent.AssistantMessage, error) {
-			message, err := runAttempt()
-			if message == nil && err == nil {
-				return nil, QueuedDeliveryConsumed{}
-			}
-			return message, err
-		}, func(event core.AutoRetryEvent) {
-			if err := emitRetry(event); err != nil {
-				stopped.Store(true)
-				cancelRetry()
-			}
-		}, trackedEmit, nil, core.ProviderFailoverHooks{Park: park, AuthRecovery: e.recoverRejectedProviderAuth})
-		var queued QueuedDeliveryConsumed
-		if errors.As(promptErr, &queued) {
-			promptErr = nil
-		}
-	}
-	if ctx.Err() != nil {
-		return ctx.Err()
-	}
-	if stopped.Load() {
-		return context.Canceled
-	}
-	if settledAssistant.Load() != nil && !abortedAssistant.Load() && !terminalErrorAssistant.Load() && !errors.Is(promptErr, context.Canceled) {
-		if promptErr == nil {
-			e.resumeQuotaParkForPrompt(request.Message)
-			boundary := e.RunTurnBoundary(ctx, trackedEmit)
-			if boundary.Disposition == BoundaryCancelled {
-				return context.Canceled
-			}
-			if boundary.Disposition == BoundaryStoppedForCompaction {
-				if boundary.Compacted {
-					blockers := e.refreshGoalContinuationWork()
-					_, err := e.admitGoalContinuation(ctx, core.ContinuationTriggerTurnEnd, blockers)
-					return err
+	for {
+		var promptErr error
+		park := e.QuotaParkCallback(settings.GetProviderParkPolicy())
+		if len(candidates) == 0 {
+			_, promptErr = core.RunTurnWithAutoRetry(ctx, retry, model.ContextWindow, runAttempt, emitRetry, nil, park, e.recoverRejectedProviderAuth)
+		} else {
+			retryCtx, cancelRetry := context.WithCancel(ctx)
+			defer cancelRetry()
+			state := NewFailoverState(FailoverTarget{Provider: model.Provider, Model: model.ID}, nil)
+			_, promptErr = e.RunWithProviderFailover(retryCtx, state, retry, failover, candidates, func() (*agent.AssistantMessage, error) {
+				message, err := runAttempt()
+				if message == nil && err == nil {
+					return nil, QueuedDeliveryConsumed{}
 				}
-				return nil
-			}
-			if thresholdChecks.Load() && !handles.TurnAgent.HasQueuedMessages() && e.RunAutoCompaction(ctx, episode.route, trackedEmit) == AutoCompactionCancelled {
-				return context.Canceled
+				return message, err
+			}, func(event core.AutoRetryEvent) {
+				if err := emitRetry(event); err != nil {
+					stopped.Store(true)
+					cancelRetry()
+				}
+			}, trackedEmit, nil, core.ProviderFailoverHooks{Park: park, AuthRecovery: e.recoverRejectedProviderAuth})
+			var queued QueuedDeliveryConsumed
+			if errors.As(promptErr, &queued) {
+				promptErr = nil
 			}
 		}
-		blockers := e.refreshGoalContinuationWork()
-		if _, err := e.admitGoalContinuation(ctx, core.ContinuationTriggerTurnEnd, blockers); err != nil {
-			return errors.Join(promptErr, err)
+		if ctx.Err() != nil {
+			return ctx.Err()
 		}
+		if stopped.Load() {
+			return context.Canceled
+		}
+		if settledAssistant.Load() != nil && !abortedAssistant.Load() && !terminalErrorAssistant.Load() && !errors.Is(promptErr, context.Canceled) {
+			if promptErr == nil {
+				e.resumeQuotaParkForPrompt(request.Message)
+				boundary := e.RunTurnBoundary(ctx, trackedEmit)
+				if boundary.Disposition == BoundaryCancelled {
+					return context.Canceled
+				}
+				if boundary.Disposition == BoundaryStoppedForCompaction {
+					message := "Compaction completed. Continue the work using the retained context."
+					if !boundary.Compacted {
+						message = "Compaction did not complete. Review the reported reason and continue the work."
+					}
+					custom = &core.CustomMessage{CustomType: "compaction_continuation", Content: types.UserContent{Text: message}, Timestamp: core.NowMillis()}
+					behavior = nil
+					admission = FreshPrompt
+					firstAttempt = true
+					continue
+				}
+				if thresholdChecks.Load() && !handles.TurnAgent.HasQueuedMessages() && e.RunAutoCompaction(ctx, episode.route, trackedEmit) == AutoCompactionCancelled {
+					return context.Canceled
+				}
+			}
+			blockers := e.refreshGoalContinuationWork()
+			if _, err := e.admitGoalContinuation(ctx, core.ContinuationTriggerTurnEnd, blockers); err != nil {
+				return errors.Join(promptErr, err)
+			}
+		}
+		return promptErr
 	}
-	return promptErr
 }
 
 // RunCompaction implements SessionEngine for manual compact requests.

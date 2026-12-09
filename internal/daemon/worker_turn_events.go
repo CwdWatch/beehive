@@ -3,7 +3,6 @@ package daemon
 import (
 	"bufio"
 	"encoding/json"
-	"log"
 	"os"
 	"time"
 
@@ -188,7 +187,8 @@ func (s *WorkerTurnEventSink) Emit(event EngineEvent) bool {
 	}
 	if event.Type == "agent_end" { /* boundary intentionally persisted only as wire frame */
 	}
-	if !persistProjectedEvent(c, projected, w.Config.AgentDir) {
+	if err := persistProjectedEvent(c, projected, w.Config.AgentDir); err != nil {
+		s.outcome = &TurnSettle{Kind: TurnFailed, Text: "Could not persist turn event: " + err.Error()}
 		w.Mu.Unlock()
 		return false
 	}
@@ -388,11 +388,13 @@ func errorHoldMessage(messages []json.RawMessage) string {
 	return ""
 }
 func hasErrorMessage(messages []json.RawMessage) bool { return errorHoldMessage(messages) != "" }
-func persistProjectedEvent(c *SessionCore, e engineEventProjection, agentDir string) bool {
+func persistProjectedEvent(c *SessionCore, e engineEventProjection, agentDir string) error {
 	switch e.Kind {
 	case "user_message", "assistant_message", "tool_result_message":
 		if c.Store != nil {
-			_, _ = c.Store.PersistEntry("message", map[string]json.RawMessage{"message": e.Message}, NowISO())
+			if _, err := c.Store.PersistEntry("message", map[string]json.RawMessage{"message": e.Message}, NowISO()); err != nil {
+				return err
+			}
 		}
 	case "tool_execution_start":
 		id := rawStringValue(e.Fields["toolCallId"])
@@ -407,7 +409,7 @@ func persistProjectedEvent(c *SessionCore, e engineEventProjection, agentDir str
 		if c.Store != nil {
 			_, err := c.Store.PersistEntry("model_change", map[string]json.RawMessage{"provider": e.Fields["provider"], "modelId": e.Fields["modelId"]}, NowISO())
 			if err != nil {
-				return false
+				return err
 			}
 		}
 	case "compaction":
@@ -469,9 +471,7 @@ func persistProjectedEvent(c *SessionCore, e engineEventProjection, agentDir str
 			"usage", "harnessDigest", "harnessStateFingerprint", "remote",
 		}, NowISO())
 		if err != nil {
-			log.Printf("beehive: manual compaction persistence failed: %v", err)
-			c.ResetCompactionClock(nil)
-			break
+			return err
 		}
 		c.ResetCompactionClock(&id)
 	case "custom_message":
@@ -484,15 +484,19 @@ func persistProjectedEvent(c *SessionCore, e engineEventProjection, agentDir str
 				if _, ok := fields["details"]; !ok {
 					fields["details"] = mustJSON(nil)
 				}
-				_, _ = c.Store.persistEntryOrdered("custom_message", fields, []string{"customType", "content", "display", "details"}, NowISO())
+				if _, err := c.Store.persistEntryOrdered("custom_message", fields, []string{"customType", "content", "display", "details"}, NowISO()); err != nil {
+					return err
+				}
 			default:
-				_, _ = c.Store.PersistEntry("custom", fields, NowISO())
+				if _, err := c.Store.PersistEntry("custom", fields, NowISO()); err != nil {
+					return err
+				}
 			}
 		}
 	case "goal_update":
 		c.PersistGoalState(e.Fields["goal"])
 	}
-	return true
+	return nil
 }
 
 func framesForEvent(e engineEventProjection) []json.RawMessage {
