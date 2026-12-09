@@ -20,7 +20,7 @@ func TestHostReplyStaysWithOriginalKernelAfterReplacement(t *testing.T) {
 	original := make(chan json.RawMessage, 1)
 	replacement := make(chan json.RawMessage, 1)
 	i.writeProtocolFrame = func(frame json.RawMessage) error { original <- frame; return nil }
-	i.startHostRequest("request", json.RawMessage(`{"type":"fake"}`))
+	i.startHostRequest("request", json.RawMessage(`{"type":"fake"}`), i.currentGeneration())
 	<-entered
 	i.guardedMu.Lock()
 	i.writeProtocolFrame = func(frame json.RawMessage) error { replacement <- frame; return nil }
@@ -57,7 +57,7 @@ func TestShutdownDrainsHostRequestPastOneSecond(t *testing.T) {
 			return json.RawMessage(`null`), nil
 		})
 		i := NewInner(KernelManagerOptions{HostHandlers: handlers})
-		i.startHostRequest("request", json.RawMessage(`{"type":"fake"}`))
+		i.startHostRequest("request", json.RawMessage(`{"type":"fake"}`), i.currentGeneration())
 		<-entered
 		done := make(chan bool, 1)
 		go func() { done <- i.performShutdown(KernelShutdownOptions{DrainHostRequests: true}) }()
@@ -84,8 +84,8 @@ func TestHostReplySerialization(t *testing.T) {
 	i := NewInner(KernelManagerOptions{HostHandlers: handlers})
 	frames := make(chan json.RawMessage, 2)
 	i.writeProtocolFrame = func(frame json.RawMessage) error { frames <- frame; return nil }
-	i.startHostRequest("success\u2028\\u2029", json.RawMessage(`{"type":"fake"}`))
-	i.startHostRequest("failure", json.RawMessage(`{"type":"missing"}`))
+	i.startHostRequest("success\u2028\\u2029", json.RawMessage(`{"type":"fake"}`), i.currentGeneration())
+	i.startHostRequest("failure", json.RawMessage(`{"type":"missing"}`), i.currentGeneration())
 	i.hostRequests.Wait()
 	got := map[string]string{}
 	for range 2 {

@@ -7,8 +7,12 @@ import (
 	"time"
 )
 
-func (i *Inner) startHostRequest(requestID string, data json.RawMessage) {
+func (i *Inner) startHostRequest(requestID string, data json.RawMessage, generation uint64) {
 	i.guardedMu.Lock()
+	if i.guarded.lifecycle.generation() != generation {
+		i.guardedMu.Unlock()
+		return
+	}
 	if _, ok := i.handledHostRequestIDs[requestID]; ok {
 		i.guardedMu.Unlock()
 		return
