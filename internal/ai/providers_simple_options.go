@@ -3,7 +3,6 @@ package ai
 import (
 	"fmt"
 	"math"
-	"strings"
 )
 
 const RequestMaxTokensCap uint64 = 32000
@@ -105,8 +104,6 @@ func adjustMaxTokensForThinking(baseMax *uint64, modelMax uint64, level ModelThi
 	}
 	return AdjustMaxTokensForThinking(*baseMax, modelMax, level, custom)
 }
-func isAnthropicClaudeModel(m *Model) bool { return isAnthropicClaudeForBudget(m) }
-
 func EffectiveRequestMaxTokens(model *Model, level ModelThinkingLevel) uint64 {
 	base := DefaultRequestMaxTokens(*model)
 	if base == nil || *base == 0 {
@@ -119,8 +116,6 @@ func EffectiveRequestMaxTokens(model *Model, level ModelThinkingLevel) uint64 {
 	switch model.Api {
 	case APIAnthropicMessages:
 		fold = !supportsAdaptiveThinking(model.ID)
-	case "bedrock":
-		fold = isAnthropicClaudeModel(model) && !supportsBedrockAdaptiveThinking(model.ID, &model.Name)
 	}
 	if !fold {
 		return *base
@@ -138,9 +133,3 @@ func firstBudget(a, b *uint64) *uint64 {
 	return b
 }
 func uint64Ptr(v uint64) *uint64 { return &v }
-
-func isAnthropicClaudeForBudget(m *Model) bool {
-	id := strings.ToLower(m.ID)
-	name := strings.ToLower(m.Name)
-	return strings.Contains(id, "anthropic.claude") || strings.Contains(id, "anthropic/claude") || strings.Contains(name, "anthropic.claude") || strings.Contains(name, "anthropic/claude") || strings.Contains(name, "claude")
-}
