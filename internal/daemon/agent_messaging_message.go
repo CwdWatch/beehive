@@ -169,6 +169,9 @@ func (c *LinkAgentMessageController) Family() ([]core.AgentFamilyMember, error) 
 		if childAt >= 0 {
 			child := children[childAt]
 			children = append(children[:childAt], children[childAt+1:]...)
+			if memberName == nil && child.SessionName != "" {
+				memberName = &child.SessionName
+			}
 			id := child.ActiveSessionID
 			if id == "" {
 				id = child.ChildID
