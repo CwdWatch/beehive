@@ -1,2 +1,3 @@
 - Fixed Go daemon goal persistence, agent activity, roster and service-tier selection, plus Python kernel checkpoints, startup diagnostics, skill dependencies, workflows, and heartbeat creation; also fixed the Compact button, typed slash commands, and command palette dispatch.
 - Simplified the web UI: the + button starts a session at once, home is a single message box with recent sessions, tool steps fold into one row, and session settings save on change behind an Advanced section. Session subagent depth, auto-compaction, model scope and working folder now survive daemon restarts.
+- Fixed large image attachments closing the web connection, the settings gear menu running off screen, and the transcript jumping while the agent works.

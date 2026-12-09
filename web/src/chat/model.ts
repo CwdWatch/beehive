@@ -35,7 +35,9 @@ export function groupToolRuns(messages: Msg[]): { messages: Msg[]; steps: number
     const blocks = Array.isArray(message.content) ? message.content : [];
     const calls = message.role === "assistant" && !message.stopReason?.match(/error|aborted/) && blocks.every((b) => b.type === "toolCall" || b.type === "thinking") ? blocks.filter((b) => b.type === "toolCall").length : 0;
     const last = groups[groups.length - 1];
-    if (calls) {
+    const thinkingOnly = message.role === "assistant" && blocks.length > 0 && blocks.every((b) => b.type === "thinking" || (b.type === "text" && !b.text?.trim()));
+    if (thinkingOnly && last?.steps) last.messages.push(message);
+    else if (calls) {
       if (last?.steps) { last.messages.push(message); last.steps += calls; }
       else groups.push({ messages: [message], steps: calls });
     } else if (message.role === "toolResult" && last?.steps) last.messages.push(message);

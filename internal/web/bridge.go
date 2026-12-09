@@ -75,17 +75,30 @@ func (s *appState) bridge(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 	}()
+	var message []byte
 	for {
-		op, p, e := readFrame(rw.Reader)
+		op, fin, p, e := readFrame(rw.Reader)
 		if e != nil {
 			return
 		}
 		switch op {
-		case 1:
-			var compact bytes.Buffer
-			if json.Compact(&compact, p) != nil {
+		case 0, 1:
+			// Browsers split large messages (an attached image) into continuation frames.
+			if op == 1 {
+				message = nil
+			}
+			message = append(message, p...)
+			if len(message) > maxWebSocketMessage {
 				return
 			}
+			if !fin {
+				continue
+			}
+			var compact bytes.Buffer
+			if json.Compact(&compact, message) != nil {
+				return
+			}
+			message = nil
 			compact.WriteByte('\n')
 			if _, e = io.Copy(daemon, &compact); e != nil {
 				return
@@ -105,45 +118,48 @@ func (s *appState) bridge(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 }
-func readFrame(r io.Reader) (byte, []byte, error) {
+const maxWebSocketMessage = 100 << 20
+
+func readFrame(r io.Reader) (byte, bool, []byte, error) {
 	var h [2]byte
 	if _, e := io.ReadFull(r, h[:]); e != nil {
-		return 0, nil, e
+		return 0, false, nil, e
 	}
 	op := h[0] & 15
+	fin := h[0]&0x80 != 0
 	n := uint64(h[1] & 127)
 	if n == 126 {
 		var b [2]byte
 		if _, e := io.ReadFull(r, b[:]); e != nil {
-			return 0, nil, e
+			return 0, false, nil, e
 		}
 		n = uint64(binary.BigEndian.Uint16(b[:]))
 	} else if n == 127 {
 		var b [8]byte
 		if _, e := io.ReadFull(r, b[:]); e != nil {
-			return 0, nil, e
+			return 0, false, nil, e
 		}
 		n = binary.BigEndian.Uint64(b[:])
 	}
-	if n > 100<<20 {
-		return 0, nil, fmt.Errorf("websocket frame too large")
+	if n > maxWebSocketMessage {
+		return 0, false, nil, fmt.Errorf("websocket frame too large")
 	}
 	var mask [4]byte
 	if h[1]&128 != 0 {
 		if _, e := io.ReadFull(r, mask[:]); e != nil {
-			return 0, nil, e
+			return 0, false, nil, e
 		}
 	}
 	p := make([]byte, int(n))
 	if _, e := io.ReadFull(r, p); e != nil {
-		return 0, nil, e
+		return 0, false, nil, e
 	}
 	if h[1]&128 != 0 {
 		for i := range p {
 			p[i] ^= mask[i%4]
 		}
 	}
-	return op, p, nil
+	return op, fin, p, nil
 }
 func writeFrame(w io.Writer, op byte, p []byte) error {
 	h := []byte{0x80 | op}

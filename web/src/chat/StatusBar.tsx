@@ -1,7 +1,7 @@
 import { lazy, Suspense, useEffect, useRef, useState, type ReactNode } from "react";
 import { formatCount, contextPercent, formatCost, modelLabel, usageTotals } from "./model";
 import { ModelPicker } from "./panels";
-import { abortCompaction, compactNow, cycleDetail, setThinking, useChat } from "./store";
+import { setThinking, useChat } from "./store";
 const SessionSettings = lazy(() => import("./SessionSettings").then((m) => ({ default: m.SessionSettings })));
 
 const LEVELS = ["off", "minimal", "low", "medium", "high", "xhigh", "max"];
@@ -34,7 +34,6 @@ const Item = ({ active, onClick, children }: { active?: boolean; onClick: () => 
 
 export function StatusBar() {
   const data = useChat((s) => s.data);
-  const detail = useChat((s) => s.detail);
   const state = data.state;
   const [picker, setPicker] = useState(false);
   const [options, setOptions] = useState(false);
@@ -63,17 +62,7 @@ export function StatusBar() {
         <span className={`px-1 ${pctTone}`} title={`${state.contextUsage ? `${formatCount(state.contextUsage.tokens)} / ${formatCount(state.contextUsage.contextWindow)} tokens` : "Context usage unknown"} · ${formatCost(totals.cost)} · tier ${state.serviceTier ?? "default"}`}>
           ctx {pct === null ? "–" : `${pct.toFixed(0)}%`}
         </span>
-        <Menu label="Session settings and details" button={<span aria-hidden>⚙</span>}>
-          {(close) => (
-            <div className="w-56 space-y-2 p-2 text-[12px]">
-              {reasoning ? <div className="flex flex-wrap gap-1 sm:hidden">{levels.map((level) => <button key={level} type="button" className="bh-btn" onClick={() => { void setThinking(level); close(); }}>{level}</button>)}</div> : null}
-              <div className="text-dim">{formatCount(totals.input)} in · {formatCount(totals.output)} out · {formatCost(totals.cost)}</div>
-              <button type="button" className="bh-btn" onClick={() => { close(); setOptions(true); }}>Session settings</button>
-              {state.isCompacting ? <button type="button" className="bh-btn" onClick={() => { close(); void abortCompaction(); }}>Stop compaction</button> : <button type="button" className="bh-btn" onClick={() => { close(); void compactNow(); }}>Compact</button>}
-              <button type="button" className="bh-btn" onClick={cycleDetail}>Detail {["▫", "◪", "▣"][detail]}</button>
-            </div>
-          )}
-        </Menu>
+        <button type="button" aria-label="Session settings" title="Session settings" className="rounded px-1.5 py-0.5 text-xs hover:bg-selected" onClick={() => setOptions(true)}>⚙</button>
       </div>
       {picker ? <ModelPicker onClose={() => setPicker(false)} /> : null}
       {options ? <Suspense fallback={null}><SessionSettings onClose={() => setOptions(false)} onPickModel={() => setPicker(true)} /></Suspense> : null}

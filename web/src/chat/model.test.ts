@@ -21,6 +21,15 @@ it("keeps mixed assistant text visible while grouping its tool calls", () => {
   expect(groups[0].messages[0].content).toEqual([{ type: "thinking", thinking: "hmm" }, { type: "text", text: "Checking" }]);
 });
 
+it("keeps a streaming thinking-only step inside the running group", () => {
+  const messages = [
+    { role: "assistant", content: [{ type: "toolCall", id: "1" }] },
+    { role: "toolResult", toolCallId: "1" },
+    { role: "assistant", content: [{ type: "thinking", thinking: "next" }] },
+  ];
+  expect(groupToolRuns(messages)).toEqual([{ messages, steps: 1 }]);
+});
+
 const assistant = (text: string) => ({ role: "assistant", content: [{ type: "text", text }] });
 
 describe("applySessionEvent", () => {

@@ -2,7 +2,6 @@ import { useEffect } from "react";
 import { wire } from "../wire";
 import { useConnectionStatus } from "../wire/useWire";
 import "./chat.css";
-import { EmptySessionComposer } from "../app/EmptySessionComposer";
 import { Composer } from "./Composer";
 import { StatusBar } from "./StatusBar";
 import { Transcript } from "./Transcript";
@@ -16,7 +15,6 @@ export function SessionView({ activeSessionId }: { activeSessionId: string }) {
   const attach = useChat((s) => s.attach);
   const error = useChat((s) => s.attachError);
   const name = useChat((s) => s.data.state.sessionName);
-  const empty = useChat((s) => !s.data.messages.length && !s.data.live && !s.data.historyBeforeEntryId);
   const connection = useConnectionStatus();
   useChatHotkeys();
 
@@ -52,12 +50,10 @@ export function SessionView({ activeSessionId }: { activeSessionId: string }) {
     <div className="flex h-full min-h-0 flex-col">
       {connection !== "ready" ? <div className="bg-tool-error px-4 py-1 text-center text-xs text-warning">Reconnecting to the Beehive daemon…</div> : null}
       <GoalBar />
-      {attach === "attaching" ? <div className="grid flex-1 place-items-center text-muted"><span className="bh-pulse">Loading session…</span></div>
-        : empty ? <div className="flex flex-1 justify-center px-4 pt-[30vh]"><EmptySessionComposer activeSessionId={activeSessionId} /></div>
-        : <Transcript />}
+      {attach === "attaching" ? <div className="grid flex-1 place-items-center text-muted"><span className="bh-pulse">Loading session…</span></div> : <Transcript />}
       <SidePane />
       <QueuePanel />
-      {empty && attach !== "attaching" ? null : <Composer key={activeSessionId} />}
+      <Composer key={activeSessionId} />
       <StatusBar />
       <InfoModal />
       {attach === "closed" ? <div className="bg-tool-error px-4 py-1 text-center text-xs text-error">This session is closed.</div> : null}

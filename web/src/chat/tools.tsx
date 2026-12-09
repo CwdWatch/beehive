@@ -136,7 +136,7 @@ export function ToolCard({ call, exec, result, detail }: { call: { id: string; n
 
 function BashCard({ args, view, state, detail }: { args: any; view: ResultView | null; state: "running" | "done" | "error"; detail: DetailLevel }) {
   const text = resultText(view);
-  const [open, toggle] = useOpen(state === "running" && text.trim() !== "", detail, 2);
+  const [open, toggle] = useOpen(false, detail, 2);
   return (
     <Frame
       name="bash"
@@ -156,7 +156,7 @@ function BashCard({ args, view, state, detail }: { args: any; view: ResultView |
 function PythonCard({ args, view, state, detail }: { args: any; view: ResultView | null; state: "running" | "done" | "error"; detail: DetailLevel }) {
   const details = view?.details ?? {};
   const diffs: { path: string; diff: string }[] = Array.isArray(details.diffs) ? details.diffs.filter((d: any) => d?.path && d?.diff) : [];
-  const [open, toggle] = useOpen(state === "running", detail, 2);
+  const [open, toggle] = useOpen(false, detail, 2);
   const code = String(args.code ?? args.source ?? "");
   const first = code.split("\n").find((l) => l.trim()) ?? "python";
   const text = resultText(view);

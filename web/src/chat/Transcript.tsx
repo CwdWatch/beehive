@@ -379,6 +379,12 @@ export function Transcript() {
     return () => window.removeEventListener("bh:chat-follow", onJump);
   }, []);
 
+  const live = data.live;
+  const foldLive = !!live && Array.isArray(live.content) && live.content.every((b: Block) => b.type === "thinking" || b.type === "toolCall" || (b.type === "text" && !b.text?.trim()));
+  const visible = data.messages.slice(hidden);
+  const groups = groupToolRuns(foldLive ? [...visible, live] : visible);
+  const busy = !!data.state.isStreaming;
+
   const onScroll = () => {
     const el = ref.current!;
     const near = el.scrollHeight - el.scrollTop - el.clientHeight < 80;
@@ -405,9 +411,13 @@ export function Transcript() {
               {loadingOlder ? "Loading earlier messages…" : "Load earlier messages"}
             </button>
           ) : null}
-          {groupToolRuns(data.messages.slice(hidden)).map((group, i) => {
+          {groups.map((group, i) => {
             if (!group.steps) return group.messages.map((m) => <Row key={keyOf(m, hidden + i)} m={m} results={results} data={data} detail={detail} />);
-            const running = [...group.messages].reverse().find((m) => toolIds(m).some((id) => data.tools[id]?.status === "running"));
+            // The trailing run of a busy turn keeps showing its latest step, so the layout does not jump as steps finish.
+            const trailing = busy && i === groups.length - 1;
+            const running = trailing
+              ? [...group.messages].reverse().find((m) => m.role === "assistant" && toolIds(m).length)
+              : [...group.messages].reverse().find((m) => toolIds(m).some((id) => data.tools[id]?.status === "running"));
             const first = group.messages[0].timestamp;
             const last = group.messages[group.messages.length - 1].timestamp;
             const names = [...new Set(group.messages.flatMap((m) => Array.isArray(m.content) ? m.content.filter((b) => b.type === "toolCall" && b.name).map((b) => b.name!) : []))];
@@ -418,7 +428,7 @@ export function Transcript() {
               {running ? <Row m={running} results={results} data={data} detail={detail} /> : null}
             </div>;
           })}
-          {data.live ? <AssistantBody message={data.live} results={results} data={data} detail={detail} streaming /> : null}
+          {data.live && !foldLive ? <AssistantBody message={data.live} results={results} data={data} detail={detail} streaming /> : null}
           <Working data={data} />
         </div>
       </div>

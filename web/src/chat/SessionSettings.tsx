@@ -9,8 +9,8 @@ import { Disclosure } from "../panels/ui/Disclosure";
 import { Badge, ErrorLine, Spinner, Toggle } from "../panels/ui/bits";
 import { useAsync } from "../panels/useAsync";
 import { toast, errorText } from "../panels/toasts";
-import { modelLabel } from "./model";
-import { setServiceTier, setSessionOption, setThinking, useChat } from "./store";
+import { formatCost, formatCount, modelLabel, usageTotals } from "./model";
+import { abortCompaction, compactNow, cycleDetail, setServiceTier, setSessionOption, setThinking, useChat } from "./store";
 
 const LEVELS = ["off", "minimal", "low", "medium", "high", "xhigh", "max"];
 const TIERS: [string, string][] = [["default", "Default"], ["auto", "Auto"], ["flex", "Flex"], ["priority", "Priority (fast)"]];
@@ -41,6 +41,9 @@ const Select = ({ label, value, options, onChange }: { label: string; value: str
 export function SessionSettings({ onClose, onPickModel }: { onClose: () => void; onPickModel: () => void }) {
   const activeSessionId = useChat((s) => s.activeSessionId) ?? "";
   const state = useChat((s) => s.data.state);
+  const messages = useChat((s) => s.data.messages);
+  const detail = useChat((s) => s.detail);
+  const totals = usageTotals(messages);
   const [segments, setSegments] = useState(false);
   const [advancedTarget, setAdvancedTarget] = useState<HTMLDivElement | null>(null);
   const levels: string[] = Array.isArray(state.availableThinkingLevels) && state.availableThinkingLevels.length ? state.availableThinkingLevels : LEVELS;
@@ -48,6 +51,11 @@ export function SessionSettings({ onClose, onPickModel }: { onClose: () => void;
 
   return (
     <Sheet title="Session settings" onClose={onClose}>
+      <div className="flex items-center gap-2 border-b border-line pb-2 text-xs text-dim">
+        <span className="flex-1">{formatCount(totals.input)} in · {formatCount(totals.output)} out · {formatCost(totals.cost)}</span>
+        {state.isCompacting ? <button type="button" className="bh-btn" onClick={() => void abortCompaction()}>Stop compaction</button> : <button type="button" className="bh-btn" onClick={() => { onClose(); void compactNow(); }}>Compact</button>}
+        <button type="button" className="bh-btn" title="Transcript detail" onClick={cycleDetail}>Detail {["▫", "◪", "▣"][detail]}</button>
+      </div>
       <Group title="Model">
         <Row label="Model"><button className="bh-btn font-mono" onClick={() => { onClose(); onPickModel(); }}>{modelLabel(state)}</button></Row>
         <Row label="Thinking">{(save) => <Select label="Thinking" value={state.thinkingLevel ?? "off"} options={levels.map((l) => [l, l])} onChange={(level) => save(setThinking(level))} />}</Row>

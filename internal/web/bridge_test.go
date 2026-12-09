@@ -19,7 +19,7 @@ func TestWebSocketFrameRoundTrip(t *testing.T) {
 	if err := writeFrame(&b, 1, payload); err != nil {
 		t.Fatal(err)
 	}
-	op, got, err := readFrame(&b)
+	op, _, got, err := readFrame(&b)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -63,17 +63,36 @@ func TestBridgeForwardsJSONAndClosesOnDaemonDisconnect(t *testing.T) {
 	if err := writeFrame(client, 1, []byte("{\n \"type\": \"resync\"\n}")); err != nil {
 		t.Fatal(err)
 	}
-	line, err := bufio.NewReader(daemon).ReadString('\n')
+	daemonReader := bufio.NewReader(daemon)
+	line, err := daemonReader.ReadString('\n')
 	if err != nil || line != "{\"type\":\"resync\"}\n" {
 		t.Fatalf("daemon got %q, %v", line, err)
 	}
+	// A large browser message arrives as a text frame plus continuation frames.
+	for i, part := range []string{`{"type":`, `"pro`, `mpt"}`} {
+		op := byte(0)
+		if i == 0 {
+			op = 1
+		}
+		header := []byte{op, byte(len(part))}
+		if i == 2 {
+			header[0] |= 0x80
+		}
+		if _, err := client.Write(append(header, part...)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	line, err = daemonReader.ReadString('\n')
+	if err != nil || line != "{\"type\":\"prompt\"}\n" {
+		t.Fatalf("daemon got fragmented message %q, %v", line, err)
+	}
 	fmt.Fprint(daemon, "\r\n{\"event\":1}\r\n")
-	op, payload, err := readFrame(reader)
+	op, _, payload, err := readFrame(reader)
 	if err != nil || op != 1 || string(payload) != `{"event":1}` {
 		t.Fatalf("frame %d %q: %v", op, payload, err)
 	}
 	daemon.Close()
-	if _, _, err := readFrame(reader); err == nil {
+	if _, _, _, err := readFrame(reader); err == nil {
 		t.Fatal("websocket remained open after daemon disconnected")
 	} else if ne, ok := err.(net.Error); ok && ne.Timeout() {
 		t.Fatal("websocket did not close after daemon disconnected")
