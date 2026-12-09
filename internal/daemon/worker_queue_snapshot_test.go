@@ -5,7 +5,10 @@ import (
 	"fmt"
 	"path/filepath"
 	"reflect"
+	"runtime"
+	"strings"
 	"testing"
+	"time"
 )
 
 func TestQueueAdmissionsRefuseFailedCheckpoint(t *testing.T) {
@@ -52,6 +55,49 @@ func TestPromptRefusesFailedQueueCheckpoint(t *testing.T) {
 	}
 	if len(w.Core.Steering) != 0 {
 		t.Fatalf("failed admission left queued work: %+v", w.Core.Steering)
+	}
+}
+
+func TestUpdateSnapshotDoesNotOverwriteNewerQueue(t *testing.T) {
+	dir := t.TempDir()
+	w := NewWorker(WorkerConfig{ActiveSessionID: "active", RecoveryJournalPath: filepath.Join(dir, "recovery")}, nil)
+	w.Core.Created = true
+	journal, err := w.recoveryJournalLocked()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer w.closeRecoveryJournal()
+	w.recoveryMu.Lock()
+	done := make(chan DaemonResponse, 1)
+	go func() { done <- w.HandleUpdateSnapshot() }()
+	// Wait until the snapshot request is blocked on the held recovery lock.
+	deadline := time.Now().Add(time.Second)
+	for {
+		buf := make([]byte, 1<<20)
+		stack := string(buf[:runtime.Stack(buf, true)])
+		if strings.Contains(stack, "(*Worker).HandleUpdateSnapshot") && strings.Contains(stack, "sync.runtime_SemacquireMutex") {
+			break
+		}
+		if time.Now().After(deadline) {
+			w.recoveryMu.Unlock()
+			t.Fatal("snapshot did not reach recovery lock")
+		}
+		runtime.Gosched()
+	}
+	w.Mu.Lock()
+	w.Core.Steering = []QueuedItem{{Message: "new input", Priority: PriorityHuman}}
+	err = w.recordInboxQueue(journal, "steer_queued", true, w.Core.Steering, w.Core.FollowUp)
+	w.Mu.Unlock()
+	w.recoveryMu.Unlock()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if result := <-done; !result.Success {
+		t.Fatalf("snapshot failed: %+v", result)
+	}
+	steering, _, _, err := restoreQueueSnapshot(journal, "active")
+	if err != nil || len(steering) != 1 || steering[0].Message != "new input" {
+		t.Fatalf("new input lost: %+v, %v", steering, err)
 	}
 }
 

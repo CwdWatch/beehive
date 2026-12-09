@@ -1073,6 +1073,7 @@ func (w *Worker) HandleUpdateSnapshot() DaemonResponse {
 	if err := w.requireCreated(command); err != nil {
 		return responseFailure(nil, command, err.Error(), nil)
 	}
+	w.recoveryMu.Lock()
 	core := w.Snapshot()
 	var sessionID any
 	var sessionFile any
@@ -1081,7 +1082,6 @@ func (w *Worker) HandleUpdateSnapshot() DaemonResponse {
 		sessionFile = core.Store.Path
 	}
 	if w.Config.RecoveryJournalPath != "" {
-		w.recoveryMu.Lock()
 		journal, err := w.recoveryJournalLocked()
 		ephemeral := !w.recoveryJournalReady && journal != nil
 		if err == nil && journal != nil {
@@ -1094,11 +1094,12 @@ func (w *Worker) HandleUpdateSnapshot() DaemonResponse {
 				err = closeErr
 			}
 		}
-		w.recoveryMu.Unlock()
 		if err != nil {
+			w.recoveryMu.Unlock()
 			return responseFailure(nil, command, err.Error(), nil)
 		}
 	}
+	w.recoveryMu.Unlock()
 	messages := func(items []QueuedItem) []string {
 		out := make([]string, 0, len(items))
 		for _, item := range items {
