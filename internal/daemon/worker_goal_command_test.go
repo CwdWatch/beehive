@@ -48,7 +48,11 @@ func TestAssembledWorkerGoal(t *testing.T) {
 	t.Setenv("DO_NOT_TRACK", "1")
 	script := json.RawMessage(`{"engine":"faux","modelId":"goal-fixture","responses":["fixture response"]}`)
 	config := WorkerConfig{AgentDir: dir, Script: script}
-	worker := NewWorker(config, workerEngineFromConfig(config, nil))
+	built, err := workerEngineFromConfig(config, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	worker := NewWorker(config, built)
 	if err := worker.Start(context.Background()); err != nil {
 		t.Fatal(err)
 	}
