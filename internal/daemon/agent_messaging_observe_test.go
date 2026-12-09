@@ -60,3 +60,12 @@ func TestParseContextHealthRejectsMalformedOptionalFields(t *testing.T) {
 		t.Fatal("negative context percentage accepted")
 	}
 }
+
+func TestPassiveObserveSummaryHasNoActiveSessionID(t *testing.T) {
+	id := FamilyIdentity{ActiveSessionID: "parent-active", SessionID: "parent"}
+	rows := []any{map[string]any{"id": "child-session", "sessionId": "child-session", "parentSessionId": "parent"}}
+	summaries := summariesFromRoster(rows, id, nil, nil)
+	if len(summaries) != 1 || summaries[0].Status != core.AgentFamilyInactive || summaries[0].ActiveSessionID != nil {
+		t.Fatalf("passive session advertised as active: %#v", summaries)
+	}
+}

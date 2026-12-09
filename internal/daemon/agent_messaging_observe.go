@@ -417,7 +417,11 @@ func summariesFromRoster(sessions []any, id FamilyIdentity, childIDs []string, d
 		if actions, ok := row["sessionActions"].(map[string]any); ok {
 			queued, _ = numberUint(actions["queuedCount"])
 		}
-		out = append(out, core.AgentObserveSummary{ActiveSessionID: &active, SessionID: nonemptyString(row["sessionId"]), SessionName: sessionName, Relationship: relationship, RuntimeKind: runtimePtr, CWD: stringPtr(row["cwd"]), Status: status, Activity: activity, IsCurrent: current, IsStreaming: streaming, IsCompacting: compacting, AttachedClients: attached, MessageCount: messageCount, QueuedCount: queued, IsSessionActive: sessionActive, ParentActiveSessionID: stringPtr(row["parentActiveSessionId"]), ParentSessionID: stringPtr(row["parentSessionId"]), RLMChildID: stringPtr(row["rlmChildId"]), FirstMessage: truncatePtr(row["firstMessage"], AgentObservePreviewMaxChars), SessionFile: sessionFile, Depth: depthPtr})
+		var activeSessionID *string
+		if hasLive {
+			activeSessionID = &active
+		}
+		out = append(out, core.AgentObserveSummary{ActiveSessionID: activeSessionID, SessionID: nonemptyString(row["sessionId"]), SessionName: sessionName, Relationship: relationship, RuntimeKind: runtimePtr, CWD: stringPtr(row["cwd"]), Status: status, Activity: activity, IsCurrent: current, IsStreaming: streaming, IsCompacting: compacting, AttachedClients: attached, MessageCount: messageCount, QueuedCount: queued, IsSessionActive: sessionActive, ParentActiveSessionID: stringPtr(row["parentActiveSessionId"]), ParentSessionID: stringPtr(row["parentSessionId"]), RLMChildID: stringPtr(row["rlmChildId"]), FirstMessage: truncatePtr(row["firstMessage"], AgentObservePreviewMaxChars), SessionFile: sessionFile, Depth: depthPtr})
 	}
 	return out
 }
