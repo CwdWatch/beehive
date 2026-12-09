@@ -2,6 +2,7 @@ package core
 
 import (
 	"encoding/json"
+	"strings"
 	"testing"
 
 	"github.com/csmoke66/beehive/internal/types"
@@ -21,7 +22,7 @@ func TestStripJSONCommentsPreservesStrings(t *testing.T) {
 }
 
 func TestLoadCustomModelsUsesProviderDefaultsAndExplicitLimits(t *testing.T) {
-	content := `{"providers":{"vendor":{"models":[
+	content := `{"providers":{"openai":{"models":[
 		{"id":"configured","input":["text","image","video"],"maxTokens":65536,"thinkingLevelMap":{"off":null,"xhigh":"xhigh"}},
 		{"id":"defaulted"}
 	]}}}`
@@ -50,7 +51,7 @@ func TestLoadCustomModelsUsesProviderDefaultsAndExplicitLimits(t *testing.T) {
 }
 
 func TestLoadCustomModelsValidatesCustomProvidersAndCollectsOverrides(t *testing.T) {
-	content := `{"providers":{"custom":{"baseUrl":"http://localhost/v1","apiKey":"local","api":"openai-completions","authHeader":false,"headers":{"X-Provider":"provider"},"compat":{"supportsStore":true},"modelOverrides":{"m":{"name":"Renamed"}},"models":[{"id":"m","headers":{"X-Model":"model"}}]}}}`
+	content := `{"providers":{"openai":{"baseUrl":"http://localhost/v1","apiKey":"local","api":"openai-completions","authHeader":false,"headers":{"X-Provider":"provider"},"compat":{"supportsStore":true},"modelOverrides":{"m":{"name":"Renamed"}},"models":[{"id":"m","headers":{"X-Model":"model"}}]}}}`
 	result := LoadCustomModels(content, func(string) bool { return false }, nil)
 	if result.Error != nil {
 		t.Fatal(*result.Error)
@@ -58,14 +59,14 @@ func TestLoadCustomModelsValidatesCustomProvidersAndCollectsOverrides(t *testing
 	if len(result.Models) != 1 || result.Models[0].Name != "m" || result.Models[0].Headers["X-Model"] != "model" {
 		t.Fatalf("custom model not loaded: %+v", result.Models)
 	}
-	requestConfig := result.ProviderRequestConfigs["custom"]
+	requestConfig := result.ProviderRequestConfigs["openai"]
 	if requestConfig.APIKey == nil || *requestConfig.APIKey != "local" || requestConfig.AuthHeader == nil || *requestConfig.AuthHeader || requestConfig.Headers["X-Provider"] != "provider" {
 		t.Fatalf("provider request auth config was not collected: %+v", requestConfig)
 	}
-	if result.ProviderOverrides["custom"].Compat == nil || result.ModelOverrides["custom"]["m"].Name == nil || *result.ModelOverrides["custom"]["m"].Name != "Renamed" {
+	if result.ProviderOverrides["openai"].Compat == nil || result.ModelOverrides["openai"]["m"].Name == nil || *result.ModelOverrides["openai"]["m"].Name != "Renamed" {
 		t.Fatalf("provider/model overrides were lost: %+v", result)
 	}
-	missingKey := LoadCustomModels(`{"providers":{"custom":{"baseUrl":"http://localhost/v1","models":[{"id":"m","api":"openai-completions"}]}}}`, func(string) bool { return false }, nil)
+	missingKey := LoadCustomModels(`{"providers":{"openai":{"baseUrl":"http://localhost/v1","models":[{"id":"m","api":"openai-completions"}]}}}`, func(string) bool { return false }, nil)
 	if missingKey.Error == nil {
 		t.Fatal("custom provider without apiKey was accepted")
 	}
@@ -114,6 +115,13 @@ func TestModelOverrideDoesNotMarkUnconfiguredMaxTokens(t *testing.T) {
 	got := ApplyModelOverride(&base, &ModelOverride{Name: customModelStringPointer("new")})
 	if got.MaxTokens != 65_536 || got.MaxTokensExplicit {
 		t.Fatalf("unrelated override changed max-token explicitness: %+v", got)
+	}
+}
+
+func TestRemovedProviderConfigIsRejected(t *testing.T) {
+	result := LoadCustomModels(`{"providers":{"google":{"baseUrl":"https://example.com","apiKey":"key","api":"openai-completions","models":[{"id":"model"}]}}}`, nil, nil)
+	if result.Error == nil || !strings.Contains(*result.Error, "google") || !strings.Contains(*result.Error, "no longer supported") {
+		t.Fatalf("expected clear removed-provider error, got %+v", result)
 	}
 }
 
