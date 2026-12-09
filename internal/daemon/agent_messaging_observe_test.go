@@ -69,3 +69,13 @@ func TestPassiveObserveSummaryHasNoActiveSessionID(t *testing.T) {
 		t.Fatalf("passive session advertised as active: %#v", summaries)
 	}
 }
+
+func TestObserveTargetMatchesHistoricalSessionAlias(t *testing.T) {
+	identity := FamilyIdentity{ActiveSessionID: "self", SessionID: "self-session"}
+	rows := []any{map[string]any{"id": "child-session", "sessionId": "child-session", "parentSessionId": "self-session", "aliases": []any{"old-active"}}}
+	summaries := summariesFromRoster(rows, identity, nil, nil)
+	target, err := findObserveTarget(summaries, "old-active")
+	if err != nil || target == nil || target.SessionID != "child-session" {
+		t.Fatalf("historical selector not resolved: %#v, %v", target, err)
+	}
+}

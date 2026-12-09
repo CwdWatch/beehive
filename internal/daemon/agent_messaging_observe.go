@@ -417,11 +417,19 @@ func summariesFromRoster(sessions []any, id FamilyIdentity, childIDs []string, d
 		if actions, ok := row["sessionActions"].(map[string]any); ok {
 			queued, _ = numberUint(actions["queuedCount"])
 		}
+		var aliases []string
+		if values, ok := row["aliases"].([]any); ok {
+			for _, value := range values {
+				if alias := nonemptyString(value); alias != "" {
+					aliases = append(aliases, alias)
+				}
+			}
+		}
 		var activeSessionID *string
 		if hasLive {
 			activeSessionID = &active
 		}
-		out = append(out, core.AgentObserveSummary{ActiveSessionID: activeSessionID, SessionID: nonemptyString(row["sessionId"]), SessionName: sessionName, Relationship: relationship, RuntimeKind: runtimePtr, CWD: stringPtr(row["cwd"]), Status: status, Activity: activity, IsCurrent: current, IsStreaming: streaming, IsCompacting: compacting, AttachedClients: attached, MessageCount: messageCount, QueuedCount: queued, IsSessionActive: sessionActive, ParentActiveSessionID: stringPtr(row["parentActiveSessionId"]), ParentSessionID: stringPtr(row["parentSessionId"]), RLMChildID: stringPtr(row["rlmChildId"]), FirstMessage: truncatePtr(row["firstMessage"], AgentObservePreviewMaxChars), SessionFile: sessionFile, Depth: depthPtr})
+		out = append(out, core.AgentObserveSummary{ActiveSessionID: activeSessionID, SessionID: nonemptyString(row["sessionId"]), SelectorAliases: aliases, SessionName: sessionName, Relationship: relationship, RuntimeKind: runtimePtr, CWD: stringPtr(row["cwd"]), Status: status, Activity: activity, IsCurrent: current, IsStreaming: streaming, IsCompacting: compacting, AttachedClients: attached, MessageCount: messageCount, QueuedCount: queued, IsSessionActive: sessionActive, ParentActiveSessionID: stringPtr(row["parentActiveSessionId"]), ParentSessionID: stringPtr(row["parentSessionId"]), RLMChildID: stringPtr(row["rlmChildId"]), FirstMessage: truncatePtr(row["firstMessage"], AgentObservePreviewMaxChars), SessionFile: sessionFile, Depth: depthPtr})
 	}
 	return out
 }
@@ -440,7 +448,11 @@ func findObserveTarget(rows []core.AgentObserveSummary, target string) (*core.Ag
 	}
 	matches := []core.AgentObserveSummary{}
 	for _, row := range rows {
-		if row.ActiveSessionID != nil && selectorMatches(*row.ActiveSessionID, target) || selectorMatches(row.SessionID, target) || row.SessionName != nil && *row.SessionName == target || row.RLMChildID != nil && *row.RLMChildID == target {
+		matched := row.ActiveSessionID != nil && selectorMatches(*row.ActiveSessionID, target) || selectorMatches(row.SessionID, target) || row.SessionName != nil && *row.SessionName == target || row.RLMChildID != nil && *row.RLMChildID == target
+		for _, alias := range row.SelectorAliases {
+			matched = matched || alias == target
+		}
+		if matched {
 			matches = append(matches, row)
 		}
 	}
