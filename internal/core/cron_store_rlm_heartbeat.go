@@ -134,7 +134,6 @@ func (s *AgentCronJobStore) DeleteRlmHeartbeat(activeSessionID, id string, now u
 			job.UpdatedAt = nowISO
 			copy := *job
 			deleted = &copy
-			break
 		}
 		return nil
 	})
