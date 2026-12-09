@@ -21,3 +21,4 @@
 - Fixed the heartbeat list showing "0 runs · next now" after a heartbeat ran; it now refreshes with the run count and next run time.
 - Workers keep the previous run's stderr log after a relaunch and print every goroutine stack on SIGUSR1, so a hung session can be diagnosed without killing it.
 - Fixed sessions coming back under an older active id after a daemon restart when several worker records existed for the same session; the newest is kept and older ids still reach the session.
+- A worker whose turn writes nothing for 15 minutes now logs a goroutine dump to its stderr log, so hangs leave evidence.

@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"os"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -219,6 +220,7 @@ func (w *Worker) Start(ctx context.Context) error {
 		})
 		spawn_inbox_reminder(runCtx, engine, w)
 		go w.runGoalWatchdog(runCtx, engine)
+		go w.watchForStalledTurn(runCtx, os.Stderr)
 	}
 	return nil
 }
