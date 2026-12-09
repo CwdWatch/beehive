@@ -86,7 +86,7 @@ func (f *e2eFixture) command(cmd map[string]any) map[string]any {
 }
 func TestE2EWorkersMessaging(t *testing.T) {
 	requests := make(chan string, 32)
-	var spawnOnce, blockOnce, goalOnce, slashBusyOnce, goalAPIOnce, siblingSetupOnce, siblingSendOnce atomic.Bool
+	var spawnOnce, blockOnce, goalOnce, slashBusyOnce, goalAPIOnce, siblingSetupOnce, siblingSendOnce, siblingPromptOnce atomic.Bool
 	var goalAPITarget atomic.Value
 	goalChildStarted := make(chan struct{}, 1)
 	releaseGoalChild := make(chan struct{})
@@ -151,6 +151,13 @@ print("PYGOAL" + "SUCCESS")
 			code := `await rlm.spawn("SIBLING_IDLE_1", name="sib-first", model="local/text"); await rlm.spawn("SIBLING_IDLE_2", name="sib-second", model="local/text")`
 			args, _ := json.Marshal(map[string]any{"code": code})
 			event, _ := json.Marshal(map[string]any{"id": "fixture", "choices": []any{map[string]any{"index": 0, "delta": map[string]any{"tool_calls": []any{map[string]any{"index": 0, "id": "call_siblings", "type": "function", "function": map[string]any{"name": "python_repl", "arguments": string(args)}}}}, "finish_reason": "tool_calls"}}})
+			fmt.Fprintf(w, "data: %s\n\ndata: [DONE]\n\n", event)
+			return
+		}
+		if strings.Contains(string(body), "SIBLING_SESSION_PROMPT_FIXTURE") && siblingPromptOnce.CompareAndSwap(false, true) {
+			code := `await rlm.session.prompt("sib-second", "SESSION_NAME_DELIVERED")`
+			args, _ := json.Marshal(map[string]any{"code": code})
+			event, _ := json.Marshal(map[string]any{"id": "fixture", "choices": []any{map[string]any{"index": 0, "delta": map[string]any{"tool_calls": []any{map[string]any{"index": 0, "id": "call_sibling_prompt", "type": "function", "function": map[string]any{"name": "python_repl", "arguments": string(args)}}}}, "finish_reason": "tool_calls"}}})
 			fmt.Fprintf(w, "data: %s\n\ndata: [DONE]\n\n", event)
 			return
 		}
@@ -366,36 +373,44 @@ print("PYGOAL" + "SUCCESS")
 		}
 		restart(t)
 		first := reopen(firstPath)
-		f.command(map[string]any{"type": "prompt_and_wait", "activeSessionId": id(first), "message": "SIBLING_SEND_FIXTURE"})
-		deadline := time.NewTimer(15 * time.Second)
-		defer deadline.Stop()
-		var lastSender string
-		for {
-			select {
-			case request := <-requests:
-				var body struct {
-					Messages []struct {
-						Role    string          `json:"role"`
-						Content json.RawMessage `json:"content"`
-					} `json:"messages"`
-				}
-				if json.Unmarshal([]byte(request), &body) == nil {
-					for _, message := range body.Messages {
-						if message.Role == "user" && strings.Contains(string(message.Content), "PASSIVE_SIBLING_DELIVERED") {
-							return
+		waitForRecipient := func(marker string) {
+			t.Helper()
+			deadline := time.NewTimer(15 * time.Second)
+			defer deadline.Stop()
+			var lastSender string
+			for {
+				select {
+				case request := <-requests:
+					var body struct {
+						Messages []struct {
+							Role    string          `json:"role"`
+							Content json.RawMessage `json:"content"`
+						} `json:"messages"`
+					}
+					if json.Unmarshal([]byte(request), &body) == nil {
+						for _, message := range body.Messages {
+							if message.Role == "user" && strings.Contains(string(message.Content), marker) {
+								return
+							}
 						}
 					}
+					if strings.Contains(request, "SIBLING_SEND_FIXTURE") {
+						lastSender = request
+					}
+				case <-deadline.C:
+					if len(lastSender) > 8000 {
+						lastSender = lastSender[len(lastSender)-8000:]
+					}
+					t.Fatalf("recipient did not receive %s; sender request tail: %s", marker, lastSender)
 				}
-				if strings.Contains(request, "SIBLING_SEND_FIXTURE") {
-					lastSender = request
-				}
-			case <-deadline.C:
-				if len(lastSender) > 8000 {
-					lastSender = lastSender[len(lastSender)-8000:]
-				}
-				t.Fatalf("passive sibling did not receive message; sender request tail: %s", lastSender)
 			}
 		}
+		f.command(map[string]any{"type": "prompt_and_wait", "activeSessionId": id(first), "message": "SIBLING_SESSION_PROMPT_FIXTURE"})
+		waitForRecipient("SESSION_NAME_DELIVERED")
+		restart(t)
+		first = reopen(firstPath)
+		f.command(map[string]any{"type": "prompt_and_wait", "activeSessionId": id(first), "message": "SIBLING_SEND_FIXTURE"})
+		waitForRecipient("PASSIVE_SIBLING_DELIVERED")
 	})
 	f.t = t
 	t.Run("restart and messaging", func(t *testing.T) {
