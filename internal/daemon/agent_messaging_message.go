@@ -132,16 +132,22 @@ func (c *LinkAgentMessageController) Family() ([]core.AgentFamilyMember, error) 
 	for _, value := range sessions {
 		row, ok := value.(map[string]any)
 		if !ok {
-			continue
+			return nil, fmt.Errorf("Supervisor returned invalid agent family roster row")
 		}
 		active := nonemptyString(row["activeSessionId"])
 		if active == "" {
 			active = nonemptyString(row["id"])
 		}
-		if active == "" || active == c.ActiveSessionID {
+		sessionID := nonemptyString(row["sessionId"])
+		if active == "" {
+			active = sessionID
+		}
+		if active == "" {
+			return nil, fmt.Errorf("Supervisor returned invalid agent family roster row")
+		}
+		if active == c.ActiveSessionID {
 			continue
 		}
-		sessionID := nonemptyString(row["sessionId"])
 		name := nonemptyString(row["sessionName"])
 		var memberName *string
 		if name != "" {

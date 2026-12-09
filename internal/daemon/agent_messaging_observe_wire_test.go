@@ -73,3 +73,11 @@ func TestObserveRecentMessagesIncludesToolNames(t *testing.T) {
 		t.Fatalf("tool name missing: %#v", got.Messages)
 	}
 }
+
+func TestFamilyRejectsMalformedRosterRows(t *testing.T) {
+	observer := observeFixture(t, map[string]any{"sessions": []any{"not a session"}}, nil)
+	controller := &LinkAgentMessageController{Link: observer.Link, ActiveSessionID: observer.ActiveSessionID, Summary: observer.OwnSummary, OwnSummary: observer.SummaryMu}
+	if _, err := controller.Family(); err == nil {
+		t.Fatal("malformed family row silently accepted")
+	}
+}
