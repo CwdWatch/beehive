@@ -66,4 +66,51 @@ func TestRLMMaxDepthGlobalSettingsThroughCommand(t *testing.T) {
 			t.Fatalf("%s: settings %#v, want %#v", tc.raw, settings, wantSettings)
 		}
 	}
+	newEngine, err := NewAgentSessionEngine(AgentEngineConfig{CWD: t.TempDir(), AgentDir: dir})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := newEngine.ConfigureRLMIdentity(RlmSessionIdentity{}); err != nil {
+		t.Fatal(err)
+	}
+	if got, want := newEngine.RLMMaxDepthStatus(), map[string]any{"maxDepth": uint32(5), "source": "global"}; !reflect.DeepEqual(got, want) {
+		t.Fatalf("new session: got %#v, want %#v", got, want)
+	}
+}
+
+func TestRLMMaxDepthSurvivesWorkerRestart(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "session.jsonl")
+	if err := os.WriteFile(path, []byte(`{"type":"session","version":3,"id":"session-1","timestamp":"2026-01-01T00:00:00.000Z","cwd":"/tmp"}`+"\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	store, err := OpenSessionFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	engine, err := NewAgentSessionEngine(AgentEngineConfig{CWD: dir, AgentDir: dir})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := engine.ConfigureRLMIdentity(RlmSessionIdentity{SessionFile: &path}); err != nil {
+		t.Fatal(err)
+	}
+	worker := NewWorker(WorkerConfig{ActiveSessionID: "active", AgentDir: dir}, engine)
+	worker.Core.Created = true
+	worker.Core.Store = store
+	worker.installWorkerEngineWiring(engine)
+	response := worker.DispatchCommand(context.Background(), "set_rlm_max_depth", json.RawMessage(`{"maxDepth":7}`))
+	if !response.Success {
+		t.Fatalf("set depth: %v", response.Error)
+	}
+	reopened, err := NewAgentSessionEngine(AgentEngineConfig{CWD: dir, AgentDir: dir})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := reopened.ConfigureRLMIdentity(RlmSessionIdentity{SessionFile: &path}); err != nil {
+		t.Fatal(err)
+	}
+	if got, want := reopened.RLMMaxDepthStatus(), map[string]any{"maxDepth": uint32(7), "source": "chat"}; !reflect.DeepEqual(got, want) {
+		t.Fatalf("reopened: got %#v, want %#v", got, want)
+	}
 }

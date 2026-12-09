@@ -18,6 +18,15 @@ type kernelCronBinding struct{ activeSessionID, sessionID, sessionFile, cwd stri
 
 // PersistMaxDepthState writes the durable setting or parks it for lazy adoption.
 func (e *AgentSessionEngine) PersistMaxDepthState(maxDepth uint64) {
+	if path := e.SessionFile(); path != nil && *path != "" {
+		if persist := e.WorkerCallbacks().PersistQuotaEntry; persist != nil {
+			payload, _ := json.Marshal(map[string]uint64{"maxDepth": maxDepth})
+			if err := persist(*path, maxDepthStateEntry, payload); err != nil {
+				log.Printf("beehive: failed to persist %s: %v", maxDepthStateEntry, err)
+			}
+			return
+		}
+	}
 	if handles := e.LiveHandles(); handles != nil && handles.Goal.Session != nil {
 		payload, _ := json.Marshal(map[string]uint64{"maxDepth": maxDepth})
 		handles.GoalPersistenceMu.Lock()
