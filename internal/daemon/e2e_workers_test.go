@@ -27,7 +27,31 @@ func TestMain(m *testing.M) {
 		}
 		os.Exit(0)
 	}
-	os.Exit(m.Run())
+	code := m.Run()
+	killTestWorkers()
+	os.Exit(code)
+}
+
+// killTestWorkers stops worker processes the end-to-end test leaves behind; workers outlive a
+// graceful daemon restart by design, so no supervisor owns them at the end.
+func killTestWorkers() {
+	procs, _ := filepath.Glob("/proc/[0-9]*/cmdline")
+	for _, proc := range procs {
+		cmdline, err := os.ReadFile(proc)
+		if err != nil || string(cmdline) != os.Args[0]+"\x00worker\x00" {
+			continue
+		}
+		var pid int
+		if _, err := fmt.Sscanf(proc, "/proc/%d/cmdline", &pid); err == nil {
+			_ = syscall.Kill(pid, syscall.SIGKILL)
+			for {
+				if alive, err := IsProcessAlive(uint32(pid)); err != nil || !alive {
+					break
+				}
+				time.Sleep(10 * time.Millisecond)
+			}
+		}
+	}
 }
 
 type e2eFixture struct {
@@ -152,7 +176,15 @@ func TestE2EWorkersMessaging(t *testing.T) {
 		cancel()
 		<-done
 	}
-	t.Cleanup(func() { stop() })
+	t.Cleanup(func() {
+		stop()
+		killTestWorkers()
+		// Kernels of killed workers may still be exiting; remove the tree once they stop writing.
+		deadline := time.Now().Add(5 * time.Second)
+		for os.RemoveAll(dir) != nil && time.Now().Before(deadline) {
+			time.Sleep(50 * time.Millisecond)
+		}
+	})
 	var conn net.Conn
 	deadline := time.After(10 * time.Second)
 	for conn == nil {
