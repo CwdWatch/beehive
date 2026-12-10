@@ -84,24 +84,9 @@ func (s *GoalState) UnmarshalJSON(raw []byte) error {
 			return fmt.Errorf("goal state field %s cannot be null", field)
 		}
 	}
-	// encoding/json matches struct fields case-insensitively; serde does not.
-	// Keep only the exact field names before decoding the captured state.
-	for key := range fields {
-		switch key {
-		case "active", "status", "goalId", "objective", "tokenBudget", "tokensUsed",
-			"timeUsedSeconds", "continuationsUsed", "createdAt", "noProgressStreak",
-			"noProgressTurnMs", "updatedAt", "lastReason", "lastError":
-		default:
-			delete(fields, key)
-		}
-	}
-	filtered, err := json.Marshal(fields)
-	if err != nil {
-		return err
-	}
 	type alias GoalState
 	value := alias(EmptyGoalState())
-	if err := json.Unmarshal(filtered, &value); err != nil {
+	if _, err := decodeExactFlattened(raw, &value, "active", "status", "goalId", "objective", "tokenBudget", "tokensUsed", "timeUsedSeconds", "continuationsUsed", "createdAt", "noProgressStreak", "noProgressTurnMs", "updatedAt", "lastReason", "lastError"); err != nil {
 		return err
 	}
 	*s = GoalState(value)

@@ -24,7 +24,7 @@ func (v *DaemonReplayInfo) UnmarshalJSON(raw []byte) error {
 	}
 	type alias DaemonReplayInfo
 	var decoded alias
-	if _, err := decodeWorkerFlattened(raw, &decoded, "status", "toSequence", "fromSequence", "fromCursor", "toCursor", "reason"); err != nil {
+	if _, err := decodeExactFlattened(raw, &decoded, "status", "toSequence", "fromSequence", "fromCursor", "toCursor", "reason"); err != nil {
 		return err
 	}
 	switch decoded.Status {
@@ -46,7 +46,7 @@ func (v *DaemonResumeCursor) UnmarshalJSON(raw []byte) error {
 	}
 	type alias DaemonResumeCursor
 	var decoded alias
-	if _, err := decodeWorkerFlattened(raw, &decoded, "activeSessionId", "generation", "sequence", "eventSequence"); err != nil {
+	if _, err := decodeExactFlattened(raw, &decoded, "activeSessionId", "generation", "sequence", "eventSequence"); err != nil {
 		return err
 	}
 	*v = DaemonResumeCursor(decoded)
@@ -72,7 +72,7 @@ func (v *DaemonEventCursor) UnmarshalJSON(raw []byte) error {
 	}
 	type alias DaemonEventCursor
 	var decoded alias
-	if _, err := decodeWorkerFlattened(raw, &decoded, "generation", "sequence"); err != nil {
+	if _, err := decodeExactFlattened(raw, &decoded, "generation", "sequence"); err != nil {
 		return err
 	}
 	*v = DaemonEventCursor(decoded)
