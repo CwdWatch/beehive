@@ -3,6 +3,7 @@ package core
 import (
 	"encoding/json"
 	"path/filepath"
+	"sync"
 	"testing"
 )
 
@@ -26,6 +27,7 @@ func TestSessionSubagentPolicyPreservesExplicitEmptyAllowlist(t *testing.T) {
 
 func TestSessionSubagentPolicyEditsPersistIndependently(t *testing.T) {
 	root := t.TempDir()
+	t.Setenv("BEEHIVE_CODING_AGENT_DIR", root)
 	log := filepath.Join(root, "sessions", "root.jsonl")
 	if _, err := SetSubagentModelSelectors(log, []string{"provider/model"}); err != nil {
 		t.Fatal(err)
@@ -44,7 +46,9 @@ func TestSessionSubagentPolicyEditsPersistIndependently(t *testing.T) {
 }
 
 func TestWorkflowPolicyIsWriteOnce(t *testing.T) {
-	log := filepath.Join(t.TempDir(), "sessions", "root.jsonl")
+	home := t.TempDir()
+	t.Setenv("BEEHIVE_CODING_AGENT_DIR", home)
+	log := filepath.Join(home, "sessions", "root.jsonl")
 	policy := WorkflowRunPolicy{RunnerModel: "provider/model", AllowedModels: []string{}, Effort: nil}
 	if err := SetWorkflowPolicy(log, policy); err != nil {
 		t.Fatal(err)
@@ -55,5 +59,30 @@ func TestWorkflowPolicyIsWriteOnce(t *testing.T) {
 	}
 	if err = SetWorkflowPolicy(log, policy); err == nil {
 		t.Fatal("second write unexpectedly succeeded")
+	}
+}
+func TestSubagentPolicyConcurrentUpdates(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("BEEHIVE_CODING_AGENT_DIR", home)
+	log := filepath.Join(home, "sessions", "root.jsonl")
+	effort := ThinkingLevelSetting("low")
+	var wg sync.WaitGroup
+	errs := make(chan error, 2)
+	wg.Add(2)
+	go func() { defer wg.Done(); _, err := SetSubagentModels(log, []string{"model"}); errs <- err }()
+	go func() { defer wg.Done(); _, err := SetSubagentEffort(log, &effort); errs <- err }()
+	wg.Wait()
+	close(errs)
+	for err := range errs {
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	got, err := LoadSessionSubagentPolicy(log)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(got.AllowedModels) != 1 || got.AllowedModels[0] != "model" || got.Effort == nil || *got.Effort != effort {
+		t.Fatalf("lost update: %#v", got)
 	}
 }

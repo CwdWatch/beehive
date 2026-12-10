@@ -1,13 +1,12 @@
 package core
 
 import (
+	"database/sql"
 	"encoding/json"
+	"errors"
 	"fmt"
-	"os"
 	"path/filepath"
 	"strings"
-
-	"github.com/csmoke66/beehive/internal/types"
 )
 
 type PromptSegmentState string
@@ -38,13 +37,19 @@ func OpenSessionPrompt(base SystemPromptBreakdown, artifacts string) (*SessionPr
 	s := &SessionPrompt{base: base, edits: promptEdits{map[string]*string{}, map[string]string{}}}
 	if artifacts != "" {
 		s.path = filepath.Join(artifacts, "prompt-segments.json")
-		b, e := os.ReadFile(s.path)
-		if e == nil {
-			if e = json.Unmarshal(b, &s.edits); e != nil {
-				return nil, fmt.Errorf("read prompt segments from %s: %w", s.path, e)
+		store, err := DefaultTranscripts()
+		if err != nil {
+			return nil, err
+		}
+		var data string
+		err = store.d.QueryRow(`SELECT edits FROM session_prompt_segments WHERE session_id = ?`, SessionIDFromRef(filepath.Base(artifacts))).Scan(&data)
+		if err != nil && !errors.Is(err, sql.ErrNoRows) {
+			return nil, err
+		}
+		if err == nil {
+			if err := json.Unmarshal([]byte(data), &s.edits); err != nil {
+				return nil, err
 			}
-		} else if !os.IsNotExist(e) {
-			return nil, fmt.Errorf("open %s: %w", s.path, e)
 		}
 	}
 	if s.edits.Defaults == nil {
@@ -187,10 +192,12 @@ func (s *SessionPrompt) Edit(e PromptSegmentEdit) error {
 		if err != nil {
 			return err
 		}
-		if err := AtomicWrite(s.path, types.LiteralSerdeJSONEscapes(b)); err != nil {
+		store, err := DefaultTranscripts()
+		if err != nil {
 			return err
 		}
-		if err := SyncDirectory(filepath.Dir(s.path)); err != nil {
+		_, err = store.d.Exec(`INSERT INTO session_prompt_segments(session_id, edits) VALUES (?, ?) ON CONFLICT(session_id) DO UPDATE SET edits=excluded.edits`, SessionIDFromRef(filepath.Base(filepath.Dir(s.path))), string(b))
+		if err != nil {
 			return err
 		}
 	}

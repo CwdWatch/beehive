@@ -1,8 +1,9 @@
 package core
 
 import (
-	"os"
+	"context"
 	"path/filepath"
+	"strings"
 	"testing"
 )
 
@@ -10,6 +11,7 @@ import (
 // subagents although its root session had set a maximum depth of 1.
 func TestReopenedSubagentKeepsRootMaxDepth(t *testing.T) {
 	dir := t.TempDir()
+	t.Setenv("BEEHIVE_CODING_AGENT_DIR", dir)
 	root := filepath.Join(dir, "root.jsonl")
 	child := filepath.Join(dir, "child.jsonl")
 	rootRows := `{"type":"session","version":3,"id":"root","timestamp":"2026-01-01T00:00:00.000Z","cwd":"/work"}
@@ -17,10 +19,18 @@ func TestReopenedSubagentKeepsRootMaxDepth(t *testing.T) {
 `
 	childRows := `{"type":"session","version":3,"id":"child","timestamp":"2026-01-01T00:00:02.000Z","cwd":"/work","parentSession":"` + root + `","rlmDepth":1}
 `
-	if err := os.WriteFile(root, []byte(rootRows), 0o600); err != nil {
+	store, err := DefaultTranscripts()
+	if err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(child, []byte(childRows), 0o600); err != nil {
+	parts := strings.Split(strings.TrimSpace(rootRows), "\n")
+	if err := store.Create(context.Background(), "root", parts[0]); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.Append(context.Background(), "root", parts[1]); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.Create(context.Background(), "child", strings.TrimSpace(childRows)); err != nil {
 		t.Fatal(err)
 	}
 	depth, source := ResolveRlmMaxDepth(&child, nil, dir, dir)
