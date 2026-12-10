@@ -145,47 +145,6 @@ const SideQuestionStatusComplete = "complete"
 const SideQuestionStatusCancelled = "cancelled"
 const SideQuestionStatusError = "error"
 
-// SideQuestionOutcomeKind identifies how one side-question run ended.
-type SideQuestionOutcomeKind uint8
-
-const (
-	SideQuestionOutcomeComplete SideQuestionOutcomeKind = iota
-	SideQuestionOutcomeAborted
-	SideQuestionOutcomeFailed
-)
-
-// SideQuestionOutcome is the terminal state and partial answer of one side-question run.
-type SideQuestionOutcome struct {
-	Kind        SideQuestionOutcomeKind
-	AnswerText  string
-	FailureText string
-}
-
-// Answer returns the final or partial answer emitted by the run.
-func (o SideQuestionOutcome) Answer() string { return o.AnswerText }
-
-// ErrorMessage returns the failure text only for a failed run.
-func (o SideQuestionOutcome) ErrorMessage() *string {
-	if o.Kind != SideQuestionOutcomeFailed {
-		return nil
-	}
-	return &o.FailureText
-}
-
-// StatusString maps the terminal outcome to its wire status.
-func (o SideQuestionOutcome) StatusString() string {
-	switch o.Kind {
-	case SideQuestionOutcomeComplete:
-		return SideQuestionStatusComplete
-	case SideQuestionOutcomeAborted:
-		return SideQuestionStatusCancelled
-	case SideQuestionOutcomeFailed:
-		return SideQuestionStatusError
-	default:
-		return ""
-	}
-}
-
 // RlmSessionIdentity carries recursion and durable child provenance into a worker.
 type RlmSessionIdentity struct {
 	RLMDepth      uint32               `json:"rlmDepth"`

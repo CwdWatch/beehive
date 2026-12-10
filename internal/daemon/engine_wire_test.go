@@ -65,19 +65,3 @@ func TestAssistantSnapshotIntoWireUsesLoopAndRejectsInvalidJSON(t *testing.T) {
 		t.Fatalf("invalid loop payload %s", got)
 	}
 }
-
-func TestSideQuestionOutcomeExposesTerminalWireValues(t *testing.T) {
-	complete := SideQuestionOutcome{Kind: SideQuestionOutcomeComplete, AnswerText: "answer"}
-	if complete.Answer() != "answer" || complete.StatusString() != SideQuestionStatusComplete || complete.ErrorMessage() != nil {
-		t.Fatalf("complete outcome %#v", complete)
-	}
-	aborted := SideQuestionOutcome{Kind: SideQuestionOutcomeAborted, AnswerText: "partial"}
-	if aborted.Answer() != "partial" || aborted.StatusString() != SideQuestionStatusCancelled || aborted.ErrorMessage() != nil {
-		t.Fatalf("aborted outcome %#v", aborted)
-	}
-	failed := SideQuestionOutcome{Kind: SideQuestionOutcomeFailed, AnswerText: "partial", FailureText: "provider failed"}
-	errorMessage := failed.ErrorMessage()
-	if failed.Answer() != "partial" || failed.StatusString() != SideQuestionStatusError || errorMessage == nil || *errorMessage != "provider failed" {
-		t.Fatalf("failed outcome %#v, error %v", failed, errorMessage)
-	}
-}
