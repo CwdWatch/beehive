@@ -1,20 +1,37 @@
 package daemon
 
 import (
+	"context"
 	"encoding/json"
-	"os"
-	"path/filepath"
 	"reflect"
+	"strings"
 	"testing"
+
+	"github.com/csmoke66/beehive/internal/core"
 )
 
-func TestStreamFlatTreePreservesExactScalarNumbers(t *testing.T) {
-	path := filepath.Join(t.TempDir(), "tree.jsonl")
-	body := `{"type":"session","id":"session","timestamp":"2026-01-01T00:00:00Z","cwd":"/"}` + "\n" +
-		`{"type":"message","id":"row","timestamp":"2026-01-01T00:00:00Z","message":{"role":"user","content":"text","timestamp":9007199254740993}}` + "\n"
-	if err := os.WriteFile(path, []byte(body), 0600); err != nil {
+func seedStreamTranscript(t *testing.T, id, body string) {
+	t.Helper()
+	store, err := core.DefaultTranscripts()
+	if err != nil {
 		t.Fatal(err)
 	}
+	lines := strings.Split(strings.TrimSpace(body), "\n")
+	if err := store.Create(context.Background(), id, lines[0]); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.Append(context.Background(), id, lines[1:]...); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestStreamFlatTreePreservesExactScalarNumbers(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("BEEHIVE_CODING_AGENT_DIR", home)
+	path := "session"
+	body := `{"type":"session","id":"session","timestamp":"2026-01-01T00:00:00Z","cwd":"/"}` + "\n" +
+		`{"type":"message","id":"row","timestamp":"2026-01-01T00:00:00Z","message":{"role":"user","content":"text","timestamp":9007199254740993}}` + "\n"
+	seedStreamTranscript(t, path, body)
 	nodes, err := StreamFlatTree(path)
 	if err != nil {
 		t.Fatal(err)
@@ -36,13 +53,13 @@ func TestStreamFlatTreePreservesExactScalarNumbers(t *testing.T) {
 }
 
 func TestOpenPathToSkipsRowsWithoutLinkType(t *testing.T) {
-	path := filepath.Join(t.TempDir(), "session.jsonl")
+	home := t.TempDir()
+	t.Setenv("BEEHIVE_CODING_AGENT_DIR", home)
+	path := "session"
 	body := `{"type":"session","id":"session"}` + "\n" +
 		`{"id":"broken","parentId":null}` + "\n" +
 		`{"type":"message","id":"child","parentId":"broken","timestamp":"2026-01-01T00:00:00Z"}` + "\n"
-	if err := os.WriteFile(path, []byte(body), 0600); err != nil {
-		t.Fatal(err)
-	}
+	seedStreamTranscript(t, path, body)
 	store := &SessionFile{Path: path}
 	got, err := store.openPathTo("broken")
 	if err != nil {
@@ -56,16 +73,15 @@ func TestOpenPathToSkipsRowsWithoutLinkType(t *testing.T) {
 // Exercise the same persisted ancestry through full and windowed fork selection.
 func TestForkPathMatchesFullStoreAcrossBranchAndCompaction(t *testing.T) {
 	dir := t.TempDir()
-	path := filepath.Join(dir, "source.jsonl")
+	t.Setenv("BEEHIVE_CODING_AGENT_DIR", dir)
+	path := "source"
 	body := `{"type":"session","version":3,"id":"source","timestamp":"2026-01-01T00:00:00Z","cwd":"/"}` + "\n" +
 		`{"type":"message","id":"root","parentId":null,"timestamp":"2026-01-01T00:00:00Z","message":{"role":"user","content":"root"}}` + "\n" +
 		`{"type":"message","id":"abandoned","parentId":"root","timestamp":"2026-01-01T00:00:01Z","message":{"role":"assistant","content":"other branch"}}` + "\n" +
 		`{"type":"compaction","id":"compact","parentId":"root","timestamp":"2026-01-01T00:00:02Z","summary":"earlier work","firstKeptEntryId":"root","tokensBefore":100}` + "\n" +
 		`{"type":"message","id":"target","parentId":"compact","timestamp":"2026-01-01T00:00:03Z","message":{"role":"user","content":"continue"}}` + "\n" +
 		`{"type":"message","id":"later","parentId":"target","timestamp":"2026-01-01T00:00:04Z","message":{"role":"assistant","content":"later"}}` + "\n"
-	if err := os.WriteFile(path, []byte(body), 0600); err != nil {
-		t.Fatal(err)
-	}
+	seedStreamTranscript(t, path, body)
 	full, err := OpenSessionFile(path)
 	if err != nil {
 		t.Fatal(err)
