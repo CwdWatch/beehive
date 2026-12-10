@@ -180,9 +180,9 @@ func flushFullInbox(w *Worker, journal *WorkerRecoveryJournal, inbox *core.Sessi
 	if inbox == nil || journal == nil {
 		return false
 	}
-	return inbox.DeliverFullMailbox(func(text string) bool {
+	return inbox.DeliverFullMailbox(func(text string, messages []core.InboxMessage) bool {
 		row, _ := json.Marshal(core.CreateInboxNoticeRow(text, types.InboxNoticeClassArrival, uint64(time.Now().UnixMilli())))
-		item := QueuedItem{Message: text, Priority: PriorityPinned, Preview: inboxStringPtr("Full inbox: all messages"), CustomMessage: row, QueueVisible: w.Core.Busy, Policy: TurnInjected}
+		item := QueuedItem{InputIDs: inboxMailboxIDs(w.mailbox, messages), Message: text, Priority: PriorityPinned, Preview: inboxStringPtr("Full inbox: all messages"), CustomMessage: row, QueueVisible: w.Core.Busy, Policy: TurnInjected}
 		if w.Core.Busy {
 			item.Policy = TurnQueued
 		}
@@ -204,6 +204,44 @@ func flushFullInbox(w *Worker, journal *WorkerRecoveryJournal, inbox *core.Sessi
 	}) && accepted
 }
 
+func undeliveredInboxMessages(mailbox *core.Mailbox, messages []core.InboxMessage) []core.InboxMessage {
+	if mailbox == nil {
+		return messages
+	}
+	pending := make(map[string]bool)
+	for _, input := range mailbox.Pending() {
+		pending[input.ID] = true
+	}
+	filtered := make([]core.InboxMessage, 0, len(messages))
+	for _, message := range messages {
+		meta, _ := message.Meta.(map[string]any)
+		id, _ := meta["id"].(string)
+		if message.Class == core.InboxClassAgentMessage && id != "" && mailbox.Has(id) && !pending[id] {
+			continue
+		}
+		filtered = append(filtered, message)
+	}
+	return filtered
+}
+
+func inboxMailboxIDs(mailbox *core.Mailbox, messages []core.InboxMessage) []string {
+	if mailbox == nil {
+		return nil
+	}
+	var ids []string
+	for _, message := range messages {
+		if message.Class != core.InboxClassAgentMessage {
+			continue
+		}
+		meta, _ := message.Meta.(map[string]any)
+		id, _ := meta["id"].(string)
+		if id != "" && mailbox.Has(id) {
+			ids = append(ids, id)
+		}
+	}
+	return ids
+}
+
 // flushHighInbox checkpoints and delivers only high-priority unread bodies.
 // High priority uses steering at the next turn boundary, even when follow-up was requested.
 func flushHighInbox(w *Worker, journal *WorkerRecoveryJournal, inbox *core.SessionInbox) bool {
@@ -211,9 +249,9 @@ func flushHighInbox(w *Worker, journal *WorkerRecoveryJournal, inbox *core.Sessi
 	if inbox == nil || journal == nil {
 		return false
 	}
-	return inbox.DeliverHighMessages(func(text string) bool {
+	return inbox.DeliverHighMessages(func(text string, messages []core.InboxMessage) bool {
 		row, _ := json.Marshal(core.CreateInboxNoticeRow(text, types.InboxNoticeClassArrival, uint64(time.Now().UnixMilli())))
-		item := QueuedItem{Message: text, Priority: PriorityPinned, Preview: inboxStringPtr("High-priority inbox message"), CustomMessage: row, QueueVisible: w.Core.Busy, Policy: TurnInjected}
+		item := QueuedItem{InputIDs: inboxMailboxIDs(w.mailbox, messages), Message: text, Priority: PriorityPinned, Preview: inboxStringPtr("High-priority inbox message"), CustomMessage: row, QueueVisible: w.Core.Busy, Policy: TurnInjected}
 		if w.Core.Busy {
 			item.Policy = TurnQueued
 		}
@@ -287,12 +325,26 @@ func (w *Worker) admitInboxNotice(engine *AgentSessionEngine, inbox *core.Sessio
 			}
 		}
 	}
+	inputID, duplicate, err := w.acceptInboxInputLocked(notice, lane, withoutWake)
+	if err != nil {
+		engine.inboxMu.Unlock()
+		return false, fmt.Errorf("Could not persist agent message: %w", err)
+	}
+	if duplicate {
+		engine.inboxMu.Unlock()
+		return w.Core.Busy, nil
+	}
 	var message core.InboxMessage
 	if agentMessage {
 		var err error
 		message, err = inbox.PushDurable(notice, uint64(time.Now().UnixMilli()))
 		if err != nil {
 			engine.inboxMu.Unlock()
+			if inputID != "" {
+				if discardErr := w.mailbox.Discard(inputID); discardErr != nil {
+					return false, fmt.Errorf("Could not persist agent message: %v (mailbox rollback: %w)", err, discardErr)
+				}
+			}
 			return false, fmt.Errorf("Could not persist agent message: %w", err)
 		}
 	} else {
@@ -334,6 +386,7 @@ func (w *Worker) admitInboxNotice(engine *AgentSessionEngine, inbox *core.Sessio
 		}
 	}
 	batch, _ := engine.inboxArrivalBatch(inbox)
+	batch = undeliveredInboxMessages(w.mailbox, batch)
 	coalescing := false
 	for _, item := range append(append([]QueuedItem{}, w.Core.steeringItems()...), w.Core.followUpItems()...) {
 		if item.QueueKey != nil && *item.QueueKey == "inbox:arrival" {
@@ -366,7 +419,7 @@ func (w *Worker) admitInboxNotice(engine *AgentSessionEngine, inbox *core.Sessio
 	}
 	w.Core.setQueue(LaneSteering, removeInboxRows(w.Core.steeringItems(), "inbox:arrival"))
 	w.Core.setQueue(LaneFollowUp, removeInboxRows(w.Core.followUpItems(), "inbox:arrival"))
-	w.Core.Enqueue(lane, QueuedItem{Message: text, Priority: PriorityBackground, Preview: &preview, CustomMessage: custom, QueueKey: inboxStringPtr("inbox:arrival"), QueueVisible: visible, Policy: policy})
+	w.Core.Enqueue(lane, QueuedItem{InputIDs: inboxMailboxIDs(w.mailbox, batch), Message: text, Priority: PriorityBackground, Preview: &preview, CustomMessage: custom, QueueKey: inboxStringPtr("inbox:arrival"), QueueVisible: visible, Policy: policy})
 	if journal != nil {
 		_ = w.recordInboxQueue(journal, "steer_queued", true, w.Core.steeringItems(), w.Core.followUpItems())
 	}
@@ -399,8 +452,20 @@ func (w *Worker) AdmitClosedSessionInboxNotice(inbox *core.SessionInbox, engine 
 		return false, core.AssertAgentMessageQueueCapacity(pendingAgentMessages(count, w.Core.steeringItems(), w.Core.followUpItems()), core.DefaultAgentMessageMaxPendingPerSession)
 	}
 	queued := w.Core.Busy
+	inputID, duplicate, err := w.acceptInboxInputLocked(notice, LaneFollowUp, true)
+	if err != nil {
+		return false, fmt.Errorf("Could not persist agent message: %w", err)
+	}
+	if duplicate {
+		return queued, nil
+	}
 	if notice.Class == core.InboxClassAgentMessage {
 		if _, err := inbox.PushDurable(notice, uint64(time.Now().UnixMilli())); err != nil {
+			if inputID != "" {
+				if discardErr := w.mailbox.Discard(inputID); discardErr != nil {
+					return false, fmt.Errorf("Could not persist agent message: %v (mailbox rollback: %w)", err, discardErr)
+				}
+			}
 			return false, fmt.Errorf("Could not persist agent message: %w", err)
 		}
 	} else {

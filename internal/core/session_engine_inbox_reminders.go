@@ -92,7 +92,7 @@ func FullInboxMessageText(messages []InboxMessage) string {
 }
 
 // DeliverFullMailbox transfers the complete waiting batch only after acceptance.
-func (s *SessionInbox) DeliverFullMailbox(accept func(string) bool) bool {
+func (s *SessionInbox) DeliverFullMailbox(accept func(string, []InboxMessage) bool) bool {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	n := 0
@@ -105,7 +105,7 @@ func (s *SessionInbox) DeliverFullMailbox(accept func(string) bool) bool {
 		return false
 	}
 	text := fmt.Sprintf("[inbox full] Delivering all %d waiting messages directly:", len(s.state.Messages)) + FullInboxMessageText(s.state.Messages)
-	if !accept(text) {
+	if !accept(text, append([]InboxMessage(nil), s.state.Messages...)) {
 		return false
 	}
 	s.append(map[string]any{"kind": "drained"})
@@ -114,7 +114,7 @@ func (s *SessionInbox) DeliverFullMailbox(accept func(string) bool) bool {
 }
 
 // DeliverHighMessages transfers and selectively acknowledges urgent messages.
-func (s *SessionInbox) DeliverHighMessages(accept func(string) bool) bool {
+func (s *SessionInbox) DeliverHighMessages(accept func(string, []InboxMessage) bool) bool {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	high := []InboxMessage{}
@@ -126,7 +126,7 @@ func (s *SessionInbox) DeliverHighMessages(accept func(string) bool) bool {
 	if len(high) == 0 {
 		return false
 	}
-	if !accept(fmt.Sprintf("[inbox high] Delivering %d high-priority messages directly:", len(high)) + FullInboxMessageText(high)) {
+	if !accept(fmt.Sprintf("[inbox high] Delivering %d high-priority messages directly:", len(high))+FullInboxMessageText(high), high) {
 		return false
 	}
 	ids := []string{}

@@ -1,6 +1,7 @@
 package daemon
 
 import (
+	"encoding/json"
 	"errors"
 	"sync/atomic"
 
@@ -243,16 +244,47 @@ func (w *Worker) HandleAgentMessagesStatus() DaemonResponse {
 	return w.agentMessages.HandleStatus(true)
 }
 
+// withdrawAgentInputsLocked requires recoveryMu and the core lock.
+func (w *Worker) withdrawAgentInputsLocked() error {
+	if w.mailbox == nil {
+		return nil
+	}
+	var ids []string
+	for _, input := range w.mailbox.Pending() {
+		if input.Kind == "inbox" {
+			ids = append(ids, input.ID)
+			continue
+		}
+		if input.Kind == "queue" {
+			var record WorkerQueueItemRecord
+			if err := json.Unmarshal(input.Message, &record); err != nil {
+				return err
+			}
+			if queueItemFromRecord(record).AgentMessage != nil {
+				ids = append(ids, input.ID)
+			}
+		}
+	}
+	return w.mailbox.WithdrawMany(ids)
+}
+
 func (w *Worker) HandleAgentMessagesPause() DaemonResponse {
 	const command = "agent_messages_pause"
 	if err := w.requireCreated(command); err != nil {
 		return responseFailure(nil, command, err.Error(), nil)
 	}
 	inbox := w.agentMessageInbox()
+	w.recoveryMu.Lock()
 	w.lockCore()
+	if err := w.withdrawAgentInputsLocked(); err != nil {
+		w.unlockCore()
+		w.recoveryMu.Unlock()
+		return responseFailure(nil, command, "Could not persist agent-message withdrawal: "+err.Error(), nil)
+	}
 	w.agentMessages.Pause(w.Core, inbox, inboxArrivalQueueKey)
 	hasWork := len(w.Core.steeringItems()) > 0 || len(w.Core.followUpItems()) > 0
 	w.unlockCore()
+	w.recoveryMu.Unlock()
 	checkpointErr := w.checkpointQueueRecovery(QueueCheckpoint{Operation: "queue_purged"})
 	w.signalStateChanged()
 	if hasWork {
@@ -281,10 +313,17 @@ func (w *Worker) HandleAgentMessagesClear() DaemonResponse {
 		return responseFailure(nil, command, err.Error(), nil)
 	}
 	inbox := w.agentMessageInbox()
+	w.recoveryMu.Lock()
 	w.lockCore()
+	if err := w.withdrawAgentInputsLocked(); err != nil {
+		w.unlockCore()
+		w.recoveryMu.Unlock()
+		return responseFailure(nil, command, "Could not persist agent-message withdrawal: "+err.Error(), nil)
+	}
 	data := ClearQueuedAgentMessages(w.Core, inbox, inboxArrivalQueueKey)
 	hasWork := len(w.Core.steeringItems()) > 0 || len(w.Core.followUpItems()) > 0
 	w.unlockCore()
+	w.recoveryMu.Unlock()
 	checkpointErr := w.checkpointQueueRecovery(QueueCheckpoint{Operation: "queue_purged"})
 	w.signalStateChanged()
 	if hasWork {

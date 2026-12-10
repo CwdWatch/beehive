@@ -437,6 +437,167 @@ print("PYGOAL" + "SUCCESS")
 		row := f.command(map[string]any{"type": "create", "sessionPath": path, "config": map[string]any{"provider": "openai", "model": "text"}})
 		return row["data"].(map[string]any)
 	}
+	f.t = t
+	t.Run("low agent message retry after piggyback", func(t *testing.T) {
+		f.t = t
+		sender := create("low-agent-sender", nil)
+		receiver := create("low-agent-receiver", nil)
+		active := id(receiver)
+		path := receiver["sessionFile"].(string)
+		senderPath := sender["sessionFile"].(string)
+		send := func(senderID, receiverID string) {
+			f.command(map[string]any{"type": "send_message", "fromActiveSessionId": senderID, "targetActiveSessionId": receiverID, "messageId": "LOW_AGENT_ID", "message": "LOW_AGENT_MARKER", "priority": "low"})
+		}
+		send(id(sender), active)
+		f.command(map[string]any{"type": "prompt_and_wait", "activeSessionId": active, "message": "LOW_AGENT_READY"})
+		if nextRequestWith(t, requests, "LOW_AGENT_MARKER") == "" {
+			t.Fatal("low agent message not delivered with next turn")
+		}
+		f.command(map[string]any{"type": "send_message", "fromActiveSessionId": id(sender), "targetActiveSessionId": active, "message": "LOW_AGENT_NEXT"})
+		if nextRequestWith(t, requests, "LOW_AGENT_NEXT") == "" {
+			t.Fatal("next agent message did not arrive")
+		}
+		worker, err := supervisor.registry.Resolve(active)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := syscall.Kill(int(worker.DescriptorSnapshot().PID), syscall.SIGKILL); err != nil {
+			t.Fatal(err)
+		}
+		restart(t)
+		receiver, sender = reopen(path), reopen(senderPath)
+		active = id(receiver)
+		send(id(sender), active)
+		f.command(map[string]any{"type": "prompt_and_wait", "activeSessionId": active, "message": "LOW_AGENT_BARRIER"})
+		raw, err := os.ReadFile(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		count := 0
+		for _, line := range strings.Split(string(raw), "\n") {
+			var row struct {
+				Type    string          `json:"type"`
+				Content json.RawMessage `json:"content"`
+			}
+			if json.Unmarshal([]byte(line), &row) == nil && row.Type == "custom_message" && strings.Contains(string(row.Content), "LOW_AGENT_MARKER") {
+				count++
+			}
+		}
+		if count != 1 {
+			t.Fatalf("low message delivered %d times", count)
+		}
+	})
+	f.t = t
+	t.Run("cleared agent mailbox input does not replay", func(t *testing.T) {
+		f.t = t
+		sender := create("clear-agent-sender", nil)
+		receiver := create("clear-agent-receiver", nil)
+		active := id(receiver)
+		path := receiver["sessionFile"].(string)
+		f.command(map[string]any{"type": "acquire_session_input_pause", "activeSessionId": active, "leaseKey": "agent-clear"})
+		f.command(map[string]any{"type": "send_message", "fromActiveSessionId": id(sender), "targetActiveSessionId": active, "messageId": "AGENT_CLEAR_ID", "message": "AGENT_CLEAR_MARKER"})
+		f.command(map[string]any{"type": "agent_messages_clear", "activeSessionId": active})
+		worker, err := supervisor.registry.Resolve(active)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := syscall.Kill(int(worker.DescriptorSnapshot().PID), syscall.SIGKILL); err != nil {
+			t.Fatal(err)
+		}
+		restart(t)
+		receiver = reopen(path)
+		f.command(map[string]any{"type": "prompt_and_wait", "activeSessionId": id(receiver), "message": "AGENT_CLEAR_BARRIER"})
+		body := nextRequestWith(t, requests, "AGENT_CLEAR_BARRIER")
+		if strings.Contains(body, "AGENT_CLEAR_MARKER") {
+			t.Fatal("cleared agent message replayed after restart")
+		}
+	})
+	f.t = t
+	t.Run("agent mailbox recovers without inbox journal", func(t *testing.T) {
+		f.t = t
+		sender := create("mailbox-agent-sender", nil)
+		receiver := create("mailbox-agent-receiver", nil)
+		active := id(receiver)
+		path := receiver["sessionFile"].(string)
+		f.command(map[string]any{"type": "acquire_session_input_pause", "activeSessionId": active, "leaseKey": "agent-mailbox-recovery"})
+		f.command(map[string]any{"type": "send_message", "fromActiveSessionId": id(sender), "targetActiveSessionId": active, "messageId": "AGENT_RECOVER_ID", "message": "AGENT_RECOVER_MARKER"})
+		queue := f.command(map[string]any{"type": "get_queue", "activeSessionId": active})["data"].(map[string]any)
+		if len(queue["steering"].([]any)) == 0 {
+			t.Fatal("agent wake not queued")
+		}
+		worker, err := supervisor.registry.Resolve(active)
+		if err != nil {
+			t.Fatal(err)
+		}
+		descriptor := worker.DescriptorSnapshot()
+		if err := syscall.Kill(int(descriptor.PID), syscall.SIGKILL); err != nil {
+			t.Fatal(err)
+		}
+		restartAfterPrepared(t, stop, func(*Supervisor) {
+			if err := os.Remove(descriptor.RecoveryJournalPath); err != nil && !os.IsNotExist(err) {
+				t.Fatal(err)
+			}
+			artifact := core.SessionArtifactDirForLog(path)
+			if artifact == nil {
+				t.Fatal("session artifact directory unavailable")
+			}
+			if err := os.Remove(filepath.Join(*artifact, core.InboxJournalFile)); err != nil && !os.IsNotExist(err) {
+				t.Fatal(err)
+			}
+		})
+		receiver = reopen(path)
+		if nextRequestWith(t, requests, "AGENT_RECOVER_MARKER") == "" {
+			t.Fatal("mailbox input did not reach the model after restart")
+		}
+	})
+	f.t = t
+	t.Run("agent message retry after worker kill", func(t *testing.T) {
+		f.t = t
+		sender := create("retry-agent-sender", nil)
+		receiver := create("retry-agent-receiver", nil)
+		receiverPath := receiver["sessionFile"].(string)
+		senderPath := sender["sessionFile"].(string)
+		active := id(receiver)
+		send := func(senderID, receiverID string) {
+			f.command(map[string]any{"type": "send_message", "fromActiveSessionId": senderID, "targetActiveSessionId": receiverID, "messageId": "AGENT_RETRY_ID", "message": "AGENT_RETRY_MARKER"})
+		}
+		send(id(sender), active)
+		if nextRequestWith(t, requests, "AGENT_RETRY_MARKER") == "" {
+			t.Fatal("agent message did not reach the model")
+		}
+		f.command(map[string]any{"type": "prompt_and_wait", "activeSessionId": active, "message": "AGENT_RETRY_READY"})
+		worker, err := supervisor.registry.Resolve(active)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := syscall.Kill(int(worker.DescriptorSnapshot().PID), syscall.SIGKILL); err != nil {
+			t.Fatal(err)
+		}
+		restart(t)
+		receiver = reopen(receiverPath)
+		sender = reopen(senderPath)
+		active = id(receiver)
+		send(id(sender), active)
+		f.command(map[string]any{"type": "prompt_and_wait", "activeSessionId": active, "message": "AGENT_RETRY_BARRIER"})
+		transcript, err := os.ReadFile(receiverPath)
+		if err != nil {
+			t.Fatal(err)
+		}
+		count := 0
+		for _, line := range strings.Split(string(transcript), "\n") {
+			var row struct {
+				Type    string          `json:"type"`
+				Content json.RawMessage `json:"content"`
+			}
+			if json.Unmarshal([]byte(line), &row) == nil && row.Type == "custom_message" && strings.Contains(string(row.Content), "AGENT_RETRY_MARKER") {
+				count++
+			}
+		}
+		if count != 1 {
+			t.Fatalf("agent message delivered %d times", count)
+		}
+	})
+	f.t = t
 	t.Run("agent message remains in transcript after worker kill", func(t *testing.T) {
 		f.t = t
 		sender := create("agent-restart-sender", nil)

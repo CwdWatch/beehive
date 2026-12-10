@@ -2,6 +2,7 @@ package daemon
 
 import (
 	"context"
+	"crypto/sha256"
 	"encoding/json"
 	"fmt"
 	"os"
@@ -12,7 +13,7 @@ import (
 )
 
 // sendChildTurnNotice uses the ordinary agent-message path so the parent is woken.
-func sendChildTurnNotice(ctx context.Context, link *SupervisorLink, from, parent, answer string) error {
+func sendChildTurnNotice(ctx context.Context, link *SupervisorLink, from, parent, noticeID, answer string) error {
 	message := "Automatic child turn-end notice: the child finished its turn without sending a message to its parent."
 	if answer != "" {
 		message += "\nFinal assistant text: " + answer
@@ -25,7 +26,7 @@ func sendChildTurnNotice(ctx context.Context, link *SupervisorLink, from, parent
 		if parts > 1 {
 			part = fmt.Sprintf("Child turn-end notice, part %d/%d:\n%s\n[end of part]", i+1, parts, part)
 		}
-		if _, err := link.RequestSuccessContext(ctx, map[string]any{"type": "send_message", "targetActiveSessionId": parent, "fromActiveSessionId": from, "message": part, "agentOrigin": true}, 30*time.Second); err != nil {
+		if _, err := link.RequestSuccessContext(ctx, map[string]any{"type": "send_message", "targetActiveSessionId": parent, "fromActiveSessionId": from, "messageId": fmt.Sprintf("%s:%d", noticeID, i), "message": part, "agentOrigin": true}, 30*time.Second); err != nil {
 			return err
 		}
 	}
@@ -74,6 +75,10 @@ func (w *Worker) queueChildTurnNotice(ctx context.Context, recovery bool) {
 	}
 	store, from := w.Core.Store, w.Core.ActiveSessionID
 	turnID, answer, pending := pendingChildTurnNotice(store.Branch())
+	noticeID := "child-turn:" + store.Header.ID + ":" + turnID
+	if turnID == "" {
+		noticeID = fmt.Sprintf("%s:%x", noticeID, sha256.Sum256([]byte(answer)))
+	}
 	w.unlockCore()
 	if !pending && (recovery || strings.TrimSpace(answer) == "") {
 		return
@@ -82,7 +87,7 @@ func (w *Worker) queueChildTurnNotice(ctx context.Context, recovery bool) {
 		sent := false
 		for {
 			if !sent {
-				if err := sendChildTurnNotice(ctx, engine.link, from, parent, answer); err != nil {
+				if err := sendChildTurnNotice(ctx, engine.link, from, parent, noticeID, answer); err != nil {
 					fmt.Fprintf(os.Stderr, "bh-daemon: child turn-end notice delivery failed: %v\n", err)
 				} else {
 					sent = true

@@ -84,6 +84,28 @@ func TestInboxAdmissionRejectsPersistenceFailure(t *testing.T) {
 	}
 }
 
+func TestAgentInboxRefusesFailedMailboxAppend(t *testing.T) {
+	engine := &AgentSessionEngine{}
+	inbox := core.NewMemorySessionInbox()
+	engine.SetInbox(inbox)
+	worker := NewWorker(WorkerConfig{}, engine)
+	mailbox, err := core.OpenMailbox(filepath.Join(t.TempDir(), "mailbox"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	worker.mailbox = mailbox
+	if err := mailbox.Close(); err != nil {
+		t.Fatal(err)
+	}
+	notice := core.InboxNotice{Class: core.InboxClassAgentMessage, Text: "must persist", Meta: map[string]any{"id": "failed"}}
+	if _, err := worker.AdmitInboxNotice(inbox, engine, notice, LaneSteering, nil); err == nil {
+		t.Fatal("agent message accepted despite mailbox failure")
+	}
+	if count, _, _ := inbox.Count(); count != 0 {
+		t.Fatalf("failed message retained: %d", count)
+	}
+}
+
 func TestAgentInboxDeliveryResumesStoppedSession(t *testing.T) {
 	engine := &AgentSessionEngine{}
 	inbox := core.NewMemorySessionInbox()
@@ -244,7 +266,7 @@ func TestWorkerInboxReadReconcilesQueuedNotices(t *testing.T) {
 func TestSessionInboxDrainRunsHookAfterUnlock(t *testing.T) {
 	inbox := core.NewMemorySessionInbox()
 	called := false
-	inbox.SetReadHook(func(got *core.SessionInbox) {
+	inbox.SetReadHook(func(got *core.SessionInbox, _ []core.InboxMessage) {
 		called = true
 		if count, _, _ := got.Count(); count != 0 {
 			t.Error("hook observed drained messages")

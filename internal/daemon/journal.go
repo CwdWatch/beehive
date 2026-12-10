@@ -424,6 +424,7 @@ const queueSnapshotVersion = 2
 
 type WorkerQueueItemRecord struct {
 	InputID       string          `json:"input_id,omitempty"`
+	InputIDs      []string        `json:"input_ids,omitempty"`
 	Message       string          `json:"message"`
 	Priority      json.RawMessage `json:"priority,omitempty"`
 	Preview       *string         `json:"preview,omitempty"`
