@@ -1,6 +1,7 @@
 package daemon
 
 import (
+	"encoding/json"
 	"strings"
 	"time"
 
@@ -11,6 +12,9 @@ import (
 // It need not represent the same instant as a worker or engine snapshot.
 type sessionFileSnapshot struct {
 	Path, SessionID, LeafID                        string
+	ActiveLeafID                                   string
+	HasActiveLeaf                                  bool
+	Goal                                           json.RawMessage
 	MessageCount, CompactionCount                  int
 	LastUserPromptMS                               uint64
 	HasLastUserPrompt                              bool
@@ -59,7 +63,10 @@ func (s *SessionFile) publishedSnapshot() *sessionFileSnapshot { return s.publis
 
 // publishStoreState is used after hydration or branch changes, not on the append path.
 func (s *SessionFile) publishStoreState() {
-	snap := &sessionFileSnapshot{Path: s.Path, SessionID: s.SessionID(), LeafID: s.LeafID, MessageCount: s.MessageCount(), CompactionCount: s.CompactionCount(), Created: s.Header.Timestamp, AnthropicWarning: s.AnthropicWarningShown()}
+	snap := &sessionFileSnapshot{Path: s.Path, SessionID: s.SessionID(), LeafID: s.LeafID, MessageCount: s.MessageCount(), CompactionCount: s.CompactionCount(), Created: s.Header.Timestamp, AnthropicWarning: s.AnthropicWarningShown(), Goal: rawJSON(GoalStateInSessionStore(s))}
+	if leaf := s.ActiveLeafID(); leaf != nil {
+		snap.ActiveLeafID, snap.HasActiveLeaf = *leaf, true
+	}
 	if p := s.Header.ParentSession; p != nil {
 		snap.ParentPath, snap.HasParentPath = *p, true
 	}
@@ -112,6 +119,13 @@ func (s *SessionFile) publishStoreAppend(e SessionStoreEntry) {
 		snap.foldContext(e)
 	}
 	snap.Path, snap.SessionID, snap.LeafID = s.Path, s.SessionID(), s.LeafID
+	snap.ActiveLeafID, snap.HasActiveLeaf = "", false
+	if leaf := s.ActiveLeafID(); leaf != nil {
+		snap.ActiveLeafID, snap.HasActiveLeaf = *leaf, true
+	}
+	if state := goalStateFromStoreEntry(e); state != nil {
+		snap.Goal = rawJSON(state)
+	}
 	snap.Created = s.Header.Timestamp
 	snap.ParentPath, snap.HasParentPath = "", false
 	if p := s.Header.ParentSession; p != nil {

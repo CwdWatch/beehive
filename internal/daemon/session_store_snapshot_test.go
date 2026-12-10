@@ -1,6 +1,7 @@
 package daemon
 
 import (
+	"bytes"
 	"encoding/json"
 	"os"
 	"path/filepath"
@@ -29,7 +30,10 @@ func TestSessionFilePublishedSnapshot(t *testing.T) {
 		check := func() {
 			t.Helper()
 			got := s.publishedSnapshot()
-			want := sessionFileSnapshot{Path: s.Path, SessionID: s.SessionID(), LeafID: s.LeafID, MessageCount: s.MessageCount(), CompactionCount: s.CompactionCount(), Created: s.Header.Timestamp, AnthropicWarning: s.AnthropicWarningShown()}
+			want := sessionFileSnapshot{Path: s.Path, SessionID: s.SessionID(), LeafID: s.LeafID, MessageCount: s.MessageCount(), CompactionCount: s.CompactionCount(), Created: s.Header.Timestamp, AnthropicWarning: s.AnthropicWarningShown(), Goal: rawJSON(GoalStateInSessionStore(s))}
+			if leaf := s.ActiveLeafID(); leaf != nil {
+				want.ActiveLeafID, want.HasActiveLeaf = *leaf, true
+			}
 			if p := s.Header.ParentSession; p != nil {
 				want.ParentPath, want.HasParentPath = *p, true
 			}
@@ -212,4 +216,40 @@ func TestPublishedSnapshotSeesAppendedWarningMarker(t *testing.T) {
 	if !store.publishedSnapshot().AnthropicWarning {
 		t.Fatal("appended warning marker missing from snapshot")
 	}
+}
+
+func TestPublishedGoalAndLeafFollowActiveBranch(t *testing.T) {
+	s := NewSessionFile("/work", nil, 0)
+	check := func() {
+		t.Helper()
+		got := s.publishedSnapshot()
+		want := rawJSON(GoalStateInSessionStore(s))
+		if !bytes.Equal(got.Goal, want) {
+			t.Fatalf("goal: got %s, want %s", got.Goal, want)
+		}
+		leaf := s.ActiveLeafID()
+		if (leaf != nil) != got.HasActiveLeaf || (leaf != nil && *leaf != got.ActiveLeafID) {
+			t.Fatalf("leaf: got %+v, want %v", got, leaf)
+		}
+	}
+	check()
+	first := s.AppendMessage(json.RawMessage(`{"role":"user","content":"start"}`), "")
+	check()
+	state := types.GoalState{Status: types.GoalStatusActive, Active: true}
+	goal := s.AppendEntry("custom", map[string]json.RawMessage{"customType": rawJSON(GoalStateCustomType), "data": rawJSON(state)}, "")
+	check()
+	s.AppendEntry("custom", map[string]json.RawMessage{"customType": rawJSON(GoalStateCustomType), "data": json.RawMessage(`{"active":true}`)}, "")
+	check()
+	if err := s.BranchTo(&first); err != nil {
+		t.Fatal(err)
+	}
+	check()
+	if err := s.BranchTo(&goal); err != nil {
+		t.Fatal(err)
+	}
+	check()
+	if err := s.BranchTo(nil); err != nil {
+		t.Fatal(err)
+	}
+	check()
 }

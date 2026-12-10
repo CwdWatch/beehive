@@ -77,23 +77,27 @@ func validPersistedGoal(data json.RawMessage) bool {
 func GoalStateInSessionStore(store *SessionFile) *types.GoalState {
 	entries := store.Branch()
 	for i := len(entries) - 1; i >= 0; i-- {
-		e := entries[i]
-		if e.Type != "custom" {
-			continue
-		}
-		var custom string
-		_ = json.Unmarshal(e.Fields["customType"], &custom)
-		data := e.Fields["data"]
-		if custom != GoalStateCustomType || !validPersistedGoal(data) {
-			continue
-		}
-		var state types.GoalState
-		if json.Unmarshal(data, &state) == nil {
-			state = core.NormalizeGoalState(state)
-			return &state
+		if state := goalStateFromStoreEntry(entries[i]); state != nil {
+			return state
 		}
 	}
 	return nil
+}
+
+func goalStateFromStoreEntry(e SessionStoreEntry) *types.GoalState {
+	if e.Type != "custom" {
+		return nil
+	}
+	var custom string
+	if json.Unmarshal(e.Fields["customType"], &custom) != nil || custom != GoalStateCustomType || !validPersistedGoal(e.Fields["data"]) {
+		return nil
+	}
+	var state types.GoalState
+	if json.Unmarshal(e.Fields["data"], &state) != nil {
+		return nil
+	}
+	state = core.NormalizeGoalState(state)
+	return &state
 }
 
 // PersistedGoalState reads the active branch from a session JSONL file.
