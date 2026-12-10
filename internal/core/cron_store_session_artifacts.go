@@ -1,6 +1,8 @@
 package core
 
 import (
+	"context"
+	"database/sql"
 	"encoding/json"
 	"fmt"
 	"path/filepath"
@@ -22,7 +24,12 @@ func (s *AgentCronJobStore) WriteJobsSessionArtifacts(jobs []AgentCronJob) error
 	for session, path := range s.artifactFiles {
 		artifactFiles[session] = path
 	}
-	s.mu.Unlock()
+	defer func() {
+		s.mu.Unlock()
+		if heartbeatCatalogSignature(s.readJobs()) != previousHeartbeatSignature {
+			s.notifyHeartbeatChange()
+		}
+	}()
 	registered := make(map[string]struct{}, len(artifactFiles))
 	paths := make([]string, 0, len(artifactFiles))
 	for session, path := range artifactFiles {
@@ -34,10 +41,17 @@ func (s *AgentCronJobStore) WriteJobsSessionArtifacts(jobs []AgentCronJob) error
 			return fmt.Errorf("cron job session artifact not registered: %s", job.SessionID)
 		}
 	}
-	err := s.withFileLocks(paths, func() error {
+	d, err := s.databaseForPaths(paths)
+	if err != nil {
+		return err
+	}
+	if d == nil {
+		return nil
+	}
+	err = d.Tx(context.Background(), func(tx *sql.Tx) error {
 		currentBySession := make(map[string]CronJobsState, len(artifactFiles))
-		for session, path := range artifactFiles {
-			state, err := readCronState(path)
+		for session := range artifactFiles {
+			state, err := readCronDatabaseState(tx, session)
 			if err != nil {
 				return err
 			}
@@ -78,7 +92,7 @@ func (s *AgentCronJobStore) WriteJobsSessionArtifacts(jobs []AgentCronJob) error
 		for _, state := range currentBySession {
 			allDispatches = append(allDispatches, state.Dispatches...)
 		}
-		for session, path := range artifactFiles {
+		for session := range artifactFiles {
 			current := currentBySession[session]
 			if current.Jobs == nil {
 				current.Jobs = []AgentCronJob{}
@@ -102,7 +116,7 @@ func (s *AgentCronJobStore) WriteJobsSessionArtifacts(jobs []AgentCronJob) error
 				return err
 			}
 			if string(before) != string(after) {
-				if err = WriteJobsState(filepath.Clean(path), next); err != nil {
+				if err = writeCronDatabaseState(tx, session, next); err != nil {
 					return err
 				}
 			}
@@ -111,9 +125,6 @@ func (s *AgentCronJobStore) WriteJobsSessionArtifacts(jobs []AgentCronJob) error
 	})
 	if err != nil {
 		return err
-	}
-	if heartbeatCatalogSignature(s.readJobs()) != previousHeartbeatSignature {
-		s.notifyHeartbeatChange()
 	}
 	return nil
 }

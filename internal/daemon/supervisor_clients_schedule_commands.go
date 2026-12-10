@@ -3,8 +3,6 @@ package daemon
 import (
 	"encoding/json"
 	"math"
-	"os"
-	"path/filepath"
 	"sort"
 	"time"
 
@@ -313,26 +311,13 @@ func (s *Supervisor) jobHasResidentOwner(job core.AgentCronJob) bool {
 }
 
 func (s *Supervisor) passiveCronStore() (*core.AgentCronJobStore, []core.AgentCronJob) {
-	store := core.NewSessionArtifactCronJobStore()
-	jobs := make([]core.AgentCronJob, 0)
-	root := filepath.Join(s.options.AgentDir, "session-artifacts")
-	partitions, err := os.ReadDir(root)
+	store, err := core.NewAllSessionCronJobStore(s.options.AgentDir)
 	if err != nil {
-		return store, jobs
+		return core.NewSessionArtifactCronJobStore(), nil
 	}
-	for _, partition := range partitions {
-		if !partition.IsDir() {
-			continue
-		}
-		for _, path := range ScheduledJobFiles(filepath.Join(root, partition.Name())) {
-			rows := readScheduledJobsArtifact(path)
-			jobs = append(jobs, rows...)
-			for _, job := range rows {
-				if job.SessionID != "" {
-					store.RegisterSessionArtifact(job.SessionID, filepath.Dir(path))
-				}
-			}
-		}
+	jobs, err := store.List()
+	if err != nil {
+		return store, nil
 	}
 	return store, jobs
 }

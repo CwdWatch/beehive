@@ -309,9 +309,6 @@ func cancelScheduledJobsForMembers(members []stopTreeMember, liveFiles map[strin
 		if !ok {
 			continue
 		}
-		if _, err := os.Stat(filepath.Join(dir, core.SessionScheduledJobsFilename)); err != nil {
-			continue
-		}
 		store.RegisterSessionArtifact(member.sessionID, dir)
 		registered = true
 	}

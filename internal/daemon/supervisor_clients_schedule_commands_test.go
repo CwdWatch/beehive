@@ -18,12 +18,15 @@ import (
 
 func TestCronCatalogListsAllWorkerSessionJobs(t *testing.T) {
 	dir := t.TempDir()
-	path := filepath.Join(dir, "jobs.json")
 	jobs := []core.AgentCronJob{
 		{ID: "root-job", Status: core.JobStatusActive, ActiveSessionID: "root", SessionID: "saved-root", SessionFile: "/root.jsonl", Cwd: "/root", Prompt: "root", Schedule: core.AgentCronSchedule{Kind: core.ScheduleKindOnce, Expression: "in 1m"}, CreatedAt: "2026-01-01T00:00:00Z", UpdatedAt: "2026-01-01T00:00:00Z"},
 		{ID: "child-job", Status: core.JobStatusPaused, ActiveSessionID: "child", SessionID: "saved-child", SessionFile: "/child.jsonl", Cwd: "/child", Prompt: "child", Schedule: core.AgentCronSchedule{Kind: core.ScheduleKindOnce, Expression: "in 1m"}, CreatedAt: "2026-01-01T00:00:00Z", UpdatedAt: "2026-01-01T00:00:00Z"},
 	}
-	if err := core.WriteJobsState(path, core.CronJobsState{Jobs: jobs}); err != nil {
+	store := core.NewSessionArtifactCronJobStore()
+	for _, job := range jobs {
+		store.RegisterSessionArtifact(job.SessionID, filepath.Join(dir, "session-artifacts", job.SessionID))
+	}
+	if err := store.WriteJobsSessionArtifacts(jobs); err != nil {
 		t.Fatal(err)
 	}
 	worker := NewResidentWorker("worker", WorkerDescriptor{Lifecycle: "ready", RootActiveSessionID: "root"}, "")
@@ -60,7 +63,7 @@ func TestCronCatalogListsAllWorkerSessionJobs(t *testing.T) {
 		if value, ok := payload["activeSessionId"].(string); ok {
 			selector = &value
 		}
-		saved, err := core.NewAgentCronJobStore(path).List()
+		saved, err := store.List()
 		if err != nil {
 			workerResult <- err
 			return
@@ -95,8 +98,12 @@ func TestCronCatalogListsAllWorkerSessionJobs(t *testing.T) {
 	if err := json.Unmarshal(result.Frames[0], &response); err != nil {
 		t.Fatal(err)
 	}
-	if !reflect.DeepEqual(response.Data.Jobs, jobs) {
-		t.Fatalf("jobs=%+v want %+v", response.Data.Jobs, jobs)
+	want, err := store.List()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !reflect.DeepEqual(response.Data.Jobs, want) {
+		t.Fatalf("jobs=%+v want %+v", response.Data.Jobs, want)
 	}
 }
 

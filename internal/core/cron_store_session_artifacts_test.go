@@ -7,7 +7,8 @@ import (
 
 func TestRebindSessionJobsMovesPendingDispatchToDestination(t *testing.T) {
 	const now uint64 = 1_700_000_000_000
-	a, b := t.TempDir(), t.TempDir()
+	home := t.TempDir()
+	a, b := home+"/session-artifacts/old", home+"/session-artifacts/new"
 	nowValue := now
 	store := NewSessionArtifactCronJobStore()
 	store.RegisterSessionArtifact("old", a)
@@ -16,9 +17,8 @@ func TestRebindSessionJobsMovesPendingDispatchToDestination(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	source := a + "/" + SessionScheduledJobsFilename
 	dispatch := AgentCronDispatchRecord{ID: "pending", JobID: job.ID, ClaimedAt: IsoFromMillis(now), ScheduledFor: IsoFromMillis(now)}
-	if err := WriteJobsState(source, CronJobsState{Jobs: []AgentCronJob{job}, Dispatches: []AgentCronDispatchRecord{dispatch}}); err != nil {
+	if err := writeCronTestState(store, "old", CronJobsState{Jobs: []AgentCronJob{job}, Dispatches: []AgentCronDispatchRecord{dispatch}}); err != nil {
 		t.Fatal(err)
 	}
 	rebound, err := store.RebindSessionJobs(SessionBinding{ActiveSessionID: "worker", SessionID: "new", SessionFile: "/work/new.jsonl", Cwd: "/work"})
@@ -31,10 +31,10 @@ func TestRebindSessionJobsMovesPendingDispatchToDestination(t *testing.T) {
 	if err != nil || !reflect.DeepEqual(jobs, rebound) {
 		t.Fatalf("destination-only reopen found %+v, err=%v", jobs, err)
 	}
-	if dest := ReadJobsState(b + "/" + SessionScheduledJobsFilename); !reflect.DeepEqual(dest.Dispatches, []AgentCronDispatchRecord{dispatch}) {
+	if dest, _ := readCronTestState(store, "new"); !reflect.DeepEqual(dest.Dispatches, []AgentCronDispatchRecord{dispatch}) {
 		t.Fatalf("destination dispatches: %+v", dest.Dispatches)
 	}
-	if old := ReadJobsState(source); len(old.Jobs) != 0 || len(old.Dispatches) != 0 {
+	if old, _ := readCronTestState(store, "old"); len(old.Jobs) != 0 || len(old.Dispatches) != 0 {
 		t.Fatalf("source retains migrated work: %+v", old)
 	}
 }
@@ -42,7 +42,7 @@ func TestRebindSessionJobsMovesPendingDispatchToDestination(t *testing.T) {
 func TestSessionArtifactPartitioningAndDispatchMigration(t *testing.T) {
 	const now uint64 = 1_700_000_000_000
 	dir := t.TempDir()
-	dirA, dirB := dir+"/a", dir+"/b"
+	dirA, dirB := dir+"/session-artifacts/session-1", dir+"/session-artifacts/session-2"
 	store := NewSessionArtifactCronJobStore()
 	if !store.RegisterSessionArtifact("session-1", dirA) || store.RegisterSessionArtifact("session-1", dirA) || !store.RegisterSessionArtifact("session-2", dirB) {
 		t.Fatal("artifact registration was not idempotent")
@@ -57,13 +57,13 @@ func TestSessionArtifactPartitioningAndDispatchMigration(t *testing.T) {
 	}
 	jobA := create("session-1", "job a")
 	jobB := create("session-2", "job b")
-	pathA, pathB := dirA+"/"+SessionScheduledJobsFilename, dirB+"/"+SessionScheduledJobsFilename
-	stateA, stateB := ReadJobsState(pathA), ReadJobsState(pathB)
+	stateA, _ := readCronTestState(store, "session-1")
+	stateB, _ := readCronTestState(store, "session-2")
 	if len(stateA.Jobs) != 1 || stateA.Jobs[0].ID != jobA.ID || len(stateB.Jobs) != 1 || stateB.Jobs[0].ID != jobB.ID {
 		t.Fatalf("jobs were not partitioned: A=%+v B=%+v", stateA.Jobs, stateB.Jobs)
 	}
 	stateA.Dispatches = []AgentCronDispatchRecord{{ID: "dispatch-a", JobID: jobA.ID, ClaimedAt: IsoFromMillis(now), ScheduledFor: IsoFromMillis(now)}}
-	if err := WriteJobsState(pathA, stateA); err != nil {
+	if err := writeCronTestState(store, "session-1", stateA); err != nil {
 		t.Fatal(err)
 	}
 	jobs, err := store.List()
@@ -78,7 +78,8 @@ func TestSessionArtifactPartitioningAndDispatchMigration(t *testing.T) {
 	if err = store.WriteJobsSessionArtifacts(jobs); err != nil {
 		t.Fatal(err)
 	}
-	stateA, stateB = ReadJobsState(pathA), ReadJobsState(pathB)
+	stateA, _ = readCronTestState(store, "session-1")
+	stateB, _ = readCronTestState(store, "session-2")
 	if len(stateA.Jobs) != 0 || len(stateA.Dispatches) != 0 || len(stateB.Jobs) != 2 || len(stateB.Dispatches) != 1 || stateB.Dispatches[0].JobID != jobA.ID {
 		t.Fatalf("job/dispatch migration failed: A=%+v B=%+v", stateA, stateB)
 	}

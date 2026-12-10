@@ -2,7 +2,6 @@ package core
 
 import (
 	"encoding/json"
-	"os"
 	"path/filepath"
 	"sort"
 	"sync"
@@ -97,38 +96,6 @@ func heartbeatCatalogSignature(jobs []AgentCronJob) string {
 	}
 	return string(encoded)
 }
-func (s *AgentCronJobStore) load() error {
-	b, e := os.ReadFile(s.FilePath)
-	if os.IsNotExist(e) {
-		s.jobs = nil
-		s.dispatches = nil
-		return nil
-	}
-	if e != nil {
-		return e
-	}
-	var st CronJobsState
-	if e = json.Unmarshal(b, &st); e != nil {
-		return e
-	}
-	s.jobs = st.Jobs
-	s.dispatches = st.Dispatches
-	return nil
-}
-func (s *AgentCronJobStore) save() error {
-	if e := os.MkdirAll(filepath.Dir(s.FilePath), 0700); e != nil {
-		return e
-	}
-	b, e := json.Marshal(CronJobsState{Jobs: s.jobs, Dispatches: s.dispatches})
-	if e != nil {
-		return e
-	}
-	tmp := s.FilePath + ".tmp"
-	if e = os.WriteFile(tmp, b, 0600); e != nil {
-		return e
-	}
-	return os.Rename(tmp, s.FilePath)
-}
 func (s *AgentCronJobStore) List() ([]AgentCronJob, error) {
 	jobs, err := s.readJobsChecked()
 	if err != nil {
@@ -204,9 +171,6 @@ func (s *AgentCronJobStore) RegisterSessionArtifact(sessionID, dir string) bool 
 	}
 	s.artifactFiles[sessionID] = p
 	return true
-}
-func ReadScheduledJobsArtifact(path string) []AgentCronJob {
-	return ReadJobsState(path).Jobs
 }
 func (s *AgentCronJobStore) SessionArtifacts() map[string]string {
 	s.mu.Lock()

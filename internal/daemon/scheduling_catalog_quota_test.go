@@ -10,6 +10,7 @@ import (
 	"testing"
 
 	"github.com/csmoke66/beehive/internal/core"
+	"github.com/csmoke66/beehive/internal/db"
 )
 
 func TestPassiveQuotaWakeCatalogState(t *testing.T) {
@@ -26,15 +27,9 @@ func TestPassiveQuotaWakeCatalogState(t *testing.T) {
 	completed.Status = core.JobStatusCompleted
 	completed.NextRunAt = nil
 	completed.RunCount = 1
-	artifact := filepath.Join(root, "session-artifacts", "s", core.SessionScheduledJobsFilename)
-	if err := os.MkdirAll(filepath.Dir(artifact), 0700); err != nil {
-		t.Fatal(err)
-	}
-	data, err := json.Marshal(map[string]any{"jobs": []core.AgentCronJob{job, completed}, "dispatches": []any{}})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err = os.WriteFile(artifact, data, 0600); err != nil {
+	store := core.NewSessionArtifactCronJobStore()
+	store.RegisterSessionArtifact("s", filepath.Join(root, "session-artifacts", "s"))
+	if err := store.WriteJobsSessionArtifacts([]core.AgentCronJob{job, completed}); err != nil {
 		t.Fatal(err)
 	}
 	catalog := PassiveCatalog{AgentDir: root}
@@ -65,11 +60,17 @@ func TestPassiveQuotaWakePersistedResult(t *testing.T) {
 		t.Fatal(err)
 	}
 	fixture := fmt.Sprintf(`{"jobs":[{"id":"wake","status":"completed","source":"quota_resume","activeSessionId":"a","sessionId":"s","sessionFile":%q,"cwd":"/","label":"quota-resume","prompt":"resume marker","schedule":{"kind":"once","expression":"at 2026-01-01T01:00:00.000Z"},"createdAt":"2026-01-01T00:00:00.000Z","updatedAt":"2026-01-01T01:00:01.000Z","lastRunAt":"2026-01-01T01:00:00.000Z","lastError":"wake failed","runCount":1}],"dispatches":[]}`, session)
-	artifact := filepath.Join(root, "session-artifacts", "s", core.SessionScheduledJobsFilename)
-	if err := os.MkdirAll(filepath.Dir(artifact), 0700); err != nil {
+	var expected struct {
+		Jobs []json.RawMessage `json:"jobs"`
+	}
+	if err := json.Unmarshal([]byte(fixture), &expected); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(artifact, []byte(fixture), 0600); err != nil {
+	database, err := db.OpenHome(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := database.Exec(`INSERT INTO cron_jobs(session_id, id, position, payload) VALUES (?, ?, ?, ?)`, "s", "wake", 0, string(expected.Jobs[0])); err != nil {
 		t.Fatal(err)
 	}
 	catalog := PassiveCatalog{AgentDir: root}
@@ -84,12 +85,6 @@ func TestPassiveQuotaWakePersistedResult(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	var expected struct {
-		Jobs []json.RawMessage `json:"jobs"`
-	}
-	if err := json.Unmarshal([]byte(fixture), &expected); err != nil {
-		t.Fatal(err)
-	}
 	var gotObject, wantObject map[string]any
 	if err := json.Unmarshal(got, &gotObject); err != nil {
 		t.Fatal(err)
@@ -100,11 +95,11 @@ func TestPassiveQuotaWakePersistedResult(t *testing.T) {
 	if !reflect.DeepEqual(gotObject, wantObject) {
 		t.Fatalf("got %s, want %s", got, expected.Jobs[0])
 	}
-	after, err := os.ReadFile(artifact)
-	if err != nil {
+	var after string
+	if err := database.QueryRow(`SELECT payload FROM cron_jobs WHERE session_id = ?`, "s").Scan(&after); err != nil {
 		t.Fatal(err)
 	}
-	if string(after) != fixture {
-		t.Fatal("passive listing changed the persisted artifact")
+	if after != string(expected.Jobs[0]) {
+		t.Fatal("passive listing changed the persisted job")
 	}
 }

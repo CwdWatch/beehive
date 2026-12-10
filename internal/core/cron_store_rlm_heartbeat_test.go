@@ -52,7 +52,7 @@ func TestDeleteDuplicateRlmHeartbeatStopsEveryCopy(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := WriteJobsState(path, CronJobsState{Jobs: []AgentCronJob{job, job}}); err != nil {
+	if err := writeCronTestState(store, "", CronJobsState{Jobs: []AgentCronJob{job, job}}); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := store.DeleteRlmHeartbeat("live", job.ID, now+1); err != nil {
@@ -79,7 +79,7 @@ func TestRlmHeartbeatUpdateDuplicatePersistedIDs(t *testing.T) {
 	}
 	second := job
 	second.Prompt = "second"
-	if err := WriteJobsState(path, CronJobsState{Jobs: []AgentCronJob{job, second}}); err != nil {
+	if err := writeCronTestState(store, "", CronJobsState{Jobs: []AgentCronJob{job, second}}); err != nil {
 		t.Fatal(err)
 	}
 	updatedAt := now + 1
@@ -87,7 +87,11 @@ func TestRlmHeartbeatUpdateDuplicatePersistedIDs(t *testing.T) {
 	if err != nil || updated == nil || updated.Prompt != "second" || updated.Status != JobStatusPaused {
 		t.Fatalf("update: job=%+v err=%v", updated, err)
 	}
-	jobs := ReadJobsState(path).Jobs
+	state, err := readCronTestState(store, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	jobs := state.Jobs
 	if len(jobs) != 1 || jobs[0].Prompt != "second" || jobs[0].Status != JobStatusPaused {
 		t.Fatalf("persisted jobs: %+v", jobs)
 	}

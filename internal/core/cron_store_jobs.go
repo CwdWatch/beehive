@@ -1,16 +1,15 @@
 package core
 
 import (
+	"context"
 	"crypto/rand"
+	"database/sql"
 	"encoding/json"
 	"errors"
 	"fmt"
-	"log/slog"
 	"os"
-	"path/filepath"
 	"sort"
 	"strings"
-	"time"
 	"unicode/utf8"
 )
 
@@ -124,16 +123,74 @@ func (s *AgentCronJobStore) RebindSessionJobs(input SessionBinding) ([]AgentCron
 		return nil
 	}
 	if s.sessionArtifactMode {
-		jobs, err := s.readJobsChecked()
-		if err != nil {
-			return nil, err
+		s.mu.Lock()
+		paths := s.statePathsLocked()
+		if _, ok := s.artifactFiles[input.SessionID]; !ok {
+			s.mu.Unlock()
+			return nil, fmt.Errorf("cron job session artifact not registered: %s", input.SessionID)
 		}
-		state := CronJobsState{Jobs: jobs}
-		rebind(&state)
-		if len(rebound) == 0 {
-			return rebound, nil
+		d, err := s.databaseForPaths(paths)
+		if err == nil && d != nil {
+			err = d.Tx(context.Background(), func(tx *sql.Tx) error {
+				states := make(map[string]CronJobsState, len(paths))
+				for _, path := range paths {
+					session := s.databaseSession(path)
+					state, err := readCronDatabaseState(tx, session)
+					if err != nil {
+						return err
+					}
+					rebind(&state)
+					states[session] = state
+				}
+				moved := make(map[string]bool, len(rebound))
+				for _, job := range rebound {
+					moved[job.ID] = true
+				}
+				if len(moved) == 0 {
+					return nil
+				}
+				var jobs []AgentCronJob
+				var dispatches []AgentCronDispatchRecord
+				for session, state := range states {
+					if session == input.SessionID {
+						continue
+					}
+					keptJobs := state.Jobs[:0]
+					for _, job := range state.Jobs {
+						if moved[job.ID] {
+							jobs = append(jobs, job)
+						} else {
+							keptJobs = append(keptJobs, job)
+						}
+					}
+					keptDispatches := state.Dispatches[:0]
+					for _, dispatch := range state.Dispatches {
+						if moved[dispatch.JobID] {
+							dispatches = append(dispatches, dispatch)
+						} else {
+							keptDispatches = append(keptDispatches, dispatch)
+						}
+					}
+					state.Jobs, state.Dispatches = keptJobs, keptDispatches
+					states[session] = state
+				}
+				target := states[input.SessionID]
+				target.Jobs = mergeFreshCronJobs(target.Jobs, jobs)
+				target.Dispatches = append(target.Dispatches, dispatches...)
+				states[input.SessionID] = target
+				for session, state := range states {
+					if err := writeCronDatabaseState(tx, session, state); err != nil {
+						return err
+					}
+				}
+				return nil
+			})
 		}
-		return rebound, s.WriteJobsSessionArtifacts(rebound)
+		s.mu.Unlock()
+		if err == nil && len(rebound) != 0 {
+			s.notifyHeartbeatChange()
+		}
+		return rebound, err
 	}
 	_, err := s.mutateStates(rebind)
 	return rebound, err
@@ -431,130 +488,84 @@ func (s *AgentCronJobStore) nextActiveRunAt() (*uint64, error) {
 
 func (s *AgentCronJobStore) readJobsChecked() ([]AgentCronJob, error) {
 	s.mu.Lock()
-	paths := s.statePathsLocked()
-	s.mu.Unlock()
+	defer s.mu.Unlock()
+	states, err := s.databaseStates(s.statePathsLocked())
+	if err != nil {
+		return nil, err
+	}
 	jobs := make([]AgentCronJob, 0)
-	for _, path := range paths {
-		state, err := readCronState(path)
-		if err != nil {
-			return nil, err
-		}
+	for _, state := range states {
 		jobs = append(jobs, state.Jobs...)
 	}
 	return jobs, nil
 }
 
 func (s *AgentCronJobStore) readJobs() []AgentCronJob {
-	jobs := make([]AgentCronJob, 0)
-	for _, state := range s.readStates() {
-		jobs = append(jobs, state.Jobs...)
-	}
+	jobs, _ := s.readJobsChecked()
 	return jobs
 }
+
 func (s *AgentCronJobStore) readStates() []CronJobsState {
 	s.mu.Lock()
-	paths := s.statePathsLocked()
-	s.mu.Unlock()
-	states := make([]CronJobsState, 0, len(paths))
-	for _, path := range paths {
-		states = append(states, ReadJobsState(path))
-	}
+	defer s.mu.Unlock()
+	states, _ := s.databaseStates(s.statePathsLocked())
 	return states
 }
+
 func (s *AgentCronJobStore) writeJobs(jobs []AgentCronJob) error {
 	if s.sessionArtifactMode {
 		return s.WriteJobsSessionArtifacts(jobs)
 	}
-	previousHeartbeatSignature := heartbeatCatalogSignature(s.readJobs())
-	var err error
-	s.mu.Lock()
-	func() {
-		defer s.mu.Unlock()
-		paths := s.statePathsLocked()
-		err = s.withFileLocks(paths, func() error {
-			for _, path := range paths {
-				if err := writeJobsFile(path, jobs); err != nil {
-					return err
-				}
-			}
-			return nil
-		})
-	}()
-	if err != nil {
-		return err
-	}
-	if heartbeatCatalogSignature(s.readJobs()) != previousHeartbeatSignature {
-		s.notifyHeartbeatChange()
-	}
-	return nil
+	_, err := s.mutateStates(func(state *CronJobsState) []AgentCronDispatch {
+		state.Jobs = mergeFreshCronJobs(state.Jobs, jobs)
+		return nil
+	})
+	return err
 }
+
 func (s *AgentCronJobStore) mutateStates(mutator func(*CronJobsState) []AgentCronDispatch) ([]AgentCronDispatch, error) {
 	return s.mutateStatesForPath(func(_ string, state *CronJobsState) []AgentCronDispatch { return mutator(state) })
 }
+
 func (s *AgentCronJobStore) mutateStatesForPath(mutator func(string, *CronJobsState) []AgentCronDispatch) ([]AgentCronDispatch, error) {
-	previousHeartbeatSignature := heartbeatCatalogSignature(s.readJobs())
+	previous := heartbeatCatalogSignature(s.readJobs())
 	result := make([]AgentCronDispatch, 0)
-	var err error
 	s.mu.Lock()
-	func() {
-		defer s.mu.Unlock()
-		paths := s.statePathsLocked()
-		err = s.withFileLocks(paths, func() error {
-			states := make([]CronJobsState, len(paths))
-			for i, path := range paths {
-				state, e := readCronState(path)
-				if e != nil {
-					return e
+	paths := s.statePathsLocked()
+	d, err := s.databaseForPaths(paths)
+	if err == nil && d != nil {
+		err = d.Tx(context.Background(), func(tx *sql.Tx) error {
+			for _, path := range paths {
+				session := s.databaseSession(path)
+				state, err := readCronDatabaseState(tx, session)
+				if err != nil {
+					return err
 				}
-				states[i] = state
-			}
-			for i, path := range paths {
-				state := states[i]
-				before, _ := json.Marshal(state)
+				before, err := json.Marshal(state)
+				if err != nil {
+					return err
+				}
 				result = append(result, mutator(path, &state)...)
-				after, _ := json.Marshal(state)
+				after, err := json.Marshal(state)
+				if err != nil {
+					return err
+				}
 				if string(before) != string(after) {
-					if err := WriteJobsState(path, state); err != nil {
+					if err := writeCronDatabaseState(tx, session, state); err != nil {
 						return err
 					}
 				}
 			}
 			return nil
 		})
-	}()
-	if err == nil && heartbeatCatalogSignature(s.readJobs()) != previousHeartbeatSignature {
+	}
+	s.mu.Unlock()
+	if err == nil && heartbeatCatalogSignature(s.readJobs()) != previous {
 		s.notifyHeartbeatChange()
 	}
 	return result, err
 }
 
-func (s *AgentCronJobStore) withFileLocks(paths []string, fn func() error) error {
-	paths = append([]string(nil), paths...)
-	sort.Strings(paths)
-	uniquePaths := paths[:0]
-	for _, path := range paths {
-		if len(uniquePaths) == 0 || uniquePaths[len(uniquePaths)-1] != path {
-			uniquePaths = append(uniquePaths, path)
-		}
-	}
-	paths = uniquePaths
-	locks := make([]*LockDir, 0, len(paths))
-	defer func() {
-		for i := len(locks) - 1; i >= 0; i-- {
-			_ = locks[i].Close()
-		}
-	}()
-	for _, path := range paths {
-		_ = os.MkdirAll(filepath.Dir(path), 0700)
-		lock, err := AcquireLockDirRetrying(path, 30*time.Second, 100, 10*time.Millisecond)
-		if err != nil {
-			slog.Warn("cron jobs state lock not acquired; skipped", "error", err, "path", path)
-			return errors.New("cron jobs state lock not acquired; skipped")
-		}
-		locks = append(locks, lock)
-	}
-	return fn()
-}
 func readCronState(path string) (CronJobsState, error) {
 	raw, err := os.ReadFile(path)
 	if errors.Is(err, os.ErrNotExist) {
