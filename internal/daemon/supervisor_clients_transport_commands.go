@@ -22,12 +22,7 @@ func TransportCommand(commandType string) bool { return isTransportCommand(comma
 // executeTransportClientCommand handles direct-transport ticket and persistent-shell commands.
 func (s *Supervisor) executeTransportClientCommand(request clientCommandContext) (ClientDispatchResult, bool) {
 	id, commandType := request.envelope.ID, request.envelope.Type
-	respond := func(data any, err error) ClientDispatchResult {
-		if err != nil {
-			return ClientDispatchResult{Frames: [][]byte{marshalClientFailure(id, commandType, err.Error())}}
-		}
-		return ClientDispatchResult{Frames: [][]byte{marshalClientResponse(id, commandType, true, data, "")}}
-	}
+	respond := request.respond
 	switch request.command.Type {
 	case "get_direct_worker_transport":
 		var args struct {

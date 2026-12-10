@@ -154,6 +154,13 @@ type clientCommandContext struct {
 	clientID   string
 }
 
+func (r clientCommandContext) respond(data any, err error) ClientDispatchResult {
+	if err != nil {
+		return ClientDispatchResult{Frames: [][]byte{marshalClientFailure(r.envelope.ID, r.envelope.Type, err.Error())}}
+	}
+	return ClientDispatchResult{Frames: [][]byte{marshalClientResponse(r.envelope.ID, r.envelope.Type, true, data, "")}}
+}
+
 type clientConnection struct {
 	id       string
 	clientID string
