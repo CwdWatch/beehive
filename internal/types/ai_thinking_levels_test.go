@@ -38,16 +38,3 @@ func TestThinkingLevelsUseMappedAvailabilityAndClampUpThenDown(t *testing.T) {
 		t.Fatalf("supported levels=%v, want [off]", got)
 	}
 }
-
-func TestThinkingLevelMapFromPairsCopiesValues(t *testing.T) {
-	value := "provider-value"
-	pairs := []struct {
-		Level ModelThinkingLevel
-		Value *string
-	}{{Level: ThinkingLevelHigh, Value: &value}}
-	mapped := ThinkingLevelMapFromPairs(pairs)
-	value = "changed"
-	if got := mapped[ThinkingLevelHigh]; got == nil || *got != "provider-value" {
-		t.Fatalf("mapped value=%v, want independent provider-value", got)
-	}
-}

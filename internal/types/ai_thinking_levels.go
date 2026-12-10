@@ -71,9 +71,6 @@ func MinimumReasoning(m *Model) *ModelThinkingLevel {
 	}
 	return &v
 }
-func ModelsAreEqual(a, b *Model) bool {
-	return a != nil && b != nil && a.ID == b.ID && a.Provider == b.Provider
-}
 func ThinkingLevelFromStr(s string) *ModelThinkingLevel {
 	for _, v := range extendedThinkingLevels {
 		if v.WireName() == s {
@@ -81,19 +78,4 @@ func ThinkingLevelFromStr(s string) *ModelThinkingLevel {
 		}
 	}
 	return nil
-}
-func ThinkingLevelMapFromPairs(pairs []struct {
-	Level ModelThinkingLevel
-	Value *string
-}) map[ModelThinkingLevel]*string {
-	m := map[ModelThinkingLevel]*string{}
-	for _, pair := range pairs {
-		if pair.Value == nil {
-			m[pair.Level] = nil
-			continue
-		}
-		value := *pair.Value
-		m[pair.Level] = &value
-	}
-	return m
 }
