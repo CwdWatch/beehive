@@ -4,12 +4,12 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"path/filepath"
 	"reflect"
 	"testing"
 	"time"
 
 	"github.com/csmoke66/beehive/internal/core"
+	"github.com/csmoke66/beehive/internal/db"
 )
 
 func TestBuildCustomMessageRowDefaultsAndReservedTypes(t *testing.T) {
@@ -157,12 +157,18 @@ func TestRefinementOriginDoesNotWaitForSessionLoop(t *testing.T) {
 }
 
 func TestParkedRowRecoveryRecognizesPersistedTranscript(t *testing.T) {
-	store := NewSessionFile(t.TempDir(), nil, 0)
-	store.Path = filepath.Join(t.TempDir(), "session.jsonl")
+	home := t.TempDir()
+	t.Setenv("BEEHIVE_CODING_AGENT_DIR", home)
+	store := NewSessionFile(home, nil, 0)
+	store.Path = store.Header.ID
 	if err := store.Rewrite(); err != nil {
 		t.Fatal(err)
 	}
-	mailbox, err := openTestMailbox(store.Path + ".mailbox")
+	database, err := db.OpenHome(home)
+	if err != nil {
+		t.Fatal(err)
+	}
+	mailbox, err := core.OpenMailboxDB(database, store.Header.ID)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -177,7 +183,7 @@ func TestParkedRowRecoveryRecognizesPersistedTranscript(t *testing.T) {
 	if err := mailbox.Close(); err != nil {
 		t.Fatal(err)
 	}
-	reopened, _, _, err := openTestInputMailbox(store, nil)
+	reopened, _, _, err := openInputMailbox(store, nil, home)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -188,14 +194,20 @@ func TestParkedRowRecoveryRecognizesPersistedTranscript(t *testing.T) {
 }
 
 func TestRestoredActionsSurviveMailboxReopen(t *testing.T) {
-	store := NewSessionFile(t.TempDir(), nil, 0)
-	store.Path = filepath.Join(t.TempDir(), "session.jsonl")
+	home := t.TempDir()
+	t.Setenv("BEEHIVE_CODING_AGENT_DIR", home)
+	store := NewSessionFile(home, nil, 0)
+	store.Path = store.Header.ID
 	if err := store.Rewrite(); err != nil {
 		t.Fatal(err)
 	}
 	worker := NewWorker(WorkerConfig{ActiveSessionID: "s1"}, nil)
 	setCreatedForTest(worker)
-	mailbox, err := openTestMailbox(store.Path + ".mailbox")
+	database, err := db.OpenHome(home)
+	if err != nil {
+		t.Fatal(err)
+	}
+	mailbox, err := core.OpenMailboxDB(database, store.Header.ID)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -219,7 +231,7 @@ func TestRestoredActionsSurviveMailboxReopen(t *testing.T) {
 	if err := mailbox.Close(); err != nil {
 		t.Fatal(err)
 	}
-	reopened, steering, follow, err := openTestInputMailbox(store, nil)
+	reopened, steering, follow, err := openInputMailbox(store, nil, home)
 	if err != nil {
 		t.Fatal(err)
 	}

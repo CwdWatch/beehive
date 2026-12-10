@@ -7,6 +7,7 @@ import (
 )
 
 func TestBranchCarriesLabelTimestampVerbatim(t *testing.T) {
+	t.Setenv("BEEHIVE_CODING_AGENT_DIR", t.TempDir())
 	root := "root"
 	source := &SessionFile{Header: SessionHeader{CWD: t.TempDir()}, Entries: []SessionStoreEntry{
 		{Type: "message", ID: root, Timestamp: "original"},

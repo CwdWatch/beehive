@@ -31,12 +31,10 @@ func TestRLMLedgerSpawnValidationFactoryAndDurableHeader(t *testing.T) {
 	if len(edges) != 1 || !edges[0].Deleted || edges[0].Factory == nil || *edges[0].Factory != (RlmFactoryTag{SpecID: "spec", RunID: "run"}) {
 		t.Fatalf("unexpected replayed edge: %#v", edges)
 	}
-	data, err := os.ReadFile(ledger.path)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if len(data) == 0 || data[0] != '{' {
-		t.Fatalf("missing durable metadata header: %q", data)
+	ledger = NewRLMChildLedger(agentDir, sessionsDir)
+	reopened, _, err := ledger.Read()
+	if err != nil || !reflect.DeepEqual(reopened, edges) {
+		t.Fatalf("reopened ledger = %#v, err = %v; want %#v", reopened, err, edges)
 	}
 	if err := ledger.AppendSpawn(RlmSpawnInput{ChildID: "", Parent: "p", Child: "c", Depth: 1, Name: "n"}); err == nil {
 		t.Fatal("invalid spawn was accepted")

@@ -2,10 +2,11 @@ package daemon
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
-	"os"
 	"path/filepath"
 	"reflect"
+	"strings"
 	"testing"
 
 	"github.com/csmoke66/beehive/internal/core"
@@ -66,12 +67,22 @@ func TestPublishedSessionHeaderIsDetached(t *testing.T) {
 }
 
 func TestSessionFilePublishedSnapshot(t *testing.T) {
-	path := filepath.Join(t.TempDir(), "session.jsonl")
+	home := t.TempDir()
+	t.Setenv("BEEHIVE_CODING_AGENT_DIR", home)
+	path := "history"
 	data := `{"type":"session","version":3,"id":"history","timestamp":"t","cwd":"/work"}` + "\n" +
 		`{"type":"message","id":"old","timestamp":"t","message":{"role":"user","timestamp":1,"content":"old"}}` + "\n" +
 		`{"type":"message","id":"kept","parentId":"old","timestamp":"t","message":{"role":"user","timestamp":2,"content":"kept"}}` + "\n" +
 		`{"type":"compaction","id":"c","parentId":"kept","timestamp":"t","summary":"summary","firstKeptEntryId":"kept","tokensBefore":1}` + "\n"
-	if err := os.WriteFile(path, []byte(data), 0600); err != nil {
+	transcripts, err := core.TranscriptsForHome(home)
+	if err != nil {
+		t.Fatal(err)
+	}
+	lines := strings.Split(strings.TrimSpace(data), "\n")
+	if err := transcripts.Create(context.Background(), path, lines[0]); err != nil {
+		t.Fatal(err)
+	}
+	if err := transcripts.Append(context.Background(), path, lines[1:]...); err != nil {
 		t.Fatal(err)
 	}
 	for _, open := range []func(string) (*SessionFile, error){OpenSessionFile, OpenSessionFileWindowed} {
@@ -373,6 +384,7 @@ func TestPublishedTranscriptViewWaitsForPersistence(t *testing.T) {
 }
 
 func TestPublishedTranscriptViewWaitsForBranchRewrite(t *testing.T) {
+	t.Setenv("BEEHIVE_CODING_AGENT_DIR", t.TempDir())
 	s := NewSessionFile("/work", nil, 0)
 	s.Path = filepath.Join(t.TempDir(), "session.jsonl")
 	if err := s.Rewrite(); err != nil {

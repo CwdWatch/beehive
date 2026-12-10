@@ -214,16 +214,23 @@ func TestProductionPromptParksOnOverCapRateLimit(t *testing.T) {
 	}))
 	defer provider.Close()
 	dir := t.TempDir()
-	path := filepath.Join(dir, "session.jsonl")
+	t.Setenv("BEEHIVE_CODING_AGENT_DIR", dir)
+	path := "session-1"
 	models := fmt.Sprintf(`{"providers":{"openai":{"api":"openai-completions","baseUrl":%q,"apiKey":"fixture","models":[{"id":"shared","name":"Shared"}]}}}`, provider.URL+"/v1")
 	for name, body := range map[string]string{
 		"models.json":   models,
 		"settings.json": `{"retry":{"maxRetries":1,"provider":{"maxRetryDelayMs":10,"waitForUsage":{"pauseUntilReset":true,"maxParks":1}}}}`,
-		"session.jsonl": `{"type":"session","version":3,"id":"session-1","timestamp":"2026-01-01T00:00:00.000Z","cwd":"/tmp"}` + "\n",
 	} {
 		if err := os.WriteFile(filepath.Join(dir, name), []byte(body), 0600); err != nil {
 			t.Fatal(err)
 		}
+	}
+	transcripts, err := core.TranscriptsForHome(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := transcripts.Create(context.Background(), path, `{"type":"session","version":3,"id":"session-1","timestamp":"2026-01-01T00:00:00.000Z","cwd":"/tmp"}`); err != nil {
+		t.Fatal(err)
 	}
 	jobsPath := filepath.Join(dir, "jobs.json")
 	openWorker := func(store *core.AgentCronJobStore) (*Worker, *AgentSessionEngine) {

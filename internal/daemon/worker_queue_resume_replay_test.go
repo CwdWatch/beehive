@@ -6,13 +6,21 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+
+	"github.com/csmoke66/beehive/internal/core"
+	"github.com/csmoke66/beehive/internal/db"
 )
 
 func TestFailedAutomaticResumeSurvivesWorkerRestart(t *testing.T) {
 	dir := t.TempDir()
+	t.Setenv("BEEHIVE_CODING_AGENT_DIR", dir)
 	path := filepath.Join(dir, "recovery.jsonl")
-	sessionPath := filepath.Join(dir, "session.jsonl")
-	if err := os.WriteFile(sessionPath, []byte(`{"type":"session","version":3,"id":"fixture","cwd":"/","timestamp":"t"}`+"\n"), 0600); err != nil {
+	sessionPath := "fixture"
+	transcripts, err := core.TranscriptsForHome(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := transcripts.Create(context.Background(), sessionPath, `{"type":"session","version":3,"id":"fixture","cwd":"/","timestamp":"t"}`); err != nil {
 		t.Fatal(err)
 	}
 	config := WorkerConfig{AgentDir: dir, ActiveSessionID: "active", RecoveryJournalPath: path}
@@ -24,7 +32,11 @@ func TestFailedAutomaticResumeSurvivesWorkerRestart(t *testing.T) {
 		t.Fatal(err)
 	}
 	first.Core.Store = store
-	first.mailbox, err = openTestMailbox(sessionPath + ".mailbox")
+	database, err := db.OpenHome(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	first.mailbox, err = core.OpenMailboxDB(database, sessionPath)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -38,7 +50,10 @@ func TestFailedAutomaticResumeSurvivesWorkerRestart(t *testing.T) {
 		t.Fatal(err)
 	}
 	first.checkpointQueueRecovery(QueueCheckpoint{Admitted: true, Operation: "queue_suspended"})
-	journal.home = sessionPath // A file cannot contain the database.
+	journal.home = filepath.Join(dir, "missing", "file")
+	if err := os.WriteFile(filepath.Join(dir, "missing"), []byte("x"), 0600); err != nil {
+		t.Fatal(err)
+	}
 	first.resumeQueuedInput()
 	if !first.Core.QueuedInputSuspended {
 		t.Fatal("failed automatic resume cleared suspension")

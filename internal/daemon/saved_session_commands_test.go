@@ -1,7 +1,6 @@
 package daemon
 
 import (
-	"bytes"
 	"context"
 	"encoding/json"
 	"os"
@@ -9,49 +8,9 @@ import (
 	"reflect"
 	"testing"
 	"time"
+
+	"github.com/csmoke66/beehive/internal/core"
 )
-
-func TestSavedRenamePreservesRustJSONLStringEncoding(t *testing.T) {
-	path := filepath.Join(t.TempDir(), "fixture.jsonl")
-	const stamp = "2026-01-01T00:00:00.000Z"
-	original := `{"type":"session","version":3,"id":"fixture","timestamp":"` + stamp + `","cwd":"/<repo>"}` + "\n" +
-		`{"type":"message","id":"row","parentId":null,"timestamp":"` + stamp + `","message":{"role":"user","content":"<tag> & \u2028 \\u003c","timestamp":1767225600000},"<extension>":true}` + "\n"
-	if err := os.WriteFile(path, []byte(original), 0640); err != nil {
-		t.Fatal(err)
-	}
-	if err := AppendSavedSessionName(path, "Stored <label> & é"); err != nil {
-		t.Fatal(err)
-	}
-	got, err := os.ReadFile(path)
-	if err != nil {
-		t.Fatal(err)
-	}
-	wantPrefix := bytes.ReplaceAll([]byte(original), []byte(`\u2028`), []byte("\u2028"))
-	if !bytes.HasPrefix(got, wantPrefix) || !bytes.HasSuffix(got, []byte(`,"name":"Stored <label> & é"}`+"\n")) {
-		t.Fatalf("unexpected renamed transcript:\n%s", got)
-	}
-}
-
-func TestSavedRenameCanonicalizesCustomRowValues(t *testing.T) {
-	path := filepath.Join(t.TempDir(), "fixture.jsonl")
-	const stamp = "2026-01-01T00:00:00.000Z"
-	header := `{"type":"session","version":3,"id":"fixture","timestamp":"` + stamp + `","cwd":"/work"}` + "\n"
-	row := `{"type":"custom","id":"row","parentId":null,"timestamp":"` + stamp + `","customType":"example","data":{"count":1e0,"nested":[-0,2.00]}}` + "\n"
-	if err := os.WriteFile(path, []byte(header+row), 0600); err != nil {
-		t.Fatal(err)
-	}
-	if err := AppendSavedSessionName(path, "renamed"); err != nil {
-		t.Fatal(err)
-	}
-	got, err := os.ReadFile(path)
-	if err != nil {
-		t.Fatal(err)
-	}
-	wantRow := `{"type":"custom","id":"row","parentId":null,"timestamp":"` + stamp + `","customType":"example","data":{"count":1.0,"nested":[-0.0,2.0]}}` + "\n"
-	if !bytes.HasPrefix(got, []byte(header+wantRow)) {
-		t.Fatalf("rewritten custom row = %s, want prefix %s", got, header+wantRow)
-	}
-}
 
 func TestReservationKeyCanonicalizesParentPath(t *testing.T) {
 	root := t.TempDir()
@@ -67,28 +26,6 @@ func TestReservationKeyCanonicalizesParentPath(t *testing.T) {
 	right := NameScope{Depth: 1, Name: "worker", ParentSessionPath: &alias}
 	if got, want := ReservationKey(left), ReservationKey(right); got != want {
 		t.Fatalf("reservation keys differ for canonical parent aliases: %s != %s", got, want)
-	}
-}
-
-func TestDeleteSessionFileAfterRemovedMatchesTrashAndFileRemovalSemantics(t *testing.T) {
-	t.Setenv("PATH", t.TempDir())
-	missing := filepath.Join(t.TempDir(), "missing.jsonl")
-	afterRemoved := false
-	result := DeleteSessionFileAfterRemoved(missing, func(string) { afterRemoved = true })
-	if result.OK || result.Error == "" || afterRemoved {
-		t.Fatalf("missing path with unavailable trash command was treated as removed: result=%#v callback=%v", result, afterRemoved)
-	}
-
-	dir := filepath.Join(t.TempDir(), "directory")
-	if err := os.Mkdir(dir, 0o700); err != nil {
-		t.Fatal(err)
-	}
-	result = DeleteSessionFileAfterRemoved(dir, func(string) { afterRemoved = true })
-	if result.OK || result.Error == "" || afterRemoved {
-		t.Fatalf("directory was removed with file-only fallback: result=%#v callback=%v", result, afterRemoved)
-	}
-	if info, err := os.Stat(dir); err != nil || !info.IsDir() {
-		t.Fatalf("directory changed during failed saved-session delete: info=%v err=%v", info, err)
 	}
 }
 
@@ -166,13 +103,14 @@ func TestSavedRenameResolvesStaleActiveSessionBinding(t *testing.T) {
 
 func TestSavedRenamePreservesRosterStatusLabel(t *testing.T) {
 	agentDir := t.TempDir()
-	sessionsDir := filepath.Join(agentDir, "sessions")
-	if err := os.MkdirAll(sessionsDir, 0o700); err != nil {
+	t.Setenv("BEEHIVE_CODING_AGENT_DIR", agentDir)
+	sessionPath := "saved"
+	transcripts, err := core.TranscriptsForHome(agentDir)
+	if err != nil {
 		t.Fatal(err)
 	}
-	sessionPath := filepath.Join(sessionsDir, "saved.jsonl")
-	header := `{"type":"session","version":3,"id":"saved","timestamp":"2026-01-01T00:00:00.000Z","cwd":"/work"}` + "\n"
-	if err := os.WriteFile(sessionPath, []byte(header), 0o600); err != nil {
+	header := `{"type":"session","version":3,"id":"saved","timestamp":"2026-01-01T00:00:00.000Z","cwd":"/work"}`
+	if err := transcripts.Create(context.Background(), sessionPath, header); err != nil {
 		t.Fatal(err)
 	}
 	workerID, statusLabel := "worker", "running"
