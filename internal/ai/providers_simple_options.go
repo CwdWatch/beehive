@@ -45,7 +45,7 @@ func ClampReasoning(level ModelThinkingLevel) ModelThinkingLevel {
 	return level
 }
 func AdjustMaxTokensForThinking(baseMax, modelMax uint64, level ModelThinkingLevel, custom *ThinkingBudgets) (uint64, uint64, error) {
-	defaults := ThinkingBudgets{Minimal: uint64Ptr(1024), Low: uint64Ptr(2048), Medium: uint64Ptr(8192), High: uint64Ptr(16384)}
+	defaults := ThinkingBudgets{Minimal: new(uint64(1024)), Low: new(uint64(2048)), Medium: new(uint64(8192)), High: new(uint64(16384))}
 	b := defaults
 	if custom != nil {
 		b = ThinkingBudgets{Minimal: firstBudget(custom.Minimal, defaults.Minimal), Low: firstBudget(custom.Low, defaults.Low), Medium: firstBudget(custom.Medium, defaults.Medium), High: firstBudget(custom.High, defaults.High)}
@@ -132,4 +132,3 @@ func firstBudget(a, b *uint64) *uint64 {
 	}
 	return b
 }
-func uint64Ptr(v uint64) *uint64 { return &v }

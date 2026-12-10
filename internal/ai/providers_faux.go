@@ -280,7 +280,7 @@ func RegisterFauxProvider(opts RegisterFauxProviderOptions) *FauxProviderRegistr
 	state := &fauxState{promptCache: map[string]string{}}
 	defs := opts.Models
 	if defs == nil {
-		defs = []FauxModelDefinition{{ID: fauxModelID, Name: fauxStringPtr(fauxModelName), Reasoning: fauxBoolPtr(false), Input: []types.ModelInput{types.ModelInputText, types.ModelInputImage}, ContextWindow: fauxU64Ptr(128000), MaxTokens: fauxU64Ptr(16384)}}
+		defs = []FauxModelDefinition{{ID: fauxModelID, Name: new(fauxModelName), Reasoning: new(false), Input: []types.ModelInput{types.ModelInputText, types.ModelInputImage}, ContextWindow: new(uint64(128000)), MaxTokens: new(uint64(16384))}}
 	}
 	models := make([]Model, 0, len(defs))
 	for _, d := range defs {
@@ -313,9 +313,6 @@ func RegisterFauxProvider(opts RegisterFauxProviderOptions) *FauxProviderRegistr
 	RegisterAPIProvider(&fauxProvider{api: api, provider: provider, state: state, min: min, max: max, rate: opts.TokensPerSecond}, id)
 	return &FauxProviderRegistration{API: api, Models: models, sourceID: id, state: state}
 }
-func fauxStringPtr(s string) *string { return &s }
-func fauxBoolPtr(v bool) *bool       { return &v }
-func fauxU64Ptr(v uint64) *uint64    { return &v }
 func FauxAssistantMessageStep(m types.AssistantMessage) FauxResponseStep {
 	return FauxResponseStep{Message: &m}
 }
