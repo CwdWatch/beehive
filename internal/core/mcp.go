@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"fmt"
+	"maps"
 	"os"
 	"sort"
 	"strings"
@@ -200,20 +201,8 @@ func (m *MCPManager) ReplaceAcpServers(servers []AcpMcpServerConfig, ownerID str
 
 func cloneAcpMcpServerConfig(config AcpMcpServerConfig) AcpMcpServerConfig {
 	config.Args = append([]string(nil), config.Args...)
-	if config.Env != nil {
-		env := make(map[string]string, len(config.Env))
-		for key, value := range config.Env {
-			env[key] = value
-		}
-		config.Env = env
-	}
-	if config.Headers != nil {
-		headers := make(map[string]string, len(config.Headers))
-		for key, value := range config.Headers {
-			headers[key] = value
-		}
-		config.Headers = headers
-	}
+	config.Env = maps.Clone(config.Env)
+	config.Headers = maps.Clone(config.Headers)
 	return config
 }
 
