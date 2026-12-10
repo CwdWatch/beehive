@@ -166,18 +166,6 @@ func PrepareCompaction(entries []FileEntry, keepRecentTokens uint64) (Compaction
 	return CompactionPreparation{Cut: cut, BoundaryStart: boundary, PreviousSummary: previous, PreviousCompaction: prior, RecentStateAnchor: anchor}, nil
 }
 
-// ComputeCut returns the active branch cut and its token estimate.
-func ComputeCut(session *SessionManager, keepRecentTokens uint64) (CutPointResult, uint64) {
-	entries := session.RetainedEntries()
-	start := 0
-	if len(entries) > 0 && entries[0].Type == "session" {
-		start = 1
-	}
-	cut := FindCutPoint(entries, start, len(entries), keepRecentTokens)
-	context := BuildSessionContext(entries, session.GetLeafID())
-	return cut, estimateSessionContextTokens(context.Messages).Tokens
-}
-
 func sessionContextMessagesToLoop(messages []types.AgentMessage) []AgentMessage {
 	loopMessages := make([]AgentMessage, 0, len(messages))
 	for _, message := range messages {

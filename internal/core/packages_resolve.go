@@ -88,13 +88,6 @@ const (
 
 type PackageFilter struct{ Skills, Prompts *[]string }
 
-func (f PackageFilter) get(t ResourceType) *[]string {
-	if t == SkillsResource {
-		return f.Skills
-	}
-	return f.Prompts
-}
-
 type ConfiguredSource struct {
 	Source string
 	Scope  SourceScope
