@@ -7,7 +7,6 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
-	"time"
 )
 
 const AgentDirEnv = "BEEHIVE_CODING_AGENT_DIR"
@@ -78,17 +77,6 @@ func EnsureDir(path string) error {
 	}
 	_ = os.Chmod(path, 0700)
 	return nil
-}
-func MtimeAge(path string) (time.Duration, bool) {
-	st, e := os.Stat(path)
-	if e != nil {
-		return 0, false
-	}
-	d := time.Since(st.ModTime())
-	if d < 0 {
-		return 0, false
-	}
-	return d, true
 }
 
 type RotatingLog struct {

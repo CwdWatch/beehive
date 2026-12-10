@@ -17,16 +17,6 @@ import (
 )
 
 // activeSessionIDOf reads the active session identifier from a create payload.
-func activeSessionIDOf(payload []byte) string {
-	var value struct {
-		ActiveSessionID string `json:"activeSessionId"`
-	}
-	if json.Unmarshal(payload, &value) != nil {
-		return ""
-	}
-	return value.ActiveSessionID
-}
-
 // workerServerCapabilities advertises the factory lane only when the settings opt-in is enabled.
 func workerServerCapabilities(agentDir string) []types.DaemonServerCapability {
 	return AdvertisedFactoryCapabilities(DefaultServerCapabilities(), core.FactoryEnabled(agentDir))

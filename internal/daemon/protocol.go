@@ -173,12 +173,6 @@ func IsKnownCommandType(value string) bool {
 	}
 	return false
 }
-func StringOrEmpty(value any) string {
-	if s, ok := value.(string); ok {
-		return s
-	}
-	return ""
-}
 func CurrentProtocolInfo() types.DaemonProtocolInfo {
 	return types.DaemonProtocolInfo{Name: types.DaemonProtocolName, Version: types.DaemonProtocolVersion}
 }

@@ -17,22 +17,6 @@ const workerStderrPruneProtection = 120 * time.Second
 func workerStderrLogName(name string) bool {
 	return strings.HasPrefix(name, "worker-") && strings.HasSuffix(name, ".stderr.log")
 }
-func socketLogName(name string) bool {
-	stem := strings.TrimSuffix(name, ".log.1")
-	if stem == name {
-		stem = strings.TrimSuffix(name, ".log")
-	}
-	dot := strings.LastIndexByte(stem, '.')
-	if dot < 0 {
-		return false
-	}
-	hash := stem[dot+1:]
-	if len(hash) != 8 {
-		return false
-	}
-	_, err := fmt.Sscanf(hash, "%08x", new(uint32))
-	return err == nil
-}
 func workerLogPath(agentDir, workerID string) string {
 	return filepath.Join(agentDir, "logs", "worker-"+workerID+".stderr.log")
 }
@@ -81,12 +65,6 @@ func pruneRetained(logsDir, keep string, matches func(string) bool) int {
 		deleted++
 	}
 	return deleted
-}
-
-// PruneSocketLogs applies the shared 64-file policy to daemon socket logs.
-func PruneSocketLogs(agentDir, socketPath string) int {
-	keep := DaemonLogPath(socketPath, agentDir)
-	return pruneRetained(filepath.Join(agentDir, "logs"), keep, socketLogName)
 }
 
 // openWorkerStderr starts a fresh per-worker log, keeps the previous run's log beside it (a crash

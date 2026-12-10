@@ -32,9 +32,6 @@ func ContentToText(content json.RawMessage) string {
 	}
 	return strings.Join(texts, " ")
 }
-func MessageRole(message json.RawMessage) string {
-	return rawStringValue(rawObject(message)["role"])
-}
 func MessageTimestampMS(message json.RawMessage) *uint64 {
 	var timestamp *uint64
 	if err := json.Unmarshal(rawObject(message)["timestamp"], &timestamp); err != nil {
