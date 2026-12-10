@@ -11,9 +11,6 @@ import (
 // ToolDefinitionBridge adapts core tool metadata to the agent loop contract.
 type ToolDefinitionBridge struct{ Definition ToolDefinition }
 
-func NewToolDefinitionBridge(definition ToolDefinition) *ToolDefinitionBridge {
-	return &ToolDefinitionBridge{Definition: definition}
-}
 func (b *ToolDefinitionBridge) Name() string        { return b.Definition.Name }
 func (b *ToolDefinitionBridge) Description() string { return b.Definition.Description }
 func (b *ToolDefinitionBridge) Parameters() any {
@@ -83,9 +80,6 @@ func (b *ToolDefinitionBridge) Execute(ctx context.Context, id string, params an
 		Details:   details,
 		Terminate: result.Terminate,
 	}, nil
-}
-func BridgeTool(definition ToolDefinition) agent.AgentTool {
-	return NewToolDefinitionBridge(definition)
 }
 
 var _ = base64.StdEncoding
