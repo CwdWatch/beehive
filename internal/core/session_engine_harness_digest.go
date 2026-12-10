@@ -274,6 +274,9 @@ func SessionArtifactDirForLog(log string) *string {
 // SessionArtifactDirForHome resolves a stored session's artifact directory within home.
 func SessionArtifactDirForHome(home, ref string) *string {
 	id := SessionIDFromRef(ref)
+	if id == "" || id == "." || id == ".." || strings.ContainsRune(id, filepath.Separator) {
+		return nil
+	}
 	store, err := TranscriptsForHome(home)
 	if err != nil {
 		return nil

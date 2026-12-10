@@ -6,6 +6,8 @@ import (
 )
 
 func TestSessionArtifactDirForLog(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("BEEHIVE_CODING_AGENT_DIR", home)
 	tests := []struct {
 		log, want string
 		valid     bool
@@ -15,7 +17,7 @@ func TestSessionArtifactDirForLog(t *testing.T) {
 		{"./abc.jsonl", "session-artifacts/abc", true},
 		{"sessions/.hidden", "session-artifacts/.hidden", true},
 		{"sessions/.hidden.jsonl", "session-artifacts/.hidden", true},
-		{"abc.jsonl", "", false},
+		{"abc.jsonl", filepath.Join(home, "session-artifacts", "abc"), true},
 		{"/abc.jsonl", "", false},
 		{"/", "", false},
 		{"", "", false},
