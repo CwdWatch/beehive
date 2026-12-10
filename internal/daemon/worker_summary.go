@@ -138,7 +138,7 @@ func (w *Worker) summaryInputsAndSnapshot() summaryInputSnapshot {
 		}
 		var snapshot summaryInputSnapshot
 		if w.Core != nil {
-			snapshot.Core = *w.Core
+			snapshot.Core = cloneSessionCore(w.Core)
 			if store := w.Core.Store; store != nil {
 				captureSessionSummaryInputs(&snapshot, store)
 			}

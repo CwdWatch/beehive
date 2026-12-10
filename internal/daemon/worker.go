@@ -578,19 +578,63 @@ func (w *Worker) SetCompacting(compacting bool) error {
 func (w *Worker) Snapshot() SessionCore {
 	w.lockCore()
 	defer w.unlockCore()
-	if w.Core == nil {
+	return cloneSessionCore(w.Core)
+}
+
+// cloneSessionCore copies mutable core-owned data. Store has its own publisher.
+func cloneSessionCore(core *SessionCore) SessionCore {
+	if core == nil {
 		return SessionCore{}
 	}
-	copy := *w.Core
-	copy.Steering = make([]QueuedItem, len(w.Core.Steering))
-	for i, item := range w.Core.Steering {
+	copy := *core
+	copy.Steering = make([]QueuedItem, len(core.Steering))
+	for i, item := range core.Steering {
 		copy.Steering[i] = cloneQueuedItem(item)
 		copy.Steering[i].Done = nil
 	}
-	copy.FollowUp = make([]QueuedItem, len(w.Core.FollowUp))
-	for i, item := range w.Core.FollowUp {
+	copy.FollowUp = make([]QueuedItem, len(core.FollowUp))
+	for i, item := range core.FollowUp {
 		copy.FollowUp[i] = cloneQueuedItem(item)
 		copy.FollowUp[i].Done = nil
+	}
+	if core.AttachedClientIDs != nil {
+		copy.AttachedClientIDs = make([]string, len(core.AttachedClientIDs))
+		for i, id := range core.AttachedClientIDs {
+			copy.AttachedClientIDs[i] = id
+		}
+	}
+	if core.RunningToolCalls != nil {
+		copy.RunningToolCalls = make(map[string]struct{}, len(core.RunningToolCalls))
+		for k := range core.RunningToolCalls {
+			copy.RunningToolCalls[k] = struct{}{}
+		}
+	}
+	if core.RunningAdmissionIDs != nil {
+		copy.RunningAdmissionIDs = make(map[string]struct{}, len(core.RunningAdmissionIDs))
+		for k := range core.RunningAdmissionIDs {
+			copy.RunningAdmissionIDs[k] = struct{}{}
+		}
+	}
+	copy.LastActionSnapshot = cloneRaw(core.LastActionSnapshot)
+	copy.ActiveAction = cloneRaw(core.ActiveAction)
+	copy.RLMChildID = cloneString(core.RLMChildID)
+	copy.ParentActiveSessionID = cloneString(core.ParentActiveSessionID)
+	copy.ParentSessionID = cloneString(core.ParentSessionID)
+	copy.ChildScript = cloneString(core.ChildScript)
+	copy.ServiceTier = cloneString(core.ServiceTier)
+	copy.ActiveServiceTier = cloneString(core.ActiveServiceTier)
+	copy.CompactionEpoch = cloneString(core.CompactionEpoch)
+	if core.ScopedModels != nil {
+		copy.ScopedModels = make([]json.RawMessage, len(core.ScopedModels))
+		for i, v := range core.ScopedModels {
+			copy.ScopedModels[i] = cloneRaw(v)
+		}
+	}
+	if core.PendingNextTurn != nil {
+		copy.PendingNextTurn = make([]json.RawMessage, len(core.PendingNextTurn))
+		for i, v := range core.PendingNextTurn {
+			copy.PendingNextTurn[i] = cloneRaw(v)
+		}
 	}
 	return copy
 }

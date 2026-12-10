@@ -210,3 +210,24 @@ func TestFreshWorkerDoesNotEmitUnchangedEmptyActionSnapshot(t *testing.T) {
 		t.Fatalf("unchanged empty action snapshot emitted an event: sequence %d -> %d", before, after)
 	}
 }
+
+func TestSummarySnapshotDoesNotAliasMutableCore(t *testing.T) {
+	w := NewWorker(WorkerConfig{ActiveSessionID: "session"}, nil)
+	parent := "parent"
+	w.lockCore()
+	w.Core.Created = true
+	w.Core.ParentSessionID = &parent
+	w.Core.Steering = []QueuedItem{{Message: "original"}}
+	w.unlockCore()
+	snapshot := w.summaryInputsAndSnapshot()
+	w.lockCore()
+	w.Core.Steering[0].Message = "changed"
+	*w.Core.ParentSessionID = "changed"
+	w.unlockCore()
+	if got := snapshot.Core.Steering[0].Message; got != "original" {
+		t.Fatalf("queue alias: %q", got)
+	}
+	if snapshot.Core.ParentSessionID == nil || *snapshot.Core.ParentSessionID != "parent" {
+		t.Fatalf("parent alias: %+v", snapshot.Core.ParentSessionID)
+	}
+}
