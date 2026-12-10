@@ -13,6 +13,10 @@ import (
 	"github.com/csmoke66/beehive/internal/db"
 )
 
+func init() {
+	db.RegisterImporter(db.Importer{Area: "cron", Run: importCronFiles})
+}
+
 func importCronFiles(ctx context.Context, home string, d *db.DB) error {
 	root := filepath.Join(home, "session-artifacts")
 	var paths []string

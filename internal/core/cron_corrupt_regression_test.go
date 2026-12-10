@@ -22,7 +22,7 @@ func TestCronImporterRejectsCorruptFile(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := importCronFiles(context.Background(), home, d); err == nil {
+	if err := d.ImportLegacy(context.Background(), home); err == nil {
 		t.Fatal("corrupt legacy file was accepted")
 	}
 	if _, err := os.Stat(path); err != nil {

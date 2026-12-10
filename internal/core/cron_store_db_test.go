@@ -88,10 +88,10 @@ func TestCronImporterIdempotent(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := importCronFiles(context.Background(), home, d); err != nil {
+	if err := d.ImportLegacy(context.Background(), home); err != nil {
 		t.Fatal(err)
 	}
-	if err := importCronFiles(context.Background(), home, d); err != nil {
+	if err := d.ImportLegacy(context.Background(), home); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := os.Stat(filepath.Join(db.LegacyDir(home, "cron"), "session-artifacts", "session", SessionScheduledJobsFilename)); err != nil {
@@ -111,7 +111,7 @@ func TestCronImporterIdempotent(t *testing.T) {
 	if err := writeCronTestState(store, "session", CronJobsState{Jobs: []AgentCronJob{job}}); err != nil {
 		t.Fatal(err)
 	}
-	if err := importCronFiles(context.Background(), home, d); err != nil {
+	if err := d.ImportLegacy(context.Background(), home); err != nil {
 		t.Fatal(err)
 	}
 	got, err := store.List()
