@@ -42,12 +42,16 @@ func (w *Worker) executeWorkerSessionCommand(ctx context.Context, command *Sessi
 		return err
 	}
 	model, key := engine.ResolveRequestTarget(model)
+	if command.Name == "autonomous" && engine.autonomousContinuation != nil {
+		if _, parseErr := core.ParseAutonomousCommand(command.Args); parseErr == nil {
+			if err := engine.autonomousContinuation.Clear(); err != nil {
+				return err
+			}
+		}
+	}
 	engine.autonomousStateMu.Lock()
 	result, err := handles.Session.ExecuteSessionCommand(ctx, core.SessionCommandParams{Model: model, APIKey: key, Autonomous: &engine.autonomousState}, core.SessionSlashCommand{Name: command.Name, Args: command.Args, Text: command.Text}, nil)
 	engine.autonomousStateMu.Unlock()
-	if command.Name == "autonomous" && err == nil && engine.autonomousContinuation != nil {
-		engine.autonomousContinuation.Clear()
-	}
 	for index, row := range result.Messages {
 		if index == 0 {
 			continue

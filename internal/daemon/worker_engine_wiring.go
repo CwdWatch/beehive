@@ -16,8 +16,8 @@ import (
 // EngineCallbacks are the worker-owned hooks installed on a session engine.
 type EngineCallbacks struct {
 	SessionValid         func() error
-	AutonomousAdmission  func(string) error
-	AutonomousQueuePurge func()
+	AutonomousAdmission  func(string, uint64) error
+	AutonomousQueuePurge func() error
 	GoalAdmissionProbe   func() bool
 	GoalAdmission        func(any) error
 	GoalQueuePurge       func() error
@@ -36,8 +36,8 @@ type EngineCallbacks struct {
 // Implementations perform the corresponding queue, event, journal, or store operation.
 type EngineWiring struct {
 	SessionValid         func() error
-	AutonomousAdmission  func(string) error
-	AutonomousQueuePurge func()
+	AutonomousAdmission  func(string, uint64) error
+	AutonomousQueuePurge func() error
 	GoalAdmissionProbe   func() bool
 	GoalAdmission        func(any) error
 	GoalQueuePurge       func() error
@@ -186,29 +186,53 @@ func (w *Worker) workerEngineWiring(engine *AgentSessionEngine) EngineWiring {
 			}, []string{"customType", "data"}, NowISO())
 			return err
 		},
-		AutonomousAdmission: func(text string) error {
+		AutonomousAdmission: func(text string, epoch uint64) error {
 			if worker := workerRef.Value(); worker != nil {
-				return worker.admitAutonomousFollowUp(generation, text)
+				return worker.admitAutonomousFollowUp(generation, text, func() bool {
+					live := engineRef.Value()
+					return live != nil && live.autonomousContinuation != nil && live.autonomousContinuation.validEpoch(epoch)
+				})
 			}
 			return fmt.Errorf("worker is unavailable")
 		},
-		AutonomousQueuePurge: func() {
+		AutonomousQueuePurge: func() error {
 			worker := workerRef.Value()
 			if worker == nil {
-				return
+				return errors.New("worker unavailable for autonomous withdrawal")
 			}
 			if err := worker.lockEngineAdmission(generation); err != nil {
-				slogDaemonError("purge autonomous continuation", err)
-				return
+				return err
 			}
+			defer worker.recoveryMu.Unlock()
 			worker.lockCore()
-			if worker.Core != nil {
-				worker.Core.setQueues(removeQueueKey(worker.Core.steeringItems(), AutonomousQueueKey), removeQueueKey(worker.Core.followUpItems(), AutonomousQueueKey))
+			defer worker.unlockCore()
+			if worker.Core == nil {
+				return errors.New("session unavailable for autonomous withdrawal")
 			}
-			worker.unlockCore()
-			worker.recoveryMu.Unlock()
-			worker.clearWithdrawnProgressNote()
-			worker.checkpointQueueRecovery(QueueCheckpoint{Operation: "queue_purged"})
+			var ids []string
+			for _, lane := range [][]QueuedItem{worker.Core.steeringItems(), worker.Core.followUpItems()} {
+				for _, item := range lane {
+					if item.QueueKey != nil && *item.QueueKey == AutonomousQueueKey && item.InputID != "" {
+						ids = append(ids, item.InputID)
+					}
+				}
+			}
+			if worker.mailbox != nil {
+				if err := worker.mailbox.WithdrawMany(ids); err != nil {
+					return fmt.Errorf("persist autonomous withdrawal: %w", err)
+				}
+			}
+			steering := removeQueueKey(append([]QueuedItem(nil), worker.Core.steeringItems()...), AutonomousQueueKey)
+			followUp := removeQueueKey(append([]QueuedItem(nil), worker.Core.followUpItems()...), AutonomousQueueKey)
+			if worker.mailbox == nil && worker.recoveryJournal != nil {
+				busy := worker.Core.Busy || len(steering) != 0 || len(followUp) != 0
+				if err := worker.recordInboxQueue(worker.recoveryJournal, "queue_purged", busy, steering, followUp); err != nil {
+					return err
+				}
+			}
+			worker.Core.setQueues(steering, followUp)
+			worker.clearWithdrawnProgressNoteLocked()
+			return nil
 		},
 		GoalAdmissionProbe: func() bool {
 			worker := workerRef.Value()

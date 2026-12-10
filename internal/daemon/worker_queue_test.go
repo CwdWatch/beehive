@@ -30,6 +30,75 @@ func TestConsumedDirectKernelNoticeWithdrawsMailboxInput(t *testing.T) {
 	}
 }
 
+func TestAutonomousAdmissionRejectedWhilePurgeInProgress(t *testing.T) {
+	worker := NewWorker(WorkerConfig{}, nil)
+	mailbox, err := core.OpenMailbox(filepath.Join(t.TempDir(), "mailbox"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer mailbox.Close()
+	worker.mailbox = mailbox
+	gate := &AutonomousContinuationGate{}
+	entered, release := make(chan struct{}), make(chan struct{})
+	gate.SetHooks(nil, func() error { close(entered); <-release; return nil })
+	finished := make(chan error, 1)
+	go func() { finished <- gate.Clear() }()
+	<-entered
+	epoch := gate.currentEpoch()
+	err = worker.admitAutonomousFollowUp(worker.replacementGeneration.Load(), "stale", func() bool { return gate.validEpoch(epoch) })
+	close(release)
+	if clearErr := <-finished; clearErr != nil {
+		t.Fatal(clearErr)
+	}
+	if err == nil || len(worker.Core.followUpItems()) != 0 || len(mailbox.Pending()) != 0 {
+		t.Fatalf("admission during purge was not rejected: %v", err)
+	}
+}
+
+func TestAutonomousPurgeRejectsPreviouslyTakenAdmission(t *testing.T) {
+	worker := NewWorker(WorkerConfig{}, nil)
+	mailbox, err := core.OpenMailbox(filepath.Join(t.TempDir(), "mailbox"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer mailbox.Close()
+	worker.mailbox = mailbox
+	gate := &AutonomousContinuationGate{}
+	gate.SetBackgroundBashProbe(func() int { return 1 })
+	gate.Hold("stale")
+	_, text, _, epoch, ok := gate.takeOwed()
+	if !ok {
+		t.Fatal("expected held work")
+	}
+	if err := gate.Clear(); err != nil {
+		t.Fatal(err)
+	}
+	if err := worker.admitAutonomousFollowUp(worker.replacementGeneration.Load(), text, func() bool { return gate.currentEpoch() == epoch }); err == nil {
+		t.Fatal("stale autonomous admission was accepted")
+	}
+	if len(worker.Core.followUpItems()) != 0 || len(mailbox.Pending()) != 0 {
+		t.Fatal("stale autonomous input was queued or persisted")
+	}
+}
+
+func TestAutonomousFollowUpRefusesFailedMailbox(t *testing.T) {
+	worker := NewWorker(WorkerConfig{}, nil)
+	mailbox, err := core.OpenMailbox(filepath.Join(t.TempDir(), "mailbox"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	worker.mailbox = mailbox
+	if err := mailbox.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if err := worker.AdmitAutonomousFollowUp("continue"); err == nil {
+		t.Fatal("mailbox failure was swallowed")
+	}
+	if len(worker.Core.followUpItems()) != 0 {
+		t.Fatal("autonomous continuation admitted after mailbox failure")
+	}
+}
+
 func TestKernelNoticeRefusesFailedMailbox(t *testing.T) {
 	worker := NewWorker(WorkerConfig{}, nil)
 	mailbox, err := core.OpenMailbox(filepath.Join(t.TempDir(), "mailbox"))

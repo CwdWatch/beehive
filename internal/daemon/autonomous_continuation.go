@@ -2,6 +2,7 @@ package daemon
 
 import (
 	"context"
+	"errors"
 	"log"
 	"strings"
 	"sync"
@@ -13,20 +14,25 @@ import (
 
 const AutonomousContinuationQueueKey = "autonomous:continuation"
 
+var errAutonomousEpochChanged = errors.New("autonomous continuation was superseded")
+
 // AutonomousContinuationGate holds one continuation until descendant work settles.
 type AutonomousContinuationGate struct {
 	mu             sync.Mutex
+	epoch          uint64
+	clearing       bool
 	held           string
-	heldAdmission  func(string)
+	heldAdmission  func(string, uint64) error
 	heldMessage    agent.AssistantMessage
 	awaitsWork     bool
+	inflight       bool
 	backgroundBash func() int
-	admit          func(string)
-	purge          func()
+	admit          func(string, uint64) error
+	purge          func() error
 }
 
 // SetHooks configures worker-owned queue admission and cancellation callbacks.
-func (g *AutonomousContinuationGate) SetHooks(admit func(string), purge func()) {
+func (g *AutonomousContinuationGate) SetHooks(admit func(string, uint64) error, purge func() error) {
 	g.mu.Lock()
 	defer g.mu.Unlock()
 	g.admit, g.purge = admit, purge
@@ -42,67 +48,112 @@ func (g *AutonomousContinuationGate) SetBackgroundBashProbe(probe func() int) {
 // Hold stores a continuation if work remains, otherwise it admits immediately.
 func (g *AutonomousContinuationGate) Hold(text string) bool {
 	g.mu.Lock()
-	if g.backgroundBash != nil && g.backgroundBash() > 0 {
-		g.held, g.heldAdmission, g.awaitsWork = text, g.admit, true
-		g.mu.Unlock()
+	g.held, g.heldAdmission, g.awaitsWork = text, g.admit, true
+	blocked := g.backgroundBash != nil && g.backgroundBash() > 0
+	g.mu.Unlock()
+	if blocked {
 		return false
 	}
-	admit := g.admit
-	g.mu.Unlock()
-	if admit != nil {
-		admit(text)
-	}
-	return true
+	return g.WorkSettled()
 }
 
 // WorkSettled releases a held continuation once no background work remains.
 func (g *AutonomousContinuationGate) WorkSettled() bool {
 	g.mu.Lock()
-	if !g.awaitsWork || (g.backgroundBash != nil && g.backgroundBash() > 0) {
-		g.mu.Unlock()
+	blocked := g.backgroundBash != nil && g.backgroundBash() > 0
+	g.mu.Unlock()
+	if blocked {
 		return false
 	}
-	text, admit := g.held, g.heldAdmission
-	g.held, g.heldAdmission, g.awaitsWork = "", nil, false
-	g.mu.Unlock()
+	_, text, admit, epoch, ok := g.takeOwed()
+	if !ok {
+		return false
+	}
+	var err error
 	if admit != nil {
-		admit(text)
+		err = admit(text, epoch)
+	}
+	g.finishOwed(epoch, err == nil)
+	if err != nil {
+		log.Printf("autonomous continuation admission failed: %v", err)
+		return false
 	}
 	return true
 }
 
-func (g *AutonomousContinuationGate) holdRLM(message agent.AssistantMessage, admit func(string)) {
+func (g *AutonomousContinuationGate) holdRLM(message agent.AssistantMessage, admit func(string, uint64) error) {
 	g.mu.Lock()
 	g.heldMessage, g.heldAdmission, g.awaitsWork = message, admit, true
 	g.mu.Unlock()
 }
 
-func (g *AutonomousContinuationGate) holdThreshold(text string, admit func(string)) {
+func (g *AutonomousContinuationGate) holdThreshold(text string, admit func(string, uint64) error) {
 	g.mu.Lock()
 	g.held, g.heldAdmission, g.awaitsWork = text, admit, true
 	g.mu.Unlock()
 }
 
-func (g *AutonomousContinuationGate) takeOwed() (agent.AssistantMessage, string, func(string), bool) {
+func (g *AutonomousContinuationGate) takeOwed() (agent.AssistantMessage, string, func(string, uint64) error, uint64, bool) {
 	g.mu.Lock()
 	defer g.mu.Unlock()
-	if !g.awaitsWork {
-		return agent.AssistantMessage{}, "", nil, false
+	if !g.awaitsWork || g.inflight {
+		return agent.AssistantMessage{}, "", nil, 0, false
 	}
-	message, text, admit := g.heldMessage, g.held, g.heldAdmission
-	g.heldMessage, g.held, g.heldAdmission, g.awaitsWork = agent.AssistantMessage{}, "", nil, false
-	return message, text, admit, true
+	g.inflight = true
+	return g.heldMessage, g.held, g.heldAdmission, g.epoch, true
+}
+
+func (g *AutonomousContinuationGate) finishOwed(epoch uint64, success bool) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	g.inflight = false
+	if success && g.epoch == epoch {
+		g.heldMessage, g.held, g.heldAdmission, g.awaitsWork = agent.AssistantMessage{}, "", nil, false
+	}
+}
+
+func (g *AutonomousContinuationGate) rememberOwedText(text string) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	if g.awaitsWork {
+		g.held = text
+	}
+}
+
+func (g *AutonomousContinuationGate) currentEpoch() uint64 {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	return g.epoch
+}
+
+func (g *AutonomousContinuationGate) validEpoch(epoch uint64) bool {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	return !g.clearing && g.epoch == epoch
 }
 
 // Clear withdraws held work and purges any already queued continuation.
-func (g *AutonomousContinuationGate) Clear() {
+func (g *AutonomousContinuationGate) Clear() error {
 	g.mu.Lock()
-	g.held, g.heldAdmission, g.awaitsWork = "", nil, false
+	if g.clearing {
+		g.mu.Unlock()
+		return errors.New("autonomous purge is already in progress")
+	}
+	g.epoch++
+	g.clearing = true
 	purge := g.purge
 	g.mu.Unlock()
+	var err error
 	if purge != nil {
-		purge()
+		err = purge()
 	}
+	g.mu.Lock()
+	g.clearing = false
+	if err == nil {
+		g.held, g.heldAdmission, g.awaitsWork = "", nil, false
+	}
+	g.mu.Unlock()
+	return err
 }
 
 // Held reports whether delivery is waiting on background work.
@@ -119,18 +170,21 @@ func (e *AgentSessionEngine) InstallAutonomousContinuationHook(a *agent.Agent) {
 		return
 	}
 	callbacks := e.WorkerCallbacks()
-	originAdmission := func(text string) {
+	originAdmission := func(text string, epoch uint64) error {
 		if callbacks.AutonomousAdmission != nil {
-			if err := callbacks.AutonomousAdmission(text); err != nil {
-				log.Printf("autonomous continuation rejected: %v", err)
-			}
-			return
+			return callbacks.AutonomousAdmission(text, epoch)
+		}
+		if !e.autonomousContinuation.validEpoch(epoch) {
+			return errAutonomousEpochChanged
 		}
 		a.FollowUp(agent.AgentMessageBatch{Messages: []agent.AgentMessage{autonomousContinuationRow(text)}})
+		return nil
 	}
-	e.autonomousContinuation.SetHooks(originAdmission, func() {
+	e.autonomousContinuation.SetHooks(originAdmission, func() error {
 		if callbacks.AutonomousQueuePurge != nil {
-			callbacks.AutonomousQueuePurge()
+			if err := callbacks.AutonomousQueuePurge(); err != nil {
+				return err
+			}
 		}
 		a.RemoveQueuedMessages(func(message agent.AgentMessage) bool {
 			if message.User == nil {
@@ -139,6 +193,7 @@ func (e *AgentSessionEngine) InstallAutonomousContinuationHook(a *agent.Agent) {
 			content, ok := message.User.Content.(string)
 			return ok && (strings.HasPrefix(content, "[autonomous-continuation]") || strings.HasPrefix(content, "[autonomous-continuation: gate-failed]"))
 		})
+		return nil
 	})
 	a.SetContinuationHook(func(ctx context.Context, turn agent.ShouldStopAfterTurnContext, signal agent.AbortSignal) ([]agent.AgentMessage, error) {
 		if callbacks.SessionValid != nil {
@@ -170,6 +225,10 @@ func (e *AgentSessionEngine) InstallAutonomousContinuationHook(a *agent.Agent) {
 			e.RetryOwedAutonomousContinuation(ctx)
 			return nil, nil
 		}
+		if e.autonomousContinuation.Held() {
+			e.RetryOwedAutonomousContinuation(ctx)
+			return nil, nil
+		}
 		if handles.AutonomousBoundary.Session != nil && handles.AutonomousBoundary.Session.Session != nil {
 			if model, err := e.SessionModel(); err == nil && handles.AutonomousBoundary.Session.Session.AutoCompactionDue(model) {
 				if text := e.autonomousFollowUp(ctx, turn.Message); text != "" {
@@ -198,18 +257,32 @@ func (e *AgentSessionEngine) RetryOwedAutonomousContinuation(ctx context.Context
 	if handles.Session != nil && handles.Session.GoalOwnsContinuationWakeup() {
 		return false
 	}
-	message, text, admit, ok := e.autonomousContinuation.takeOwed()
+	message, text, admit, epoch, ok := e.autonomousContinuation.takeOwed()
 	if !ok {
 		return false
 	}
 	if text == "" {
 		text = e.autonomousFollowUp(ctx, message)
+		e.autonomousContinuation.rememberOwedText(text)
 	}
 	if text == "" {
+		e.autonomousContinuation.finishOwed(epoch, true)
 		return false
 	}
+	var err error
 	if admit != nil {
-		admit(text)
+		err = admit(text, epoch)
+	}
+	e.autonomousContinuation.finishOwed(epoch, err == nil)
+	if err != nil {
+		if errors.Is(err, errEngineSessionReplaced) {
+			return false
+		}
+		log.Printf("autonomous continuation admission failed; retrying: %v", err)
+		if e.autonomousContinuation.Held() {
+			time.AfterFunc(turnCheckpointRetryDelay, func() { e.RetryOwedAutonomousContinuation(context.Background()) })
+		}
+		return false
 	}
 	return true
 }

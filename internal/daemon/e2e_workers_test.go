@@ -102,9 +102,13 @@ func runE2EWorkers(t *testing.T, group string) {
 	requests := make(chan string, 32)
 	stopProvider := make(chan struct{})
 	var spawnOnce, blockOnce, goalOnce, slashBusyOnce, goalAPIOnce, deleteOnce, nestedOnce, nestedChildOnce, siblingSetupOnce, siblingSendOnce, siblingPromptOnce, siblingAliasOnce atomic.Bool
-	var goalMailboxSetupOnce, goalMailboxBlockOnce, legacyInboxReadOnce, shutdownBlockOnce, unreadReadOnce, directKernelOnce, correlatedReadOnce, markerReadOnce, inFlightBlockOnce atomic.Bool
+	var goalMailboxSetupOnce, goalMailboxBlockOnce, legacyInboxReadOnce, shutdownBlockOnce, unreadReadOnce, directKernelOnce, correlatedReadOnce, markerReadOnce, inFlightBlockOnce, autonomousSetupOnce, autonomousWakeOnce atomic.Bool
 	inFlightBlocked := make(chan struct{}, 1)
-	var directKernelFIFO atomic.Value
+	autonomousWakeBlocked := make(chan struct{}, 1)
+	autonomousWakeRelease := make(chan struct{})
+	var releaseAutonomousWake sync.Once
+	defer releaseAutonomousWake.Do(func() { close(autonomousWakeRelease) })
+	var directKernelFIFO, autonomousFIFO atomic.Value
 	shutdownBlocked := make(chan struct{}, 1)
 	goalMailboxBlocked := make(chan struct{}, 1)
 	goalMailboxRelease := make(chan struct{})
@@ -194,6 +198,21 @@ func runE2EWorkers(t *testing.T, group string) {
 		if strings.Contains(string(body), "SHUTDOWN_MAILBOX_BLOCK") && shutdownBlockOnce.CompareAndSwap(false, true) {
 			shutdownBlocked <- struct{}{}
 			<-r.Context().Done()
+			return
+		}
+		if strings.Contains(string(body), "AUTONOMOUS_HELD_FIFO") && strings.Contains(string(body), "1 new message (bash-done)") && autonomousWakeOnce.CompareAndSwap(false, true) {
+			autonomousWakeBlocked <- struct{}{}
+			select {
+			case <-autonomousWakeRelease:
+			case <-r.Context().Done():
+				return
+			}
+		}
+		if strings.Contains(string(body), "AUTONOMOUS_HELD_SETUP") && autonomousSetupOnce.CompareAndSwap(false, true) {
+			code := fmt.Sprintf("h = bash(%q)", "cat "+autonomousFIFO.Load().(string))
+			args, _ := json.Marshal(map[string]any{"code": code})
+			event, _ := json.Marshal(map[string]any{"id": "fixture", "choices": []any{map[string]any{"index": 0, "delta": map[string]any{"tool_calls": []any{map[string]any{"index": 0, "id": "autonomous_bash", "type": "function", "function": map[string]any{"name": "python_repl", "arguments": string(args)}}}}, "finish_reason": "tool_calls"}}})
+			fmt.Fprintf(w, "data: %s\n\ndata: [DONE]\n\n", event)
 			return
 		}
 		if strings.Contains(string(body), "INFLIGHT_KILL_SETUP") && inFlightBlockOnce.CompareAndSwap(false, true) {
@@ -932,6 +951,110 @@ print("PYGOAL" + "SUCCESS")
 		}
 		if !mailbox.Has(inputID) || mailbox.Withdrawn(inputID) {
 			t.Fatal("goal continuation was not marked delivered")
+		}
+	})
+	f.t = t
+	run("mailbox-inputs", "held autonomous continuation survives worker kill", func(t *testing.T) {
+		f.t = t
+		fifo := filepath.Join(dir, "AUTONOMOUS_HELD_FIFO")
+		if err := syscall.Mkfifo(fifo, 0600); err != nil {
+			t.Fatal(err)
+		}
+		autonomousFIFO.Store(fifo)
+		session := create("autonomous-mailbox", nil)
+		active, path := id(session), session["sessionFile"].(string)
+		f.command(map[string]any{"type": "prompt_and_wait", "activeSessionId": active, "message": "/autonomous on --max-continuations 1"})
+		f.command(map[string]any{"type": "prompt_and_wait", "activeSessionId": active, "message": "AUTONOMOUS_HELD_SETUP"})
+		defer releaseAutonomousWake.Do(func() { close(autonomousWakeRelease) })
+		written := make(chan error, 1)
+		go func() {
+			file, err := os.OpenFile(fifo, os.O_WRONLY, 0)
+			if err == nil {
+				_, err = file.WriteString("done\n")
+				if closeErr := file.Close(); err == nil {
+					err = closeErr
+				}
+			}
+			written <- err
+		}()
+		select {
+		case err := <-written:
+			if err != nil {
+				t.Fatal(err)
+			}
+		case <-time.After(20 * time.Second):
+			t.Fatal("background command did not open fifo")
+		}
+		select {
+		case <-autonomousWakeBlocked:
+		case <-time.After(20 * time.Second):
+			t.Fatal("bash completion did not reach model")
+		}
+		f.command(map[string]any{"type": "acquire_session_input_pause", "activeSessionId": active, "leaseKey": "autonomous-mailbox"})
+		releaseAutonomousWake.Do(func() { close(autonomousWakeRelease) })
+		deadline := time.NewTimer(20 * time.Second)
+		defer deadline.Stop()
+		for {
+			select {
+			case <-deadline.C:
+				t.Fatal("autonomous continuation was not queued")
+			default:
+			}
+			queue := f.command(map[string]any{"type": "get_queue", "activeSessionId": active})["data"].(map[string]any)
+			if strings.Contains(fmt.Sprint(queue["followUp"]), "autonomous-continuation") {
+				break
+			}
+		}
+		mailbox, err := core.OpenMailbox(path + ".mailbox")
+		if err != nil {
+			t.Fatal(err)
+		}
+		var inputID string
+		for _, input := range mailbox.Pending() {
+			if input.Kind == "queue" && strings.Contains(string(input.Message), AutonomousQueueKey) {
+				inputID = input.ID
+			}
+		}
+		if inputID == "" {
+			t.Fatal("autonomous continuation was not saved in mailbox")
+		}
+		if err := mailbox.Close(); err != nil {
+			t.Fatal(err)
+		}
+		worker, err := supervisor.registry.Resolve(active)
+		if err != nil {
+			t.Fatal(err)
+		}
+		descriptor := worker.DescriptorSnapshot()
+		if err := syscall.Kill(int(descriptor.PID), syscall.SIGKILL); err != nil {
+			t.Fatal(err)
+		}
+		for len(requests) > 0 {
+			<-requests
+		}
+		restartAfterPrepared(t, stop, func(*Supervisor) {
+			if err := os.Remove(descriptor.RecoveryJournalPath); err != nil && !os.IsNotExist(err) {
+				t.Fatal(err)
+			}
+		})
+		reopen(path)
+		if nextRequestWith(t, requests, "[autonomous-continuation]") == "" {
+			t.Fatal("autonomous continuation was not recovered")
+		}
+		store, err := OpenSessionFile(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		count := 0
+		for _, row := range store.Entries {
+			var id string
+			_ = json.Unmarshal(row.Fields["inputId"], &id)
+			if id == inputID {
+				count++
+			}
+		}
+		if count != 1 {
+			t.Fatalf("autonomous input appeared %d times", count)
 		}
 	})
 	f.t = t

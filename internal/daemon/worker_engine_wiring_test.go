@@ -38,6 +38,49 @@ func TestGoalQueuePurgeKeepsDurableWithdrawalOnCheckpointFailure(t *testing.T) {
 	}
 }
 
+func TestAutonomousPurgeWithdrawsMailboxInput(t *testing.T) {
+	worker := NewWorker(WorkerConfig{}, nil)
+	mailbox, err := core.OpenMailbox(filepath.Join(t.TempDir(), "mailbox"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer mailbox.Close()
+	worker.mailbox = mailbox
+	if err := worker.AdmitAutonomousFollowUp("continue"); err != nil {
+		t.Fatal(err)
+	}
+	id := worker.Core.followUpItems()[0].InputID
+	engine := &AgentSessionEngine{}
+	if err := worker.workerEngineWiring(engine).AutonomousQueuePurge(); err != nil {
+		t.Fatal(err)
+	}
+	if len(worker.Core.followUpItems()) != 0 || !mailbox.Withdrawn(id) {
+		t.Fatal("autonomous withdrawal was not persisted")
+	}
+}
+
+func TestAutonomousPurgeRefusesFailedMailbox(t *testing.T) {
+	worker := NewWorker(WorkerConfig{}, nil)
+	mailbox, err := core.OpenMailbox(filepath.Join(t.TempDir(), "mailbox"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	worker.mailbox = mailbox
+	if err := worker.AdmitAutonomousFollowUp("continue"); err != nil {
+		t.Fatal(err)
+	}
+	if err := mailbox.Close(); err != nil {
+		t.Fatal(err)
+	}
+	engine := &AgentSessionEngine{}
+	if err := worker.workerEngineWiring(engine).AutonomousQueuePurge(); err == nil {
+		t.Fatal("mailbox failure was swallowed")
+	}
+	if len(worker.Core.followUpItems()) != 1 {
+		t.Fatal("autonomous continuation removed after failed withdrawal")
+	}
+}
+
 func TestGoalQueuePurgeRefusesFailedMailbox(t *testing.T) {
 	worker := NewWorker(WorkerConfig{ActiveSessionID: "session"}, nil)
 	mailbox, err := core.OpenMailbox(filepath.Join(t.TempDir(), "mailbox"))
@@ -154,14 +197,14 @@ func TestWireAgentEngineForwardsWorkerCallbacks(t *testing.T) {
 	engine := &WiredAgentEngine{}
 	calls := 0
 	wiring := EngineWiring{
-		AutonomousAdmission: func(string) error { calls++; return nil }, AutonomousQueuePurge: func() { calls++ },
+		AutonomousAdmission: func(string, uint64) error { calls++; return nil }, AutonomousQueuePurge: func() error { calls++; return nil },
 		GoalAdmissionProbe: func() bool { calls++; return true }, GoalAdmission: func(any) error { calls++; return nil }, GoalQueuePurge: func() error { calls++; return nil },
 		LateAgentMessage: func(string, string) { calls++ }, RegisteredJobsProbe: func() bool { calls++; return true },
 		SummaryDelta: func(string) { calls++ }, RefinementCompletion: func(RefinementPending) { calls++ }, ProgressNote: func(string, uint64) { calls++ },
 	}
 	WireAgentEngine(engine, wiring)
 	c := engine.WorkerCallbacks()
-	c.AutonomousAdmission("")
+	c.AutonomousAdmission("", 0)
 	c.AutonomousQueuePurge()
 	c.GoalAdmissionProbe()
 	c.GoalAdmission(nil)
@@ -180,7 +223,7 @@ func TestWireAgentEngineInstallsCallbacksOnAgentSessionEngine(t *testing.T) {
 	engine := &AgentSessionEngine{}
 	calls := 0
 	WireAgentEngine(engine, EngineWiring{
-		AutonomousAdmission: func(string) error { calls++; return nil }, AutonomousQueuePurge: func() { calls++ },
+		AutonomousAdmission: func(string, uint64) error { calls++; return nil }, AutonomousQueuePurge: func() error { calls++; return nil },
 		GoalAdmissionProbe: func() bool { calls++; return true }, GoalAdmission: func(any) error { calls++; return nil }, GoalQueuePurge: func() error { calls++; return nil },
 		LateAgentMessage: func(string, string) { calls++ }, RegisteredJobsProbe: func() bool { calls++; return true },
 		SummaryDelta: func(string) { calls++ }, RefinementCompletion: func(RefinementPending) { calls++ },

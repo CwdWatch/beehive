@@ -47,3 +47,4 @@
 - Background command and factory notices are saved before they are queued, including when the inbox is disabled.
 - Inbox reads are settled with the Python tool call that performed them, preventing an earlier tool result from acknowledging the wrong read.
 - Turns interrupted by a worker crash now resume from a durable in-flight marker, and transient marker-write failures retry without starting the input twice.
+- Held autonomous continuations are saved before enqueue and withdrawn safely when autonomous mode changes, including during concurrent settlement.
