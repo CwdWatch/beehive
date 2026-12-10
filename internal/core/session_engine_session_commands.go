@@ -101,17 +101,6 @@ func slashCommandResult(command SessionSlashCommand, content string, success boo
 	}
 }
 
-// SessionCommandFailureRow is the durable failure result row for a command.
-func SessionCommandFailureRow(command SessionSlashCommand, err string) types.CustomMessage {
-	return slashCommandResult(command, "Command failed: "+err, false, "error", &err, true)
-}
-
-// SessionCommandFailure preserves the execution summary helper used by callers.
-func SessionCommandFailure(command SessionSlashCommand, err string) SessionCommandExecution {
-	return SessionCommandExecution{Command: command, Result: "Command failed: " + err, Success: false, Severity: "error", Error: &err,
-		Messages: []types.CustomMessage{SessionCommandFailureRow(command, err)}}
-}
-
 func goalStatusText(state types.GoalState) string {
 	if state.Objective != nil && state.Status != types.GoalStatusIdle {
 		return fmt.Sprintf("Goal %s: %s", state.Status.Slug(), *state.Objective)

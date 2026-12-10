@@ -23,7 +23,8 @@ func TestSessionCommandEchoAndFailureRowsCarryCommandDetails(t *testing.T) {
 	if commandDetails["name"] != command.Name || commandDetails["args"] != command.Args || commandDetails["text"] != command.Text {
 		t.Fatalf("echo command details = %#v", commandDetails)
 	}
-	failure := SessionCommandFailureRow(command, "bad command")
+	errorText := "bad command"
+	failure := slashCommandResult(command, "Command failed: "+errorText, false, "error", &errorText, true)
 	var failureDetails map[string]any
 	if err := json.Unmarshal(failure.Details, &failureDetails); err != nil {
 		t.Fatal(err)
