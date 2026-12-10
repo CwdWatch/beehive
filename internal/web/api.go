@@ -19,6 +19,8 @@ import (
 	"unicode/utf8"
 
 	"github.com/csmoke66/beehive"
+	_ "github.com/csmoke66/beehive/internal/core"
+	"github.com/csmoke66/beehive/internal/db"
 	"github.com/csmoke66/beehive/internal/types"
 )
 
@@ -242,74 +244,62 @@ func (s *appState) keybindings(w http.ResponseWriter, r *http.Request) {
 	_, _ = w.Write(settingsLiteralJSON(b))
 }
 func (s *appState) groups(w http.ResponseWriter, r *http.Request) {
-	dir := filepath.Join(s.options.AgentDir, "agents-view-groups")
-	if r.Method == http.MethodGet {
-		entries, e := os.ReadDir(dir)
-		if os.IsNotExist(e) {
-			writeSerdeJSON(w, map[string]string{})
-			return
-		}
-		if e != nil {
-			writeIOError(w, e, http.StatusInternalServerError)
-			return
-		}
-		m := map[string]string{}
-		for _, x := range entries {
-			id := x.Name()
-			if !validID(id) {
-				continue
-			}
-			b, e := os.ReadFile(filepath.Join(dir, id))
-			if e != nil {
-				writeIOError(w, e, http.StatusInternalServerError)
-				return
-			}
-			if !utf8.Valid(b) {
-				w.Header().Set("Content-Type", "text/plain; charset=utf-8")
-				w.WriteHeader(http.StatusInternalServerError)
-				_, _ = io.WriteString(w, "stream did not contain valid UTF-8")
-				return
-			}
-			if len(b) > 0 {
-				m[id] = string(b)
-			}
-		}
-		writeSerdeJSON(w, m)
+	d, err := db.OpenHome(s.options.AgentDir)
+	if err != nil {
+		writeIOError(w, err, http.StatusInternalServerError)
 		return
 	}
-	var q struct {
-		SessionID string  `json:"sessionId"`
-		Label     *string `json:"label"`
-	}
-	if r.Method != http.MethodPut || json.NewDecoder(r.Body).Decode(&q) != nil || !validID(q.SessionID) || q.Label == nil {
-		http.Error(w, "invalid session id", 400)
+	if r.Method == http.MethodPut {
+		var q struct {
+			SessionID string  `json:"sessionId"`
+			Label     *string `json:"label"`
+		}
+		if json.NewDecoder(r.Body).Decode(&q) != nil || !validID(q.SessionID) || q.Label == nil {
+			http.Error(w, "invalid session id", 400)
+			return
+		}
+		label := strings.TrimSpace(*q.Label)
+		if label == "" {
+			_, err = d.Exec(`DELETE FROM agent_view_groups WHERE session_id=?`, q.SessionID)
+		} else {
+			_, err = d.Exec(`INSERT INTO agent_view_groups(session_id,label) VALUES(?,?) ON CONFLICT(session_id) DO UPDATE SET label=excluded.label`, q.SessionID, label)
+		}
+		if err != nil {
+			writeIOError(w, err, http.StatusInternalServerError)
+			return
+		}
+	} else if r.Method != http.MethodGet {
+		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
 		return
 	}
-	s.fileWrites.Lock()
-	defer s.fileWrites.Unlock()
-	target := filepath.Join(dir, q.SessionID)
-	if strings.TrimSpace(*q.Label) == "" {
-		if e := os.Remove(target); e != nil && !os.IsNotExist(e) {
-			http.Error(w, e.Error(), 500)
+	rows, err := d.Query(`SELECT session_id,label FROM agent_view_groups`)
+	if err != nil {
+		writeIOError(w, err, http.StatusInternalServerError)
+		return
+	}
+	defer rows.Close()
+	m := map[string]string{}
+	for rows.Next() {
+		var id, label string
+		if err = rows.Scan(&id, &label); err != nil {
+			writeIOError(w, err, http.StatusInternalServerError)
 			return
 		}
-	} else {
-		if e := os.MkdirAll(dir, 0700); e != nil {
-			http.Error(w, e.Error(), 500)
+		if !utf8.ValidString(label) {
+			w.Header().Set("Content-Type", "text/plain; charset=utf-8")
+			w.WriteHeader(http.StatusInternalServerError)
+			_, _ = io.WriteString(w, "stream did not contain valid UTF-8")
 			return
 		}
-		tmp := filepath.Join(dir, fmt.Sprintf(".web-%d", os.Getpid()))
-		e := os.WriteFile(tmp, []byte(strings.TrimSpace(*q.Label)), 0600)
-		if e == nil {
-			e = os.Rename(tmp, target)
-		}
-		if e != nil {
-			http.Error(w, e.Error(), 500)
-			return
+		if validID(id) && label != "" {
+			m[id] = label
 		}
 	}
-	r.Method = http.MethodGet
-	s.groups(w, r)
+	if err = rows.Err(); err != nil {
+		writeIOError(w, err, http.StatusInternalServerError)
+		return
+	}
+	writeSerdeJSON(w, m)
 }
 func validID(id string) bool {
 	if id == "" {

@@ -35,7 +35,7 @@ install-rust.sh — install Beehive.
 
 The launcher lands at $BEEHIVE_RUST_PREFIX/bin/beehive and the payload at
 $BEEHIVE_RUST_PREFIX/share/beehive/ (default prefix ~/.local). ~/.beehive is only
-seeded with the default workflows/ and plugins/ (files you edited are never
+seeded with default plugins/ (files you edited are never
 touched). A running beehive daemon keeps the old build until it restarts.
 
 Needs curl + sh (+ the network); --archive needs neither the network nor curl.
@@ -594,7 +594,8 @@ fi
 stage=""
 
 # --- the default workflows and plugins ---------------------------------------
-# The payload's workflows/ and plugins/ seed ~/.beehive/workflows and ~/.beehive/plugins.
+# The daemon imports packaged workflows into the database at startup.
+# Plugins are seeded into ~/.beehive/plugins.
 # A manifest in each directory records the hash of every file as installed: a file is
 # created when missing and updated only while it still matches that record. A file the user
 # edited (or created under the same name) is never touched.
@@ -637,7 +638,6 @@ seed_user_dir() {
   mv -f "$seed_next" "$seed_manifest"
 }
 step_start "Installing the default workflows and plugins"
-seed_user_dir workflows
 seed_user_dir plugins
 step_ok "Default workflows and plugins installed"
 

@@ -207,24 +207,22 @@ func TestSettingsRejectsNullPatchWithoutChangingFile(t *testing.T) {
 
 func TestGroupUpdateRequiresLabel(t *testing.T) {
 	dir := t.TempDir()
-	groups := filepath.Join(dir, "agents-view-groups")
-	if err := os.MkdirAll(groups, 0700); err != nil {
-		t.Fatal(err)
-	}
-	file := filepath.Join(groups, "session-1")
-	if err := os.WriteFile(file, []byte("existing"), 0600); err != nil {
-		t.Fatal(err)
-	}
 	s := &appState{options: WebOptions{AgentDir: dir}}
+	w := httptest.NewRecorder()
+	s.groups(w, httptest.NewRequest(http.MethodPut, "/api/groups", strings.NewReader(`{"sessionId":"session-1","label":"existing"}`)))
+	if w.Code != http.StatusOK {
+		t.Fatal(w.Code)
+	}
 	for _, body := range []string{`{"sessionId":"session-1"}`, `{"sessionId":"session-1","label":null}`} {
-		w := httptest.NewRecorder()
+		w = httptest.NewRecorder()
 		s.groups(w, httptest.NewRequest(http.MethodPut, "/api/groups", strings.NewReader(body)))
 		if w.Code != http.StatusBadRequest {
 			t.Fatalf("body %s: status %d", body, w.Code)
 		}
-		got, err := os.ReadFile(file)
-		if err != nil || string(got) != "existing" {
-			t.Fatalf("body %s changed group: %q, %v", body, got, err)
+		w = httptest.NewRecorder()
+		s.groups(w, httptest.NewRequest(http.MethodGet, "/api/groups", nil))
+		if w.Body.String() != `{"session-1":"existing"}` {
+			t.Fatalf("changed group: %s", w.Body.String())
 		}
 	}
 }
