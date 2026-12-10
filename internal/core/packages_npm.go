@@ -84,20 +84,7 @@ func InstalledNpmVersion(path string) *string {
 	return &s
 }
 func ProjectNpmRoot(cwd string) string { return filepath.Join(cwd, ".beehive", "npm") }
-func NpmInstallRoot(scope SourceScope, cwd, globalRoot string) string {
-	switch scope {
-	case ScopeTemporary:
-		return temporaryPackageDir("npm", "")
-	case ScopeProject:
-		return ProjectNpmRoot(cwd)
-	default:
-		p := filepath.Dir(globalRoot)
-		if p == "." {
-			return globalRoot
-		}
-		return p
-	}
-}
+
 func NpmInstallPath(source NpmSource, scope SourceScope, cwd, globalRoot string) string {
 	switch scope {
 	case ScopeTemporary:

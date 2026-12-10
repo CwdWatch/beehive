@@ -1,8 +1,6 @@
 package core
 
 import (
-	"crypto/sha256"
-	"fmt"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -39,12 +37,4 @@ func sourceCheckoutRoot() string {
 		return filepath.Join(filepath.Dir(filename), "..", "..")
 	}
 	return ""
-}
-func TemporaryPackageDir(prefix string, suffix *string) string {
-	s := ""
-	if suffix != nil {
-		s = *suffix
-	}
-	sum := sha256.Sum256([]byte(prefix + "-" + s))
-	return filepath.Join(os.TempDir(), "beehive-extensions", prefix, fmt.Sprintf("%x", sum[:4]), s)
 }

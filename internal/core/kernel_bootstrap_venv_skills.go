@@ -142,4 +142,3 @@ func resolveSiblingPythonSkillDependency(skill BootstrapPythonSkill, dependencyN
 	}
 	return BootstrapPythonSkill{}, false
 }
-func NormalizeProjectName(name string) string { return normalizeProjectName(name) }
