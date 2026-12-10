@@ -343,7 +343,7 @@ func savedSessionMessages(sessionFile string, start int64, limit uint64, roles [
 	return result.IntoReply()
 }
 
-// resolveLedgerChild follows the Rust deletion precedence: matching stem and child id,
+// resolveLedgerChild prefers a matching stem and child id,
 // latest edge with the child id, then stem-only when no id was supplied.
 func resolveLedgerChild(edges []RlmLedgerEdge, selector string, childID *string) (string, string, bool) {
 	stemMatch := func(edge RlmLedgerEdge) bool {

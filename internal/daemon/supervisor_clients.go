@@ -118,8 +118,8 @@ func ClientCommandDomain(command json.RawMessage) string {
 	}
 }
 
-// hasNoActiveSessionSelector matches the Rust Option semantics: absent and null
-// selectors are catalog operations; an empty string is a present selector.
+// hasNoActiveSessionSelector reports whether the selector is absent or null;
+// an empty string is a present selector.
 func hasNoActiveSessionSelector(command json.RawMessage) bool {
 	fields := clientCommandFields(command)
 	selector, ok := fields["activeSessionId"]

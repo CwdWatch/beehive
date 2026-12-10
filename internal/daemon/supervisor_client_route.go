@@ -52,7 +52,7 @@ func ClientCommandType(command json.RawMessage) string {
 }
 
 // ClientActiveSessionSelector extracts the session selector from a bare command or
-// command envelope. The boolean preserves Rust Option semantics: null/absent is false,
+// command envelope. The boolean is false for null or absent selectors,
 // while an explicitly empty string is present and will fail route resolution.
 func ClientActiveSessionSelector(command json.RawMessage) (string, bool) {
 	fields := clientCommandFields(command)

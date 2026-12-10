@@ -19,7 +19,7 @@ const (
 	SupervisorConnectTimeout          = time.Second
 )
 
-// LostExitMS parses the TS Number(raw) contract: finite non-negative values survive.
+// LostExitMS accepts finite, non-negative values.
 func LostExitMS(raw string) uint64 {
 	value, err := strconv.ParseFloat(raw, 64)
 	if err != nil || math.IsNaN(value) || math.IsInf(value, 0) || value < 0 {
