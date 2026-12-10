@@ -15,6 +15,7 @@ type PromptRequest struct {
 	AgentMessageID      *string           `json:"agentMessageId,omitempty"`
 	CustomMessage       json.RawMessage   `json:"customMessage,omitempty"`
 	Batch               []PromptBatchRow  `json:"batch,omitempty"`
+	ParkedRows          []json.RawMessage `json:"parkedRows,omitempty"`
 	StreamingBehavior   *string           `json:"streamingBehavior,omitempty"`
 	SkipPromptTemplates bool              `json:"skipPromptTemplates,omitempty"`
 }

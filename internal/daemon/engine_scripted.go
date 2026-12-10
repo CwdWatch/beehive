@@ -191,6 +191,13 @@ func (e *ScriptedEngine) RunPrompt(ctx context.Context, request PromptRequest, e
 			}
 		}
 	}
+	var runMessages []json.RawMessage
+	for _, row := range request.ParkedRows {
+		if !emitScriptEvent(emit, "custom_message", map[string]json.RawMessage{"message": row}) {
+			return context.Canceled
+		}
+		runMessages = append(runMessages, append(json.RawMessage(nil), row...))
+	}
 	now := time.Now().UnixMilli()
 	accepted := append(json.RawMessage(nil), request.CustomMessage...)
 	kind := "custom_message"
@@ -213,7 +220,7 @@ func (e *ScriptedEngine) RunPrompt(ctx context.Context, request PromptRequest, e
 	if !emitScriptEvent(emit, kind, map[string]json.RawMessage{"message": accepted}) {
 		return context.Canceled
 	}
-	runMessages := []json.RawMessage{accepted}
+	runMessages = append(runMessages, accepted)
 	for _, row := range request.Batch {
 		content := any(row.Text)
 		if len(row.Images) != 0 {

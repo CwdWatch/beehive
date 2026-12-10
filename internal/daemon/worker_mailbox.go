@@ -66,6 +66,19 @@ func (w *Worker) lockEngineAdmission(generation uint64) error {
 }
 
 // openInputMailbox recovers the mailbox before publishing the created session.
+func parkedRowsFromMailbox(mailbox *core.Mailbox) []parkedTurnRow {
+	if mailbox == nil {
+		return nil
+	}
+	var rows []parkedTurnRow
+	for _, input := range mailbox.Pending() {
+		if input.Kind == "parked" {
+			rows = append(rows, parkedTurnRow{InputID: input.ID, Row: append(json.RawMessage(nil), input.Message...)})
+		}
+	}
+	return rows
+}
+
 func openInputMailbox(store *SessionFile, loadLegacy func() ([]QueuedItem, []QueuedItem, error)) (*core.Mailbox, []QueuedItem, []QueuedItem, error) {
 	if store.Path == "" {
 		return nil, nil, nil, nil

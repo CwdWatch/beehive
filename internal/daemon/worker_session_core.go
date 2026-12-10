@@ -8,6 +8,11 @@ import (
 
 const ignoredWakeLimit uint32 = 3
 
+type parkedTurnRow struct {
+	InputID string
+	Row     json.RawMessage
+}
+
 // SessionCore is the worker's mutable session state, protected by the worker lock.
 type SessionCore struct {
 	ActiveSessionID                                                                     string
@@ -39,7 +44,7 @@ type SessionCore struct {
 	FollowUpPassedOver    uint32
 	InboxReadSincePickup  bool
 	ToolUsesAtPickup      uint64
-	PendingNextTurn       []json.RawMessage
+	PendingNextTurn       []parkedTurnRow
 	ActiveAction          json.RawMessage
 	CompactionActiveMS    uint64
 	CompactionActiveSince time.Time
@@ -62,7 +67,7 @@ func NewSessionCore(activeSessionID string) *SessionCore {
 		RunningToolCalls:      map[string]struct{}{},
 		RunningAdmissionIDs:   map[string]struct{}{},
 		ScopedModels:          []json.RawMessage{},
-		PendingNextTurn:       []json.RawMessage{},
+		PendingNextTurn:       []parkedTurnRow{},
 	}
 }
 

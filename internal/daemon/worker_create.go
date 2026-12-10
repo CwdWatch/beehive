@@ -496,6 +496,7 @@ func (w *Worker) HandleCreate(ctx context.Context, payload json.RawMessage) Daem
 			return responseFailure(nil, command, "Could not restore input mailbox: "+err.Error(), nil)
 		}
 	}
+	parked := parkedRowsFromMailbox(mailbox)
 	w.recoveryMu.Lock()
 	w.mailbox = mailbox
 	w.recoveryMu.Unlock()
@@ -533,6 +534,7 @@ func (w *Worker) HandleCreate(ctx context.Context, payload json.RawMessage) Daem
 		}
 		core.CWD, core.Store, core.Created = request.CWD, store, true
 		core.setQueues(steering, followUp)
+		core.PendingNextTurn = parked
 		core.QueuedInputSuspended = suspended
 		core.AutoCompactionEnabled = autoCompaction
 		core.SteeringMode, core.FollowUpMode = string(steeringMode), string(followUpMode)

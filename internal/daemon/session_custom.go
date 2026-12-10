@@ -1,6 +1,7 @@
 package daemon
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"strings"
@@ -179,19 +180,47 @@ func (w *Worker) HandleRestoreNextTurn(payload map[string]any) map[string]any {
 	if err := w.requireCreated(command); err != nil {
 		return map[string]any{"success": false, "error": err.Error()}
 	}
-	rows, err := parseRestoreNextTurn(payload, currentUnixMillis())
+	messages, err := parseRestoreNextTurn(payload, currentUnixMillis())
 	if err != nil {
 		return map[string]any{"success": false, "error": err.Error()}
 	}
-	w.lockCore()
-	w.Core.PendingNextTurn = append(w.Core.PendingNextTurn, func() []json.RawMessage {
-		out := make([]json.RawMessage, 0, len(rows))
-		for _, row := range rows {
-			out = append(out, rawJSON(row))
+	rows := make([]parkedTurnRow, 0, len(messages))
+	inputs := make([]*core.Input, 0, len(messages))
+	for _, message := range messages {
+		row := rawJSON(message)
+		rows = append(rows, parkedTurnRow{Row: row})
+		inputs = append(inputs, &core.Input{Kind: "parked", Message: row})
+	}
+	generation := w.replacementGeneration.Load()
+	w.recoveryMu.Lock()
+	if err := w.checkEngineAdmissionGeneration(generation); err != nil {
+		w.recoveryMu.Unlock()
+		return map[string]any{"success": false, "error": err.Error()}
+	}
+	loop, release := w.acquireSessionLoop()
+	err = loop.Do(context.Background(), func(session *SessionCore) error {
+		if session == nil {
+			return fmt.Errorf("session core is unavailable")
 		}
-		return out
-	}()...)
-	w.unlockCore()
+		if err := w.checkEngineAdmissionGeneration(generation); err != nil {
+			return err
+		}
+		if w.mailbox != nil {
+			if err := w.mailbox.AcceptBatch(inputs); err != nil {
+				return err
+			}
+			for i := range rows {
+				rows[i].InputID = inputs[i].ID
+			}
+		}
+		session.PendingNextTurn = append(session.PendingNextTurn, rows...)
+		return nil
+	})
+	release()
+	w.recoveryMu.Unlock()
+	if err != nil {
+		return map[string]any{"success": false, "error": "Could not persist parked messages: " + err.Error()}
+	}
 	return map[string]any{"success": true}
 }
 
@@ -207,31 +236,68 @@ func (w *Worker) HandleRestoreActions(payload map[string]any) map[string]any {
 	if err != nil {
 		return map[string]any{"success": false, "error": err.Error()}
 	}
+	generation := w.replacementGeneration.Load()
 	w.recoveryMu.Lock()
-	w.lockCore()
-	steering := append([]QueuedItem(nil), w.Core.steeringItems()...)
-	followUp := append([]QueuedItem(nil), w.Core.followUpItems()...)
-	for _, action := range actions {
-		item := action.Item
-		item.Images = action.Images
-		if action.FollowUp {
-			followUp = append(followUp, item)
-		} else {
-			steering = append(steering, item)
-		}
+	if err := w.checkEngineAdmissionGeneration(generation); err != nil {
+		w.recoveryMu.Unlock()
+		return map[string]any{"success": false, "error": err.Error()}
 	}
-	if len(actions) > 0 && w.recoveryJournal != nil {
-		busy := w.Core.Busy || len(steering) != 0 || len(followUp) != 0
-		if err := w.recordInboxQueue(w.recoveryJournal, "actions_restored", busy, steering, followUp); err != nil {
-			w.unlockCore()
-			w.recoveryMu.Unlock()
-			return map[string]any{"success": false, "error": "Could not persist restored actions: " + err.Error()}
+	loop, release := w.acquireSessionLoop()
+	restored := 0
+	err = loop.Do(context.Background(), func(session *SessionCore) error {
+		if session == nil {
+			return fmt.Errorf("session core is unavailable")
 		}
-	}
-	w.Core.setQueues(steering, followUp)
-	w.unlockCore()
+		if err := w.checkEngineAdmissionGeneration(generation); err != nil {
+			return err
+		}
+		steering := append([]QueuedItem(nil), session.steeringItems()...)
+		followUp := append([]QueuedItem(nil), session.followUpItems()...)
+		inputs := make([]*core.Input, 0, len(actions))
+		for _, action := range actions {
+			item := action.Item
+			item.Images = action.Images
+			if w.mailbox != nil && w.mailbox.Has(item.InputID) {
+				continue
+			}
+			lane := LaneSteering
+			if action.FollowUp {
+				lane = LaneFollowUp
+			}
+			if w.mailbox != nil {
+				data, err := json.Marshal(queueLaneRecords([]QueuedItem{item})[0])
+				if err != nil {
+					return err
+				}
+				inputs = append(inputs, &core.Input{ID: item.InputID, Kind: "queue", Lane: lane.String(), Message: data})
+			}
+			if action.FollowUp {
+				followUp = append(followUp, item)
+			} else {
+				steering = append(steering, item)
+			}
+			restored++
+		}
+		if restored > 0 && w.recoveryJournal != nil {
+			busy := session.Busy || len(steering) != 0 || len(followUp) != 0
+			if err := w.recordInboxQueue(w.recoveryJournal, "actions_restored", busy, steering, followUp); err != nil {
+				return err
+			}
+		}
+		if w.mailbox != nil {
+			if err := w.mailbox.AcceptBatch(inputs); err != nil {
+				return err
+			}
+		}
+		session.setQueues(steering, followUp)
+		return nil
+	})
+	release()
 	w.recoveryMu.Unlock()
-	if len(actions) > 0 {
+	if err != nil {
+		return map[string]any{"success": false, "error": "Could not persist restored actions: " + err.Error()}
+	}
+	if restored > 0 {
 		select {
 		case w.Work <- struct{}{}:
 		default:
@@ -298,7 +364,9 @@ func restoreSessionActions(snapshot map[string]any) ([]RestoredSessionAction, er
 		if queueKey == inboxArrivalQueueKey || queueKey == inboxReminderQueueKey {
 			return nil, fmt.Errorf("Invalid queueKey: the inbox:arrival and inbox:reminder queue keys are reserved for daemon-authored agent-inbox notices (action %s)", id)
 		}
-		out = append(out, restoredActionToQueueItem(action, payload))
+		restored := restoredActionToQueueItem(action, payload)
+		restored.Item.InputID = "restore:" + id
+		out = append(out, restored)
 	}
 	return out, nil
 }

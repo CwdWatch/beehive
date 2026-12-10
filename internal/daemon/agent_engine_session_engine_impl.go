@@ -162,6 +162,27 @@ func (e *AgentSessionEngine) runPromptInner(ctx context.Context, admission TurnA
 	}
 	defer func() { result = errors.Join(result, handles.Session.FlushDeferredGoalRollbacks()) }()
 	live := handles.Session.Session
+	for i, row := range request.ParkedRows {
+		if len(row) == 0 {
+			continue
+		}
+		var message agent.AgentMessage
+		if err := json.Unmarshal(row, &message); err != nil {
+			return err
+		}
+		if message.Role != "custom" {
+			return errors.New("parked row is not a custom message")
+		}
+		event, err := EngineEventValue("custom_message", map[string]any{"message": json.RawMessage(row)})
+		if err != nil {
+			return err
+		}
+		if emit != nil && !emit(event) {
+			return context.Canceled
+		}
+		handles.TurnAgent.AppendMessages([]agent.AgentMessage{message})
+		request.ParkedRows[i] = nil
+	}
 	defer emitPluginFailureNotices(live.Plugins, emit)
 	if admission == FreshPrompt && len(request.CustomMessage) == 0 && len(request.Batch) == 0 {
 		command := live.ClassifySessionCommand(request.Message)

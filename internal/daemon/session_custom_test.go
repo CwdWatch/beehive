@@ -3,7 +3,11 @@ package daemon
 import (
 	"context"
 	"encoding/json"
+	"path/filepath"
 	"testing"
+	"time"
+
+	"github.com/csmoke66/beehive/internal/core"
 )
 
 func TestBuildCustomMessageRowDefaultsAndReservedTypes(t *testing.T) {
@@ -75,6 +79,134 @@ func TestRestoreSessionActionsValidatesBeforeReturningQueueItems(t *testing.T) {
 	}
 	if actions, err := restoreSessionActions(bad); err == nil || actions != nil {
 		t.Fatalf("reserved queue key should reject entire restore: actions=%#v err=%v", actions, err)
+	}
+}
+
+func TestRestoreAdmissionsDoNotWaitForWorkerLock(t *testing.T) {
+	for _, nextTurn := range []bool{false, true} {
+		name := "actions"
+		if nextTurn {
+			name = "next-turn"
+		}
+		t.Run(name, func(t *testing.T) {
+			worker := NewWorker(WorkerConfig{ActiveSessionID: "session"}, nil)
+			setCreatedForTest(worker)
+			mailbox, err := core.OpenMailbox(filepath.Join(t.TempDir(), "mailbox"))
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer mailbox.Close()
+			worker.mailbox = mailbox
+			ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+			defer cancel()
+			loopCtx, stopLoop := context.WithCancel(context.Background())
+			loop := newSessionLoop(loopCtx, worker.Core)
+			worker.sessionMu.Lock()
+			worker.sessionLoop, worker.sessionRefs = loop, 1
+			worker.sessionMu.Unlock()
+			defer func() { stopLoop(); <-loop.stopped }()
+			worker.Mu.Lock()
+			locked := true
+			defer func() {
+				if locked {
+					worker.Mu.Unlock()
+				}
+			}()
+			done := make(chan map[string]any, 1)
+			go func() {
+				if nextTurn {
+					done <- worker.HandleRestoreNextTurn(map[string]any{"messages": []any{map[string]any{"customType": "note", "content": "parked"}}})
+					return
+				}
+				done <- worker.HandleRestoreActions(map[string]any{"snapshot": map[string]any{"formatVersion": 1, "actions": []any{map[string]any{"id": "one", "source": "interactive", "delivery": "follow_up", "payload": map[string]any{"kind": "turn", "text": "action"}}}}})
+			}()
+			select {
+			case response := <-done:
+				if response["success"] != true {
+					t.Fatalf("restore: %+v", response)
+				}
+			case <-ctx.Done():
+				t.Fatal("restore waited for worker lock")
+			}
+			if len(mailbox.Pending()) != 1 {
+				t.Fatalf("mailbox: %+v", mailbox.Pending())
+			}
+			worker.Mu.Unlock()
+			locked = false
+		})
+	}
+}
+
+func TestParkedRowRecoveryRecognizesPersistedTranscript(t *testing.T) {
+	store := NewSessionFile(t.TempDir(), nil, 0)
+	store.Path = filepath.Join(t.TempDir(), "session.jsonl")
+	if err := store.Rewrite(); err != nil {
+		t.Fatal(err)
+	}
+	mailbox, err := core.OpenMailbox(store.Path + ".mailbox")
+	if err != nil {
+		t.Fatal(err)
+	}
+	row := json.RawMessage(`{"role":"custom","customType":"note","content":"parked","display":true,"timestamp":1}`)
+	input := core.Input{ID: "parked-id", Kind: "parked", Message: row}
+	if err := mailbox.AcceptBatch([]*core.Input{&input}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := store.PersistEntry("custom_message", map[string]json.RawMessage{"customType": json.RawMessage(`"note"`), "content": json.RawMessage(`"parked"`), "display": json.RawMessage(`true`), "inputId": json.RawMessage(`"parked-id"`)}, NowISO()); err != nil {
+		t.Fatal(err)
+	}
+	if err := mailbox.Close(); err != nil {
+		t.Fatal(err)
+	}
+	reopened, _, _, err := openInputMailbox(store, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer reopened.Close()
+	if rows := parkedRowsFromMailbox(reopened); len(rows) != 0 {
+		t.Fatalf("persisted row recovered again: %+v", rows)
+	}
+}
+
+func TestRestoredActionsSurviveMailboxReopen(t *testing.T) {
+	store := NewSessionFile(t.TempDir(), nil, 0)
+	store.Path = filepath.Join(t.TempDir(), "session.jsonl")
+	if err := store.Rewrite(); err != nil {
+		t.Fatal(err)
+	}
+	worker := NewWorker(WorkerConfig{ActiveSessionID: "s1"}, nil)
+	setCreatedForTest(worker)
+	mailbox, err := core.OpenMailbox(store.Path + ".mailbox")
+	if err != nil {
+		t.Fatal(err)
+	}
+	worker.mailbox = mailbox
+	payload := map[string]any{"snapshot": map[string]any{"formatVersion": 1, "actions": []any{
+		map[string]any{"id": "a1", "source": "interactive", "delivery": "next_turn_boundary", "payload": map[string]any{"kind": "turn", "text": "steer"}},
+		map[string]any{"id": "a2", "source": "interactive", "delivery": "follow_up", "payload": map[string]any{"kind": "turn", "text": "follow"}},
+	}}}
+	if response := worker.HandleRestoreActions(payload); response["success"] != true {
+		t.Fatalf("restore: %+v", response)
+	}
+	if len(mailbox.Pending()) != 2 {
+		t.Fatalf("mailbox: %+v", mailbox.Pending())
+	}
+	if response := worker.HandleRestoreActions(payload); response["success"] != true {
+		t.Fatalf("retry: %+v", response)
+	}
+	if len(mailbox.Pending()) != 2 || len(worker.Core.steeringItems()) != 1 || len(worker.Core.followUpItems()) != 1 {
+		t.Fatal("restore retry duplicated actions")
+	}
+	if err := mailbox.Close(); err != nil {
+		t.Fatal(err)
+	}
+	reopened, steering, follow, err := openInputMailbox(store, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer reopened.Close()
+	if len(steering) != 1 || steering[0].Message != "steer" || len(follow) != 1 || follow[0].Message != "follow" {
+		t.Fatalf("recovered steering=%+v follow=%+v", steering, follow)
 	}
 }
 

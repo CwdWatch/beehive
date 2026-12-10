@@ -109,6 +109,7 @@ func (w *Worker) runSessionReplacement(ctx context.Context, command string, targ
 			return fail(fmt.Errorf("Could not restore input mailbox: %w", err))
 		}
 	}
+	parked := parkedRowsFromMailbox(mailbox)
 	w.recoveryMu.Lock()
 	if w.mailbox != nil {
 		if err := w.mailbox.Close(); err != nil {
@@ -135,6 +136,7 @@ func (w *Worker) runSessionReplacement(ctx context.Context, command string, targ
 		core.Store = file
 		clear(w.inboxReadIDs)
 		core.setQueues(steering, followUp)
+		core.PendingNextTurn = parked
 		previousLease, w.sessionLease = w.sessionLease, target.Lease
 		return nil
 	}); err != nil {

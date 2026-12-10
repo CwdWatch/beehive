@@ -761,6 +761,69 @@ print("PYGOAL" + "SUCCESS")
 		}
 	})
 	f.t = t
+	run("mailbox-inputs", "parked custom rows survive worker kill", func(t *testing.T) {
+		f.t = t
+		session := create("parked-next-turn", nil)
+		active, path := id(session), session["sessionFile"].(string)
+		f.command(map[string]any{"type": "restore_next_turn", "activeSessionId": active, "messages": []any{map[string]any{"role": "custom", "customType": "note", "content": "PARKED_ROW_ONE", "display": true, "timestamp": 1}, map[string]any{"role": "custom", "customType": "note", "content": "PARKED_ROW_TWO", "display": true, "timestamp": 2}}})
+		worker, err := supervisor.registry.Resolve(active)
+		if err != nil {
+			t.Fatal(err)
+		}
+		descriptor := worker.DescriptorSnapshot()
+		if err := syscall.Kill(int(descriptor.PID), syscall.SIGKILL); err != nil {
+			t.Fatal(err)
+		}
+		restartAfterPrepared(t, stop, func(*Supervisor) {})
+		session = reopen(path)
+		active = id(session)
+		f.command(map[string]any{"type": "prompt", "activeSessionId": active, "message": "AFTER_PARKED_RESTART"})
+		check := func(body string) {
+			t.Helper()
+			for _, marker := range []string{"PARKED_ROW_ONE", "PARKED_ROW_TWO"} {
+				if strings.Count(body, marker) != 1 {
+					t.Fatalf("parked marker %s missing or duplicated: %s", marker, body)
+				}
+			}
+			if strings.Index(body, "PARKED_ROW_ONE") > strings.Index(body, "PARKED_ROW_TWO") {
+				t.Fatal("parked rows arrived out of order")
+			}
+		}
+		check(nextRequestWith(t, requests, "AFTER_PARKED_RESTART"))
+		f.command(map[string]any{"type": "wait_for_idle", "activeSessionId": active})
+		store, err := OpenSessionFile(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		persisted := 0
+		for _, row := range store.Entries {
+			if row.Type != "custom_message" || !strings.Contains(string(row.Fields["content"]), "PARKED_ROW_") {
+				continue
+			}
+			var inputID string
+			if json.Unmarshal(row.Fields["inputId"], &inputID) != nil || inputID == "" {
+				t.Fatalf("parked transcript row has no input ID: %+v", row)
+			}
+			persisted++
+		}
+		if persisted != 2 {
+			t.Fatalf("persisted parked rows = %d", persisted)
+		}
+		worker, err = supervisor.registry.Resolve(active)
+		if err != nil {
+			t.Fatal(err)
+		}
+		descriptor = worker.DescriptorSnapshot()
+		if err := syscall.Kill(int(descriptor.PID), syscall.SIGKILL); err != nil {
+			t.Fatal(err)
+		}
+		restartAfterPrepared(t, stop, func(*Supervisor) {})
+		session = reopen(path)
+		active = id(session)
+		f.command(map[string]any{"type": "prompt", "activeSessionId": active, "message": "AFTER_PARKED_SECOND_RESTART"})
+		check(nextRequestWith(t, requests, "AFTER_PARKED_SECOND_RESTART"))
+	})
+	f.t = t
 	run("mailbox-inputs", "suspended mailbox queue survives worker kill", func(t *testing.T) {
 		f.t = t
 		session := create("suspended-input", nil)

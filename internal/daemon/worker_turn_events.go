@@ -2,6 +2,7 @@ package daemon
 
 import (
 	"bufio"
+	"bytes"
 	"context"
 	"encoding/json"
 	"os"
@@ -14,6 +15,7 @@ import (
 type WorkerTurnEventSink struct {
 	worker          *Worker
 	batch           []QueuedItem
+	parkedCount     int
 	lane            Lane
 	coalescer       *TurnStreamCoalescer
 	accepted        int
@@ -148,6 +150,7 @@ func (s *WorkerTurnEventSink) Emit(event EngineEvent) bool {
 	defer release()
 	var turnDone interface{ OnTurnDone() }
 	var inputIDs []string
+	var parkedItem *QueuedItem
 	var reportKind string
 	var reportError *string
 	var reportMore, clearProgress bool
@@ -194,6 +197,7 @@ func (s *WorkerTurnEventSink) Emit(event EngineEvent) bool {
 		if event.Type == "agent_end" { /* boundary intentionally persisted only as wire frame */
 		}
 		if s.accepted < len(s.batch) && !s.prefixRows && (event.Type == "user_message" || event.Type == "custom_message") {
+			projected.Parked = s.accepted < s.parkedCount
 			item := s.batch[s.accepted]
 			inputIDs = append(inputIDs, item.InputIDs...)
 			if item.InputID != "" {
@@ -222,8 +226,12 @@ func (s *WorkerTurnEventSink) Emit(event EngineEvent) bool {
 		}
 		action := false
 		if s.accepted < len(s.batch) && !s.prefixRows && (event.Type == "user_message" || event.Type == "custom_message") {
+			if s.accepted < s.parkedCount {
+				item := s.batch[s.accepted]
+				parkedItem = &item
+			}
 			s.accepted++
-			if s.accepted == 1 {
+			if s.accepted == s.parkedCount+1 {
 				if c.ActiveAction != nil {
 					active := rawObject(c.ActiveAction)
 					active["phase"] = mustJSON("committing")
@@ -256,6 +264,14 @@ func (s *WorkerTurnEventSink) Emit(event EngineEvent) bool {
 			}
 			for _, id := range inputIDs {
 				delete(w.inboxReadIDs, id)
+			}
+		}
+		if parkedItem != nil {
+			for i, row := range c.PendingNextTurn {
+				if parkedItem.InputID != "" && row.InputID == parkedItem.InputID || parkedItem.InputID == "" && bytes.Equal(row.Row, parkedItem.CustomMessage) {
+					c.PendingNextTurn = append(c.PendingNextTurn[:i], c.PendingNextTurn[i+1:]...)
+					break
+				}
 			}
 		}
 		if event.Type == "done" || event.Type == "done_aborted" {
@@ -355,6 +371,7 @@ func (s *WorkerTurnEventSink) Emit(event EngineEvent) bool {
 	case "retry":
 		w.herdr.RetryStarted()
 	}
+
 	return true
 }
 
@@ -378,7 +395,7 @@ func (s *WorkerTurnEventSink) Finish(runErr error) TurnSettle {
 			s.outcome = &value
 		}
 		result = *s.outcome
-		result.acceptedRows = s.accepted
+		result.acceptedRows = max(0, s.accepted-s.parkedCount)
 		var frame json.RawMessage
 		if !s.engineTurnEnded {
 			if result.Kind == TurnFailed {
@@ -571,8 +588,8 @@ func persistProjectedEvent(c *SessionCore, e engineEventProjection, agentDir str
 			if ids := e.Fields["inputIds"]; len(ids) != 0 {
 				fields["inputIds"] = ids
 			}
-			switch rawStringValue(fields["customType"]) {
-			case core.IPYTHON_STATE_CUSTOM_TYPE, core.GoalContextCustomType, core.AgentMessageCustomType, core.HEARTBEAT_PROMPT_CUSTOM_TYPE, types.InboxNoticeCustomType:
+			kind := rawStringValue(fields["customType"])
+			if e.Parked || kind == core.IPYTHON_STATE_CUSTOM_TYPE || kind == core.GoalContextCustomType || kind == core.AgentMessageCustomType || kind == core.HEARTBEAT_PROMPT_CUSTOM_TYPE || kind == types.InboxNoticeCustomType {
 				delete(fields, "timestamp")
 				delete(fields, "role")
 				if _, ok := fields["details"]; !ok {
@@ -581,7 +598,7 @@ func persistProjectedEvent(c *SessionCore, e engineEventProjection, agentDir str
 				if _, err := c.Store.persistEntryOrdered("custom_message", fields, []string{"customType", "content", "display", "details"}, NowISO()); err != nil {
 					return err
 				}
-			default:
+			} else {
 				if _, err := c.Store.PersistEntry("custom", fields, NowISO()); err != nil {
 					return err
 				}
@@ -690,6 +707,7 @@ func isAbortedWireRow(event json.RawMessage) bool {
 
 // engineEventProjection is the wire-independent subset needed for abort gating and frame shaping.
 type engineEventProjection struct {
+	Parked   bool
 	Kind     string
 	Message  json.RawMessage
 	Messages []json.RawMessage

@@ -115,7 +115,7 @@ func TestScheduledWorkerReadsPublishedStateWithoutCoreLock(t *testing.T) {
 	w.Core.RuntimeKind = "daemon"
 	w.Core.Busy = true
 	w.Core.RetryAbortRequested = true
-	w.Core.PendingNextTurn = []json.RawMessage{json.RawMessage(`{}`)}
+	w.Core.PendingNextTurn = []parkedTurnRow{{Row: json.RawMessage(`{}`)}}
 	w.Core.setQueue(LaneFollowUp, []QueuedItem{{Message: "work"}})
 	w.unlockCore()
 	type state struct {

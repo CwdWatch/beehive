@@ -104,6 +104,7 @@ type QueuedItem struct {
 	AdmissionID         *string
 	InputID             string
 	InputIDs            []string
+	parkedRows          []parkedTurnRow
 	QueueVisible        bool
 	Policy              TurnPolicy
 	ForcedBatch         bool

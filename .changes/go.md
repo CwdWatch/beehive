@@ -50,6 +50,7 @@
 - Turns interrupted by a worker crash now resume from a durable in-flight marker, and transient marker-write failures retry without starting the input twice.
 - Held autonomous continuations are saved before enqueue and withdrawn safely when autonomous mode changes, including during concurrent settlement.
 - Every kind of queued input (prompts, agent messages, notices, heartbeats, scheduled runs, goal, autonomous and workflow follow-ups) is now saved to the session mailbox before it is acknowledged; the older inbox journal and queue snapshots are only read once to migrate existing sessions.
+- Restored action batches and next-turn custom rows now survive worker crashes without duplicating delivery.
 - Fixed a context rebuild or edit that started before switching sessions being applied to the new session, and a session staying stuck in compaction after such a switch.
 - Late turn events from a replaced session can no longer write to or consume the replacement session's mailbox.
 - Changing the model or thinking level now reports an error when the change cannot be saved to the session, instead of reporting success.

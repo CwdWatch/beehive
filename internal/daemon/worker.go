@@ -339,7 +339,20 @@ func (w *Worker) Start(ctx context.Context) error {
 }
 
 func (w *Worker) executeTurn(ctx context.Context, lane Lane, batch []QueuedItem, activeTurnSink **WorkerTurnEventSink) TurnSettle {
+	var parked []parkedTurnRow
+	if len(batch) > 0 {
+		parked = batch[0].parkedRows
+	}
 	sink := newWorkerTurnEventSink(w, batch, lane)
+	if len(parked) > 0 {
+		queued := sink.batch
+		sink.batch = make([]QueuedItem, 0, len(parked)+len(queued))
+		for _, row := range parked {
+			sink.batch = append(sink.batch, QueuedItem{InputID: row.InputID, CustomMessage: row.Row})
+		}
+		sink.batch = append(sink.batch, queued...)
+	}
+	sink.parkedCount = len(parked)
 	*activeTurnSink = sink
 	if w.Engine == nil {
 		return sink.Finish(fmt.Errorf("session engine is unavailable"))
@@ -412,7 +425,11 @@ func (w *Worker) executeTurn(ctx context.Context, lane Lane, batch []QueuedItem,
 			}
 		}
 	}()
-	err := w.Engine.RunPrompt(turnCtx, promptRequest(batch[0], batch[1:], lane), func(event EngineEvent) bool {
+	request := promptRequest(batch[0], batch[1:], lane)
+	for _, row := range parked {
+		request.ParkedRows = append(request.ParkedRows, append(json.RawMessage(nil), row.Row...))
+	}
+	err := w.Engine.RunPrompt(turnCtx, request, func(event EngineEvent) bool {
 		return turnCtx.Err() == nil && sink.Emit(event)
 	})
 	if turnCtx.Err() != nil {
@@ -613,6 +630,10 @@ func cloneQueuedItem(item QueuedItem) QueuedItem {
 	item.CustomMessage = append(json.RawMessage(nil), item.CustomMessage...)
 	item.Images = append([]PromptImage(nil), item.Images...)
 	item.InputIDs = append([]string(nil), item.InputIDs...)
+	item.parkedRows = append([]parkedTurnRow(nil), item.parkedRows...)
+	for i := range item.parkedRows {
+		item.parkedRows[i].Row = append(json.RawMessage(nil), item.parkedRows[i].Row...)
+	}
 	return item
 }
 
@@ -708,9 +729,9 @@ func cloneSessionCore(core *SessionCore) SessionCore {
 		}
 	}
 	if core.PendingNextTurn != nil {
-		copy.PendingNextTurn = make([]json.RawMessage, len(core.PendingNextTurn))
-		for i, v := range core.PendingNextTurn {
-			copy.PendingNextTurn[i] = cloneRaw(v)
+		copy.PendingNextTurn = append([]parkedTurnRow(nil), core.PendingNextTurn...)
+		for i := range copy.PendingNextTurn {
+			copy.PendingNextTurn[i].Row = cloneRaw(copy.PendingNextTurn[i].Row)
 		}
 	}
 	return copy

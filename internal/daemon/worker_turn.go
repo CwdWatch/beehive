@@ -393,6 +393,7 @@ func (r *TurnRunner) Run(ctx context.Context) error {
 		for {
 			var lane Lane
 			var batch []QueuedItem
+			var parked []parkedTurnRow
 			var backgroundOnly, runnable bool
 			err := r.withCore(func(core *SessionCore) {
 				if core == nil || core.ShutdownRequested {
@@ -408,6 +409,7 @@ func (r *TurnRunner) Run(ctx context.Context) error {
 					core.Busy = false
 					return
 				}
+				parked = append([]parkedTurnRow(nil), core.PendingNextTurn...)
 				backgroundOnly = true
 				for _, item := range batch {
 					if item.Priority != PriorityBackground {
@@ -441,6 +443,13 @@ func (r *TurnRunner) Run(ctx context.Context) error {
 				break
 			}
 			batch = r.attachHeldLowNotice(batch)
+			if len(batch) == 1 && len(batch[0].CustomMessage) == 0 {
+				command := parsePromptSessionCommand(batch[0].Message)
+				if command != nil && (command.Name == "refine" || command.Name == "autonomous" || command.Name == "compact") {
+					parked = nil
+				}
+			}
+			batch[0].parkedRows = parked
 			var autoRefineEngine *AgentSessionEngine
 			var reviewOrigin *RefinementOrigin
 			if r.Worker != nil {
