@@ -29,9 +29,8 @@ func (w *Worker) RouteHeartbeatFire(job core.AgentCronJob, dispatchID string) (b
 		copyMeta["mailboxInputId"] = "scheduled:" + dispatchID
 		fields.Meta = copyMeta
 	}
-	w.lockCore()
-	ready := w.Core != nil && w.Core.Created && !w.Core.ShutdownRequested && job.Status == core.JobStatusActive
-	w.unlockCore()
+	snapshot := w.coreSnapshot()
+	ready := snapshot.Created && !snapshot.ShutdownRequested && job.Status == core.JobStatusActive
 	if !ready {
 		return false, nil
 	}

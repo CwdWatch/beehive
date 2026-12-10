@@ -1,12 +1,54 @@
 package daemon
 
 import (
+	"context"
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/csmoke66/beehive/internal/core"
 )
+
+func TestHeartbeatWithdrawalWaitsForSessionLoop(t *testing.T) {
+	worker := NewWorker(WorkerConfig{}, nil)
+	key := "heartbeat:job"
+	worker.Core.setQueue(LaneSteering, []QueuedItem{{QueueKey: &key}})
+	ctx, cancel := context.WithCancel(context.Background())
+	loop := newSessionLoop(ctx, worker.Core)
+	worker.sessionMu.Lock()
+	worker.sessionLoop, worker.sessionRefs = loop, 1
+	worker.sessionMu.Unlock()
+	entered, unblock := make(chan struct{}), make(chan struct{})
+	barrier := make(chan error, 1)
+	go func() {
+		barrier <- loop.Do(context.Background(), func(*SessionCore) error { close(entered); <-unblock; return nil })
+	}()
+	<-entered
+	done := make(chan bool, 1)
+	go func() { removed, _ := worker.withdrawHeartbeat("job", withdrawAllHeartbeatRows); done <- removed }()
+	var early, removed bool
+	select {
+	case removed = <-done:
+		early = true
+	case <-time.After(200 * time.Millisecond):
+	}
+	close(unblock)
+	if err := <-barrier; err != nil {
+		t.Fatal(err)
+	}
+	if !early {
+		removed = <-done
+	}
+	cancel()
+	<-loop.stopped
+	if early {
+		t.Fatal("heartbeat withdrawal bypassed session loop")
+	}
+	if !removed {
+		t.Fatal("heartbeat was not withdrawn")
+	}
+}
 
 func TestHeartbeatWithdrawalLeavesRunningFirePending(t *testing.T) {
 	worker := NewWorker(WorkerConfig{}, nil)
