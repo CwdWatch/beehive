@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"log"
 	"reflect"
-	"sync"
 	"sync/atomic"
 
 	"github.com/csmoke66/beehive/internal/core"
@@ -362,36 +361,3 @@ func (e *AgentSessionEngine) installGoalContinuationHooks() {
 		ReleaseGoalContinuationHandle,
 	)
 }
-
-// GoalUpdatePublisher remains a small reusable dedupe seam for event tests.
-type GoalStateSnapshot struct {
-	GoalID     string          `json:"goalId"`
-	Status     string          `json:"status"`
-	Projection string          `json:"-"`
-	Payload    json.RawMessage `json:"-"`
-}
-type GoalEventSink func(json.RawMessage) bool
-type GoalUpdatePublisher struct {
-	mu   sync.Mutex
-	last *GoalStateSnapshot
-}
-
-func (p *GoalUpdatePublisher) Publish(state GoalStateSnapshot, emit GoalEventSink) bool {
-	p.mu.Lock()
-	if p.last != nil && p.last.GoalID == state.GoalID && p.last.Status == state.Status && p.last.Projection == state.Projection {
-		p.mu.Unlock()
-		return true
-	}
-	initialIdle := p.last == nil && state.Status == "idle"
-	copy := state
-	p.last = &copy
-	p.mu.Unlock()
-	return initialIdle || emit(state.Payload)
-}
-
-// PendingContinuation is a per-mint guard; stale queued work clears only its own handle.
-type PendingContinuation struct{ pending atomic.Bool }
-
-func (p *PendingContinuation) Arm() bool     { return p.pending.CompareAndSwap(false, true) }
-func (p *PendingContinuation) Release()      { p.pending.Store(false) }
-func (p *PendingContinuation) Pending() bool { return p.pending.Load() }
