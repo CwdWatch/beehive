@@ -8,6 +8,7 @@ import (
 
 func TestDeferredDigestPersistsAsCustomMessageForRestart(t *testing.T) {
 	dir := t.TempDir()
+	t.Setenv("BEEHIVE_CODING_AGENT_DIR", dir)
 	store := Persisted(dir, dir)
 	session := NewAgentSession(nil, store, nil)
 	row := HarnessDigestPromptRow("synthetic digest", 1, "synthetic fingerprint")
