@@ -108,7 +108,6 @@ func (s *SessionInbox) DeliverFullMailbox(accept func(string, []InboxMessage) bo
 	if !accept(text, append([]InboxMessage(nil), s.state.Messages...)) {
 		return false
 	}
-	s.append(map[string]any{"kind": "drained"})
 	s.state.Messages = nil
 	return true
 }
@@ -133,7 +132,6 @@ func (s *SessionInbox) DeliverHighMessages(accept func(string, []InboxMessage) b
 	for _, m := range high {
 		ids = append(ids, m.ID)
 	}
-	s.append(inboxReadRecord{Kind: "read", IDs: ids})
 	set := map[string]bool{}
 	for _, id := range ids {
 		set[id] = true

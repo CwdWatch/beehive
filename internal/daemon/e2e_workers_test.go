@@ -780,10 +780,8 @@ print("PYGOAL" + "SUCCESS")
 			if err := journal.Close(); err != nil {
 				t.Fatal(err)
 			}
-			inbox := core.OpenSessionInbox(*artifactDir)
-			inbox.Push(core.InboxNotice{Class: core.InboxClassAgentMessage, Text: "LEGACY_INBOX_BODY", Meta: map[string]any{"id": "legacy-agent-id", "priority": "default"}}, core.NowMillis())
-			oldInbox, err = os.ReadFile(filepath.Join(*artifactDir, core.InboxJournalFile))
-			if err != nil {
+			oldInbox = []byte(`{"kind":"message","id":"inbox-1","class":"agent-message","arrivedAtMs":1,"text":"LEGACY_INBOX_BODY","meta":{"id":"legacy-agent-id","priority":"default"}}` + "\n")
+			if err := os.WriteFile(filepath.Join(*artifactDir, core.InboxJournalFile), oldInbox, 0600); err != nil {
 				t.Fatal(err)
 			}
 		})

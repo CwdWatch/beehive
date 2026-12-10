@@ -2,7 +2,6 @@ package daemon
 
 import (
 	"encoding/json"
-	"os"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -59,28 +58,6 @@ func TestFullInboxFollowUpKeepsDeliveryLane(t *testing.T) {
 	}
 	if len(worker.Core.steeringItems()) != 0 || len(worker.Core.followUpItems()) != 1 || !strings.Contains(worker.Core.followUpItems()[0].Message, "follow up") {
 		t.Fatalf("full inbox ignored follow-up lane: steering=%+v follow-up=%+v", worker.Core.steeringItems(), worker.Core.followUpItems())
-	}
-}
-
-func TestInboxAdmissionRejectsPersistenceFailure(t *testing.T) {
-	dir := t.TempDir()
-	engine := &AgentSessionEngine{}
-	inbox := core.OpenSessionInbox(dir)
-	engine.SetInbox(inbox)
-	path := filepath.Join(dir, core.InboxJournalFile)
-	if err := os.Remove(path); err != nil && !os.IsNotExist(err) {
-		t.Fatal(err)
-	}
-	if err := os.Mkdir(path, 0700); err != nil {
-		t.Fatal(err)
-	}
-	worker := NewWorker(WorkerConfig{}, engine)
-	_, err := worker.AdmitInboxNotice(inbox, engine, core.InboxNotice{Class: core.InboxClassAgentMessage, Text: "must persist"}, LaneSteering, nil)
-	if err == nil {
-		t.Fatal("agent message accepted despite inbox persistence failure")
-	}
-	if count, _, _ := inbox.Count(); count != 0 {
-		t.Fatalf("failed message retained: %d", count)
 	}
 }
 
@@ -190,7 +167,7 @@ func TestLowInboxArrivalJoinsNextWake(t *testing.T) {
 		t.Fatalf("steering = %#v, want one coalesced wake", worker.Core.steeringItems())
 	}
 	preview, text := core.ArrivalNotice(batch, 2)
-	text = inbox.WithPersistenceErrorClause(core.AppendInboxPriorityDetails(text, batch))
+	text = core.AppendInboxPriorityDetails(text, batch)
 	item := worker.Core.steeringItems()[0]
 	if item.Message != text || item.Preview == nil || *item.Preview != preview {
 		t.Fatalf("wake = %#v, want preview %q and message %q", item, preview, text)

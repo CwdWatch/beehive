@@ -50,21 +50,4 @@ func TestMixedHeartbeatWithdrawalRecoveryKeepsUnrelatedRows(t *testing.T) {
 		}
 	}
 	check(worker.Core.steeringItems(), worker.Core.followUpItems(), worker.Core.QueuedInputSuspended)
-	if err := worker.closeRecoveryJournal(); err != nil {
-		t.Fatal(err)
-	}
-	journal, err := OpenWorkerRecoveryJournal(config.RecoveryJournalPath)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer journal.Close()
-	steering, follow, suspended, err := restoreQueueSnapshot(journal, "session")
-	if err != nil {
-		t.Fatal(err)
-	}
-	check(steering, follow, suspended)
-	reopened := core.OpenSessionInbox(dir).WaitingMessages()
-	if len(reopened) != 1 || reopened[0].Sender == nil || *reopened[0].Sender != otherID || reopened[0].Text != "other inbox" {
-		t.Fatalf("reopened inbox: %#v", reopened)
-	}
 }

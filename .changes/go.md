@@ -43,7 +43,7 @@
 - Goal continuations and their withdrawals are saved before they take effect, so pending goal work survives a worker restart without replaying withdrawn work.
 - Interrupted turns retain their restart continuation when the daemon shuts down, even if the old queue snapshot is unavailable.
 - Fixed turns interrupted by a daemon restart sometimes not resuming afterwards; the resume prompt is now saved before shutdown completes.
-- Legacy queued inputs and unread inbox messages are imported into the mailbox on first open; unread messages remain available after their arrival wake and a worker restart.
+- Legacy queued inputs and unread inbox messages are imported into the mailbox on first open; inbox journals are left unchanged, and unread messages remain available after a worker restart.
 - Background command and factory notices are saved before they are queued, including when the inbox is disabled.
 - Inbox reads are settled with the Python tool call that performed them, preventing an earlier tool result from acknowledging the wrong read.
 - Turns interrupted by a worker crash now resume from a durable in-flight marker, and transient marker-write failures retry without starting the input twice.

@@ -29,7 +29,7 @@ func TestAuthorizedChildStatusRoutesToDurableInbox(t *testing.T) {
 	if w.Core.QueuedInputSuspended {
 		t.Fatal("accepted follow-up did not resume the queue")
 	}
-	waiting := core.OpenSessionInbox(dir).WaitingMessages()
+	waiting := inbox.WaitingMessages()
 	if len(waiting) != 1 || waiting[0].Class != core.InboxClassChildExited || waiting[0].Text != "Child finished" || waiting[0].Sender == nil || *waiting[0].Sender != "fixture-child" {
 		t.Fatalf("reopened inbox = %+v", waiting)
 	}

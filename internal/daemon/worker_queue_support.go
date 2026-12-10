@@ -465,7 +465,7 @@ func (w *Worker) admitInboxNoticeForGeneration(engine *AgentSessionEngine, inbox
 			}
 		}
 	}
-	inputID, duplicate, err := w.acceptInboxInputLocked(&notice, lane, withoutWake)
+	_, duplicate, err := w.acceptInboxInputLocked(&notice, lane, withoutWake)
 	if err != nil {
 		engine.inboxMu.Unlock()
 		return false, fmt.Errorf("Could not persist agent message: %w", err)
@@ -474,22 +474,7 @@ func (w *Worker) admitInboxNoticeForGeneration(engine *AgentSessionEngine, inbox
 		engine.inboxMu.Unlock()
 		return w.Core.Busy, nil
 	}
-	var message core.InboxMessage
-	if inputID != "" || agentMessage || notice.Class == core.InboxClassHeartbeat {
-		var err error
-		message, err = inbox.PushDurable(notice, uint64(time.Now().UnixMilli()))
-		if err != nil {
-			engine.inboxMu.Unlock()
-			if inputID != "" {
-				if discardErr := w.mailbox.Discard(inputID); discardErr != nil {
-					return false, fmt.Errorf("Could not persist agent message: %v (mailbox rollback: %w)", err, discardErr)
-				}
-			}
-			return false, fmt.Errorf("Could not persist agent message: %w", err)
-		}
-	} else {
-		message = inbox.Push(notice, uint64(time.Now().UnixMilli()))
-	}
+	message := inbox.Push(notice, uint64(time.Now().UnixMilli()))
 	if agentMessage && !withoutWake {
 		w.Core.QueuedInputSuspended = false
 	}
@@ -544,7 +529,6 @@ func (w *Worker) admitInboxNoticeForGeneration(engine *AgentSessionEngine, inbox
 	unread, _, _ := inbox.Count()
 	preview, text := core.ArrivalNotice(batch, unread)
 	text = core.AppendInboxPriorityDetails(text, batch)
-	text = inbox.WithPersistenceErrorClause(text)
 	custom, _ := json.Marshal(core.CreateInboxNoticeRow(text, types.InboxNoticeClassArrival, uint64(time.Now().UnixMilli())))
 	policy, visible := TurnInjected, false
 	if queued {
@@ -606,25 +590,14 @@ func (w *Worker) AdmitClosedSessionInboxNotice(inbox *core.SessionInbox, engine 
 		return false, core.AssertAgentMessageQueueCapacity(pendingAgentMessages(count, w.Core.steeringItems(), w.Core.followUpItems()), core.DefaultAgentMessageMaxPendingPerSession)
 	}
 	queued := w.Core.Busy
-	inputID, duplicate, err := w.acceptInboxInputLocked(&notice, LaneFollowUp, true)
+	_, duplicate, err := w.acceptInboxInputLocked(&notice, LaneFollowUp, true)
 	if err != nil {
 		return false, fmt.Errorf("Could not persist agent message: %w", err)
 	}
 	if duplicate {
 		return queued, nil
 	}
-	if inputID != "" || notice.Class == core.InboxClassAgentMessage {
-		if _, err := inbox.PushDurable(notice, uint64(time.Now().UnixMilli())); err != nil {
-			if inputID != "" {
-				if discardErr := w.mailbox.Discard(inputID); discardErr != nil {
-					return false, fmt.Errorf("Could not persist agent message: %v (mailbox rollback: %w)", err, discardErr)
-				}
-			}
-			return false, fmt.Errorf("Could not persist agent message: %w", err)
-		}
-	} else {
-		inbox.Push(notice, uint64(time.Now().UnixMilli()))
-	}
+	inbox.Push(notice, uint64(time.Now().UnixMilli()))
 	return queued, nil
 }
 
@@ -786,7 +759,6 @@ func refreshAgentInboxRowsLocked(engine *AgentSessionEngine, inbox *core.Session
 	} else {
 		preview, text := core.ArrivalNotice(batch, count)
 		text = core.AppendInboxPriorityDetails(text, batch)
-		text = inbox.WithPersistenceErrorClause(text)
 		for _, lane := range []Lane{LaneSteering, LaneFollowUp} {
 			items := state.queueItems(lane)
 			for i := range items {
@@ -805,7 +777,6 @@ func refreshAgentInboxRowsLocked(engine *AgentSessionEngine, inbox *core.Session
 		state.setQueue(LaneFollowUp, removeInboxRows(state.followUpItems(), InboxReminderQueueKey))
 		changed = changed || before != len(state.steeringItems())+len(state.followUpItems())
 	} else if _, reminder, ok := core.UnreadInboxReminder(inbox.WaitingMessages()); ok {
-		reminder = inbox.WithPersistenceErrorClause(reminder)
 		for _, lane := range []Lane{LaneSteering, LaneFollowUp} {
 			items := state.queueItems(lane)
 			for i := range items {

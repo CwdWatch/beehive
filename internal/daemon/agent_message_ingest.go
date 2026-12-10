@@ -92,7 +92,6 @@ func (i workerAgentMessageInbox) RefreshWakeRows(session *SessionCore) bool {
 	} else {
 		preview, text := core.ArrivalNotice(filtered, len(waiting))
 		text = core.AppendInboxPriorityDetails(text, filtered)
-		text = i.inbox.WithPersistenceErrorClause(text)
 		for _, lane := range []Lane{LaneSteering, LaneFollowUp} {
 			items := session.queueItems(lane)
 			for index := range items {
@@ -115,7 +114,6 @@ func (i workerAgentMessageInbox) RefreshWakeRows(session *SessionCore) bool {
 		session.setQueue(LaneFollowUp, removeInboxReminderRows(session.followUpItems()))
 		return changed || before != len(session.steeringItems())+len(session.followUpItems())
 	}
-	reminder = i.inbox.WithPersistenceErrorClause(reminder)
 	for _, lane := range []Lane{LaneSteering, LaneFollowUp} {
 		items := session.queueItems(lane)
 		for index := range items {

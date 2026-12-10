@@ -1,7 +1,6 @@
 package daemon
 
 import (
-	"encoding/json"
 	"strings"
 	"testing"
 
@@ -32,17 +31,5 @@ func TestHeartbeatWithdrawalPersistsWithUnrelatedNoticeAcrossRestart(t *testing.
 	}
 	if got := worker.Core.steeringItems(); len(got) != 1 || !strings.Contains(got[0].Message, "; 1 unread.") {
 		t.Fatalf("wake after withdrawal: %#v", got)
-	}
-	reopened := core.OpenSessionInbox(dir)
-	gotJSON, err := json.Marshal(reopened.WaitingMessages())
-	if err != nil {
-		t.Fatal(err)
-	}
-	wantJSON, err := json.Marshal(want)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if string(gotJSON) != string(wantJSON) {
-		t.Fatalf("replayed messages = %s, want %s", gotJSON, wantJSON)
 	}
 }
