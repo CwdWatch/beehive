@@ -360,5 +360,3 @@ func (s *PrintGoalSurface) runQueuedTurn(ctx context.Context, engine *core.Sessi
 	s.queueIdle()
 	return boundary.runAtSettledTurn(ctx, engine, model, apiKey)
 }
-
-// Legacy JSON goal display helpers remain available to command callers.
