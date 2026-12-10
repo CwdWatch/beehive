@@ -3,8 +3,6 @@ package daemon
 import (
 	"context"
 	"encoding/json"
-	"os"
-	"path/filepath"
 	"reflect"
 	"strings"
 	"testing"
@@ -266,9 +264,17 @@ func TestOldBranchSummaryDoesNotClearReplacementCancellation(t *testing.T) {
 }
 
 func TestNavigateEmptyAnchorAfterClearingLeaf(t *testing.T) {
-	path := filepath.Join(t.TempDir(), "history.jsonl")
-	data := `{"type":"session","id":"history","timestamp":"t","cwd":"/work"}` + "\n" + `{"type":"message","id":"","timestamp":"t","message":{"role":"assistant","content":"root"}}` + "\n"
-	if err := os.WriteFile(path, []byte(data), 0600); err != nil {
+	home := t.TempDir()
+	t.Setenv("BEEHIVE_CODING_AGENT_DIR", home)
+	path := "history"
+	transcripts, err := core.TranscriptsForHome(home)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := transcripts.Create(context.Background(), path, `{"type":"session","id":"history","timestamp":"t","cwd":"/work"}`); err != nil {
+		t.Fatal(err)
+	}
+	if err := transcripts.Append(context.Background(), path, `{"type":"message","id":"","timestamp":"t","message":{"role":"assistant","content":"root"}}`); err != nil {
 		t.Fatal(err)
 	}
 	for _, command := range []string{"worker", "helper"} {
@@ -332,8 +338,9 @@ func TestPrepareSessionForkAtMessageAndBeforeMessage(t *testing.T) {
 
 func TestPrepareSessionForkStreamsOlderWindowedBranch(t *testing.T) {
 	dir := t.TempDir()
+	t.Setenv("BEEHIVE_CODING_AGENT_DIR", dir)
 	store := NewSessionFile(dir, nil, 0)
-	store.Path = filepath.Join(dir, "source.jsonl")
+	store.Path = store.Header.ID
 	const stamp = "2026-01-01T00:00:00.000Z"
 	target := store.AppendMessage(json.RawMessage(`{"role":"user","content":"fork here"}`), stamp)
 	later := store.AppendMessage(json.RawMessage(`{"role":"assistant","content":"not in fork"}`), stamp)
@@ -359,8 +366,9 @@ func TestPrepareSessionForkStreamsOlderWindowedBranch(t *testing.T) {
 
 func TestPrepareSessionForkBeforeRootWritesVersionedHeader(t *testing.T) {
 	dir := t.TempDir()
+	t.Setenv("BEEHIVE_CODING_AGENT_DIR", dir)
 	store := NewSessionFile(dir, nil, 2)
-	store.Path = filepath.Join(dir, "source.jsonl")
+	store.Path = store.Header.ID
 	root := store.AppendMessage(json.RawMessage(`{"role":"user","content":"root"}`), NowISO())
 	if err := store.Rewrite(); err != nil {
 		t.Fatal(err)
@@ -475,8 +483,9 @@ func TestNavigateTreeAnnouncesReloadedGoal(t *testing.T) {
 
 func TestBranchSelectorsStreamEarlierWindowedEntries(t *testing.T) {
 	dir := t.TempDir()
+	t.Setenv("BEEHIVE_CODING_AGENT_DIR", dir)
 	store := NewSessionFile(dir, nil, 0)
-	store.Path = filepath.Join(dir, "tree.jsonl")
+	store.Path = store.Header.ID
 	const stamp = "2026-01-01T00:00:00.000Z"
 	older := store.AppendMessage(json.RawMessage(`{"role":"user","content":"older"}`), stamp)
 	latest := store.AppendMessage(json.RawMessage(`{"role":"user","content":"latest"}`), stamp)
@@ -509,8 +518,9 @@ func TestBranchCommandsAddressEarlierWindowedEntries(t *testing.T) {
 	for _, command := range []string{"navigate", "label"} {
 		t.Run(command, func(t *testing.T) {
 			dir := t.TempDir()
+			t.Setenv("BEEHIVE_CODING_AGENT_DIR", dir)
 			full := NewSessionFile(dir, nil, 0)
-			full.Path = filepath.Join(dir, "window.jsonl")
+			full.Path = full.Header.ID
 			const stamp = "2026-01-01T00:00:00.000Z"
 			earlier := full.AppendMessage(json.RawMessage(`{"role":"user","content":"early"}`), stamp)
 			later := full.AppendMessage(json.RawMessage(`{"role":"user","content":"late"}`), stamp)
