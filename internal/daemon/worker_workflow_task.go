@@ -98,9 +98,9 @@ func workflowMemoryRewrite(output json.RawMessage, field string, apply func(json
 func enqueueWorkflowContinuation(core *SessionCore, runID string) {
 	item := workflowContinuation(runID, core.Busy)
 	if core.Busy {
-		core.FollowUp = EnqueuePriority(core.FollowUp, item)
+		core.setQueue(LaneFollowUp, EnqueuePriority(core.FollowUp, item))
 	} else {
-		core.Steering = EnqueuePriority(core.Steering, item)
+		core.setQueue(LaneSteering, EnqueuePriority(core.Steering, item))
 	}
 }
 

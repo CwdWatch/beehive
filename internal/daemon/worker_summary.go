@@ -138,11 +138,12 @@ func (w *Worker) summaryInputsAndSnapshot() summaryInputSnapshot {
 		}
 		var snapshot summaryInputSnapshot
 		if w.Core != nil {
-			snapshot.Core = *w.Core
+			snapshot.Core = cloneSessionCore(w.Core)
 			if store := w.Core.Store; store != nil {
 				captureSessionSummaryInputs(&snapshot, store)
 			}
 		}
+		w.unlockCore()
 		snapshot.Model = details.model
 		snapshot.ThinkingLevel = "default"
 		if thinker, ok := w.Engine.(interface{ EffectiveThinkingLevel() string }); ok {
@@ -161,7 +162,6 @@ func (w *Worker) summaryInputsAndSnapshot() summaryInputSnapshot {
 			snapshot.RetainedToolOutput = engine.RetainedToolOutput()
 		}
 		stable := details.identity == workerModelIdentity(w.Engine)
-		w.unlockCore()
 		if stable {
 			return snapshot
 		}
