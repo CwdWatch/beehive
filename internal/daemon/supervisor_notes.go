@@ -2,7 +2,6 @@ package daemon
 
 import (
 	"context"
-	"encoding/json"
 	"fmt"
 	"strings"
 )
@@ -19,17 +18,6 @@ func (s *Supervisor) ReportDormantScheduledJobs(ctx context.Context) {
 	}
 	if len(dormant) != 0 {
 		s.logLine(fmt.Sprintf("%d due scheduled job(s) stayed dormant on not-running sessions (no auto-resume)", len(dormant)))
-	}
-}
-func (s *Supervisor) publishSessionEvent(activeSessionID string, payload any) {
-	encoded, err := json.Marshal(payload)
-	if err != nil {
-		s.logLine("could not encode session event: " + err.Error())
-		return
-	}
-	result := s.subscribers.Publish(activeSessionID, encoded)
-	if len(result.Lagged) != 0 {
-		s.logLine("clients " + strings.Join(result.Lagged, ", ") + " lagged on the session event queue: frames dropped (session " + activeSessionID + ")")
 	}
 }
 func (s *Supervisor) logLine(message string) {

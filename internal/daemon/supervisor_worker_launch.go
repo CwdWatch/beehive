@@ -66,18 +66,6 @@ type WorkerCreateInput struct {
 	RuntimeMetadata json.RawMessage
 }
 
-func configString(config map[string]json.RawMessage, key string) (string, bool, error) {
-	raw, ok := config[key]
-	if !ok {
-		return "", false, nil
-	}
-	var value string
-	if err := json.Unmarshal(raw, &value); err != nil {
-		return "", true, fmt.Errorf("config %s must be a string: %w", key, err)
-	}
-	return value, true, nil
-}
-
 // ResolveWorkerCreateCWD pins a path-only reopen to its absolute session path,
 // then uses saved cwd when available. An explicit cwd retains relative semantics.
 func ResolveWorkerCreateCWD(sessionPath *string, explicitCWD *string) (*string, string, error) {

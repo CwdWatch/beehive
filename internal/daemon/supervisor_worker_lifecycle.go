@@ -545,9 +545,6 @@ func (s *Supervisor) PassivateRosterWorkerForStop(ctx context.Context, w *Reside
 	s.PassivateRosterWorker(ctx, w.WorkerID, ephemeral)
 }
 func (o stopOps) LogWorkerStop(message string) { o.logLine(message) }
-func (s *Supervisor) stopWorkerLifecycle(ctx context.Context, w *ResidentWorker) error {
-	return StopWorker(ctx, stopOps{s}, w)
-}
 
 type tombstonedOps struct{ stopOps }
 

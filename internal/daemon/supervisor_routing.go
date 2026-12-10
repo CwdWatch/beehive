@@ -405,21 +405,6 @@ func (s *Supervisor) routeCommandTyped(ctx context.Context, resident *ResidentWo
 	}
 	return decodeTypedDaemonResponse(reply)
 }
-func (s *Supervisor) routeCommandReadyTyped(ctx context.Context, resident *ResidentWorker, commandType string, payload json.RawMessage, timeout time.Duration, admission RouteAdmission) (DaemonResponse, error) {
-	reply, err := s.RouteCommandReady(ctx, resident, commandType, payload, timeout, admission)
-	if err != nil {
-		return DaemonResponse{}, err
-	}
-	return decodeTypedDaemonResponse(reply)
-}
-
-func (s *Supervisor) routeCommandOnTyped(ctx context.Context, resident *ResidentWorker, commandChannel *workerRequestQueue, commandType string, payload json.RawMessage, timeout time.Duration, admission RouteAdmission) (DaemonResponse, error) {
-	reply, err := s.routeCommandOn(ctx, resident, commandChannel, commandType, payload, timeout, admission)
-	if err != nil {
-		return DaemonResponse{}, err
-	}
-	return decodeTypedDaemonResponse(reply)
-}
 
 // tombstoneSavedRLMChild persists the delete boundary before archive, usage capture and
 // artifact cleanup. A retry after an earlier tombstone performs finalization without writing a
