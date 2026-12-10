@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/csmoke66/beehive/internal/workerdescriptors"
 	"net"
 	"os"
 	"os/exec"
@@ -793,7 +794,7 @@ func (s *Supervisor) retireWorkerAfterStopWithProof(ctx context.Context, w *Resi
 			_ = os.Remove(d.RecoveryJournalPath)
 		}
 	}
-	if err := os.Remove(w.DescriptorPath); err != nil && !os.IsNotExist(err) {
+	if err := workerdescriptors.Delete(w.DescriptorPath); err != nil && !os.IsNotExist(err) {
 		w.mu.Unlock()
 		s.logLine(fmt.Sprintf("failed to retire the descriptor of session worker %s: %v; descriptor kept", w.WorkerID, err))
 		return false

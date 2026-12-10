@@ -4,7 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"os"
+	"github.com/csmoke66/beehive/internal/workerdescriptors"
 	"path/filepath"
 	"sort"
 	"strings"
@@ -815,7 +815,7 @@ func (s *Supervisor) savedListScope(cwd, sessionDir, activeSessionID *string) (s
 		return "", nil, fmt.Errorf("%s", unknownActiveSession(*activeSessionID))
 	}
 	// The descriptor's durable create command is authoritative for session-addressed scope.
-	content, err := os.ReadFile(resident.DescriptorPath)
+	content, err := workerdescriptors.Read(resident.DescriptorPath)
 	if err != nil {
 		return "", nil, err
 	}
@@ -898,13 +898,13 @@ func (s *Supervisor) adoptDescriptorForSessionFile(ctx context.Context, target s
 		if file == "" || CanonicalSessionPath(file) != CanonicalSessionPath(target) || descriptor.StopRequestedAt != nil {
 			continue
 		}
-		info, err := os.Stat(path)
+		modified, err := workerdescriptors.Modified(path)
 		if err != nil {
-			return "", fmt.Errorf("stat worker descriptor %s: %w", path, err)
+			return "", err
 		}
-		if newest == nil || info.ModTime().After(newestModified) {
+		if newest == nil || modified.After(newestModified) {
 			newest = &persistedWorkerDescriptor{Path: path, Descriptor: descriptor}
-			newestModified = info.ModTime()
+			newestModified = modified
 		}
 	}
 	if newest != nil {

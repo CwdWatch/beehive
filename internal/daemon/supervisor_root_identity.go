@@ -4,11 +4,10 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"os"
-	"path/filepath"
 	"time"
 
 	"github.com/csmoke66/beehive/internal/types"
+	"github.com/csmoke66/beehive/internal/workerdescriptors"
 )
 
 const (
@@ -204,34 +203,33 @@ func (state *supervisorResidentIdentityState) SetRootIdentity(sessionID, session
 	state.resident.Descriptor.CreateCommand.NoSession = nil
 }
 func (state *supervisorResidentIdentityState) PersistRootIdentity() error {
-	record, err := readOrderedDescriptor(state.resident.DescriptorPath)
-	if err != nil {
-		return err
-	}
-	record.Set("rootSessionId", rootIdentityJSONString(state.sessionID))
-	record.Set("sessionFile", rootIdentityJSONString(state.sessionFile))
-	record.Set("updatedAt", rootIdentityJSONString(NowISO()))
-	command := types.NewOrderedObject()
-	if raw := record.Values["createCommand"]; len(raw) > 0 {
-		if err := json.Unmarshal(raw, &command); err != nil {
-			return fmt.Errorf("decode worker create command: %w", err)
+	return workerdescriptors.Update(state.resident.DescriptorPath, func(data []byte) ([]byte, error) {
+		var record types.OrderedObject
+		if err := json.Unmarshal(data, &record); err != nil {
+			return nil, err
 		}
-	}
-	command.Set("sessionPath", rootIdentityJSONString(state.sessionFile))
-	command.Set("noSession", json.RawMessage("null"))
-	commandRaw, err := json.Marshal(command)
-	if err != nil {
-		return err
-	}
-	record.Set("createCommand", commandRaw)
-	encoded, err := json.Marshal(record)
-	if err != nil {
-		return err
-	}
-	if err := writeDescriptorAtomic(state.resident.DescriptorPath, encoded); err != nil {
-		return err
-	}
-	return nil
+		record.Set("rootSessionId", rootIdentityJSONString(state.sessionID))
+		record.Set("sessionFile", rootIdentityJSONString(state.sessionFile))
+		record.Set("updatedAt", rootIdentityJSONString(NowISO()))
+		command := types.NewOrderedObject()
+		if raw := record.Values["createCommand"]; len(raw) > 0 {
+			if err := json.Unmarshal(raw, &command); err != nil {
+				return nil, fmt.Errorf("decode worker create command: %w", err)
+			}
+		}
+		command.Set("sessionPath", rootIdentityJSONString(state.sessionFile))
+		command.Set("noSession", json.RawMessage("null"))
+		commandRaw, err := json.Marshal(command)
+		if err != nil {
+			return nil, err
+		}
+		record.Set("createCommand", commandRaw)
+		encoded, err := json.Marshal(record)
+		if err != nil {
+			return nil, err
+		}
+		return encoded, nil
+	})
 }
 func (state *supervisorResidentIdentityState) ReadIdentityPending() *PendingIdentity {
 	return readIdentityPendingFile(state.resident.DescriptorPath)
@@ -259,7 +257,7 @@ func (state *supervisorResidentIdentityState) LogIdentity(message string) {
 }
 
 func readOrderedDescriptor(path string) (types.OrderedObject, error) {
-	data, err := os.ReadFile(path)
+	data, err := workerdescriptors.Read(path)
 	if err != nil {
 		return types.OrderedObject{}, fmt.Errorf("read worker descriptor: %w", err)
 	}
@@ -278,39 +276,8 @@ func rootIdentityJSONString(value string) json.RawMessage {
 	encoded, _ := json.Marshal(value)
 	return encoded
 }
-func writeDescriptorAtomic(path string, data []byte) error {
-	directory := filepath.Dir(path)
-	file, err := os.CreateTemp(directory, ".worker-descriptor-*")
-	if err != nil {
-		return err
-	}
-	temp := file.Name()
-	defer os.Remove(temp)
-	if err = file.Chmod(0o600); err == nil {
-		_, err = file.Write(data)
-	}
-	if err == nil {
-		err = file.Sync()
-	}
-	closeErr := file.Close()
-	if err == nil {
-		err = closeErr
-	}
-	if err != nil {
-		return err
-	}
-	if err = os.Rename(temp, path); err != nil {
-		return err
-	}
-	dir, err := os.Open(directory)
-	if err != nil {
-		return err
-	}
-	defer dir.Close()
-	return dir.Sync()
-}
 func readIdentityPendingFile(path string) *PendingIdentity {
-	data, err := os.ReadFile(identityPendingPath(path))
+	data, err := workerdescriptors.ReadPending(path)
 	if err != nil {
 		return nil
 	}
@@ -336,17 +303,10 @@ func writeIdentityPendingFile(path, sessionID, sessionFile, movedAt string) erro
 	if err != nil {
 		return err
 	}
-	return writeDescriptorAtomic(identityPendingPath(path), data)
+	return workerdescriptors.WritePending(path, data)
 }
 func clearIdentityPendingFile(path string) error {
-	err := os.Remove(identityPendingPath(path))
-	if os.IsNotExist(err) {
-		return nil
-	}
-	if err != nil {
-		return fmt.Errorf("remove identity-pending record: %w", err)
-	}
-	return nil
+	return workerdescriptors.ClearPending(path)
 }
 
 // applyIdentityPending repairs the durable identity before adoption can route or relaunch.

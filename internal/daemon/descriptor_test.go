@@ -9,10 +9,11 @@ import (
 	"testing"
 
 	"github.com/csmoke66/beehive/internal/types"
+	"github.com/csmoke66/beehive/internal/workerdescriptors"
 )
 
 func TestDescriptorPersistReloadPreservesUnknownFieldsAndCommand(t *testing.T) {
-	dir := t.TempDir()
+	dir := filepath.Join(t.TempDir(), "daemon-workers", "socket")
 	workerID := "worker-a"
 	session := "/sessions/a.jsonl"
 	noSession := false
@@ -32,7 +33,7 @@ func TestDescriptorPersistReloadPreservesUnknownFieldsAndCommand(t *testing.T) {
 	if got.OrphanProcessJournalPath == nil || *got.OrphanProcessJournalPath != orphanJournalPath(dir, workerID) {
 		t.Fatalf("orphan path=%v", got.OrphanProcessJournalPath)
 	}
-	if _, err := os.Stat(path); err != nil {
+	if _, err := workerdescriptors.Read(path); err != nil {
 		t.Fatal(err)
 	}
 }
