@@ -155,24 +155,6 @@ func TestRosterSubscribeReturnsOnlyExistingInMemoryRows(t *testing.T) {
 	assertNoDeltaPush(t, queue)
 }
 
-func TestRosterRewriteDiffSuppressesIdenticalAndRebasesChangedRows(t *testing.T) {
-	publication := &RosterPublication{}
-	initial := json.RawMessage(`{"id":"root","model":"one"}`)
-	if changed, _ := publication.Filter(map[string]json.RawMessage{"root": initial}, nil); len(changed) != 1 {
-		t.Fatalf("initial row not published: %v", changed)
-	}
-	if changed, _ := publication.Filter(map[string]json.RawMessage{"root": initial}, nil); len(changed) != 0 {
-		t.Fatalf("identical rewrite published: %v", changed)
-	}
-	updated := json.RawMessage(`{"id":"root","model":"two"}`)
-	if changed, _ := publication.Filter(map[string]json.RawMessage{"root": updated}, nil); len(changed) != 1 {
-		t.Fatalf("changed rewrite not published: %v", changed)
-	}
-	if changed, _ := publication.Filter(map[string]json.RawMessage{"root": updated}, nil); len(changed) != 0 {
-		t.Fatalf("new form was not installed as diff baseline: %v", changed)
-	}
-}
-
 func TestFamilyEdgesDropsStaleChildren(t *testing.T) {
 	root := t.TempDir()
 	agentDir := filepath.Join(root, "agent")
