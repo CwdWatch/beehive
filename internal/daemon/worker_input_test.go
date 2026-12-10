@@ -70,6 +70,63 @@ func TestPublishedSessionStatsRetainsWindowSummary(t *testing.T) {
 	}
 }
 
+func TestInputSettingMutationsWaitForSessionLoop(t *testing.T) {
+	commands := map[string]func(*Worker) DaemonResponse{
+		"queue mode": func(w *Worker) DaemonResponse {
+			return w.HandleSetQueueMode("set_steering_mode", json.RawMessage(`{"mode":"all"}`))
+		},
+		"auto compaction": func(w *Worker) DaemonResponse { return w.HandleSetAutoCompaction(json.RawMessage(`{"enabled":true}`)) },
+		"abort retry":     func(w *Worker) DaemonResponse { return w.HandleAbortRetry() },
+		"warning":         func(w *Worker) DaemonResponse { return w.HandleMarkAnthropicWarningShown() },
+	}
+	for name, command := range commands {
+		t.Run(name, func(t *testing.T) {
+			dir := t.TempDir()
+			worker := NewWorker(WorkerConfig{AgentDir: dir}, nil)
+			worker.lockCore()
+			worker.Core.Created = true
+			worker.Core.CWD = dir
+			worker.Core.Store = NewSessionFile(dir, nil, 0)
+			worker.unlockCore()
+			ctx, cancel := context.WithCancel(context.Background())
+			loop := newSessionLoop(ctx, worker.Core)
+			worker.sessionMu.Lock()
+			worker.sessionLoop, worker.sessionRefs = loop, 1
+			worker.sessionMu.Unlock()
+			entered, unblock := make(chan struct{}), make(chan struct{})
+			barrier := make(chan error, 1)
+			go func() {
+				barrier <- loop.Do(context.Background(), func(*SessionCore) error { close(entered); <-unblock; return nil })
+			}()
+			<-entered
+			done := make(chan DaemonResponse, 1)
+			go func() { done <- command(worker) }()
+			var early bool
+			var response DaemonResponse
+			select {
+			case response = <-done:
+				early = true
+			case <-time.After(200 * time.Millisecond):
+			}
+			close(unblock)
+			if err := <-barrier; err != nil {
+				t.Fatal(err)
+			}
+			if !early {
+				response = <-done
+			}
+			cancel()
+			<-loop.stopped
+			if early {
+				t.Fatal("setting mutation bypassed session loop")
+			}
+			if !response.Success {
+				t.Fatal(responseError(response))
+			}
+		})
+	}
+}
+
 func TestAgentDeliveryDistinguishesNullFromOmittedPriority(t *testing.T) {
 	if _, err := ParseAgentDeliveryInput(json.RawMessage(`{"message":"hello","priority":null}`), false); err == nil {
 		t.Fatal("accepted explicit null priority")

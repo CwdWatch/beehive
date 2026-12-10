@@ -1020,7 +1020,7 @@ func (w *Worker) HandleResumeQueue() DaemonResponse {
 // HandleSetQueueMode updates live queue delivery and persists the selected mode.
 func (w *Worker) HandleSetQueueMode(command string, payload json.RawMessage) DaemonResponse {
 	fail := func(text string) DaemonResponse { return responseFailure(nil, command, text, nil) }
-	if w == nil || w.Core == nil || (command != "set_steering_mode" && command != "set_follow_up_mode") {
+	if w == nil || (command != "set_steering_mode" && command != "set_follow_up_mode") {
 		return fail("Session is still initializing")
 	}
 	var request struct {
@@ -1029,18 +1029,23 @@ func (w *Worker) HandleSetQueueMode(command string, payload json.RawMessage) Dae
 	if json.Unmarshal(payload, &request) != nil || (request.Mode != "all" && request.Mode != "one-at-a-time") {
 		return fail(command + " requires mode \"all\" or \"one-at-a-time\"")
 	}
-	w.lockCore()
-	if !w.Core.Created {
-		w.unlockCore()
-		return fail("Session is still initializing")
+	loop, release := w.acquireSessionLoop()
+	defer release()
+	var steering, followUp, cwd string
+	if err := loop.Do(context.Background(), func(session *SessionCore) error {
+		if session == nil || !session.Created {
+			return fmt.Errorf("Session is still initializing")
+		}
+		if command == "set_steering_mode" {
+			session.SteeringMode = request.Mode
+		} else {
+			session.FollowUpMode = request.Mode
+		}
+		steering, followUp, cwd = session.SteeringMode, session.FollowUpMode, session.CWD
+		return nil
+	}); err != nil {
+		return fail(err.Error())
 	}
-	if command == "set_steering_mode" {
-		w.Core.SteeringMode = request.Mode
-	} else {
-		w.Core.FollowUpMode = request.Mode
-	}
-	steering, followUp, cwd := w.Core.SteeringMode, w.Core.FollowUpMode, w.Core.CWD
-	w.unlockCore()
 	storage := core.NewFileSettingsStorage(cwd, w.Config.AgentDir)
 	key := "steeringMode"
 	if command == "set_follow_up_mode" {
@@ -1549,26 +1554,29 @@ func (w *Worker) HandleGetState() DaemonResponse {
 // HandleSetAutoCompaction updates the live worker and engine toggle.
 func (w *Worker) HandleSetAutoCompaction(payload json.RawMessage) DaemonResponse {
 	const command = "set_auto_compaction"
-	if w == nil || w.Core == nil {
+	if w == nil {
 		return responseFailure(nil, command, "Session is still initializing", nil)
 	}
 	var request struct {
 		Enabled bool `json:"enabled"`
 	}
 	_ = json.Unmarshal(payload, &request)
-	w.lockCore()
-	if !w.Core.Created {
-		w.unlockCore()
-		return responseFailure(nil, command, "Session is still initializing", nil)
-	}
-	if w.Core.Store != nil {
-		if _, err := w.Core.Store.PersistEntry("custom", sessionEntryFields(map[string]any{"customType": "auto_compaction_setting", "data": request.Enabled}), NowISO()); err != nil {
-			w.unlockCore()
-			return responseFailure(nil, command, err.Error(), nil)
+	loop, release := w.acquireSessionLoop()
+	defer release()
+	if err := loop.Do(context.Background(), func(session *SessionCore) error {
+		if session == nil || !session.Created {
+			return fmt.Errorf("Session is still initializing")
 		}
+		if session.Store != nil {
+			if _, err := session.Store.PersistEntry("custom", sessionEntryFields(map[string]any{"customType": "auto_compaction_setting", "data": request.Enabled}), NowISO()); err != nil {
+				return err
+			}
+		}
+		session.AutoCompactionEnabled = request.Enabled
+		return nil
+	}); err != nil {
+		return responseFailure(nil, command, err.Error(), nil)
 	}
-	w.Core.AutoCompactionEnabled = request.Enabled
-	w.unlockCore()
 	if engine, ok := w.Engine.(interface{ SetAutoCompactionEnabled(bool) }); ok {
 		engine.SetAutoCompactionEnabled(request.Enabled)
 	}
@@ -1578,31 +1586,32 @@ func (w *Worker) HandleSetAutoCompaction(payload json.RawMessage) DaemonResponse
 // HandleAbortRetry asks the running turn to stop retrying.
 func (w *Worker) HandleAbortRetry() DaemonResponse {
 	const command = "abort_retry"
-	if w == nil || w.Core == nil {
+	if w == nil {
 		return responseFailure(nil, command, "Session is still initializing", nil)
 	}
-	w.lockCore()
-	if !w.Core.Created {
-		w.unlockCore()
-		return responseFailure(nil, command, "Session is still initializing", nil)
+	loop, release := w.acquireSessionLoop()
+	defer release()
+	if err := loop.Do(context.Background(), func(session *SessionCore) error {
+		if session == nil || !session.Created {
+			return fmt.Errorf("Session is still initializing")
+		}
+		session.RetryAbortRequested = true
+		close(w.stateChanged)
+		w.stateChanged = make(chan struct{})
+		return nil
+	}); err != nil {
+		return responseFailure(nil, command, err.Error(), nil)
 	}
-	w.Core.RetryAbortRequested = true
-	close(w.stateChanged)
-	w.stateChanged = make(chan struct{})
-	w.unlockCore()
 	return responseSuccess(nil, command, nil)
 }
 
 // HandleWaitForHeadlessCompletion waits for a quiescent worker and returns autonomous status.
 func (w *Worker) HandleWaitForHeadlessCompletion(ctx context.Context) DaemonResponse {
 	const command = "wait_for_headless_completion"
-	if w == nil || w.Core == nil {
+	if w == nil {
 		return responseFailure(nil, command, "Session is still initializing", nil)
 	}
-	w.lockCore()
-	created := w.Core.Created
-	w.unlockCore()
-	if !created {
+	if !w.coreSnapshot().Created {
 		return responseFailure(nil, command, "Session is still initializing", nil)
 	}
 	if err := w.WaitForIdle(ctx); err != nil {
@@ -1629,25 +1638,27 @@ func (w *Worker) HandleWaitForHeadlessCompletion(ctx context.Context) DaemonResp
 // HandleMarkAnthropicWarningShown records that the one-time warning was displayed.
 func (w *Worker) HandleMarkAnthropicWarningShown() DaemonResponse {
 	const command = "mark_anthropic_warning_shown"
-	if w == nil || w.Core == nil {
+	if w == nil {
 		return responseFailure(nil, command, "Session is still initializing", nil)
 	}
-	w.lockCore()
-	defer w.unlockCore()
-	if !w.Core.Created {
-		return responseFailure(nil, command, "Session is still initializing", nil)
-	}
-	store := w.Core.Store
-	if store == nil {
-		return responseFailure(nil, command, "Session is still initializing", nil)
-	}
-	if store.AnthropicWarningShown() {
-		return responseSuccess(nil, command, nil)
-	}
-	if err := store.MarkAnthropicWarningShown(); err != nil {
+	loop, release := w.acquireSessionLoop()
+	defer release()
+	if err := loop.Do(context.Background(), func(session *SessionCore) error {
+		if session == nil || !session.Created || session.Store == nil {
+			return fmt.Errorf("Session is still initializing")
+		}
+		store := session.Store
+		if store.AnthropicWarningShown() {
+			return nil
+		}
+		if err := store.MarkAnthropicWarningShown(); err != nil {
+			return err
+		}
+		store.RecordAnthropicWarningShown()
+		return nil
+	}); err != nil {
 		return responseFailure(nil, command, err.Error(), nil)
 	}
-	store.RecordAnthropicWarningShown()
 	return responseSuccess(nil, command, nil)
 }
 

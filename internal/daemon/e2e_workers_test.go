@@ -2285,6 +2285,26 @@ print("PYGOAL" + "SUCCESS")
 		f.command(map[string]any{"type": "replace_acp_mcp_servers", "activeSessionId": active, "ownerId": "owner", "servers": []any{map[string]any{"type": "stdio", "name": "fixture", "command": "cat"}}})
 		f.command(map[string]any{"type": "replace_acp_mcp_servers", "activeSessionId": active, "ownerId": "owner", "servers": []any{}})
 	})
+	run("goals-restart", "input settings through worker commands", func(t *testing.T) {
+		f.t = t
+		session := create("input-settings", nil)
+		active := id(session)
+		t.Cleanup(func() {
+			f.command(map[string]any{"type": "set_steering_mode", "activeSessionId": active, "mode": "all"})
+		})
+		f.command(map[string]any{"type": "set_steering_mode", "activeSessionId": active, "mode": "one-at-a-time"})
+		f.command(map[string]any{"type": "set_auto_compaction", "activeSessionId": active, "enabled": false})
+		f.command(map[string]any{"type": "mark_anthropic_warning_shown", "activeSessionId": active})
+		f.command(map[string]any{"type": "abort_retry", "activeSessionId": active})
+		state := f.command(map[string]any{"type": "get_connection_state", "activeSessionId": active})["data"].(map[string]any)
+		if state["steeringMode"] != "one-at-a-time" || state["autoCompactionEnabled"] != false {
+			t.Fatalf("input settings: %+v", state)
+		}
+		summary := f.command(map[string]any{"type": "get_state", "activeSessionId": active})["data"].(map[string]any)
+		if summary["anthropicWarningShown"] != true {
+			t.Fatalf("warning setting: %+v", summary)
+		}
+	})
 	run("goals-restart", "goal waits for child", func(t *testing.T) {
 		f.t = t
 		defer releaseGoal.Do(func() { close(releaseGoalChild) })
