@@ -111,6 +111,42 @@ func TestRequireCreatedDoesNotWaitForWorkerLock(t *testing.T) {
 	w.unlockCore()
 }
 
+func TestPeerGrantContextDoesNotWaitForWorkerLock(t *testing.T) {
+	w := NewWorker(WorkerConfig{ActiveSessionID: "session", WorkerInstanceID: "worker"}, nil)
+	setCreatedForTest(w)
+	w.Mu.Lock()
+	done := make(chan GrantContext, 1)
+	go func() { done <- w.grantContext() }()
+	select {
+	case got := <-done:
+		w.Mu.Unlock()
+		if got != (GrantContext{WorkerInstanceID: "worker", ActiveSessionID: "session", SessionCreated: true}) {
+			t.Fatalf("grant context: %+v", got)
+		}
+	case <-time.After(time.Second):
+		w.Mu.Unlock()
+		t.Fatal("grant context waited for worker lock")
+	}
+}
+
+func TestFactorySpecCountDoesNotWaitForWorkerLock(t *testing.T) {
+	w := NewWorker(WorkerConfig{ActiveSessionID: "session"}, nil)
+	setCreatedForTest(w)
+	w.Mu.Lock()
+	done := make(chan DaemonResponse, 1)
+	go func() { done <- w.HandleFactoryActivity(context.Background(), []byte(`{"action":"graph"}`)) }()
+	select {
+	case got := <-done:
+		w.Mu.Unlock()
+		if !got.Success {
+			t.Fatalf("factory response: %+v", got)
+		}
+	case <-time.After(time.Second):
+		w.Mu.Unlock()
+		t.Fatal("factory spec count waited for worker lock")
+	}
+}
+
 func TestUnpublishedWorkerSnapshotDoesNotWait(t *testing.T) {
 	w := &Worker{Core: NewSessionCore("session")}
 	w.lockCore()

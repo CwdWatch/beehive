@@ -88,6 +88,9 @@ func (w *Worker) HandleFactoryActivity(ctx context.Context, payload json.RawMess
 	if err != nil {
 		return responseFailure(nil, command, err.Error(), nil)
 	}
+	// Keep the local spec count tied to the session that issued the request,
+	// even if the engine call completes after a session replacement.
+	sessionLog := w.coreSnapshot().SessionFilePath
 	var result any
 	if engine, ok := w.Engine.(factoryActivityEngine); ok {
 		result, err = engine.FactoryActivity(ctx, input.Action, input.RunID, input.SpecID, input.TimeoutMS)
@@ -106,7 +109,7 @@ func (w *Worker) HandleFactoryActivity(ctx context.Context, payload json.RawMess
 		return responseFailure(nil, command, err.Error(), nil)
 	}
 	if listsRuns {
-		data["factorySpecs"] = w.storedFactorySpecCount()
+		data["factorySpecs"] = storedFactorySpecCount(sessionLog)
 	}
 	return responseSuccess(nil, command, data)
 }
@@ -135,13 +138,7 @@ func factoryActivityResultMap(result any) (map[string]any, error) {
 	return data, nil
 }
 
-func (w *Worker) storedFactorySpecCount() int {
-	w.lockCore()
-	var sessionLog string
-	if w.Core != nil && w.Core.Store != nil {
-		sessionLog = w.Core.Store.Path
-	}
-	w.unlockCore()
+func storedFactorySpecCount(sessionLog string) int {
 	if sessionLog == "" {
 		return 0
 	}
