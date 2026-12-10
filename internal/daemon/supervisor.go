@@ -73,10 +73,6 @@ func NewSupervisor(options SupervisorOptions) (*Supervisor, error) {
 	if err := EnsureDir(options.AgentDir); err != nil {
 		return nil, fmt.Errorf("create agent directory: %w", err)
 	}
-	database, err := db.OpenHome(options.AgentDir)
-	if err != nil {
-		return nil, fmt.Errorf("open supervisor database: %w", err)
-	}
 	sessionsDir, err := SessionsDir(options.AgentDir)
 	if err != nil {
 		return nil, fmt.Errorf("resolve sessions directory: %w", err)

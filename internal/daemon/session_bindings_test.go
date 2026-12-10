@@ -3,11 +3,13 @@ package daemon
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"reflect"
 
 	"github.com/csmoke66/beehive/internal/db"
 	"os"
 	"path/filepath"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -66,6 +68,38 @@ func TestSessionBindingPersistsAcrossRestart(t *testing.T) {
 	got := restarted.sessionBindings.bindingFor("first")
 	if got == nil || got.ActiveSessionID != "second" || got.SessionID == nil || *got.SessionID != id {
 		t.Fatalf("binding after restart: %#v", got)
+	}
+}
+
+func TestSessionBindingConcurrentWriters(t *testing.T) {
+	dir := t.TempDir()
+	options := SupervisorOptions{AgentDir: dir, SocketPath: filepath.Join(dir, "daemon.sock")}
+	supervisor, err := NewSupervisor(options)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var wg sync.WaitGroup
+	for i := 0; i < 8; i++ {
+		wg.Add(1)
+		go func(i int) {
+			defer wg.Done()
+			id := fmt.Sprint(i)
+			file := filepath.Join(dir, id)
+			if err := supervisor.RecordSessionBinding(id, &id, &file); err != nil {
+				t.Error(err)
+			}
+		}(i)
+	}
+	wg.Wait()
+	restarted, err := NewSupervisor(options)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for i := 0; i < 8; i++ {
+		id := fmt.Sprint(i)
+		if restarted.sessionBindings.bindingFor(id) == nil {
+			t.Fatalf("missing %s", id)
+		}
 	}
 }
 
