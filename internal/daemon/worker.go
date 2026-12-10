@@ -171,9 +171,7 @@ func (w *Worker) coreSnapshot() *SessionSnapshot {
 	if snapshot := w.publishedCore.Load(); snapshot != nil {
 		return snapshot
 	}
-	w.lockCore()
-	w.unlockCore()
-	return w.publishedCore.Load()
+	return &SessionSnapshot{}
 }
 
 // Start owns one serial turn loop until ctx is cancelled.

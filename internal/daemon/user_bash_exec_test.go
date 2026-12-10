@@ -51,7 +51,9 @@ func TestBashStreamWriterPreservesSplitUTF8(t *testing.T) {
 func TestBashAdmissionRejectsShutdown(t *testing.T) {
 	worker := &Worker{Core: NewSessionCore("test"), userBash: NewUserBash()}
 	setCreatedForTest(worker)
+	worker.lockCore()
 	worker.Core.ShutdownRequested = true
+	worker.unlockCore()
 	if _, err := worker.admitStreamedBash(); err == nil || err.Error() != "Session is shutting down" {
 		t.Fatalf("streamed admission error = %v", err)
 	}

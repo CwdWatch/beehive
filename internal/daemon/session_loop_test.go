@@ -90,3 +90,40 @@ func setCreatedForTest(w *Worker) {
 	w.Core.Created = true
 	w.unlockCore()
 }
+
+func TestRequireCreatedDoesNotWaitForWorkerLock(t *testing.T) {
+	w := NewWorker(WorkerConfig{ActiveSessionID: "session"}, nil)
+	setCreatedForTest(w)
+	w.lockCore()
+	done := make(chan error, 1)
+	go func() { done <- w.requireCreated("get_state") }()
+	select {
+	case response := <-done:
+		if response != nil {
+			w.unlockCore()
+			t.Fatalf("unexpected response: %+v", response)
+		}
+	case <-time.After(5 * time.Second):
+		w.unlockCore()
+		t.Fatal("created reader waited for worker lock")
+	}
+	w.unlockCore()
+}
+
+func TestUnpublishedWorkerSnapshotDoesNotWait(t *testing.T) {
+	w := &Worker{Core: NewSessionCore("session")}
+	w.lockCore()
+	done := make(chan *SessionSnapshot, 1)
+	go func() { done <- w.coreSnapshot() }()
+	select {
+	case state := <-done:
+		if state.Created {
+			w.unlockCore()
+			t.Fatal("unpublished state became visible")
+		}
+	case <-time.After(5 * time.Second):
+		w.unlockCore()
+		t.Fatal("unpublished snapshot waited for worker lock")
+	}
+	w.unlockCore()
+}

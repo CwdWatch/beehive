@@ -16,7 +16,9 @@ func TestWorkerRequireCreatedRejectsInitializationAndShutdown(t *testing.T) {
 		t.Fatalf("requireCreated during initialization = %v", err)
 	}
 	setCreatedForTest(worker)
+	worker.lockCore()
 	worker.Core.ShutdownRequested = true
+	worker.unlockCore()
 	if err := worker.requireCreated("set_model"); err == nil || err.Error() != "Session is shutting down" {
 		t.Fatalf("requireCreated during shutdown = %v", err)
 	}

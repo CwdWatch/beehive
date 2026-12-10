@@ -22,10 +22,10 @@ func (w *Worker) HandleAbortBash() DaemonResponse {
 }
 
 func (w *Worker) requireCreated(command string) error {
-	if w == nil || w.Core == nil {
+	if w == nil {
 		return errors.New("Session is still initializing")
 	}
-	core := w.Snapshot()
+	core := w.coreSnapshot()
 	if !core.Created {
 		return errors.New("Session is still initializing")
 	}
