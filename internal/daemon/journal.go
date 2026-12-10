@@ -139,20 +139,6 @@ func ReadLatestWorkerRecords(home, path string) ([]WorkerRecoveryRecord, error) 
 	return out, nil
 }
 
-// ReadInterrupted reports whether the latest durable verdict proves work was in flight.
-func ReadInterrupted(home, path string) bool {
-	records, err := ReadLatestWorkerRecords(home, path)
-	if err != nil {
-		return false
-	}
-	for _, r := range records {
-		if r.Busy {
-			return true
-		}
-	}
-	return false
-}
-
 func latestBusyRecordedAt(records []WorkerRecoveryRecord) *string {
 	var latest *string
 	for i := range records {

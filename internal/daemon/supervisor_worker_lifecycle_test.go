@@ -220,8 +220,9 @@ func TestRetireWorkerReadsInterruptedWorkWithoutTakingWriterLock(t *testing.T) {
 	if supervisor.retireWorkerAfterStop(t.Context(), worker, preserveInterruptedStop) {
 		t.Fatal("retired a worker with interrupted work while the journal was locked")
 	}
-	if !ReadInterrupted(dir, journalPath) {
-		t.Fatal("interrupted work was not preserved")
+	records, err := ReadLatestWorkerRecords(dir, journalPath)
+	if err != nil || len(records) != 1 || !records[0].Busy {
+		t.Fatalf("interrupted work was not preserved: %v, %v", records, err)
 	}
 	data, err := workerdescriptors.Read(path)
 	if err != nil {
