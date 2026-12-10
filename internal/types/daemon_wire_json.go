@@ -287,14 +287,7 @@ func (v *DaemonPeerCommand) UnmarshalJSON(b []byte) error {
 }
 func (v DaemonPeerCommand) MarshalJSON() ([]byte, error) { return marshalRaw(v.Raw) }
 func (v *DaemonWorkerCommand) UnmarshalJSON(b []byte) error {
-	var m map[string]json.RawMessage
-	if e := json.Unmarshal(b, &m); e != nil {
-		return e
-	}
-	var typ string
-	_ = json.Unmarshal(m["type"], &typ)
-	var err error
-	typ, err = validateTaggedRequired(b, "type", knownDaemonWorkerCommandTypes, daemonWorkerCommandRequiredFields)
+	typ, err := validateTaggedRequired(b, "type", knownDaemonWorkerCommandTypes, daemonWorkerCommandRequiredFields)
 	if err != nil {
 		return err
 	}
