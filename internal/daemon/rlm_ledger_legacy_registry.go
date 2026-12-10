@@ -1,7 +1,11 @@
 package daemon
 
 import (
+	"database/sql"
 	"encoding/json"
+	"errors"
+	"fmt"
+	"os"
 
 	"github.com/csmoke66/beehive/internal/db"
 )
@@ -41,10 +45,14 @@ func validSubagentStatus(s string) bool { return s == "running" || s == "complet
 func ReadRLMSubagentDisplay(home, dir string) *RLMSubagentDisplayEntry {
 	d, err := db.OpenHome(home)
 	if err != nil {
+		fmt.Fprintf(os.Stderr, "bh-daemon: open subagent display database: %v\n", err)
 		return nil
 	}
 	var payload string
 	if err := d.QueryRow(`SELECT payload FROM rlm_subagent_display WHERE session_dir=?`, CanonicalSessionPath(dir)).Scan(&payload); err != nil {
+		if !errors.Is(err, sql.ErrNoRows) {
+			fmt.Fprintf(os.Stderr, "bh-daemon: read subagent display %s: %v\n", dir, err)
+		}
 		return nil
 	}
 	var entry RLMSubagentDisplayEntry
