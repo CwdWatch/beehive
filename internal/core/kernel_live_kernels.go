@@ -76,5 +76,3 @@ func ShutdownAllLiveKernels() {
 	}
 	wg.Wait()
 }
-
-func removeInner(inner *Inner) { remove(inner) }

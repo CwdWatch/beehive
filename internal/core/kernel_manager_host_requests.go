@@ -4,7 +4,6 @@ import (
 	"bytes"
 	"encoding/json"
 	"fmt"
-	"time"
 )
 
 func (i *Inner) startHostRequest(requestID string, data json.RawMessage, generation uint64) {
@@ -93,23 +92,4 @@ func (i *Inner) handleHostRequest(data json.RawMessage) (json.RawMessage, error)
 		return nil, fmt.Errorf("host request type %q is not available in this session", requestType)
 	}
 	return handler(HostRequestPayload{Data: append(json.RawMessage(nil), data...)})
-}
-func (i *Inner) waitForHostRequestsToSettle(timeoutMS uint64) {
-	done := make(chan struct{})
-	go func() { i.hostRequests.Wait(); close(done) }()
-	timer := time.NewTimer(time.Duration(timeoutMS) * time.Millisecond)
-	defer timer.Stop()
-	select {
-	case <-done:
-	case <-timer.C:
-		i.appendDiagnostic(fmt.Sprintf("timed out waiting %dms for host request task(s) during shutdown", timeoutMS))
-	}
-}
-func (i *Inner) waitForKernelExit() {
-	i.childMu.Lock()
-	child := i.child
-	i.childMu.Unlock()
-	if child != nil {
-		<-child.exit
-	}
 }

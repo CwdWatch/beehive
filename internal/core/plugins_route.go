@@ -3,7 +3,6 @@ package core
 import (
 	"context"
 	"fmt"
-	"strings"
 
 	"github.com/csmoke66/beehive/internal/types"
 )
@@ -49,7 +48,4 @@ func ResolvePluginRoute(ctx context.Context, host *PluginHost, usage *PlanUsageS
 		tier = &x
 	}
 	return &ResolvedImageModel{Model: m, ThinkingLevel: level, ServiceTier: tier}, nil
-}
-func sameModelRef(m *types.Model, ref string) bool {
-	return strings.EqualFold(m.Provider+"/"+m.ID, ref)
 }

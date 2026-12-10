@@ -338,10 +338,6 @@ func (m *PackageManager) packageIdentityForInput(source string) string {
 	}
 }
 
-func (m *PackageManager) withPackageProgress(action ProgressAction, source string, operation func() error) error {
-	return m.withPackageProgressMessage(action, source, "Working on "+source+"...", operation)
-}
-
 func (m *PackageManager) withPackageProgressMessage(action ProgressAction, source, message string, operation func() error) error {
 	m.emitPackageProgress(ProgressEvent{Kind: ProgressStart, Action: action, Source: source, Message: stringPointer(message)})
 	if err := operation(); err != nil {

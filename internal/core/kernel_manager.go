@@ -112,13 +112,7 @@ func (m *ReplKernelManager) isDefunct() bool {
 	defer m.inner.guardedMu.Unlock()
 	return m.inner.guarded.lifecycle.current().kind == lifecycleDefunct
 }
-func (m *ReplKernelManager) IsDefunct() bool         { return m.isDefunct() }
-func (m *ReplKernelManager) ownerSessionID() *string { return m.inner.options.SessionID }
-func (m *ReplKernelManager) backgroundBashHandleCount() int {
-	m.inner.guardedMu.Lock()
-	defer m.inner.guardedMu.Unlock()
-	return len(m.inner.guarded.backgroundBashHandles)
-}
+func (m *ReplKernelManager) IsDefunct() bool { return m.isDefunct() }
 func (m *ReplKernelManager) processID() *int {
 	m.inner.childMu.Lock()
 	defer m.inner.childMu.Unlock()
