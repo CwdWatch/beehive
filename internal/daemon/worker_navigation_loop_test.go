@@ -487,7 +487,7 @@ func TestOldEngineAdmissionsRejectedAfterReplacement(t *testing.T) {
 	if err := old.GoalAdmission(GoalTurnEndWork{Text: "stale goal"}); !errors.Is(err, errEngineSessionReplaced) {
 		t.Fatalf("old goal = %v", err)
 	}
-	if err := old.AutonomousAdmission("stale autonomous"); !errors.Is(err, errEngineSessionReplaced) {
+	if err := old.AutonomousAdmission("stale autonomous", 0); !errors.Is(err, errEngineSessionReplaced) {
 		t.Fatalf("old autonomous = %v", err)
 	}
 	current := w.workerEngineWiring(nil)

@@ -50,14 +50,19 @@ func (e *AgentSessionEngine) WorkerCallbacks() EngineCallbacks {
 
 func (e *AgentSessionEngine) AdmitAutonomous(text string) error {
 	if callback := e.WorkerCallbacks().AutonomousAdmission; callback != nil {
-		return callback(text)
+		var epoch uint64
+		if e.autonomousContinuation != nil {
+			epoch = e.autonomousContinuation.currentEpoch()
+		}
+		return callback(text, epoch)
 	}
 	return nil
 }
-func (e *AgentSessionEngine) PurgeAutonomousQueue() {
+func (e *AgentSessionEngine) PurgeAutonomousQueue() error {
 	if callback := e.WorkerCallbacks().AutonomousQueuePurge; callback != nil {
-		callback()
+		return callback()
 	}
+	return nil
 }
 func (e *AgentSessionEngine) ProbeGoalAdmission() bool {
 	if callback := e.WorkerCallbacks().GoalAdmissionProbe; callback != nil {

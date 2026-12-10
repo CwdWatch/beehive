@@ -140,21 +140,36 @@ func (w *Worker) AdmitAutonomousFollowUp(text string) error {
 	if w == nil {
 		return fmt.Errorf("worker is unavailable")
 	}
-	return w.admitAutonomousFollowUp(w.replacementGeneration.Load(), text)
+	return w.admitAutonomousFollowUp(w.replacementGeneration.Load(), text, nil)
 }
 
-func (w *Worker) admitAutonomousFollowUp(generation uint64, text string) error {
+func (w *Worker) admitAutonomousFollowUp(generation uint64, text string, valid func() bool) error {
 	if w == nil || w.Core == nil {
 		return fmt.Errorf("worker is unavailable")
 	}
 	if err := w.lockEngineAdmission(generation); err != nil {
 		return err
 	}
+	if valid != nil && !valid() {
+		w.recoveryMu.Unlock()
+		return errAutonomousEpochChanged
+	}
 	w.lockCore()
-	w.Core.setQueue(LaneFollowUp, append(w.Core.followUpItems(), QueuedItem{Message: text, Priority: PriorityBackground, QueueKey: inboxStringPtr(AutonomousQueueKey), Policy: TurnInjected}))
+	item := QueuedItem{Message: text, Priority: PriorityBackground, QueueKey: inboxStringPtr(AutonomousQueueKey), Policy: TurnInjected}
+	if _, err := w.acceptQueueInputLocked(&item, LaneFollowUp); err != nil {
+		w.unlockCore()
+		w.recoveryMu.Unlock()
+		return fmt.Errorf("persist autonomous continuation: %w", err)
+	}
+	w.Core.setQueue(LaneFollowUp, append(w.Core.followUpItems(), item))
+	hasMailbox := w.mailbox != nil
 	w.unlockCore()
 	w.recoveryMu.Unlock()
-	w.checkpointQueueRecovery(QueueCheckpoint{Admitted: true, Operation: "follow_up_queued"})
+	if !hasMailbox {
+		if err := w.checkpointQueueRecovery(QueueCheckpoint{Admitted: true, Operation: "follow_up_queued"}); err != nil {
+			return err
+		}
+	}
 	w.notifyInboxWork()
 	return nil
 }
