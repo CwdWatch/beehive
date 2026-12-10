@@ -6,6 +6,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/csmoke66/beehive/internal/core"
 )
@@ -285,6 +286,40 @@ func TestInboxNoticeWithoutWakePersistsWithoutQueueRow(t *testing.T) {
 	if len(inbox.WaitingMessages()) != 1 || len(worker.Core.steeringItems()) != 0 || len(worker.Core.followUpItems()) != 0 {
 		t.Fatalf("no-wake admission changed wrong state: inbox=%d steering=%d follow-up=%d", len(inbox.WaitingMessages()), len(worker.Core.steeringItems()), len(worker.Core.followUpItems()))
 	}
+}
+
+func TestInboxReminderAdmissionDoesNotWaitForWorkerLock(t *testing.T) {
+	worker := NewWorker(WorkerConfig{ActiveSessionID: "session"}, nil)
+	inbox := core.NewMemorySessionInbox()
+	inbox.Push(core.InboxNotice{Class: core.InboxClassAgentMessage, Text: "urgent", Meta: map[string]any{"priority": "high"}}, 1)
+	engine := &AgentSessionEngine{inbox: inbox}
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	defer cancel()
+	loopCtx, stopLoop := context.WithCancel(context.Background())
+	loop := newSessionLoop(loopCtx, worker.Core)
+	worker.sessionMu.Lock()
+	worker.sessionLoop, worker.sessionRefs = loop, 1
+	worker.sessionMu.Unlock()
+	defer func() { stopLoop(); <-loop.stopped }()
+	worker.Mu.Lock()
+	locked := true
+	defer func() {
+		if locked {
+			worker.Mu.Unlock()
+		}
+	}()
+	done := make(chan struct{})
+	go func() { worker.AdmitInboxReminder(inbox, engine); close(done) }()
+	select {
+	case <-done:
+	case <-ctx.Done():
+		t.Fatal("reminder admission waited for worker lock")
+	}
+	if got := loop.Snapshot().SteeringCount; got != 1 {
+		t.Fatalf("reminder queue count = %d", got)
+	}
+	worker.Mu.Unlock()
+	locked = false
 }
 
 func TestInboxReminderAdmissionCoalescesAndPreservesUnreadMail(t *testing.T) {

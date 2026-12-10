@@ -3,6 +3,7 @@ package daemon
 import (
 	"context"
 	"encoding/json"
+	"log"
 	"time"
 
 	"github.com/csmoke66/beehive/internal/types"
@@ -142,42 +143,58 @@ func (w *Worker) AdmitInboxReminder(inbox *core.SessionInbox, engine *AgentSessi
 	if w == nil || w.Core == nil || inbox == nil || engine == nil {
 		return
 	}
+	generation := w.replacementGeneration.Load()
 	w.recoveryMu.Lock()
-	defer w.recoveryMu.Unlock()
+	if w.checkEngineAdmissionGeneration(generation) != nil {
+		w.recoveryMu.Unlock()
+		return
+	}
 	var journal *WorkerRecoveryJournal
 	if w.recoveryJournalReady {
 		journal, _ = w.recoveryJournalLocked()
 	}
-	w.lockCore()
-	defer w.unlockCore()
-	if engine.SessionIsClosed() || w.Core.Busy || w.Core.BackgroundWakesPaused() {
-		return
-	}
-	engine.inboxMu.Lock()
-	defer engine.inboxMu.Unlock()
-	if engine.inbox != inbox || engine.SessionIsClosed() {
-		return
-	}
-	_, message, ok := core.UnreadInboxReminder(inbox.WaitingMessages())
-	if !ok {
-		return
-	}
-	if journal != nil && flushFullInbox(w, journal, inbox, LaneSteering) {
-		engine.inboxArrivals = nil
-		w.notifyInboxWork()
-		return
-	}
-	steering := removeInboxReminderRows(append([]QueuedItem(nil), w.Core.steeringItems()...))
-	followUp := removeInboxReminderRows(append([]QueuedItem(nil), w.Core.followUpItems()...))
-	steering = append(steering, QueuedItem{Priority: PriorityBackground, Preview: inboxStringPtr("Inbox reminder"), Message: message, CustomMessage: inboxNoticeRow(message, types.InboxNoticeClassReminder, uint64(time.Now().UnixMilli())), QueueKey: inboxStringPtr(InboxReminderQueueKey), Policy: TurnInjected})
-	if journal != nil {
-		busy := w.Core.Busy || len(steering) != 0 || len(followUp) != 0
-		if err := w.recordInboxQueue(journal, "steer_queued", busy, steering, followUp); err != nil {
-			return
+	loop, release := w.acquireSessionLoop()
+	changed := false
+	err := loop.Do(context.Background(), func(session *SessionCore) error {
+		if session == nil || w.checkEngineAdmissionGeneration(generation) != nil || engine.SessionIsClosed() || session.Busy || session.BackgroundWakesPaused() {
+			return nil
 		}
+		engine.inboxMu.Lock()
+		defer engine.inboxMu.Unlock()
+		if engine.inbox != inbox || engine.SessionIsClosed() {
+			return nil
+		}
+		_, message, ok := core.UnreadInboxReminder(inbox.WaitingMessages())
+		if !ok {
+			return nil
+		}
+		if journal != nil && flushFullInbox(w, journal, inbox, LaneSteering) {
+			engine.inboxArrivals = nil
+			changed = true
+			return nil
+		}
+		steering := removeInboxReminderRows(append([]QueuedItem(nil), session.steeringItems()...))
+		followUp := removeInboxReminderRows(append([]QueuedItem(nil), session.followUpItems()...))
+		steering = append(steering, QueuedItem{Priority: PriorityBackground, Preview: inboxStringPtr("Inbox reminder"), Message: message, CustomMessage: inboxNoticeRow(message, types.InboxNoticeClassReminder, uint64(time.Now().UnixMilli())), QueueKey: inboxStringPtr(InboxReminderQueueKey), Policy: TurnInjected})
+		if journal != nil {
+			busy := session.Busy || len(steering) != 0 || len(followUp) != 0
+			if err := w.recordInboxQueue(journal, "steer_queued", busy, steering, followUp); err != nil {
+				return err
+			}
+		}
+		session.setQueues(steering, followUp)
+		changed = true
+		return nil
+	})
+	release()
+	w.recoveryMu.Unlock()
+	if err != nil {
+		log.Printf("beehive: inbox reminder admission failed: %v", err)
+		return
 	}
-	w.Core.setQueues(steering, followUp)
-	w.notifyInboxWork()
+	if changed {
+		w.notifyInboxWork()
+	}
 }
 
 func inboxNoticeRow(text, class string, timestamp uint64) json.RawMessage {
