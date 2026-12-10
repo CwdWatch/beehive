@@ -68,9 +68,9 @@ func TestTurnRunnerDoesNotCountForegroundTurnAsIgnoredWake(t *testing.T) {
 	work := make(chan struct{}, 1)
 	work <- struct{}{}
 	ctx, cancel := context.WithCancel(context.Background())
+	loop := newSessionLoop(ctx, coreState)
 	runner := TurnRunner{
-		Core:   coreState,
-		Mu:     &worker.Mu,
+		loop:   loop,
 		Work:   work,
 		Worker: worker,
 		Execute: func(context.Context, Lane, []QueuedItem) TurnSettle {
@@ -99,14 +99,19 @@ func TestSettleIdlePublishesFinalRosterState(t *testing.T) {
 	core.Busy = true
 	queue := NewRosterPushQueue()
 	worker := &Worker{Core: core, rosterPushes: queue}
-	runner := TurnRunner{Core: core, Mu: &worker.Mu, Worker: worker}
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	loop := newSessionLoop(ctx, core)
+	runner := TurnRunner{loop: loop, Worker: worker}
 
 	// An earlier event-driven flush may already have observed the busy state.
 	queue.Push()
 	if !queue.Next(make(chan struct{})) {
 		t.Fatal("initial roster flush missing")
 	}
-	runner.settleIdle(LaneSteering, nil, TurnSettle{Kind: TurnCompleted})
+	if _, err := runner.settleIdle(LaneSteering, nil, TurnSettle{Kind: TurnCompleted}); err != nil {
+		t.Fatal(err)
+	}
 	if core.Busy || !queue.Pending() {
 		t.Fatalf("settled busy=%v roster pending=%v", core.Busy, queue.Pending())
 	}
@@ -124,7 +129,11 @@ func TestSettleIdleRequeuesUnacceptedShutdownTail(t *testing.T) {
 		{Message: "held notice", QueueKey: &queueKey},
 	}
 	runner := TurnRunner{Core: core, Mu: &sync.Mutex{}}
-	if !runner.settleIdle(LaneSteering, batch, TurnSettle{acceptedRows: 1}) {
+	more, err := runner.settleIdle(LaneSteering, batch, TurnSettle{acceptedRows: 1})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !more {
 		t.Fatal("settled lane should remain queued")
 	}
 	if core.Busy {
@@ -161,9 +170,15 @@ func TestIdlePassivationWindowStampsLastActivityAtPark(t *testing.T) {
 	coreState := NewSessionCore("s")
 	coreState.CWD = cwd
 	worker := NewWorker(WorkerConfig{AgentDir: agentDir}, nil)
-	runner := TurnRunner{Core: coreState, Worker: worker, Mu: &sync.Mutex{}}
+	loopCtx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	loop := newSessionLoop(loopCtx, coreState)
+	runner := TurnRunner{Worker: worker, loop: loop}
 	before := uint64(time.Now().UnixMilli())
-	window, armed := runner.idlePassivationWindow()
+	window, armed, err := runner.idlePassivationWindow()
+	if err != nil {
+		t.Fatal(err)
+	}
 	if !armed {
 		t.Fatal("idle passivation window was not armed")
 	}
@@ -277,4 +292,110 @@ func TestTurnRunnerWaitsForCompactionBeforePickup(t *testing.T) {
 	}
 	cancel()
 	<-finished
+}
+
+func TestTurnRunnerDequeuesOnSessionLoop(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	core := NewSessionCore("session")
+	core.Enqueue(LaneFollowUp, QueuedItem{Message: "queued"})
+	loop := newSessionLoop(ctx, core)
+	started, release, held := make(chan struct{}), make(chan struct{}), make(chan error, 1)
+	go func() { held <- loop.Do(ctx, func(*SessionCore) error { close(started); <-release; return nil }) }()
+	select {
+	case <-started:
+	case <-ctx.Done():
+		t.Fatal("session loop did not start command")
+	}
+	called := make(chan struct{}, 1)
+	work := make(chan struct{}, 1)
+	work <- struct{}{}
+	runner := &TurnRunner{Core: core, Mu: &sync.Mutex{}, loop: loop, Work: work, Execute: func(context.Context, Lane, []QueuedItem) TurnSettle {
+		called <- struct{}{}
+		return TurnSettle{Kind: TurnCompleted}
+	}}
+	done := make(chan struct{})
+	go func() { runner.Run(ctx); close(done) }()
+	var early bool
+	select {
+	case <-called:
+		early = true
+	case <-time.After(2 * time.Second):
+	}
+	close(release)
+	if err := <-held; err != nil {
+		t.Fatal(err)
+	}
+	if !early {
+		select {
+		case <-called:
+		case <-time.After(5 * time.Second):
+			cancel()
+			<-done
+			t.Fatal("turn did not execute after loop was released")
+		}
+	}
+	cancel()
+	<-done
+	if early {
+		t.Fatal("turn dequeued outside the session loop")
+	}
+}
+
+func TestTurnRunnerSettlesOnSessionLoop(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	core := NewSessionCore("session")
+	core.Enqueue(LaneFollowUp, QueuedItem{Message: "queued"})
+	loop := newSessionLoop(ctx, core)
+	executing, finish, settled := make(chan struct{}), make(chan struct{}), make(chan struct{}, 1)
+	work := make(chan struct{}, 1)
+	work <- struct{}{}
+	runner := &TurnRunner{Core: core, Mu: &sync.Mutex{}, loop: loop, Work: work,
+		Execute: func(context.Context, Lane, []QueuedItem) TurnSettle {
+			close(executing)
+			<-finish
+			return TurnSettle{Kind: TurnCompleted}
+		},
+		AfterExecute: func(Lane, []QueuedItem, TurnSettle, bool) { settled <- struct{}{} },
+	}
+	done := make(chan struct{})
+	go func() { runner.Run(ctx); close(done) }()
+	select {
+	case <-executing:
+	case <-ctx.Done():
+		t.Fatal("turn did not start")
+	}
+	started, release, held := make(chan struct{}), make(chan struct{}), make(chan error, 1)
+	go func() { held <- loop.Do(ctx, func(*SessionCore) error { close(started); <-release; return nil }) }()
+	select {
+	case <-started:
+	case <-ctx.Done():
+		t.Fatal("session loop did not start command")
+	}
+	close(finish)
+	var early bool
+	select {
+	case <-settled:
+		early = true
+	case <-time.After(2 * time.Second):
+	}
+	close(release)
+	if err := <-held; err != nil {
+		t.Fatal(err)
+	}
+	if !early {
+		select {
+		case <-settled:
+		case <-time.After(5 * time.Second):
+			cancel()
+			<-done
+			t.Fatal("turn did not settle after loop was released")
+		}
+	}
+	cancel()
+	<-done
+	if early {
+		t.Fatal("turn settled outside the session loop")
+	}
 }

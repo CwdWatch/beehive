@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"log"
 	"os"
 	"sync"
 	"sync/atomic"
@@ -209,29 +210,21 @@ func (w *Worker) Start(ctx context.Context) error {
 	if engine, ok := w.Engine.(*AgentSessionEngine); ok && engine.children != nil {
 		SpawnRunningChildrenWatch(engine.children, w.rosterPushes, runCtx.Done())
 	}
+	loopCtx, stopLoop := context.WithCancel(context.Background())
+	loop := newGuardedSessionLoop(loopCtx, w.Core, func(fn func()) { w.lockCore(); defer w.unlockCore(); fn() })
 	var activeTurnSink *WorkerTurnEventSink
-	runner := &TurnRunner{Worker: w, Core: w.Core, Mu: &w.Mu, Work: w.Work, Paused: w.inputPauses.Paused, BeforeExecute: func(_ Lane, batch []QueuedItem) {
+	runner := &TurnRunner{Worker: w, loop: loop, Work: w.Work, Paused: w.inputPauses.Paused, BeforeExecute: func(_ Lane, batch []QueuedItem) {
 		if engine, ok := w.Engine.(*AgentSessionEngine); ok {
 			engine.beginChildTurn()
 		}
-		w.lockCore()
-		for _, item := range batch {
-			if item.AdmissionID != nil {
-				w.Core.RunningAdmissionIDs[*item.AdmissionID] = struct{}{}
-			}
-		}
-		w.unlockCore()
 		w.checkpointQueueRecovery(QueueCheckpoint{Admitted: true, Operation: "turn_started", TurnStarted: true})
 		w.signalStateChanged()
 	}, AfterExecute: func(_ Lane, batch []QueuedItem, settle TurnSettle, moreQueued bool) {
-		w.lockCore()
 		for _, item := range batch {
 			if item.AdmissionID != nil {
-				delete(w.Core.RunningAdmissionIDs, *item.AdmissionID)
 				w.promptAdmissions.clear(*item.AdmissionID)
 			}
 		}
-		w.unlockCore()
 		if activeTurnSink != nil {
 			activeTurnSink.CloseRunBoundary(settle, moreQueued)
 			activeTurnSink = nil
@@ -244,7 +237,10 @@ func (w *Worker) Start(ctx context.Context) error {
 	}}
 	go func() {
 		defer close(done)
-		runner.Run(runCtx)
+		defer func() { stopLoop(); <-loop.stopped }()
+		if err := runner.Run(runCtx); err != nil {
+			log.Printf("turn runner stopped: %v", err)
+		}
 	}()
 	if engine, ok := w.Engine.(*AgentSessionEngine); ok {
 		engine.SetInboxReadHook(func(inbox *core.SessionInbox, messages []core.InboxMessage) {

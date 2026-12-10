@@ -38,9 +38,11 @@ type sessionCommand struct {
 	done  chan error
 }
 
-// sessionLoop owns its core; its caller must not access the core after construction.
+// sessionLoop serializes core commands. Guarded mode coordinates with legacy
+// worker writers until they are moved into the loop.
 type sessionLoop struct {
 	commands   chan sessionCommand
+	guard      func(func())
 	stopped    chan struct{}
 	snapshot   atomic.Pointer[SessionSnapshot]
 	mu         sync.Mutex
@@ -49,8 +51,16 @@ type sessionLoop struct {
 }
 
 func newSessionLoop(ctx context.Context, core *SessionCore) *sessionLoop {
-	l := &sessionLoop{commands: make(chan sessionCommand), stopped: make(chan struct{}), changed: make(chan struct{})}
-	l.publish(core)
+	return newGuardedSessionLoop(ctx, core, nil)
+}
+
+func newGuardedSessionLoop(ctx context.Context, core *SessionCore, guard func(func())) *sessionLoop {
+	l := &sessionLoop{commands: make(chan sessionCommand), stopped: make(chan struct{}), changed: make(chan struct{}), guard: guard}
+	if guard != nil {
+		guard(func() { l.publish(core) })
+	} else {
+		l.publish(core)
+	}
 	go l.run(ctx, core)
 	return l
 }
@@ -66,8 +76,13 @@ func (l *sessionLoop) run(ctx context.Context, core *SessionCore) {
 				cmd.done <- err
 				continue
 			}
-			err := cmd.apply(core)
-			l.publish(core)
+			var err error
+			execute := func() { err = cmd.apply(core); l.publish(core) }
+			if l.guard != nil {
+				l.guard(execute)
+			} else {
+				execute()
+			}
 			cmd.done <- err
 		}
 	}

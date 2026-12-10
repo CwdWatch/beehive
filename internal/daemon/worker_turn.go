@@ -3,6 +3,7 @@ package daemon
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"log"
 	"sync"
 	"time"
@@ -41,6 +42,7 @@ func promptRequest(first QueuedItem, batched []QueuedItem, lane Lane) PromptRequ
 // TurnRunner executes admitted queue batches serially and settles every item's waiter.
 type TurnRunner struct {
 	Worker  *Worker
+	loop    *sessionLoop
 	Core    *SessionCore
 	Mu      *sync.Mutex
 	Work    <-chan struct{}
@@ -52,20 +54,17 @@ type TurnRunner struct {
 	AfterExecute  func(Lane, []QueuedItem, TurnSettle, bool)
 }
 
-func (r *TurnRunner) lockCore() {
+func (r *TurnRunner) withCore(fn func(*SessionCore)) error {
+	if r.loop != nil {
+		return r.loop.Do(context.Background(), func(core *SessionCore) error { fn(core); return nil })
+	}
 	if r.Worker != nil {
-		r.Worker.lockCore()
-		return
+		return errors.New("worker turn runner requires a session loop")
 	}
 	r.Mu.Lock()
-}
-
-func (r *TurnRunner) unlockCore() {
-	if r.Worker != nil {
-		r.Worker.unlockCore()
-		return
-	}
-	r.Mu.Unlock()
+	defer r.Mu.Unlock()
+	fn(r.Core)
+	return nil
 }
 
 func (r *TurnRunner) attachHeldLowNotice(batch []QueuedItem) []QueuedItem {
@@ -103,23 +102,30 @@ type turnPassivationSnapshot struct {
 	cwd          string
 }
 
-func (r *TurnRunner) passivationSnapshot() turnPassivationSnapshot {
-	if r.Worker == nil || r.Core == nil || r.Mu == nil {
-		return turnPassivationSnapshot{}
+func (r *TurnRunner) passivationSnapshot() (turnPassivationSnapshot, error) {
+	if r.Worker == nil {
+		return turnPassivationSnapshot{}, nil
 	}
-	r.lockCore()
-	defer r.unlockCore()
-	w := r.Worker
-	state := r.Core
-	return turnPassivationSnapshot{
-		valid:        true,
-		attached:     w.attachedCount.Load() == 0,
-		compacting:   state.Compacting,
-		shutdown:     state.ShutdownRequested,
-		queued:       len(state.steeringItems()) > 0 || len(state.followUpItems()) > 0 || len(state.PendingNextTurn) > 0 || state.QueuedInputSuspended || w.inputPauses.Paused(),
-		lastActivity: state.LastActivityMS,
-		cwd:          state.CWD,
+	if r.loop == nil {
+		return turnPassivationSnapshot{}, errors.New("worker turn runner requires a session loop")
 	}
+	var snapshot turnPassivationSnapshot
+	err := r.withCore(func(state *SessionCore) {
+		if state == nil {
+			return
+		}
+		w := r.Worker
+		snapshot = turnPassivationSnapshot{
+			valid:        true,
+			attached:     w.attachedCount.Load() == 0,
+			compacting:   state.Compacting,
+			shutdown:     state.ShutdownRequested,
+			queued:       len(state.steeringItems()) > 0 || len(state.followUpItems()) > 0 || len(state.PendingNextTurn) > 0 || state.QueuedInputSuspended || w.inputPauses.Paused(),
+			lastActivity: state.LastActivityMS,
+			cwd:          state.CWD,
+		}
+	})
+	return snapshot, err
 }
 
 func idlePassivationThresholdMS(minutes uint64) uint64 {
@@ -130,25 +136,26 @@ func idlePassivationThresholdMS(minutes uint64) uint64 {
 	return minutes * millisecondsPerMinute
 }
 
-func (r *TurnRunner) idlePassivationWindow() (time.Duration, bool) {
-	snapshot := r.passivationSnapshot()
-	if !snapshot.valid || snapshot.compacting || snapshot.shutdown || snapshot.queued {
-		return 0, false
+func (r *TurnRunner) idlePassivationWindow() (time.Duration, bool, error) {
+	snapshot, err := r.passivationSnapshot()
+	if err != nil || !snapshot.valid || snapshot.compacting || snapshot.shutdown || snapshot.queued {
+		return 0, false, err
 	}
-	// The Rust worker stamps activity at every park, initializing a new core's zero clock.
 	now := uint64(time.Now().UnixMilli())
-	r.lockCore()
-	if r.Core != nil {
-		r.Core.LastActivityMS = now
+	if err := r.withCore(func(core *SessionCore) {
+		if core != nil {
+			core.LastActivityMS = now
+		}
+	}); err != nil {
+		return 0, false, err
 	}
-	r.unlockCore()
 	snapshot.lastActivity = now
 	if !snapshot.attached || r.Worker.userBash != nil && r.Worker.userBash.IsRunning() {
-		return 0, false
+		return 0, false, nil
 	}
 	settings := core.CreateSettingsManager(snapshot.cwd, r.Worker.Config.AgentDir).GetIdleEviction()
 	if settings.Kind == core.IdleEvictionKindOff {
-		return 0, false
+		return 0, false, nil
 	}
 	threshold := idlePassivationThresholdMS(settings.Minutes)
 	idleMS := uint64(0)
@@ -163,21 +170,24 @@ func (r *TurnRunner) idlePassivationWindow() (time.Duration, bool) {
 	if remainingMS > maxDurationMS {
 		remainingMS = maxDurationMS
 	}
-	return time.Duration(remainingMS) * time.Millisecond, true
+	return time.Duration(remainingMS) * time.Millisecond, true, nil
 }
 
-func (r *TurnRunner) maybeRequestIdlePassivation() {
+func (r *TurnRunner) maybeRequestIdlePassivation() error {
 	w := r.Worker
-	snapshot := r.passivationSnapshot()
+	snapshot, err := r.passivationSnapshot()
+	if err != nil {
+		return err
+	}
 	if !snapshot.valid || !snapshot.attached || snapshot.compacting || snapshot.shutdown || snapshot.queued || w == nil {
-		return
+		return nil
 	}
 	if w.userBash != nil && w.userBash.IsRunning() {
-		return
+		return nil
 	}
 	settings := core.CreateSettingsManager(snapshot.cwd, w.Config.AgentDir).GetIdleEviction()
 	if settings.Kind == core.IdleEvictionKindOff {
-		return
+		return nil
 	}
 	threshold := idlePassivationThresholdMS(settings.Minutes)
 	now := uint64(time.Now().UnixMilli())
@@ -186,94 +196,106 @@ func (r *TurnRunner) maybeRequestIdlePassivation() {
 		idleMS = now - snapshot.lastActivity
 	}
 	if idleMS < threshold {
-		return
+		return nil
 	}
 	engine, ok := w.Engine.(*AgentSessionEngine)
 	if !ok || !engine.CanPassivateWorker() {
-		return
+		return nil
 	}
-	snapshot = r.passivationSnapshot()
+	snapshot, err = r.passivationSnapshot()
+	if err != nil {
+		return err
+	}
 	if !snapshot.valid || !snapshot.attached || snapshot.compacting || snapshot.shutdown || snapshot.queued || w.userBash != nil && w.userBash.IsRunning() {
-		return
+		return nil
 	}
 	if engine.link == nil {
-		return
+		return nil
 	}
 	command := map[string]any{"type": "worker_idle_passivation", "workerToken": w.Config.Token, "idleMinutes": settings.Minutes}
 	if _, err := engine.link.RequestSuccess(command, 30*time.Second); err != nil {
 		log.Printf("idle passivation request failed: %v", err)
 	}
+	return nil
 }
 
-func (r *TurnRunner) countIgnoredWake() {
-	if r.Worker == nil || r.Core == nil {
-		return
+func (r *TurnRunner) countIgnoredWake() error {
+	if r.Worker == nil {
+		return nil
 	}
 	engine, ok := r.Worker.Engine.(*AgentSessionEngine)
 	if !ok {
-		return
+		return nil
 	}
 	unread := 0
 	if inbox := engine.Inbox(); inbox != nil {
 		unread, _, _ = inbox.Count()
 	}
-	r.lockCore()
-	paused := r.Core.SettleBackgroundWake(unread)
-	r.unlockCore()
-	if !paused {
-		return
+	var paused bool
+	if err := r.withCore(func(core *SessionCore) {
+		if core != nil {
+			paused = core.SettleBackgroundWake(unread)
+		}
+	}); err != nil {
+		return err
 	}
-	r.Worker.PushRosterDelta()
+	if paused {
+		r.Worker.PushRosterDelta()
+	}
+	return nil
 }
 
-func (r *TurnRunner) settleIdle(lane Lane, items []QueuedItem, settle TurnSettle) bool {
-	if r.Core == nil || r.Mu == nil {
-		return false
+func (r *TurnRunner) settleIdle(lane Lane, items []QueuedItem, settle TurnSettle) (bool, error) {
+	if r.Worker == nil && r.loop == nil && (r.Core == nil || r.Mu == nil) {
+		return false, nil
 	}
-	r.lockCore()
-	defer r.unlockCore()
-	core := r.Core
-	if core.ShutdownRequested && !core.TurnCancelled {
-		var laneItems []QueuedItem
-		switch lane {
-		case LaneSteering:
-			laneItems = core.steeringItems()
-		case LaneFollowUp:
-			laneItems = core.followUpItems()
-		default:
-			return false
+	var moreQueued bool
+	err := r.withCore(func(core *SessionCore) {
+		if core == nil {
+			return
 		}
-		accepted := settle.acceptedRows
-		if accepted < 0 {
-			accepted = 0
+		if core.ShutdownRequested && !core.TurnCancelled {
+			var laneItems []QueuedItem
+			switch lane {
+			case LaneSteering:
+				laneItems = core.steeringItems()
+			case LaneFollowUp:
+				laneItems = core.followUpItems()
+			default:
+				return
+			}
+			accepted := settle.acceptedRows
+			if accepted < 0 {
+				accepted = 0
+			}
+			if accepted > len(items) {
+				accepted = len(items)
+			}
+			restored := make([]QueuedItem, 0, len(items)-accepted)
+			for _, item := range items[accepted:] {
+				if item.QueueKey == nil || *item.QueueKey != InboxLowPiggybackQueueKey {
+					restored = append(restored, item)
+				}
+			}
+			core.setQueue(lane, append(restored, laneItems...))
 		}
-		if accepted > len(items) {
-			accepted = len(items)
-		}
-		restored := make([]QueuedItem, 0, len(items)-accepted)
-		for _, item := range items[accepted:] {
-			if item.QueueKey == nil || *item.QueueKey != InboxLowPiggybackQueueKey {
-				restored = append(restored, item)
+		moreQueued = len(core.steeringItems()) > 0 || len(core.followUpItems()) > 0
+		if !moreQueued && r.Worker != nil {
+			if engine, ok := r.Worker.Engine.(interface{ ClearProgressNote() }); ok {
+				engine.ClearProgressNote()
 			}
 		}
-		core.setQueue(lane, append(restored, laneItems...))
-	}
-	moreQueued := len(core.steeringItems()) > 0 || len(core.followUpItems()) > 0
-	if !moreQueued && r.Worker != nil {
-		if engine, ok := r.Worker.Engine.(interface{ ClearProgressNote() }); ok {
-			engine.ClearProgressNote()
+		if err := core.SettleCompactionClock(); err != nil {
+			log.Printf("compaction clock checkpoint failed: %v", err)
 		}
-	}
-	if err := core.SettleCompactionClock(); err != nil {
-		log.Printf("compaction clock checkpoint failed: %v", err)
-	}
-	core.Busy = false
-	core.ActiveAction = nil
-	clear(core.RunningAdmissionIDs)
-	if r.Worker != nil {
-		r.Worker.rosterPushes.Push()
-	}
-	return moreQueued
+		core.Busy = false
+		core.ActiveAction = nil
+		clear(core.RunningAdmissionIDs)
+		if r.Worker != nil {
+			r.Worker.rosterPushes.Push()
+		}
+	})
+	return moreQueued, err
 }
 
 func (r *TurnRunner) spawnCompactAutoRefine(ctx context.Context, engine *AgentSessionEngine, origin *RefinementOrigin) {
@@ -320,12 +342,16 @@ func nextDeliveryLane(core *SessionCore) Lane {
 	return lane
 }
 
-func (r *TurnRunner) Run(ctx context.Context) {
-	if r.Mu == nil {
+// Run processes queued turns until cancellation or a session-loop error.
+func (r *TurnRunner) Run(ctx context.Context) error {
+	if r.loop == nil && r.Mu == nil {
 		r.Mu = &sync.Mutex{}
 	}
 	for {
-		window, armed := r.idlePassivationWindow()
+		window, armed, err := r.idlePassivationWindow()
+		if err != nil {
+			return err
+		}
 		if armed {
 			timer := time.NewTimer(window)
 			select {
@@ -336,7 +362,7 @@ func (r *TurnRunner) Run(ctx context.Context) {
 					default:
 					}
 				}
-				return
+				return nil
 			case _, ok := <-r.Work:
 				if !timer.Stop() {
 					select {
@@ -345,66 +371,74 @@ func (r *TurnRunner) Run(ctx context.Context) {
 					}
 				}
 				if !ok {
-					return
+					return nil
 				}
 			case <-timer.C:
-				r.maybeRequestIdlePassivation()
+				if err := r.maybeRequestIdlePassivation(); err != nil {
+					return err
+				}
 				continue
 			}
 		} else {
 			select {
 			case <-ctx.Done():
-				return
+				return nil
 			case _, ok := <-r.Work:
 				if !ok {
-					return
+					return nil
 				}
 			}
 		}
 		for {
-			r.lockCore()
-			core := r.Core
-			if core == nil || core.ShutdownRequested {
-				r.unlockCore()
-				break
-			}
-			if core.QueuedInputSuspended || core.Compacting || core.HoldsBackgroundWakes() || (r.Paused != nil && r.Paused()) {
-				core.Busy = false
-				r.unlockCore()
-				break
-			}
-			lane := nextDeliveryLane(core)
-			batch := gatherDeliveryBatch(core, lane)
-			if len(batch) == 0 {
-				core.Busy = false
-				r.unlockCore()
-				break
-			}
-			backgroundOnly := true
-			for _, item := range batch {
-				if item.Priority != PriorityBackground {
-					backgroundOnly = false
-					break
+			var lane Lane
+			var batch []QueuedItem
+			var backgroundOnly, runnable bool
+			err := r.withCore(func(core *SessionCore) {
+				if core == nil || core.ShutdownRequested {
+					return
 				}
-			}
-			if !backgroundOnly {
-				core.IgnoredBackgroundWakes = 0
-			}
-			core.Busy = true
-			core.InboxReadSincePickup = false
-			core.ToolUsesAtPickup = core.ToolUseCount
-			core.StartCompactionClock()
-			core.AbortRequested = false
-			core.RetryAbortRequested = false
-			core.TurnCancelled = false
-			clear(core.RunningToolCalls)
-			clear(core.RunningAdmissionIDs)
-			for _, item := range batch {
-				if item.AdmissionID != nil {
-					core.RunningAdmissionIDs[*item.AdmissionID] = struct{}{}
+				if core.QueuedInputSuspended || core.Compacting || core.HoldsBackgroundWakes() || (r.Paused != nil && r.Paused()) {
+					core.Busy = false
+					return
 				}
+				lane = nextDeliveryLane(core)
+				batch = gatherDeliveryBatch(core, lane)
+				if len(batch) == 0 {
+					core.Busy = false
+					return
+				}
+				backgroundOnly = true
+				for _, item := range batch {
+					if item.Priority != PriorityBackground {
+						backgroundOnly = false
+						break
+					}
+				}
+				if !backgroundOnly {
+					core.IgnoredBackgroundWakes = 0
+				}
+				core.Busy = true
+				core.InboxReadSincePickup = false
+				core.ToolUsesAtPickup = core.ToolUseCount
+				core.StartCompactionClock()
+				core.AbortRequested = false
+				core.RetryAbortRequested = false
+				core.TurnCancelled = false
+				clear(core.RunningToolCalls)
+				clear(core.RunningAdmissionIDs)
+				for _, item := range batch {
+					if item.AdmissionID != nil {
+						core.RunningAdmissionIDs[*item.AdmissionID] = struct{}{}
+					}
+				}
+				runnable = true
+			})
+			if err != nil {
+				return err
 			}
-			r.unlockCore()
+			if !runnable {
+				break
+			}
 			batch = r.attachHeldLowNotice(batch)
 			var autoRefineEngine *AgentSessionEngine
 			var reviewOrigin *RefinementOrigin
@@ -419,7 +453,10 @@ func (r *TurnRunner) Run(ctx context.Context) {
 			if r.Execute != nil {
 				settle = r.Execute(ctx, lane, batch)
 			}
-			moreQueued := r.settleIdle(lane, batch, settle)
+			moreQueued, err := r.settleIdle(lane, batch, settle)
+			if err != nil {
+				return err
+			}
 			if settle.Kind == TurnCompleted && autoRefineEngine != nil {
 				autoRefineEngine.noteSettledTurnSinceAutoRefineReview()
 			}
@@ -427,7 +464,9 @@ func (r *TurnRunner) Run(ctx context.Context) {
 				r.AfterExecute(lane, batch, settle, moreQueued)
 			}
 			if backgroundOnly {
-				r.countIgnoredWake()
+				if err := r.countIgnoredWake(); err != nil {
+					return err
+				}
 			}
 			if r.Worker != nil {
 				if engine, ok := r.Worker.Engine.(*AgentSessionEngine); ok && engine.CanPassivateWorker() {
