@@ -1,7 +1,6 @@
 package ai
 
 import (
-	"encoding/json"
 	"github.com/csmoke66/beehive/internal/types"
 	"strings"
 )
@@ -231,8 +230,6 @@ func pendingContains(calls []types.ToolCall, id string) bool {
 	}
 	return false
 }
-func isUnnamedToolCall(c *types.ToolCall) bool { return c == nil || strings.TrimSpace(c.Name) == "" }
 func TransformMessages(messages []types.Message, model *types.Model) []types.Message {
 	return transformMessagesWithNormalizer(messages, model, nil)
 }
-func rawValue(v any) json.RawMessage { b, _ := json.Marshal(v); return b }

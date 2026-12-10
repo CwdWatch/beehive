@@ -3,7 +3,6 @@ package ai
 import (
 	"encoding/json"
 	"fmt"
-	"io"
 	"os"
 	"sync"
 	"time"
@@ -63,5 +62,3 @@ func (l Logger) Info(msg string, fields map[string]any)  { emitLog(LogInfo, l.co
 func (l Logger) Warn(msg string, fields map[string]any)  { emitLog(LogWarn, l.component, msg, fields) }
 func (l Logger) Error(msg string, fields map[string]any) { emitLog(LogError, l.component, msg, fields) }
 func GetLogger(component string) Logger                  { return Logger{component: component} }
-func getLogger(component string) Logger                  { return GetLogger(component) }
-func isoTimestampFromWriter(w io.Writer) string          { _ = w; return isoTimestamp() }
