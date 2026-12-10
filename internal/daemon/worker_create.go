@@ -199,11 +199,18 @@ func (w *Worker) HandleCreate(ctx context.Context, payload json.RawMessage) Daem
 	}
 	w.createMu.Lock()
 	defer w.createMu.Unlock()
-	if w.Core == nil {
-		return responseFailure(nil, command, "Session core is unavailable", nil)
+	loop, releaseLoop := w.acquireSessionLoop()
+	defer releaseLoop()
+	current := w.coreSnapshot()
+	if current.ShutdownRequested {
+		return responseFailure(nil, command, "Session is shutting down", nil)
 	}
-	if current := w.Snapshot(); current.Created && current.Store != nil {
-		return responseSuccess(nil, command, map[string]any{"sessionId": current.Store.SessionID(), "activeSessionId": current.ActiveSessionID, "cwd": current.CWD, "sessionFile": current.Store.Path})
+	if current.Created && current.storeSlot != nil {
+		store := current.storeSnapshot()
+		if store == nil {
+			return responseFailure(nil, command, "Session store snapshot is not available", nil)
+		}
+		return responseSuccess(nil, command, map[string]any{"sessionId": store.SessionID, "activeSessionId": current.ActiveSessionID, "cwd": current.CWD, "sessionFile": store.Path})
 	}
 	request, err := PrepareCreateRequest(payload, w.Config.AgentDir)
 	if err != nil {
@@ -469,27 +476,20 @@ func (w *Worker) HandleCreate(ctx context.Context, payload json.RawMessage) Daem
 	w.recoveryMu.Lock()
 	w.mailbox = mailbox
 	w.recoveryMu.Unlock()
-	w.lockCore()
-	w.Core.CWD, w.Core.Store, w.Core.Created = request.CWD, store, true
-	w.Core.setQueues(steering, followUp)
-	w.Core.QueuedInputSuspended = suspended
-	w.Core.AutoCompactionEnabled = autoCompaction
 	steeringMode, followUpMode := settings.GetSteeringMode(), settings.GetFollowUpMode()
-	w.Core.SteeringMode, w.Core.FollowUpMode = string(steeringMode), string(followUpMode)
-	w.Core.ForcedAllSteering = false
+	forcedAllSteering := false
 	for _, item := range steering {
 		if item.ForcedBatch {
-			w.Core.ForcedAllSteering = true
+			forcedAllSteering = true
 			break
 		}
 	}
-	if len(restoredScopedModels) > 0 {
-		w.Core.ScopedModels = restoredScopedRows
-	} else {
-		w.Core.ScopedModels = make([]json.RawMessage, 0, len(scoped))
+	scopedRows := restoredScopedRows
+	if len(restoredScopedModels) == 0 {
+		scopedRows = make([]json.RawMessage, 0, len(scoped))
 		for _, model := range scoped {
 			if raw, e := json.Marshal(model); e == nil {
-				w.Core.ScopedModels = append(w.Core.ScopedModels, raw)
+				scopedRows = append(scopedRows, raw)
 			}
 		}
 	}
@@ -499,17 +499,44 @@ func (w *Worker) HandleCreate(ctx context.Context, payload json.RawMessage) Daem
 			activeTierText = string(types.ServiceTierDefault)
 		}
 	}
-	w.Core.ServiceTier, w.Core.ActiveServiceTier = &tierText, &activeTierText
 	activeMS, epoch := store.CompactionClockState()
-	w.Core.RestoreCompactionClock(activeMS, epoch)
-	w.Core.RLMDepth = valueOrZero(effectiveDepth)
-	w.Core.ChildScript = cloneString(request.ChildScript)
-	w.Core.RLMChildID, w.Core.ParentActiveSessionID, w.Core.ParentSessionID = childID, request.ParentActiveSessionID, request.ParentSessionID
-	if childID != nil {
-		w.Core.RuntimeKind = "subagent"
+	toolUseCount := store.ToolCallCount()
+	err = loop.Do(context.Background(), func(core *SessionCore) error {
+		if core == nil {
+			return fmt.Errorf("Session core is unavailable")
+		}
+		if core.ShutdownRequested {
+			return fmt.Errorf("Session is shutting down")
+		}
+		core.CWD, core.Store, core.Created = request.CWD, store, true
+		core.setQueues(steering, followUp)
+		core.QueuedInputSuspended = suspended
+		core.AutoCompactionEnabled = autoCompaction
+		core.SteeringMode, core.FollowUpMode = string(steeringMode), string(followUpMode)
+		core.ForcedAllSteering = forcedAllSteering
+		core.ScopedModels = scopedRows
+		core.ServiceTier, core.ActiveServiceTier = &tierText, &activeTierText
+		core.RestoreCompactionClock(activeMS, epoch)
+		core.RLMDepth = valueOrZero(effectiveDepth)
+		core.ChildScript = cloneString(request.ChildScript)
+		core.RLMChildID, core.ParentActiveSessionID, core.ParentSessionID = childID, request.ParentActiveSessionID, request.ParentSessionID
+		if childID != nil {
+			core.RuntimeKind = "subagent"
+		}
+		core.ToolUseCount = toolUseCount
+		return nil
+	})
+	if err != nil {
+		w.recoveryMu.Lock()
+		if w.mailbox == mailbox {
+			w.mailbox = nil
+		}
+		w.recoveryMu.Unlock()
+		if closeErr := mailbox.Close(); closeErr != nil {
+			err = fmt.Errorf("%v; close input mailbox: %w", err, closeErr)
+		}
+		return responseFailure(nil, command, err.Error(), nil)
 	}
-	w.Core.ToolUseCount = store.ToolCallCount()
-	w.unlockCore()
 	if engine, ok := w.Engine.(interface{ SetAutoCompactionEnabled(bool) }); ok {
 		engine.SetAutoCompactionEnabled(autoCompaction)
 	}
@@ -562,7 +589,7 @@ func (w *Worker) HandleCreate(ctx context.Context, payload json.RawMessage) Daem
 			w.queueChildTurnNotice(runCtx, true)
 		}
 	}
-	data := map[string]any{"sessionId": store.SessionID(), "activeSessionId": w.Config.ActiveSessionID, "sessionFile": optionalString(store.Path), "cwd": request.CWD, "rlmDepth": w.Snapshot().RLMDepth}
+	data := map[string]any{"sessionId": store.SessionID(), "activeSessionId": w.Config.ActiveSessionID, "sessionFile": optionalString(store.Path), "cwd": request.CWD, "rlmDepth": w.coreSnapshot().summary.rlmDepth}
 	if interruptedCompactionRequested {
 		data["interruptedCompactionPersisted"] = interruptedCompactionPersisted
 	}
@@ -817,9 +844,7 @@ func (w *Worker) rebindCreateHerdrReporter(fields map[string]json.RawMessage, re
 	var reporter HerdrReporter
 	spawnedAsChild := request.RLMDepth != nil && *request.RLMDepth > 0
 	config, configured := HerdrConfigFromEnv(filtered)
-	w.lockCore()
-	active := w.Core.Busy
-	w.unlockCore()
+	active := w.coreSnapshot().Busy
 	if configured && !spawnedAsChild {
 		generation := w.herdrGeneration.Add(1)
 		ref := NewHerdrSessionRef(optionalString(store.Path), workerCreateStringPointer(store.SessionID()))
@@ -874,9 +899,7 @@ func (w *Worker) wireCreateChildNotifiers() {
 		if childError := child.State.Error(); childError != nil {
 			row["error"] = *childError
 		}
-		w.lockCore()
-		parentID := w.Core.RLMChildID
-		w.unlockCore()
+		parentID := cloneString(w.coreSnapshot().summary.rlmChildID)
 		if parentID != nil {
 			row["parentId"] = *parentID
 		}

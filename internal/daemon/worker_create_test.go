@@ -8,6 +8,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/csmoke66/beehive/internal/core"
 	"github.com/csmoke66/beehive/internal/types"
@@ -458,5 +459,74 @@ func TestFactoryActivityGraphFallbackWithoutKernel(t *testing.T) {
 	}
 	if runs, ok := data["runs"].([]any); !ok || len(runs) != 0 {
 		t.Fatalf("expected empty runs: %#v", data["runs"])
+	}
+}
+
+func TestCreateCommitsCoreOnSessionLoop(t *testing.T) {
+	dir := t.TempDir()
+	w := NewWorker(WorkerConfig{AgentDir: dir, ActiveSessionID: "create"}, reopenFixtureEngine{})
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	loopCtx, stopLoop := context.WithCancel(context.Background())
+	loop := newGuardedSessionLoop(loopCtx, w.Core, func(fn func()) { fn(); w.publishLocked() })
+	w.sessionMu.Lock()
+	w.sessionLoop, w.sessionCancel = loop, stopLoop
+	w.sessionMu.Unlock()
+	_, releaseLoop := w.acquireSessionLoop()
+	defer releaseLoop()
+	started, release, held := make(chan struct{}), make(chan struct{}), make(chan error, 1)
+	go func() { held <- loop.Do(ctx, func(*SessionCore) error { close(started); <-release; return nil }) }()
+	select {
+	case <-started:
+	case <-ctx.Done():
+		t.Fatal("loop command did not start")
+	}
+	payload, err := json.Marshal(map[string]any{"cwd": dir, "noSession": true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	done := make(chan DaemonResponse, 1)
+	go func() { done <- w.HandleCreate(ctx, payload) }()
+	var response DaemonResponse
+	var early bool
+	select {
+	case response = <-done:
+		early = true
+	case <-time.After(2 * time.Second):
+	}
+	close(release)
+	if err := <-held; err != nil {
+		t.Fatal(err)
+	}
+	if !early {
+		select {
+		case response = <-done:
+		case <-ctx.Done():
+			t.Fatal("create did not complete")
+		}
+	}
+	if early {
+		t.Fatal("create committed the core outside the session loop")
+	}
+	if !response.Success {
+		t.Fatalf("create failed: %#v", response)
+	}
+	if !w.coreSnapshot().Created {
+		t.Fatal("created state was not published")
+	}
+}
+
+func TestCreateRejectsShutdownBeforeCommit(t *testing.T) {
+	dir := t.TempDir()
+	w := NewWorker(WorkerConfig{AgentDir: dir, ActiveSessionID: "create"}, reopenFixtureEngine{})
+	w.lockCore()
+	w.Core.ShutdownRequested = true
+	w.unlockCore()
+	payload, err := json.Marshal(map[string]any{"cwd": dir, "noSession": true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if response := w.HandleCreate(context.Background(), payload); response.Success {
+		t.Fatal("create succeeded after shutdown was requested")
 	}
 }
