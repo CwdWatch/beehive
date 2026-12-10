@@ -21,18 +21,6 @@ func IdentityPendingApplies(descriptorUpdatedAt, movedAt string) bool {
 	return descriptorUpdatedAt < movedAt
 }
 
-// ReconciliationDelay returns the capped exponential retry delay for identity repair.
-func ReconciliationDelay(attempt uint32) uint64 {
-	delay := uint64(250)
-	for i := uint32(0); i < attempt && delay < 5000; i++ {
-		delay *= 2
-	}
-	if delay > 5000 {
-		return 5000
-	}
-	return delay
-}
-
 // PendingIdentity contains the durable side-record payload used to repair a move.
 type PendingIdentity struct{ SessionID, SessionFile, MovedAt string }
 
@@ -84,12 +72,6 @@ func ApplyIdentityPending(state RootIdentityState) {
 // StartIdentityReconciliationRetry launches the bounded-cadence repair loop in background.
 func StartIdentityReconciliationRetry(ctx context.Context, shuttingDown, quarantined func() bool, registered func() bool, pull func() bool) {
 	go RetryIdentityReconciliationUntil(ctx, shuttingDown, quarantined, registered, pull)
-}
-
-// RetryIdentityReconciliation retries a quarantined resident with capped backoff.
-// The pull callback returns true only when the accepted root roster row lands.
-func RetryIdentityReconciliation(ctx context.Context, quarantined func() bool, registered func() bool, pull func() bool) {
-	RetryIdentityReconciliationUntil(ctx, func() bool { return false }, quarantined, registered, pull)
 }
 
 // RetryIdentityReconciliationUntil additionally stops when supervisor shutdown begins.

@@ -125,15 +125,7 @@ func TestSupervisorRootRosterSummaryResolvesByActiveSession(t *testing.T) {
 	}
 }
 
-func TestRootIdentityRetryBackoffCapsAtFiveSeconds(t *testing.T) {
-	for _, tc := range []struct {
-		attempt uint32
-		ms      uint64
-	}{{0, 250}, {1, 500}, {4, 4000}, {5, 5000}, {100, 5000}} {
-		if got := ReconciliationDelay(tc.attempt); got != tc.ms {
-			t.Errorf("attempt %d delay %d want %d", tc.attempt, got, tc.ms)
-		}
-	}
+func TestRootIdentityRetryStopsWhenCancelled(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
 	called := false

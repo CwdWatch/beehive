@@ -28,14 +28,6 @@ func LostExitMS(raw string) uint64 {
 	return uint64(value)
 }
 
-// LostExitMSFrom applies the default when no override is supplied.
-func LostExitMSFrom(raw *string) uint64 {
-	if raw == nil {
-		return DefaultLostExitMS
-	}
-	return LostExitMS(*raw)
-}
-
 // SupervisorCheckCadence applies the positive-milliseconds test seam. A valid override
 // controls both the initial delay and the repeating interval.
 // SupervisorLostExitWindow reads the worker orphan-exit window override.

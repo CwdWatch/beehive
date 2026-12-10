@@ -19,9 +19,6 @@ func TestLostExitMSMatchesRustFiniteNonNegativeContract(t *testing.T) {
 			t.Errorf("LostExitMS(%q)=%d want %d", tc.raw, got, tc.want)
 		}
 	}
-	if got := LostExitMSFrom(nil); got != DefaultLostExitMS {
-		t.Fatalf("missing env override=%d", got)
-	}
 	if got := LostExitMS("+Inf"); got != DefaultLostExitMS {
 		t.Fatalf("infinite override=%d", got)
 	}

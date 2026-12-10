@@ -168,7 +168,6 @@ func createFailureResponse(err error) DaemonResponse {
 	}
 	return response
 }
-func CreateFailureResponse(err error) DaemonResponse { return createFailureResponse(err) }
 
 func RefusalMessage(hold HoldIdentity, sessionPath string) string {
 	exe, own := holderExecutable(hold.PID)
