@@ -3,6 +3,7 @@ package daemon
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"os"
 	"path/filepath"
 	"testing"
@@ -10,6 +11,53 @@ import (
 
 	"github.com/csmoke66/beehive/internal/core"
 )
+
+func TestScheduledFireAndWithdrawalUseSessionLoopWithoutCoreLock(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "session.jsonl")
+	store := writeWorkerSavedSession(t, path, "test")
+	f, err := os.OpenFile(path, os.O_APPEND|os.O_WRONLY, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err = f.WriteString(`{"type":"session_state","id":"state1","timestamp":"2026-01-01T00:00:00Z","state":{"status":"active"}}` + "\n"); err != nil {
+		t.Fatal(err)
+	}
+	if err = f.Close(); err != nil {
+		t.Fatal(err)
+	}
+	w := NewWorker(WorkerConfig{}, nil)
+	w.lockCore()
+	w.Core.Store, w.Core.Created = store, true
+	w.unlockCore()
+	ctx, stop := context.WithCancel(context.Background())
+	loop := newSessionLoop(ctx, w.Core)
+	w.sessionLoop, w.sessionRefs = loop, 1
+	defer func() { stop(); <-loop.stopped }()
+	job := core.AgentCronJob{ID: "job", Status: core.JobStatusActive, SessionID: store.Header.ID, SessionFile: path, Prompt: "prompt"}
+	result := make(chan error, 1)
+	fireCtx, cancelFire := context.WithCancel(context.Background())
+	defer cancelFire()
+	w.Mu.Lock()
+	go func() { _, err := w.QueueScheduledFire(fireCtx, job, "dispatch"); result <- err }()
+	select {
+	case <-w.Work:
+	case <-time.After(2 * time.Second):
+		w.Mu.Unlock()
+		t.Fatal("admission waited for core lock")
+	}
+	cancelFire()
+	select {
+	case err := <-result:
+		if !errors.Is(err, context.Canceled) {
+			w.Mu.Unlock()
+			t.Fatalf("fire error = %v", err)
+		}
+	case <-time.After(2 * time.Second):
+		w.Mu.Unlock()
+		t.Fatal("withdrawal waited for core lock")
+	}
+	w.Mu.Unlock()
+}
 
 func TestScheduledFirePayload(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "sessions", "session.jsonl")
