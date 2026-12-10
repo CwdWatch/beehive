@@ -154,9 +154,8 @@ func (w *Worker) emitCustomRowLocked(row map[string]any) {
 		if err != nil {
 			continue
 		}
-		payload, err := w.Core.SessionEventPayload(event)
-		if err == nil && w.Events != nil {
-			w.Events.Send(OutboundFrame{Payload: payload, OutboundType: "session_event"})
+		if err := w.enqueueSessionEventLocked(w.Core, event); err != nil {
+			slogDaemonError("enqueue custom message event", err)
 		}
 	}
 }
@@ -450,9 +449,8 @@ func (w *Worker) emitRefinementEventForGeneration(origin *RefinementOrigin, even
 	if err != nil {
 		return
 	}
-	payload, err := w.Core.SessionEventPayload(frame)
-	if err == nil {
-		w.Events.Send(SessionEventFrame(payload))
+	if err := w.enqueueSessionEventLocked(w.Core, frame); err != nil {
+		slogDaemonError("enqueue refinement event", err)
 	}
 }
 

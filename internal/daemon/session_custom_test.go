@@ -3,6 +3,7 @@ package daemon
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"path/filepath"
 	"reflect"
 	"testing"
@@ -80,6 +81,58 @@ func TestRestoreSessionActionsValidatesBeforeReturningQueueItems(t *testing.T) {
 	}
 	if actions, err := restoreSessionActions(bad); err == nil || actions != nil {
 		t.Fatalf("reserved queue key should reject entire restore: actions=%#v err=%v", actions, err)
+	}
+}
+
+func TestSessionCustomEventsFollowParkedStream(t *testing.T) {
+	for _, refine := range []bool{false, true} {
+		name := "custom-message"
+		if refine {
+			name = "refinement-event"
+		}
+		t.Run(name, func(t *testing.T) {
+			worker := NewWorker(WorkerConfig{ActiveSessionID: "active"}, nil)
+			worker.Core.Store = NewSessionFile(t.TempDir(), nil, 0)
+			worker.Core.Generation = "generation"
+			setCreatedForTest(worker)
+			events, _, unsubscribe := worker.Events.SubscribeFrom()
+			defer unsubscribe()
+			loop, release := worker.acquireSessionLoop()
+			defer release()
+			if err := loop.Do(context.Background(), func(session *SessionCore) error {
+				worker.activeCoalescer = NewTurnStreamCoalescer(session.Generation)
+				if !worker.activeCoalescer.ParkUpdate(AssistantSnapshot{Wire: json.RawMessage(`{"role":"assistant","content":[]}`)}, "text_delta", "prior") {
+					return fmt.Errorf("stream update was not parked")
+				}
+				return nil
+			}); err != nil {
+				t.Fatal(err)
+			}
+			if refine {
+				worker.emitRefinementEventForGeneration(worker.refinementOrigin(), map[string]any{"type": "refine_complete"})
+			} else {
+				response := worker.HandleAppendCustomMessage(map[string]any{"message": map[string]any{"customType": "note", "content": "later"}})
+				if response["success"] != true {
+					t.Fatalf("append: %+v", response)
+				}
+			}
+			select {
+			case frame := <-events:
+				var body struct {
+					Event struct {
+						Type string `json:"type"`
+					} `json:"event"`
+				}
+				if err := json.Unmarshal(frame.Payload, &body); err != nil {
+					t.Fatal(err)
+				}
+				if body.Event.Type != "message_update" {
+					t.Fatalf("first event = %s, want parked stream update", body.Event.Type)
+				}
+			case <-time.After(2 * time.Second):
+				t.Fatal("no event received")
+			}
+		})
 	}
 }
 
