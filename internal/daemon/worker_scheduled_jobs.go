@@ -43,8 +43,8 @@ type workerScheduledJobs struct {
 
 func (s *workerScheduledJobs) Store() *workerCronJobStore { return s.store }
 func (s *workerScheduledJobs) Wake()                      { s.jobs.Wake() }
-func (s *workerScheduledJobs) RemoveQueuedHeartbeatFollowUp(job core.AgentCronJob) {
-	s.hooks.RemoveQueuedHeartbeat(job)
+func (s *workerScheduledJobs) RemoveQueuedHeartbeatFollowUp(job core.AgentCronJob) error {
+	return s.hooks.RemoveQueuedHeartbeat(job)
 }
 
 func (w *Worker) sessionJobBinding() SessionJobBinding {
@@ -277,24 +277,24 @@ func (w *Worker) BeginDispatch(dispatch core.AgentCronDispatch) func() {
 	return func() { w.scheduledDispatches.Delete(dispatch.ID) }
 }
 
-func (w *Worker) RemoveQueuedHeartbeat(job core.AgentCronJob, route HeartbeatInboxRoute) {
+func (w *Worker) RemoveQueuedHeartbeat(job core.AgentCronJob, route HeartbeatInboxRoute) error {
 	if !core.IsHeartbeatCronJob(job) {
-		return
+		return nil
 	}
 	if route == w {
-		w.withdrawHeartbeat(job.ID, withdrawAllHeartbeatRows)
-		return
+		_, err := w.withdrawHeartbeat(job.ID, withdrawAllHeartbeatRows)
+		return err
 	}
 	if route != nil {
-		route.WithdrawHeartbeat(job.ID)
+		if _, err := route.WithdrawHeartbeat(job.ID); err != nil {
+			return err
+		}
 	}
 	key := "heartbeat:" + job.ID
-	if !w.withdrawScheduledItem(func(item QueuedItem) bool {
-		return item.QueueKey != nil && *item.QueueKey == key
-	}) {
-		return
+	if !w.withdrawScheduledItem(func(item QueuedItem) bool { return item.QueueKey != nil && *item.QueueKey == key }) {
+		return nil
 	}
-	w.checkpointQueueRecovery(QueueCheckpoint{Operation: "remove_queued_heartbeat"})
+	return w.checkpointQueueRecovery(QueueCheckpoint{Operation: "remove_queued_heartbeat"})
 }
 
 func (w *Worker) OnScheduledJobError(job core.AgentCronJob, err error) {

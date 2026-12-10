@@ -84,6 +84,29 @@ func TestInboxAdmissionRejectsPersistenceFailure(t *testing.T) {
 	}
 }
 
+func TestHeartbeatInboxRefusesFailedMailboxAppend(t *testing.T) {
+	engine := &AgentSessionEngine{}
+	inbox := core.NewMemorySessionInbox()
+	engine.SetInbox(inbox)
+	worker := NewWorker(WorkerConfig{}, engine)
+	mailbox, err := core.OpenMailbox(filepath.Join(t.TempDir(), "mailbox"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	worker.mailbox = mailbox
+	if err := mailbox.Close(); err != nil {
+		t.Fatal(err)
+	}
+	job := "job"
+	notice := core.InboxNotice{Class: core.InboxClassHeartbeat, Sender: &job, Text: "heartbeat"}
+	if _, err := worker.AdmitInboxNotice(inbox, engine, notice, LaneSteering, nil); err == nil {
+		t.Fatal("heartbeat accepted despite mailbox failure")
+	}
+	if count, _, _ := inbox.Count(); count != 0 {
+		t.Fatalf("failed heartbeat retained: %d", count)
+	}
+}
+
 func TestAgentInboxRefusesFailedMailboxAppend(t *testing.T) {
 	engine := &AgentSessionEngine{}
 	inbox := core.NewMemorySessionInbox()

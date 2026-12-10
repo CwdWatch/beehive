@@ -252,7 +252,13 @@ func (w *Worker) withdrawAgentInputsLocked() error {
 	var ids []string
 	for _, input := range w.mailbox.Pending() {
 		if input.Kind == "inbox" {
-			ids = append(ids, input.ID)
+			var saved mailboxInboxNotice
+			if err := json.Unmarshal(input.Message, &saved); err != nil {
+				return err
+			}
+			if saved.Notice.Class == core.InboxClassAgentMessage {
+				ids = append(ids, input.ID)
+			}
 			continue
 		}
 		if input.Kind == "queue" {

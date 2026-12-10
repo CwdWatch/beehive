@@ -60,9 +60,9 @@ func (h *orderingHooks) QueueScheduledFire(ctx context.Context, job core.AgentCr
 	}
 	return ScheduledJobRan, nil
 }
-func (h *orderingHooks) RemoveQueuedHeartbeat(core.AgentCronJob)      {}
-func (h *orderingHooks) OnScheduledJobError(core.AgentCronJob, error) {}
-func (h *orderingHooks) SetHeartbeatInboxRoute(HeartbeatInboxRoute)   {}
+func (h *orderingHooks) RemoveQueuedHeartbeat(core.AgentCronJob) error { return nil }
+func (h *orderingHooks) OnScheduledJobError(core.AgentCronJob, error)  {}
+func (h *orderingHooks) SetHeartbeatInboxRoute(HeartbeatInboxRoute)    {}
 
 func TestScheduledDispatchClaimOrderAndIndependentSessionProgress(t *testing.T) {
 	store := &orderingStore{}

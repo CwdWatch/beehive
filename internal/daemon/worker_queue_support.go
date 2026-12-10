@@ -182,7 +182,7 @@ func flushFullInbox(w *Worker, journal *WorkerRecoveryJournal, inbox *core.Sessi
 	}
 	return inbox.DeliverFullMailbox(func(text string, messages []core.InboxMessage) bool {
 		row, _ := json.Marshal(core.CreateInboxNoticeRow(text, types.InboxNoticeClassArrival, uint64(time.Now().UnixMilli())))
-		item := QueuedItem{InputIDs: inboxMailboxIDs(w.mailbox, messages), Message: text, Priority: PriorityPinned, Preview: inboxStringPtr("Full inbox: all messages"), CustomMessage: row, QueueVisible: w.Core.Busy, Policy: TurnInjected}
+		item := QueuedItem{InputIDs: inboxReadMailboxIDs(w.mailbox, messages), Message: text, Priority: PriorityPinned, Preview: inboxStringPtr("Full inbox: all messages"), CustomMessage: row, QueueVisible: w.Core.Busy, Policy: TurnInjected}
 		if w.Core.Busy {
 			item.Policy = TurnQueued
 		}
@@ -242,6 +242,24 @@ func inboxMailboxIDs(mailbox *core.Mailbox, messages []core.InboxMessage) []stri
 	return ids
 }
 
+func inboxReadMailboxIDs(mailbox *core.Mailbox, messages []core.InboxMessage) []string {
+	ids := inboxMailboxIDs(mailbox, messages)
+	if mailbox == nil {
+		return ids
+	}
+	for _, message := range messages {
+		if message.Class != core.InboxClassHeartbeat {
+			continue
+		}
+		meta, _ := message.Meta.(map[string]any)
+		id, _ := meta["mailboxInputId"].(string)
+		if id != "" && mailbox.Has(id) {
+			ids = append(ids, id)
+		}
+	}
+	return ids
+}
+
 // flushHighInbox checkpoints and delivers only high-priority unread bodies.
 // High priority uses steering at the next turn boundary, even when follow-up was requested.
 func flushHighInbox(w *Worker, journal *WorkerRecoveryJournal, inbox *core.SessionInbox) bool {
@@ -251,7 +269,7 @@ func flushHighInbox(w *Worker, journal *WorkerRecoveryJournal, inbox *core.Sessi
 	}
 	return inbox.DeliverHighMessages(func(text string, messages []core.InboxMessage) bool {
 		row, _ := json.Marshal(core.CreateInboxNoticeRow(text, types.InboxNoticeClassArrival, uint64(time.Now().UnixMilli())))
-		item := QueuedItem{InputIDs: inboxMailboxIDs(w.mailbox, messages), Message: text, Priority: PriorityPinned, Preview: inboxStringPtr("High-priority inbox message"), CustomMessage: row, QueueVisible: w.Core.Busy, Policy: TurnInjected}
+		item := QueuedItem{InputIDs: inboxReadMailboxIDs(w.mailbox, messages), Message: text, Priority: PriorityPinned, Preview: inboxStringPtr("High-priority inbox message"), CustomMessage: row, QueueVisible: w.Core.Busy, Policy: TurnInjected}
 		if w.Core.Busy {
 			item.Policy = TurnQueued
 		}
@@ -325,7 +343,7 @@ func (w *Worker) admitInboxNotice(engine *AgentSessionEngine, inbox *core.Sessio
 			}
 		}
 	}
-	inputID, duplicate, err := w.acceptInboxInputLocked(notice, lane, withoutWake)
+	inputID, duplicate, err := w.acceptInboxInputLocked(&notice, lane, withoutWake)
 	if err != nil {
 		engine.inboxMu.Unlock()
 		return false, fmt.Errorf("Could not persist agent message: %w", err)
@@ -335,7 +353,7 @@ func (w *Worker) admitInboxNotice(engine *AgentSessionEngine, inbox *core.Sessio
 		return w.Core.Busy, nil
 	}
 	var message core.InboxMessage
-	if agentMessage {
+	if agentMessage || notice.Class == core.InboxClassHeartbeat {
 		var err error
 		message, err = inbox.PushDurable(notice, uint64(time.Now().UnixMilli()))
 		if err != nil {
@@ -452,7 +470,7 @@ func (w *Worker) AdmitClosedSessionInboxNotice(inbox *core.SessionInbox, engine 
 		return false, core.AssertAgentMessageQueueCapacity(pendingAgentMessages(count, w.Core.steeringItems(), w.Core.followUpItems()), core.DefaultAgentMessageMaxPendingPerSession)
 	}
 	queued := w.Core.Busy
-	inputID, duplicate, err := w.acceptInboxInputLocked(notice, LaneFollowUp, true)
+	inputID, duplicate, err := w.acceptInboxInputLocked(&notice, LaneFollowUp, true)
 	if err != nil {
 		return false, fmt.Errorf("Could not persist agent message: %w", err)
 	}

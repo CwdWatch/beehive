@@ -160,11 +160,14 @@ func NewWorker(config WorkerConfig, engine SessionEngine) *Worker {
 		jobs.SetHeartbeatInboxRoute(w)
 		agentEngine.config.CronStore.Scheduled = jobs
 		previousMutationHook := agentEngine.config.CronStore.MutationHook
-		agentEngine.config.CronStore.MutationHook = func(mutation core.RlmHeartbeatMutation) {
-			jobs.HeartbeatMutation(mutation.Job, mutation.DropQueued)
-			if previousMutationHook != nil {
-				previousMutationHook(mutation)
+		agentEngine.config.CronStore.MutationHook = func(mutation core.RlmHeartbeatMutation) error {
+			if err := jobs.HeartbeatMutation(mutation.Job, mutation.DropQueued); err != nil {
+				return err
 			}
+			if previousMutationHook != nil {
+				return previousMutationHook(mutation)
+			}
+			return nil
 		}
 		w.scheduled = &workerScheduledJobs{jobs: jobs, store: store, hooks: hooks}
 	}
@@ -249,7 +252,7 @@ func (w *Worker) Start(ctx context.Context) error {
 	if engine, ok := w.Engine.(*AgentSessionEngine); ok {
 		engine.SetInboxReadHook(func(inbox *core.SessionInbox, messages []core.InboxMessage) {
 			w.recoveryMu.Lock()
-			ids := inboxMailboxIDs(w.mailbox, messages)
+			ids := inboxReadMailboxIDs(w.mailbox, messages)
 			w.recoveryMu.Unlock()
 			if len(ids) > 0 {
 				w.lockCore()

@@ -1,11 +1,54 @@
 package daemon
 
 import (
+	"path/filepath"
 	"strings"
 	"testing"
 
 	"github.com/csmoke66/beehive/internal/core"
 )
+
+func TestHeartbeatWithdrawalReportsCheckpointFailure(t *testing.T) {
+	dir := t.TempDir()
+	inbox := core.NewMemorySessionInbox()
+	engine := &AgentSessionEngine{inbox: inbox}
+	worker := NewWorker(WorkerConfig{ActiveSessionID: "session", RecoveryJournalPath: filepath.Join(dir, "recovery")}, engine)
+	journal, err := worker.recoveryJournalLocked()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer worker.closeRecoveryJournal()
+	journal.path = dir
+	job := "job"
+	inbox.Push(core.InboxNotice{Class: core.InboxClassHeartbeat, Sender: &job, Text: "pending"}, 1)
+	if _, err := worker.WithdrawHeartbeat(job); err == nil {
+		t.Fatal("checkpoint error was swallowed")
+	}
+}
+
+func TestHeartbeatWithdrawalRefusesFailedMailbox(t *testing.T) {
+	inbox := core.NewMemorySessionInbox()
+	engine := &AgentSessionEngine{inbox: inbox}
+	worker := NewWorker(WorkerConfig{ActiveSessionID: "session"}, engine)
+	mailbox, err := core.OpenMailbox(filepath.Join(t.TempDir(), "mailbox"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	worker.mailbox = mailbox
+	job := "job"
+	if _, err := worker.AdmitInboxNotice(inbox, engine, core.InboxNotice{Class: core.InboxClassHeartbeat, Sender: &job, Text: "must remain"}, LaneSteering, nil); err != nil {
+		t.Fatal(err)
+	}
+	if err := mailbox.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if removed, err := worker.WithdrawHeartbeat(job); err == nil || removed {
+		t.Fatal("withdrawal succeeded with failed mailbox")
+	}
+	if count, _, _ := inbox.Count(); count != 1 {
+		t.Fatalf("heartbeat lost after failed withdrawal: %d", count)
+	}
+}
 
 func TestScheduledHeartbeatWithdrawalRefreshesInboxWake(t *testing.T) {
 	inbox := core.NewMemorySessionInbox()

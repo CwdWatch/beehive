@@ -10,7 +10,7 @@ import (
 type QueuedGoalContextPurge func()
 
 // CronMutationHook notifies the scheduler after a heartbeat mutation.
-type CronMutationHook func(RlmHeartbeatMutation)
+type CronMutationHook func(RlmHeartbeatMutation) error
 
 // SessionRuntime binds goal and scheduler host requests to one persisted session.
 type SessionRuntime struct {
@@ -96,12 +96,15 @@ func (r *SessionRuntime) RegisterHostHandlers(session *SessionManager, handlers 
 			if value, ok := data["type"].(string); ok {
 				actualType = value
 			}
-			outcome, err := HandleRlmHeartbeatHostRequest(actualType, data, cronStore, activeSessionID, binding)
+			outcome, err := handleRlmHeartbeatHostRequest(actualType, data, cronStore, activeSessionID, binding, cronMutationHook)
 			if err != nil {
 				return nil, err
 			}
 			if outcome.Mutation != nil && cronMutationHook != nil {
-				cronMutationHook(*outcome.Mutation)
+				outcome.Mutation.DropQueued = false
+				if err := cronMutationHook(*outcome.Mutation); err != nil {
+					return nil, err
+				}
 			}
 			return json.Marshal(outcome.Response)
 		})

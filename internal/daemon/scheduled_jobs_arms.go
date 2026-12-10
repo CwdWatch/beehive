@@ -93,6 +93,35 @@ func (w *Worker) handleHeartbeatsList() map[string]any {
 	return RPCSuccess(nil, false, "heartbeats_list", RPCResponseData{Present: true, Value: map[string]any{"heartbeats": heartbeats}})
 }
 
+// withdrawScheduledHeartbeat looks up a heartbeat before mutating its job record.
+func (w *Worker) withdrawScheduledHeartbeat(active, id string) error {
+	jobs, err := w.scheduled.Store().List()
+	if err != nil {
+		return err
+	}
+	var selected *core.AgentCronJob
+	for _, current := range jobs {
+		if current.ActiveSessionID != active || !core.IsHeartbeatCronJob(current) || current.Status == core.JobStatusCancelled || current.Status == core.JobStatusCompleted {
+			continue
+		}
+		if id != "" && current.ID != id {
+			continue
+		}
+		if id == "" && (current.Source == nil || *current.Source != "heartbeat") {
+			continue
+		}
+		if id == "" && selected != nil {
+			return fmt.Errorf("Multiple heartbeats: select one in /heartbeats.")
+		}
+		copy := current
+		selected = &copy
+	}
+	if selected == nil {
+		return nil
+	}
+	return w.scheduled.RemoveQueuedHeartbeatFollowUp(*selected)
+}
+
 func (w *Worker) handleHeartbeatManage(payload map[string]any) map[string]any {
 	if err := w.requireCreated("heartbeat_manage"); err != nil {
 		return RPCError(nil, false, "heartbeat_manage", err.Error())
@@ -101,6 +130,11 @@ func (w *Worker) handleHeartbeatManage(payload map[string]any) map[string]any {
 	id, _ := payload["jobId"].(string)
 	action, _ := payload["action"].(string)
 	w.bindCurrentStoreArtifact()
+	if action == "pause" || action == "stop" {
+		if err := w.withdrawScheduledHeartbeat(active, id); err != nil {
+			return RPCError(nil, false, "heartbeat_manage", err.Error())
+		}
+	}
 	var job *core.AgentCronJob
 	var err error
 	if action == "edit" {
@@ -110,6 +144,12 @@ func (w *Worker) handleHeartbeatManage(payload map[string]any) map[string]any {
 		} else {
 			var edit core.HeartbeatEdit
 			edit, err = ParseHeartbeatEdit(raw)
+			if err == nil {
+				_, _, err = core.ValidateHeartbeatEdit(edit, core.NowMillis())
+			}
+			if err == nil {
+				err = w.withdrawScheduledHeartbeat(active, id)
+			}
 			if err == nil {
 				job, err = w.scheduled.Store().EditHeartbeat(active, id, edit, core.NowMillis())
 			}
@@ -135,7 +175,9 @@ func (w *Worker) handleHeartbeatManage(payload map[string]any) map[string]any {
 		return RPCError(nil, false, "heartbeat_manage", fmt.Sprintf("No active heartbeat found: %s", id))
 	}
 	if action == "pause" || action == "stop" || action == "edit" {
-		w.scheduled.RemoveQueuedHeartbeatFollowUp(*job)
+		if err := w.scheduled.RemoveQueuedHeartbeatFollowUp(*job); err != nil {
+			return RPCError(nil, false, "heartbeat_manage", err.Error())
+		}
 	}
 	w.scheduled.Wake()
 	return RPCSuccess(nil, false, "heartbeat_manage", RPCResponseData{Present: true, Value: map[string]any{"heartbeat": job}})
@@ -166,6 +208,18 @@ func (w *Worker) handleCronCancel(payload map[string]any) map[string]any {
 	}
 	id, _ := payload["jobId"].(string)
 	w.bindCurrentStoreArtifact()
+	jobs, err := w.scheduled.Store().List()
+	if err != nil {
+		return RPCError(nil, false, "cron_cancel", err.Error())
+	}
+	for _, current := range jobs {
+		if current.ID == id && core.IsHeartbeatCronJob(current) {
+			if err := w.scheduled.RemoveQueuedHeartbeatFollowUp(current); err != nil {
+				return RPCError(nil, false, "cron_cancel", err.Error())
+			}
+			break
+		}
+	}
 	job, err := w.scheduled.Store().Cancel(id, core.NowMillis())
 	if err != nil {
 		return RPCError(nil, false, "cron_cancel", err.Error())
@@ -173,7 +227,9 @@ func (w *Worker) handleCronCancel(payload map[string]any) map[string]any {
 	if job == nil {
 		return RPCError(nil, false, "cron_cancel", fmt.Sprintf("No cron job found: %s", id))
 	}
-	w.scheduled.RemoveQueuedHeartbeatFollowUp(*job)
+	if err := w.scheduled.RemoveQueuedHeartbeatFollowUp(*job); err != nil {
+		return RPCError(nil, false, "cron_cancel", err.Error())
+	}
 	w.scheduled.Wake()
 	return RPCSuccess(nil, false, "cron_cancel", RPCResponseData{Present: true, Value: map[string]any{"job": job}})
 }
@@ -252,6 +308,11 @@ func (w *Worker) handleHeartbeatUpdate(payload map[string]any) map[string]any {
 	active, _ := payload["activeSessionId"].(string)
 	action, _ := payload["action"].(string)
 	w.bindCurrentStoreArtifact()
+	if action == "pause" || action == "clear" || action == "stop" {
+		if err := w.withdrawScheduledHeartbeat(active, ""); err != nil {
+			return RPCError(nil, false, "heartbeat_update", err.Error())
+		}
+	}
 	var job *core.AgentCronJob
 	var err error
 	switch action {
@@ -268,7 +329,9 @@ func (w *Worker) handleHeartbeatUpdate(payload map[string]any) map[string]any {
 		return RPCError(nil, false, "heartbeat_update", err.Error())
 	}
 	if job != nil && action != "resume" {
-		w.scheduled.RemoveQueuedHeartbeatFollowUp(*job)
+		if err := w.scheduled.RemoveQueuedHeartbeatFollowUp(*job); err != nil {
+			return RPCError(nil, false, "heartbeat_update", err.Error())
+		}
 	}
 	w.scheduled.Wake()
 	return RPCSuccess(nil, false, "heartbeat_update", RPCResponseData{Present: true, Value: map[string]any{"heartbeat": job}})

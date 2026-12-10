@@ -144,17 +144,27 @@ func (s *AgentCronJobStore) ClearHeartbeat(activeSessionID string, now uint64) (
 	}
 	return cleared, nil
 }
-func (s *AgentCronJobStore) EditHeartbeat(activeSessionID, id string, edit HeartbeatEdit, now uint64) (*AgentCronJob, error) {
-	prompt := strings.TrimSpace(edit.Prompt)
-	if prompt == "" {
-		return nil, fmt.Errorf("Heartbeat instruction cannot be empty")
+
+// ValidateHeartbeatEdit validates an edit before a queued fire is withdrawn.
+func ValidateHeartbeatEdit(edit HeartbeatEdit, now uint64) (AgentCronSchedule, uint64, error) {
+	if strings.TrimSpace(edit.Prompt) == "" {
+		return AgentCronSchedule{}, 0, fmt.Errorf("Heartbeat instruction cannot be empty")
 	}
 	schedule, nextRunAt, err := ParseAgentCronSchedule(edit.ScheduleText, now)
 	if err != nil {
-		return nil, err
+		return AgentCronSchedule{}, 0, err
 	}
 	if schedule.Kind == ScheduleKindOnce {
-		return nil, fmt.Errorf("Heartbeat schedule must be recurring")
+		return AgentCronSchedule{}, 0, fmt.Errorf("Heartbeat schedule must be recurring")
+	}
+	return schedule, nextRunAt, nil
+}
+
+func (s *AgentCronJobStore) EditHeartbeat(activeSessionID, id string, edit HeartbeatEdit, now uint64) (*AgentCronJob, error) {
+	prompt := strings.TrimSpace(edit.Prompt)
+	schedule, nextRunAt, err := ValidateHeartbeatEdit(edit, now)
+	if err != nil {
+		return nil, err
 	}
 	nowISO := IsoFromMillis(now)
 	var updated *AgentCronJob

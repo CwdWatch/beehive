@@ -104,7 +104,7 @@ type ScheduledJobHooks interface {
 	HeartbeatActivity() core.HeartbeatSessionActivity
 	QueueScheduledFire(context.Context, core.AgentCronJob) (ScheduledJobOutcome, error)
 	BeginDispatch(core.AgentCronDispatch) func()
-	RemoveQueuedHeartbeat(core.AgentCronJob)
+	RemoveQueuedHeartbeat(core.AgentCronJob) error
 	OnScheduledJobError(core.AgentCronJob, error)
 	NowMillis() uint64
 	SetHeartbeatInboxRoute(HeartbeatInboxRoute)
@@ -306,7 +306,9 @@ func (s *AgentCronScheduler) runDispatch(ctx context.Context, dispatch core.Agen
 			return ScheduledJobRan
 		}
 		for _, cancelledJob := range cancelled {
-			s.hooks.RemoveQueuedHeartbeat(cancelledJob)
+			if err := s.hooks.RemoveQueuedHeartbeat(cancelledJob); err != nil {
+				log.Printf("failed to withdraw cancelled heartbeat: %v", err)
+			}
 		}
 		_ = s.recordDispatch(dispatch, ScheduledJobSkipped, nil)
 		return ScheduledJobSkipped
@@ -444,7 +446,7 @@ type ScheduledQueue interface {
 	PersistedTargetGone(core.AgentCronJob) bool
 	QueueScheduledFire(context.Context, core.AgentCronJob) (ScheduledJobOutcome, error)
 	BeginDispatch(core.AgentCronDispatch) func()
-	RemoveQueuedHeartbeat(core.AgentCronJob, HeartbeatInboxRoute)
+	RemoveQueuedHeartbeat(core.AgentCronJob, HeartbeatInboxRoute) error
 	OnScheduledJobError(core.AgentCronJob, error)
 	NowMillis() uint64
 }
@@ -468,8 +470,14 @@ func (h *QueueHooks) QueueScheduledFire(ctx context.Context, job core.AgentCronJ
 	h.inboxMu.RLock()
 	route := h.inbox
 	h.inboxMu.RUnlock()
-	if core.IsHeartbeatCronJob(job) && route != nil && route.RouteHeartbeatFire(job) {
-		return ScheduledJobRan, nil
+	if core.IsHeartbeatCronJob(job) && route != nil {
+		routed, err := route.RouteHeartbeatFire(job)
+		if err != nil {
+			return ScheduledJobSkipped, err
+		}
+		if routed {
+			return ScheduledJobRan, nil
+		}
 	}
 	return h.Queue.QueueScheduledFire(ctx, job)
 }
@@ -480,14 +488,14 @@ func (h *QueueHooks) OnScheduledJobError(job core.AgentCronJob, err error) {
 	h.Queue.OnScheduledJobError(job, err)
 }
 func (h *QueueHooks) NowMillis() uint64 { return h.Queue.NowMillis() }
-func (h *QueueHooks) RemoveQueuedHeartbeat(job core.AgentCronJob) {
+func (h *QueueHooks) RemoveQueuedHeartbeat(job core.AgentCronJob) error {
 	if !core.IsHeartbeatCronJob(job) {
-		return
+		return nil
 	}
 	h.inboxMu.RLock()
 	route := h.inbox
 	h.inboxMu.RUnlock()
-	h.Queue.RemoveQueuedHeartbeat(job, route)
+	return h.Queue.RemoveQueuedHeartbeat(job, route)
 }
 func (h *QueueHooks) SetHeartbeatInboxRoute(route HeartbeatInboxRoute) {
 	h.inboxMu.Lock()
@@ -506,7 +514,9 @@ func (s *ScheduledJobs) CancelSessionJobs(activeSessionID, sessionID, sessionFil
 		return err
 	}
 	for _, job := range cancelled {
-		s.Scheduler.hooks.RemoveQueuedHeartbeat(job)
+		if err := s.Scheduler.hooks.RemoveQueuedHeartbeat(job); err != nil {
+			return err
+		}
 	}
 	if len(cancelled) != 0 {
 		s.Wake()
@@ -524,7 +534,9 @@ func (s *ScheduledJobs) CancelSessionRlmHeartbeats(activeSessionID string, isSub
 		return err
 	}
 	for _, job := range cancelled {
-		s.Scheduler.hooks.RemoveQueuedHeartbeat(job)
+		if err := s.Scheduler.hooks.RemoveQueuedHeartbeat(job); err != nil {
+			return err
+		}
 	}
 	if len(cancelled) != 0 {
 		s.Wake()
@@ -556,17 +568,20 @@ func (s *ScheduledJobs) CancelDeletedSessionJobs(sessionFile string) {
 		return
 	}
 	for _, job := range cancelled {
-		s.Scheduler.hooks.RemoveQueuedHeartbeat(job)
+		if err := s.Scheduler.hooks.RemoveQueuedHeartbeat(job); err != nil {
+			log.Printf("failed to withdraw deleted-session heartbeat: %v", err)
+		}
 	}
 }
 
 // HeartbeatMutation is called after a create/update/delete. A mutation that
 // withdraws the fire removes its queued turn before waking the scheduler.
-func (s *ScheduledJobs) HeartbeatMutation(job core.AgentCronJob, dropQueued bool) {
+func (s *ScheduledJobs) HeartbeatMutation(job core.AgentCronJob, dropQueued bool) error {
 	if dropQueued {
-		s.Scheduler.hooks.RemoveQueuedHeartbeat(job)
+		return s.Scheduler.hooks.RemoveQueuedHeartbeat(job)
 	}
 	s.Wake()
+	return nil
 }
 
 // HeartbeatInboxRoute is the worker's late-bound durable inbox seam. RouteHeartbeatFire
@@ -575,8 +590,8 @@ func (s *ScheduledJobs) HeartbeatMutation(job core.AgentCronJob, dropQueued bool
 // inbox enablement, liveness and active job status before admission. WithdrawHeartbeat
 // removes the matching durable entry and refreshes existing wake rows when needed.
 type HeartbeatInboxRoute interface {
-	RouteHeartbeatFire(core.AgentCronJob) bool
-	WithdrawHeartbeat(string) bool
+	RouteHeartbeatFire(core.AgentCronJob) (bool, error)
+	WithdrawHeartbeat(string) (bool, error)
 }
 
 func (s *ScheduledJobs) SetHeartbeatInboxRoute(route HeartbeatInboxRoute) {

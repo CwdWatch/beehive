@@ -28,7 +28,7 @@ type AgentEngineConfig struct {
 type KernelCronWiring struct {
 	Store        *core.AgentCronJobStore
 	Scheduled    *ScheduledJobs
-	MutationHook func(core.RlmHeartbeatMutation)
+	MutationHook func(core.RlmHeartbeatMutation) error
 }
 
 // SupervisorLinkConfig authenticates this worker to its daemon supervisor.
