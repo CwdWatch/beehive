@@ -51,5 +51,6 @@
 - Held autonomous continuations are saved before enqueue and withdrawn safely when autonomous mode changes, including during concurrent settlement.
 - Every kind of queued input (prompts, agent messages, notices, heartbeats, scheduled runs, goal, autonomous and workflow follow-ups) is now saved to the session mailbox before it is acknowledged; the older inbox journal and queue snapshots are only read once to migrate existing sessions.
 - Fixed a context rebuild or edit that started before switching sessions being applied to the new session, and a session staying stuck in compaction after such a switch.
+- Late turn events from a replaced session can no longer write to or consume the replacement session's mailbox.
 - Changing the model or thinking level now reports an error when the change cannot be saved to the session, instead of reporting success.
 - Fixed a running `!` command from the previous session continuing after /new and writing its result into the new session; /new now stops it and keeps its result in the old session.
