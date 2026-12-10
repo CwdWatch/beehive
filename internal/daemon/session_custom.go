@@ -131,10 +131,24 @@ func parseSessionRefineOptions(payload map[string]any) sessionRefineOptions {
 
 // HandleAppendCustomMessage validates, persists, and broadcasts a caller-supplied custom row.
 
-func (w *Worker) emitCustomRow(row map[string]any) {
-	w.lockCore()
-	defer w.unlockCore()
-	w.emitCustomRowLocked(row)
+func (w *Worker) emitCustomRow(row map[string]any) error {
+	snapshot := w.coreSnapshot()
+	if snapshot == nil {
+		return fmt.Errorf("session core is unavailable")
+	}
+	loop, release := w.acquireSessionLoop()
+	defer release()
+	err := loop.Do(context.Background(), func(session *SessionCore) error {
+		if session == nil || session.Generation != snapshot.Generation {
+			return errEngineSessionReplaced
+		}
+		w.emitCustomRowLocked(row)
+		return nil
+	})
+	if err != nil {
+		slogDaemonError("emit custom row", err)
+	}
+	return err
 }
 
 func (w *Worker) emitCustomRowLocked(row map[string]any) {
@@ -168,7 +182,9 @@ func (w *Worker) HandleAppendCustomMessage(payload map[string]any) map[string]an
 	if err != nil {
 		return map[string]any{"success": false, "error": err.Error()}
 	}
-	w.emitCustomRow(row)
+	if err := w.emitCustomRow(row); err != nil {
+		return map[string]any{"success": false, "error": err.Error()}
+	}
 	return map[string]any{"success": true}
 }
 
@@ -428,28 +444,35 @@ func (w *Worker) emitRefinementRowForGeneration(origin *RefinementOrigin, row ma
 	if origin == nil {
 		return
 	}
-	w.lockCore()
-	defer w.unlockCore()
-	if w.Core == nil || w.Core.Store == nil || w.Core.Store.SessionID() != origin.SessionID || w.Core.Generation != origin.Generation {
-		return
+	loop, release := w.acquireSessionLoop()
+	defer release()
+	if err := loop.Do(context.Background(), func(session *SessionCore) error {
+		if session != nil && session.Store != nil && session.Store.SessionID() == origin.SessionID && session.Generation == origin.Generation {
+			w.emitCustomRowLocked(row)
+		}
+		return nil
+	}); err != nil {
+		slogDaemonError("emit refinement row", err)
 	}
-	w.emitCustomRowLocked(row)
 }
 
 func (w *Worker) emitRefinementEventForGeneration(origin *RefinementOrigin, event map[string]any) {
 	if origin == nil {
 		return
 	}
-	w.lockCore()
-	defer w.unlockCore()
-	if w.Core == nil || w.Core.Store == nil || w.Core.Store.SessionID() != origin.SessionID || w.Core.Generation != origin.Generation || w.Events == nil {
-		return
-	}
 	frame, err := json.Marshal(event)
 	if err != nil {
+		slogDaemonError("marshal refinement event", err)
 		return
 	}
-	if err := w.enqueueSessionEventLocked(w.Core, frame); err != nil {
+	loop, release := w.acquireSessionLoop()
+	defer release()
+	if err := loop.Do(context.Background(), func(session *SessionCore) error {
+		if session == nil || session.Store == nil || session.Store.SessionID() != origin.SessionID || session.Generation != origin.Generation || w.Events == nil {
+			return nil
+		}
+		return w.enqueueSessionEventLocked(session, frame)
+	}); err != nil {
 		slogDaemonError("enqueue refinement event", err)
 	}
 }

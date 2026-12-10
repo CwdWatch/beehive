@@ -84,6 +84,60 @@ func TestRestoreSessionActionsValidatesBeforeReturningQueueItems(t *testing.T) {
 	}
 }
 
+func TestSessionCustomEventsDoNotWaitForWorkerLock(t *testing.T) {
+	for _, kind := range []string{"append", "refinement-row", "refinement-event"} {
+		t.Run(kind, func(t *testing.T) {
+			worker := NewWorker(WorkerConfig{ActiveSessionID: "active"}, nil)
+			worker.Core.Store = NewSessionFile(t.TempDir(), nil, 0)
+			worker.Core.Generation = "generation"
+			setCreatedForTest(worker)
+			origin := worker.refinementOrigin()
+			ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+			defer cancel()
+			loopCtx, stopLoop := context.WithCancel(context.Background())
+			loop := newSessionLoop(loopCtx, worker.Core)
+			worker.sessionMu.Lock()
+			worker.sessionLoop, worker.sessionRefs = loop, 1
+			worker.sessionMu.Unlock()
+			defer func() { stopLoop(); <-loop.stopped }()
+			events, _, unsubscribe := worker.Events.SubscribeFrom()
+			defer unsubscribe()
+			worker.Mu.Lock()
+			locked := true
+			defer func() {
+				if locked {
+					worker.Mu.Unlock()
+				}
+			}()
+			done := make(chan struct{})
+			go func() {
+				row := map[string]any{"role": "custom", "customType": "note", "content": "notice", "display": true, "timestamp": 1}
+				switch kind {
+				case "append":
+					worker.HandleAppendCustomMessage(map[string]any{"message": row})
+				case "refinement-row":
+					worker.emitRefinementRowForGeneration(origin, row)
+				case "refinement-event":
+					worker.emitRefinementEventForGeneration(origin, map[string]any{"type": "refine_complete"})
+				}
+				close(done)
+			}()
+			select {
+			case <-done:
+			case <-ctx.Done():
+				t.Fatal("custom event waited for worker lock")
+			}
+			select {
+			case <-events:
+			case <-ctx.Done():
+				t.Fatal("custom event was not delivered")
+			}
+			worker.Mu.Unlock()
+			locked = false
+		})
+	}
+}
+
 func TestSessionCustomEventsFollowParkedStream(t *testing.T) {
 	for _, refine := range []bool{false, true} {
 		name := "custom-message"
