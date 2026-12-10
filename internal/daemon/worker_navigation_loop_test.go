@@ -284,7 +284,7 @@ func TestReplacementWithdrawalFailureKeepsQueue(t *testing.T) {
 	if err := store.Rewrite(); err != nil {
 		t.Fatal(err)
 	}
-	mailbox, _, _, err := openInputMailbox(store, nil)
+	mailbox, _, _, err := openTestInputMailbox(store, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -358,7 +358,7 @@ func TestOldGoalAdmissionRejectedDuringReplacement(t *testing.T) {
 					t.Fatal(err)
 				}
 				var err error
-				oldMailbox, _, _, err = openInputMailbox(old, nil)
+				oldMailbox, _, _, err = openTestInputMailbox(old, nil)
 				if err != nil {
 					t.Fatal(err)
 				}

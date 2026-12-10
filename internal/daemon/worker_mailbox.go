@@ -8,6 +8,7 @@ import (
 	"fmt"
 
 	"github.com/csmoke66/beehive/internal/core"
+	"github.com/csmoke66/beehive/internal/db"
 	"github.com/csmoke66/beehive/internal/types"
 	"github.com/google/uuid"
 )
@@ -79,11 +80,18 @@ func parkedRowsFromMailbox(mailbox *core.Mailbox) []parkedTurnRow {
 	return rows
 }
 
-func openInputMailbox(store *SessionFile, loadLegacy func() ([]QueuedItem, []QueuedItem, error)) (*core.Mailbox, []QueuedItem, []QueuedItem, error) {
+func openInputMailbox(store *SessionFile, loadLegacy func() ([]QueuedItem, []QueuedItem, error), home string) (*core.Mailbox, []QueuedItem, []QueuedItem, error) {
 	if store.Path == "" {
 		return nil, nil, nil, nil
 	}
-	mailbox, err := core.OpenMailbox(store.Path + ".mailbox")
+	if home == "" {
+		return nil, nil, nil, errors.New("mailbox requires agent directory")
+	}
+	d, err := db.OpenHome(home)
+	if err != nil {
+		return nil, nil, nil, err
+	}
+	mailbox, err := core.OpenMailboxDB(d, store.Header.ID)
 	if err != nil {
 		return nil, nil, nil, err
 	}

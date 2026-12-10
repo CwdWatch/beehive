@@ -93,12 +93,12 @@ func TestOldTurnEventCannotConsumeReplacementMailbox(t *testing.T) {
 	if err := newStore.Rewrite(); err != nil {
 		t.Fatal(err)
 	}
-	oldMailbox, err := core.OpenMailbox(filepath.Join(t.TempDir(), "old-mailbox"))
+	oldMailbox, err := openTestMailbox(filepath.Join(t.TempDir(), "old-mailbox"))
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer oldMailbox.Close()
-	newMailbox, err := core.OpenMailbox(filepath.Join(t.TempDir(), "new-mailbox"))
+	newMailbox, err := openTestMailbox(filepath.Join(t.TempDir(), "new-mailbox"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -167,7 +167,7 @@ func TestInboxReadSettlesOnlyReadingToolCall(t *testing.T) {
 	if err := store.Rewrite(); err != nil {
 		t.Fatal(err)
 	}
-	mailbox, err := core.OpenMailbox(store.Path + ".mailbox")
+	mailbox, err := openTestMailbox(store.Path + ".mailbox")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -204,7 +204,7 @@ func TestInboxReadIDsSettleOnlyWhenToolResultPersists(t *testing.T) {
 	if err := store.Rewrite(); err != nil {
 		t.Fatal(err)
 	}
-	mailbox, err := core.OpenMailbox(store.Path + ".mailbox")
+	mailbox, err := openTestMailbox(store.Path + ".mailbox")
 	if err != nil {
 		t.Fatal(err)
 	}

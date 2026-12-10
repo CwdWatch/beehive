@@ -53,7 +53,7 @@ func TestHeartbeatInboxRetrySameDispatchIsNoop(t *testing.T) {
 	engine.SetInbox(inbox)
 	worker := NewWorker(WorkerConfig{ActiveSessionID: "active", AgentDir: dir}, engine)
 	setCreatedForTest(worker)
-	mailbox, err := core.OpenMailbox(filepath.Join(dir, "mailbox"))
+	mailbox, err := openTestMailbox(filepath.Join(dir, "mailbox"))
 	if err != nil {
 		t.Fatal(err)
 	}

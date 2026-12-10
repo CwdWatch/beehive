@@ -94,7 +94,7 @@ func TestGoalQueuePurgeKeepsDurableWithdrawalOnCheckpointFailure(t *testing.T) {
 	}
 	defer worker.closeRecoveryJournal()
 	journal.path = dir
-	mailbox, err := core.OpenMailbox(filepath.Join(dir, "mailbox"))
+	mailbox, err := openTestMailbox(filepath.Join(dir, "mailbox"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -115,7 +115,7 @@ func TestGoalQueuePurgeKeepsDurableWithdrawalOnCheckpointFailure(t *testing.T) {
 
 func TestAutonomousPurgeWithdrawsMailboxInput(t *testing.T) {
 	worker := NewWorker(WorkerConfig{}, nil)
-	mailbox, err := core.OpenMailbox(filepath.Join(t.TempDir(), "mailbox"))
+	mailbox, err := openTestMailbox(filepath.Join(t.TempDir(), "mailbox"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -136,7 +136,7 @@ func TestAutonomousPurgeWithdrawsMailboxInput(t *testing.T) {
 
 func TestAutonomousPurgeRefusesFailedMailbox(t *testing.T) {
 	worker := NewWorker(WorkerConfig{}, nil)
-	mailbox, err := core.OpenMailbox(filepath.Join(t.TempDir(), "mailbox"))
+	mailbox, err := openTestMailbox(filepath.Join(t.TempDir(), "mailbox"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -158,7 +158,7 @@ func TestAutonomousPurgeRefusesFailedMailbox(t *testing.T) {
 
 func TestGoalQueuePurgeRefusesFailedMailbox(t *testing.T) {
 	worker := NewWorker(WorkerConfig{ActiveSessionID: "session"}, nil)
-	mailbox, err := core.OpenMailbox(filepath.Join(t.TempDir(), "mailbox"))
+	mailbox, err := openTestMailbox(filepath.Join(t.TempDir(), "mailbox"))
 	if err != nil {
 		t.Fatal(err)
 	}
