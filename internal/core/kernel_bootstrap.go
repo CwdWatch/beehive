@@ -25,13 +25,6 @@ func DefaultRLMExtraUVArgs() []string {
 	}
 	return out
 }
-func DefaultRLMExtraImportLabels() []string {
-	out := make([]string, 0, len(DefaultRLMExtraPackages))
-	for _, p := range DefaultRLMExtraPackages {
-		out = append(out, p.PromptLabel)
-	}
-	return out
-}
 
 type KernelBootstrapProgressHandler func(string)
 type EnsureKernelPythonOptions struct {
@@ -207,7 +200,4 @@ func formatBootstrapFailure(err error) error {
 		message += fmt.Sprintf("\nThe packaged beehive-runtime directory was not found (looked next to the executable at %s and BEEHIVE_PACKAGE_DIR); reinstall Beehive so the kernel runtime ships beside the binary.", PackageDir())
 	}
 	return errors.New(message)
-}
-func ParseUnavailableSkillReport(stdout string) []UnavailablePythonSkill {
-	return ParseUnavailablePythonSkills(stdout)
 }

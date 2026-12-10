@@ -11,7 +11,6 @@ func NewAbortSignal() *AbortSignal {
 	ctx, cancel := context.WithCancel(context.Background())
 	return &AbortSignal{ctx, cancel}
 }
-func AbortedSignal() *AbortSignal { s := NewAbortSignal(); s.Abort(); return s }
 func (s *AbortSignal) Abort() {
 	if s != nil && s.cancel != nil {
 		s.cancel()

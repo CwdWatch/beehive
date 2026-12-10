@@ -5,6 +5,8 @@ import (
 	"time"
 )
 
+func AbortedSignal() *AbortSignal { s := NewAbortSignal(); s.Abort(); return s }
+
 func TestAbortSignalAlreadyAbortedAndAny(t *testing.T) {
 	already := AbortedSignal()
 	if !already.IsAborted() {

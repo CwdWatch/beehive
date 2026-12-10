@@ -46,10 +46,6 @@ type ToolExecutionResult struct {
 	Terminate *bool              `json:"terminate,omitempty"`
 }
 
-func TextToolResult(text string) ToolExecutionResult {
-	return ToolExecutionResult{Content: []ToolContentBlock{TextBlock(text)}}
-}
-
 type ExecuteFn func(toolCallID string, params any, signal *AbortSignal, onUpdate func(ToolUpdate)) (ToolExecutionResult, error)
 type PrepareArgumentsFn func(any) any
 
