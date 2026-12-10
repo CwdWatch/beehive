@@ -1,13 +1,11 @@
 package core
 
 import (
-	"bufio"
+	"context"
 	"encoding/json"
 	"fmt"
-	"io"
 	"os"
 	"strconv"
-	"unicode/utf8"
 
 	"github.com/csmoke66/beehive/internal/types"
 )
@@ -22,17 +20,16 @@ type SessionHeaderMetadata struct {
 
 // ReadSessionHeader reads a session header, returning false for invalid or absent files.
 func ReadSessionHeader(path string) (SessionHeaderMetadata, bool) {
-	f, e := os.Open(path)
-	if e != nil {
+	store, err := DefaultTranscripts()
+	if err != nil {
 		return SessionHeaderMetadata{}, false
 	}
-	defer f.Close()
-	line, e := bufio.NewReader(f).ReadBytes('\n')
-	if e != nil && e != io.EOF {
+	line, err := store.Header(context.Background(), SessionIDFromRef(path))
+	if err != nil {
 		return SessionHeaderMetadata{}, false
 	}
 	var h types.SessionHeader
-	if !utf8.Valid(line) || json.Unmarshal(line, &h) != nil {
+	if json.Unmarshal([]byte(line), &h) != nil {
 		return SessionHeaderMetadata{}, false
 	}
 	return SessionHeaderMetadata{ID: h.ID, CWD: h.Cwd, ParentSession: h.ParentSession, RLMDepth: h.RlmDepth}, true

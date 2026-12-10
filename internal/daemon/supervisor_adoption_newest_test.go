@@ -5,7 +5,6 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
-	"time"
 )
 
 func TestOpenSessionAdoptsNewestDescriptor(t *testing.T) {
@@ -16,14 +15,10 @@ func TestOpenSessionAdoptsNewestDescriptor(t *testing.T) {
 		t.Fatal(err)
 	}
 	session := filepath.Join(dir, "session.jsonl")
-	for i, id := range []string{"a-older", "z-newer"} {
+	for _, id := range []string{"a-older", "z-newer"} {
 		path := filepath.Join(s.descriptorDir, id+".json")
 		d := WorkerDescriptor{Version: 2, WorkerID: id, PID: uint64(os.Getpid()), SocketPath: filepath.Join(dir, id+".sock"), SupervisorSocketPath: socket, AuthenticationToken: "token", RootActiveSessionID: id, Lifecycle: "ready", SessionFile: session}
 		if err := PersistWorker(path, d); err != nil {
-			t.Fatal(err)
-		}
-		stamp := time.Unix(int64(100+i), 0)
-		if err := os.Chtimes(path, stamp, stamp); err != nil {
 			t.Fatal(err)
 		}
 		s.registry.Insert(NewResidentWorker(id, d, path))

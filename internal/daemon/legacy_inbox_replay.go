@@ -1,4 +1,4 @@
-package core
+package daemon
 
 import (
 	"bytes"
@@ -9,18 +9,25 @@ import (
 	"strconv"
 	"strings"
 	"unicode/utf8"
+
+	"github.com/csmoke66/beehive/internal/core"
 )
+
+type legacyInboxState struct {
+	Messages []core.InboxMessage
+	NextID   uint64
+}
 
 type legacyInbox struct {
 	journal    string
-	state      inboxState
+	state      legacyInboxState
 	persistErr string
 	readable   bool
 }
 
-// ReadLegacySessionInbox reads the last unread messages without modifying the legacy journal.
-func ReadLegacySessionInbox(dir string) ([]InboxMessage, error) {
-	inbox := &legacyInbox{journal: filepath.Join(dir, InboxJournalFile), readable: true}
+// readLegacySessionInbox reads the last unread messages without modifying the legacy journal.
+func readLegacySessionInbox(dir string) ([]core.InboxMessage, error) {
+	inbox := &legacyInbox{journal: filepath.Join(dir, core.InboxJournalFile), readable: true}
 	inbox.replay()
 	if !inbox.readable {
 		return nil, fmt.Errorf("legacy inbox journal %s is unreadable", inbox.journal)
@@ -109,16 +116,12 @@ func (s *legacyInbox) replay() {
 				s.readable = false
 				continue
 			}
-			var message InboxMessage
+			var message core.InboxMessage
 			decoder := json.NewDecoder(bytes.NewReader(cleaned))
 			decoder.UseNumber()
 			if decoder.Decode(&message) != nil {
 				s.readable = false
 				continue
-			}
-			if raw, ok := fields["meta"]; ok {
-				message.metaRaw = raw
-				message.metaSnapshot, _ = json.Marshal(message.Meta)
 			}
 			s.state.Messages = append(s.state.Messages, message)
 			id := message.ID

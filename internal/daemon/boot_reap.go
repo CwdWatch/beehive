@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"github.com/csmoke66/beehive/internal/workerdescriptors"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -318,18 +319,12 @@ func ReapPredecessorWorkers(ctx context.Context, socketPath string, protected ma
 func ProtectedWorkerPIDs(agentDir, socketPath string) map[uint32]struct{} {
 	protected := map[uint32]struct{}{}
 	descriptorDir := filepath.Join(agentDir, "daemon-workers", HashKey(socketPath, 12))
-	rows, err := os.ReadDir(descriptorDir)
+	rows, err := workerdescriptors.List(agentDir, filepath.Base(descriptorDir))
 	if err != nil {
 		return protected
 	}
 	for _, row := range rows {
-		if filepath.Ext(row.Name()) != ".json" {
-			continue
-		}
-		data, err := os.ReadFile(filepath.Join(descriptorDir, row.Name()))
-		if err != nil {
-			continue
-		}
+		data := row.Payload
 		var d struct {
 			Version uint32 `json:"version"`
 			PID     uint32 `json:"pid"`

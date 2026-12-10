@@ -4,13 +4,13 @@ import (
 	"encoding/json"
 	"fmt"
 	"os"
-	"path/filepath"
 	"sort"
 	"strings"
 	"time"
 
 	"github.com/csmoke66/beehive/internal/core"
 	"github.com/csmoke66/beehive/internal/types"
+	"github.com/csmoke66/beehive/internal/workerdescriptors"
 )
 
 const shutdownConvergenceTimeout = 10 * time.Second
@@ -73,33 +73,20 @@ func removeSocketFile(socketPath string) bool {
 // findAllTrackedWorkers accepts only valid persisted descriptors. Missing or
 // malformed records are never treated as permission to signal a process.
 func findAllTrackedWorkers(agentDir string) []TrackedWorker {
-	root := filepath.Join(agentDir, "daemon-workers")
-	dirs, e := os.ReadDir(root)
-	if e != nil {
+	rows, err := workerdescriptors.List(agentDir, "")
+	if err != nil {
 		return nil
 	}
 	var workers []TrackedWorker
-	for _, dir := range dirs {
-		if !dir.IsDir() {
-			continue
-		}
-		files, e := os.ReadDir(filepath.Join(root, dir.Name()))
-		if e != nil {
-			continue
-		}
-		for _, file := range files {
-			if file.IsDir() || !strings.HasSuffix(file.Name(), ".json") {
-				continue
-			}
-			if w, ok := readTrackedWorker(filepath.Join(root, dir.Name(), file.Name())); ok {
-				workers = append(workers, w)
-			}
+	for _, row := range rows {
+		if w, ok := readTrackedWorker(row.Path); ok {
+			workers = append(workers, w)
 		}
 	}
 	return workers
 }
 func readTrackedWorker(path string) (TrackedWorker, bool) {
-	b, e := os.ReadFile(path)
+	b, e := workerdescriptors.Read(path)
 	if e != nil {
 		return TrackedWorker{}, false
 	}
@@ -127,7 +114,7 @@ func forceStopTrackedWorkers(supervisorSocketPath, agentDir string) []string {
 			continue
 		}
 		_ = removeSocketFile(w.WorkerSocketPath)
-		_ = os.Remove(w.DescriptorPath)
+		_ = workerdescriptors.Delete(w.DescriptorPath)
 		_ = os.Remove(w.RecoveryJournalPath)
 	}
 	return failures

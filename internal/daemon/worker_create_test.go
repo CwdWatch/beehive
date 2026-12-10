@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/csmoke66/beehive/internal/core"
+	"github.com/csmoke66/beehive/internal/db"
 	"github.com/csmoke66/beehive/internal/types"
 )
 
@@ -277,10 +278,11 @@ func TestWorkerCreatePublishesChildFamilyIdentity(t *testing.T) {
 func TestReseedCreateRLMChildrenFromLiveLedger(t *testing.T) {
 	agentDir, sessionsDir := t.TempDir(), t.TempDir()
 	socket := filepath.Join(agentDir, "supervisor.sock")
-	if err := os.MkdirAll(DescriptorDir(agentDir, socket), 0o700); err != nil {
+	database, err := db.OpenHome(agentDir)
+	if err != nil {
 		t.Fatal(err)
 	}
-	if err := PersistSupervisorConfig(filepath.Join(DescriptorDir(agentDir, socket), SupervisorConfigFileName), PersistedSupervisorConfig{Version: 1, SocketPath: socket, DefaultSessionDir: &sessionsDir}); err != nil {
+	if _, err := database.Exec(`INSERT INTO supervisor_configs(socket_path, default_session_dir) VALUES (?, ?)`, socket, sessionsDir); err != nil {
 		t.Fatal(err)
 	}
 	parentFile, childFile := filepath.Join(sessionsDir, "parent.jsonl"), filepath.Join(sessionsDir, "child-a.jsonl")
@@ -291,7 +293,7 @@ func TestReseedCreateRLMChildrenFromLiveLedger(t *testing.T) {
 	if err := ledger.Append(map[string]any{"op": "spawn", "childId": "sub-b", "parent": parentFile, "child": filepath.Join(sessionsDir, "child-b.jsonl"), "depth": 1, "name": "finished", "at": "now"}); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := WriteRLMSubagentDisplay(RLMSubagentDisplayEntry{Type: "rlm_subagent", ChildID: "sub-a", SessionName: "worker", SessionDir: sessionsDir, SessionFile: childFile, Status: "running"}); err != nil {
+	if _, err := WriteRLMSubagentDisplay(agentDir, RLMSubagentDisplayEntry{Type: "rlm_subagent", ChildID: "sub-a", SessionName: "worker", SessionDir: sessionsDir, SessionFile: childFile, Status: "running"}); err != nil {
 		t.Fatal(err)
 	}
 	engine := &AgentSessionEngine{config: AgentEngineConfig{AgentDir: agentDir, SupervisorLink: &SupervisorLinkConfig{SocketPath: socket}}, children: NewSupervisorChildSessions(nil, "", "", "")}

@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/csmoke66/beehive/internal/workerdescriptors"
 	"os"
 	"path/filepath"
 	"time"
@@ -215,7 +216,7 @@ func (operations supervisorWorkerLaunchOperations) AbandonLaunch(ctx context.Con
 		}
 	}
 	operations.supervisor.RemoveWorker(ctx, resident)
-	if err := os.Remove(resident.DescriptorPath); err != nil && !errors.Is(err, os.ErrNotExist) {
+	if err := workerdescriptors.Delete(resident.DescriptorPath); err != nil && !errors.Is(err, os.ErrNotExist) {
 		operations.supervisor.logLine(fmt.Sprintf("failed to remove abandoned worker descriptor %s: %v", resident.DescriptorPath, err))
 	}
 }

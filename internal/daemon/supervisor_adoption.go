@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"github.com/csmoke66/beehive/internal/workerdescriptors"
 	"os"
 	"path/filepath"
 	"sync"
@@ -76,8 +77,8 @@ func (s *Supervisor) retireSupersededDescriptors(descriptors []WorkerDescriptor,
 	newest := map[string]int{}
 	modified := make([]time.Time, len(descriptors))
 	for i, descriptor := range descriptors {
-		if info, err := os.Stat(filepath.Join(s.descriptorDir, descriptor.WorkerID+".json")); err == nil {
-			modified[i] = info.ModTime()
+		if when, err := workerdescriptors.Modified(filepath.Join(s.descriptorDir, descriptor.WorkerID+".json")); err == nil {
+			modified[i] = when
 		}
 		if descriptor.SessionFile == "" {
 			continue
@@ -98,7 +99,7 @@ func (s *Supervisor) retireSupersededDescriptors(descriptors []WorkerDescriptor,
 			s.logLine(err.Error())
 		}
 		path := filepath.Join(s.descriptorDir, descriptor.WorkerID+".json")
-		if err := os.Remove(path); err != nil && !os.IsNotExist(err) {
+		if err := workerdescriptors.Delete(path); err != nil && !os.IsNotExist(err) {
 			s.logLine(fmt.Sprintf("could not retire superseded descriptor %s: %v", path, err))
 		}
 		counts[AdoptionSkippedIdle].Add(1)
@@ -408,7 +409,7 @@ func (s *Supervisor) HandleWorkerRegister(ctx context.Context, commandID, typeNa
 
 func (s *Supervisor) adoptRegisteredWorker(ctx context.Context, registration WorkerRegistration, token string) (*ResidentWorker, error) {
 	path := filepath.Join(s.descriptorDir, registration.ActiveSessionID+".json")
-	raw, err := os.ReadFile(path)
+	raw, err := workerdescriptors.Read(path)
 	if os.IsNotExist(err) {
 		return nil, fmt.Errorf("%s: %s", UnknownSessionWorkerPrefix, registration.ActiveSessionID)
 	}

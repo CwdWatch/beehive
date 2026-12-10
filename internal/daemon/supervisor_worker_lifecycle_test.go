@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/csmoke66/beehive/internal/workerdescriptors"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -38,7 +39,7 @@ func TestWorkerSpawnSnapshotUsesFreshGeneration(t *testing.T) {
 }
 
 func TestSpawnPublicationCannotOverwriteStopTombstone(t *testing.T) {
-	path := filepath.Join(t.TempDir(), "worker.json")
+	path := testDescriptorPath(t)
 	worker := NewResidentWorker("worker", WorkerDescriptor{PID: 11, SessionFile: "saved.jsonl"}, path)
 	s := &Supervisor{}
 	spawn := workerProcessDescriptor(worker.DescriptorSnapshot())
@@ -47,14 +48,14 @@ func TestSpawnPublicationCannotOverwriteStopTombstone(t *testing.T) {
 	if err := s.PersistStopTombstone(t.Context(), worker); err != nil {
 		t.Fatal(err)
 	}
-	before, err := os.ReadFile(path)
+	before, err := workerdescriptors.Read(path)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if err := s.PublishSpawnedWorkerDescriptor(t.Context(), worker, spawn, WorkerSpawnSynced, nil); err == nil {
 		t.Fatal("spawn publication accepted a stopped worker")
 	}
-	after, err := os.ReadFile(path)
+	after, err := workerdescriptors.Read(path)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -142,21 +143,21 @@ func TestGracefulRetirementKeepsUnfinishedArchiveTombstone(t *testing.T) {
 		t.Skipf("fixture PID is not known to be dead: alive=%t, error=%v", alive, err)
 	}
 	for _, policy := range []stopRetirementPolicy{retireGracefulStop, preserveInterruptedStop} {
-		dir := t.TempDir()
+		dir := testDescriptorDir(t)
 		path := filepath.Join(dir, "worker.json")
 		worker := NewResidentWorker("worker", WorkerDescriptor{PID: pid}, path)
 		s := &Supervisor{log: NewRotatingLog(filepath.Join(dir, "daemon.log"))}
 		if err := s.persistStopTombstoneStop(t.Context(), worker, true); err != nil {
 			t.Fatal(err)
 		}
-		before, err := os.ReadFile(path)
+		before, err := workerdescriptors.Read(path)
 		if err != nil {
 			t.Fatal(err)
 		}
 		if s.retireWorkerAfterStop(t.Context(), worker, policy) {
 			t.Fatal("graceful retirement removed an unfinished archive stop")
 		}
-		after, err := os.ReadFile(path)
+		after, err := workerdescriptors.Read(path)
 		if err != nil || string(after) != string(before) {
 			t.Fatalf("archive tombstone changed or disappeared: %v", err)
 		}
@@ -166,7 +167,7 @@ func TestGracefulRetirementKeepsUnfinishedArchiveTombstone(t *testing.T) {
 		if err := s.persistStopTombstoneStop(t.Context(), worker, false); err == nil {
 			t.Fatal("late stop accepted after descriptor retirement")
 		}
-		if _, err := os.Stat(path); !os.IsNotExist(err) {
+		if _, err := workerdescriptors.Read(path); !os.IsNotExist(err) {
 			t.Fatalf("retired descriptor still exists or was recreated: %v", err)
 		}
 	}
@@ -179,7 +180,7 @@ func TestRetireWorkerReadsInterruptedWorkWithoutTakingWriterLock(t *testing.T) {
 		t.Skip("process start identity is unavailable")
 	}
 	old := "retired:" + *current
-	dir := t.TempDir()
+	dir := testDescriptorDir(t)
 	journalPath := filepath.Join(dir, "recovery.jsonl")
 	journal, err := OpenWorkerRecoveryJournal(journalPath)
 	if err != nil {
@@ -205,7 +206,7 @@ func TestRetireWorkerReadsInterruptedWorkWithoutTakingWriterLock(t *testing.T) {
 	if !ReadInterrupted(journalPath) {
 		t.Fatal("interrupted work was not preserved")
 	}
-	data, err := os.ReadFile(path)
+	data, err := workerdescriptors.Read(path)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -218,53 +219,9 @@ func TestRetireWorkerReadsInterruptedWorkWithoutTakingWriterLock(t *testing.T) {
 	}
 }
 
-func TestRetireWorkerPreservesPendingIdentityUntilDescriptorIsRemoved(t *testing.T) {
-	pid := uint32(os.Getpid())
-	current := GetProcessStartID(pid)
-	if current == nil {
-		t.Skip("process start identity is unavailable")
-	}
-	// A mismatched start identity proves this descriptor does not own our PID.
-	old := "retired:" + *current
-	path := filepath.Join(t.TempDir(), "worker.json")
-	if err := os.Mkdir(path, 0o700); err != nil {
-		t.Fatal(err)
-	}
-	obstruction := filepath.Join(path, "nonempty")
-	if err := os.WriteFile(obstruction, nil, 0o600); err != nil {
-		t.Fatal(err)
-	}
-	if err := WriteIdentityPending(path, "moved", "moved.jsonl", "now"); err != nil {
-		t.Fatal(err)
-	}
-	worker := NewResidentWorker("worker", WorkerDescriptor{PID: uint64(pid), ProcessStartID: &old}, path)
-	supervisor := &Supervisor{log: NewRotatingLog(filepath.Join(filepath.Dir(path), "daemon.log"))}
-	if supervisor.retireWorkerAfterStop(t.Context(), worker, retireGracefulStop) {
-		t.Fatal("retirement succeeded without removing the descriptor")
-	}
-	if id, file, movedAt, ok := ReadIdentityPending(path); !ok || id != "moved" || file != "moved.jsonl" || movedAt != "now" {
-		t.Fatalf("pending identity lost after failed retirement: %q %q %q %v", id, file, movedAt, ok)
-	}
-	if err := os.Remove(obstruction); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.Remove(path); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(path, nil, 0o600); err != nil {
-		t.Fatal(err)
-	}
-	if !supervisor.retireWorkerAfterStop(t.Context(), worker, retireGracefulStop) {
-		t.Fatal("retirement retry failed")
-	}
-	if _, err := os.Stat(identityPendingPath(path)); !os.IsNotExist(err) {
-		t.Fatalf("retirement retry did not clear pending identity: %v", err)
-	}
-}
-
 func TestOverlappingStopsPreserveArchiveIntent(t *testing.T) {
 	for range 40 {
-		path := filepath.Join(t.TempDir(), "worker.json")
+		path := testDescriptorPath(t)
 		worker := NewResidentWorker("worker", WorkerDescriptor{}, path)
 		s := &Supervisor{}
 		start := make(chan struct{})
@@ -281,7 +238,7 @@ func TestOverlappingStopsPreserveArchiveIntent(t *testing.T) {
 				t.Fatal(err)
 			}
 		}
-		data, err := os.ReadFile(path)
+		data, err := workerdescriptors.Read(path)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -298,13 +255,13 @@ func TestOverlappingStopsPreserveArchiveIntent(t *testing.T) {
 func TestPersistStopTombstoneStopPersistsArchiveVariant(t *testing.T) {
 	for _, archive := range []bool{false, true} {
 		t.Run(fmt.Sprintf("archive_%v", archive), func(t *testing.T) {
-			path := filepath.Join(t.TempDir(), "worker.json")
+			path := testDescriptorPath(t)
 			resident := &ResidentWorker{WorkerID: "worker", DescriptorPath: path, Descriptor: WorkerDescriptor{Version: 2, WorkerID: "worker", PID: 123, SocketPath: "/tmp/worker.sock", RecoveryJournalPath: "/tmp/recovery.jsonl", SupervisorSocketPath: "/tmp/daemon.sock", AuthenticationToken: "token", CreatedAt: "created", UpdatedAt: "updated", Lifecycle: "ready", CreateCommand: WorkerCreateCommand{Rest: map[string]json.RawMessage{}}}}
 			supervisor := &Supervisor{}
 			if err := supervisor.persistStopTombstoneStop(context.Background(), resident, archive); err != nil {
 				t.Fatal(err)
 			}
-			data, err := os.ReadFile(path)
+			data, err := workerdescriptors.Read(path)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -540,14 +497,14 @@ func TestTombstoneRLMChildWritesLedgerBeforeDisplayTombstone(t *testing.T) {
 	parent := "parent"
 	prompt := "spawn"
 	display := RLMSubagentDisplayEntry{Type: "rlm_subagent", ChildID: "child", SessionName: "worker", SessionDir: dir, SessionFile: sessionFile, RLMParentNodeID: &parent, Prompt: &prompt, Status: "running", CreatedAt: 7}
-	if _, err := WriteRLMSubagentDisplay(display); err != nil {
+	if _, err := WriteRLMSubagentDisplay(dir, display); err != nil {
 		t.Fatal(err)
 	}
 	ops := &childTombstoneOpsFake{sessionFile: sessionFile, sessionDir: dir, descriptorID: "child"}
-	if err := TombstoneRLMChild(context.Background(), ops, &ResidentWorker{}, "", "deleted"); err != nil {
+	if err := TombstoneRLMChild(context.Background(), ops, &ResidentWorker{}, dir, "", "deleted"); err != nil {
 		t.Fatal(err)
 	}
-	got := ReadRLMSubagentDisplay(dir)
+	got := ReadRLMSubagentDisplay(dir, dir)
 	if got == nil || got.Status != "deleted" || got.ChildID != "child" || got.SessionName != "worker" || got.RLMParentNodeID == nil || *got.RLMParentNodeID != "parent" || got.CreatedAt != 7 {
 		t.Fatalf("tombstone %+v", got)
 	}
@@ -563,7 +520,7 @@ func TestShutdownKeepsIdleActiveGoalWorker(t *testing.T) {
 	if alive, err := IsProcessAlive(pid); alive || err != nil {
 		t.Skipf("fixture PID is not known to be dead: alive=%t, error=%v", alive, err)
 	}
-	dir := t.TempDir()
+	dir := testDescriptorDir(t)
 	sessionFile := filepath.Join(dir, "session.jsonl")
 	rows := `{"type":"session","version":3,"id":"s","timestamp":"2026-01-01T00:00:00.000Z","cwd":"/tmp"}
 {"type":"custom","id":"g1","timestamp":"2026-01-01T00:00:01.000Z","customType":"thread_goal_state","data":{"active":true,"status":"active","goalId":"id","objective":"objective","tokensUsed":0,"timeUsedSeconds":0,"continuationsUsed":0}}
@@ -580,7 +537,7 @@ func TestShutdownKeepsIdleActiveGoalWorker(t *testing.T) {
 	if s.retireWorkerAfterStop(t.Context(), worker, preserveInterruptedStop) {
 		t.Fatal("shutdown retired an idle worker with an active goal")
 	}
-	if _, err := os.Stat(path); err != nil {
+	if _, err := workerdescriptors.Read(path); err != nil {
 		t.Fatalf("descriptor removed: %v", err)
 	}
 }

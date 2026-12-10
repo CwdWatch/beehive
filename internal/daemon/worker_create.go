@@ -4,9 +4,9 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"math"
-	"os"
 	"path/filepath"
 	"reflect"
 	"slices"
@@ -243,10 +243,10 @@ func (w *Worker) HandleCreate(ctx context.Context, payload json.RawMessage) Daem
 	if !request.NoSession {
 		path := ""
 		if request.SessionPath != nil {
-			path = *request.SessionPath
+			path = core.SessionIDFromRef(*request.SessionPath)
 		} else {
 			newID = newSessionID()
-			path = filepath.Join(request.SessionDir, SessionFileName(newID))
+			path = newID
 		}
 		lease, err = AcquireRuntimeSessionLease(path, w.Config.AgentDir)
 		if err != nil {
@@ -267,17 +267,10 @@ func (w *Worker) HandleCreate(ctx context.Context, payload json.RawMessage) Daem
 	var store *SessionFile
 	opened := false
 	if request.SessionPath != nil && !request.NoSession {
-		if info, err := os.Stat(*request.SessionPath); err == nil {
-			if !info.Mode().IsRegular() {
-				return responseFailure(nil, command, fmt.Sprintf("Saved session path is not a regular file: %s", *request.SessionPath), nil)
-			}
-			core.RepairSessionJSONLDamage(*request.SessionPath)
-			store, err = OpenSessionFileWindowed(*request.SessionPath)
-			if err != nil {
-				return responseFailure(nil, command, err.Error(), nil)
-			}
+		store, err = OpenSessionFileWindowed(core.SessionIDFromRef(*request.SessionPath))
+		if err == nil {
 			opened = true
-		} else if !os.IsNotExist(err) {
+		} else if !errors.Is(err, core.ErrNoTranscript) {
 			return responseFailure(nil, command, err.Error(), nil)
 		}
 	}
@@ -289,9 +282,10 @@ func (w *Worker) HandleCreate(ctx context.Context, payload json.RawMessage) Daem
 		if !request.NoSession {
 			path := ""
 			if request.SessionPath != nil {
-				path = *request.SessionPath
+				path = core.SessionIDFromRef(*request.SessionPath)
+				store.Header.ID = path
 			} else {
-				path = filepath.Join(request.SessionDir, SessionFileName(store.SessionID()))
+				path = store.SessionID()
 			}
 			store.Path = path
 			if err := store.Rewrite(); err != nil {
@@ -756,7 +750,7 @@ func reseedCreateRLMChildren(engine *AgentSessionEngine, parentFile string) {
 		if sessionID == "" {
 			continue
 		}
-		display := ReadRLMSubagentDisplay(filepath.Dir(childFile))
+		display := ReadRLMSubagentDisplay(engine.config.AgentDir, filepath.Dir(childFile))
 		if display != nil && display.ChildID != edge.ChildID {
 			display = nil
 		}
