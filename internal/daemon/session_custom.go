@@ -414,12 +414,15 @@ func restoredActionToQueueItem(action, payload map[string]any) RestoredSessionAc
 // typed result. RunRefinement and the generation-scoped emitters are the expected worker
 // hooks corresponding to the Rust session engine and event pump.
 func (w *Worker) refinementOrigin() *RefinementOrigin {
-	w.lockCore()
-	defer w.unlockCore()
-	if w.Core == nil || w.Core.Store == nil {
+	snapshot := w.coreSnapshot()
+	if snapshot == nil {
 		return nil
 	}
-	return &RefinementOrigin{SessionID: w.Core.Store.SessionID(), Generation: w.Core.Generation}
+	store := snapshot.storeSnapshot()
+	if store == nil {
+		return nil
+	}
+	return &RefinementOrigin{SessionID: store.SessionID, Generation: snapshot.Generation}
 }
 
 func (w *Worker) emitRefinementRowForGeneration(origin *RefinementOrigin, row map[string]any) {
