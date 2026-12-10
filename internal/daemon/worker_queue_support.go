@@ -1,6 +1,7 @@
 package daemon
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"time"
@@ -110,20 +111,39 @@ func (w *Worker) WithdrawDrainedInboxNotice(engine *AgentSessionEngine, inbox *c
 
 // AdmitAutonomousFollowUp admits a held autonomous continuation behind the
 // current turn and journals it before waking the serial runner.
-func (w *Worker) AdmitAutonomousFollowUp(text string) {
+func (w *Worker) AdmitAutonomousFollowUp(text string) error {
+	if w == nil {
+		return fmt.Errorf("worker is unavailable")
+	}
+	return w.admitAutonomousFollowUp(w.replacementGeneration.Load(), text)
+}
+
+func (w *Worker) admitAutonomousFollowUp(generation uint64, text string) error {
 	if w == nil || w.Core == nil {
-		return
+		return fmt.Errorf("worker is unavailable")
+	}
+	if err := w.lockEngineAdmission(generation); err != nil {
+		return err
 	}
 	w.lockCore()
 	w.Core.setQueue(LaneFollowUp, append(w.Core.followUpItems(), QueuedItem{Message: text, Priority: PriorityBackground, QueueKey: inboxStringPtr(AutonomousQueueKey), Policy: TurnInjected}))
 	w.unlockCore()
+	w.recoveryMu.Unlock()
 	w.checkpointQueueRecovery(QueueCheckpoint{Admitted: true, Operation: "follow_up_queued"})
 	w.notifyInboxWork()
+	return nil
 }
 
 // AdmitKernelNotice routes detached completion rows through steering. Busy
 // sessions expose the row; an idle session receives an injected turn.
 func (w *Worker) AdmitKernelNotice(notice core.KernelNotice, closed func() bool) error {
+	if w == nil {
+		return fmt.Errorf("worker is unavailable")
+	}
+	return w.admitKernelNotice(w.replacementGeneration.Load(), notice, closed)
+}
+
+func (w *Worker) admitKernelNotice(generation uint64, notice core.KernelNotice, closed func() bool) error {
 	if w == nil || w.Core == nil || closed != nil && closed() {
 		return nil
 	}
@@ -132,7 +152,9 @@ func (w *Worker) AdmitKernelNotice(notice core.KernelNotice, closed func() bool)
 	if err != nil {
 		return err
 	}
-	w.recoveryMu.Lock()
+	if err := w.lockEngineAdmission(generation); err != nil {
+		return err
+	}
 	w.lockCore()
 	if closed != nil && closed() {
 		w.unlockCore()
@@ -166,6 +188,13 @@ func (w *Worker) AdmitKernelNotice(notice core.KernelNotice, closed func() bool)
 // AdmitGoalFollowUp queues a goal continuation. Budget-limit work is steering;
 // ordinary continuation work follows the current turn.
 func (w *Worker) AdmitGoalFollowUp(work GoalTurnEndWork) error {
+	if w == nil {
+		return fmt.Errorf("worker is unavailable")
+	}
+	return w.admitGoalFollowUp(w.replacementGeneration.Load(), work)
+}
+
+func (w *Worker) admitGoalFollowUp(generation uint64, work GoalTurnEndWork) error {
 	if w == nil || w.Core == nil {
 		return fmt.Errorf("worker unavailable for goal continuation")
 	}
@@ -182,7 +211,9 @@ func (w *Worker) AdmitGoalFollowUp(work GoalTurnEndWork) error {
 		return err
 	}
 	item := QueuedItem{Message: message, Priority: PriorityBackground, CustomMessage: cloneRaw(work.Request.CustomMessage), Images: parsePromptImages(imagePayload), Policy: TurnInjected}
-	w.recoveryMu.Lock()
+	if err := w.lockEngineAdmission(generation); err != nil {
+		return err
+	}
 	w.lockCore()
 	_, err = w.acceptQueueInputLocked(&item, lane)
 	if err != nil {
@@ -322,11 +353,30 @@ func (w *Worker) AdmitInboxNotice(inbox *core.SessionInbox, engine *AgentSession
 }
 
 func (w *Worker) admitInboxNotice(engine *AgentSessionEngine, inbox *core.SessionInbox, notice core.InboxNotice, lane Lane, closed func() bool, withoutWake bool) (bool, error) {
+	return w.admitInboxNoticeForGeneration(engine, inbox, notice, lane, closed, withoutWake, nil)
+}
+
+func (w *Worker) admitInboxNoticeForGeneration(engine *AgentSessionEngine, inbox *core.SessionInbox, notice core.InboxNotice, lane Lane, closed func() bool, withoutWake bool, generation *uint64) (bool, error) {
 	if w == nil || w.Core == nil || inbox == nil || engine == nil {
 		return false, fmt.Errorf("Target session is closed")
 	}
-	w.recoveryMu.Lock()
+	var waited bool
+	var err error
+	if generation != nil {
+		err = w.lockEngineAdmission(*generation)
+	} else {
+		waited, err = w.lockAdmissionRecovery(context.Background())
+	}
+	if err != nil {
+		return false, err
+	}
 	defer w.recoveryMu.Unlock()
+	if waited {
+		inbox = engine.Inbox()
+		if inbox == nil {
+			return false, fmt.Errorf("Target session is closed")
+		}
+	}
 	var journal *WorkerRecoveryJournal
 	if w.recoveryJournalReady {
 		journal, _ = w.recoveryJournalLocked()
@@ -484,7 +534,21 @@ func (w *Worker) AdmitClosedSessionInboxNotice(inbox *core.SessionInbox, engine 
 	if w == nil || w.Core == nil || inbox == nil || engine == nil {
 		return false, fmt.Errorf("Target session is closed")
 	}
-	w.recoveryMu.Lock()
+	waited, err := w.lockAdmissionRecovery(context.Background())
+	if err != nil {
+		return false, err
+	}
+	if waited {
+		inbox = engine.Inbox()
+		if inbox == nil {
+			w.recoveryMu.Unlock()
+			return false, fmt.Errorf("Target session is closed")
+		}
+		if !engine.SessionIsClosed() {
+			w.recoveryMu.Unlock()
+			return w.admitInboxNotice(engine, inbox, notice, LaneFollowUp, engine.SessionIsClosed, true)
+		}
+	}
 	defer w.recoveryMu.Unlock()
 	w.lockCore()
 	defer w.unlockCore()
@@ -532,10 +596,19 @@ func (w *Worker) AdmitInboxNoticeWithoutWake(inbox *core.SessionInbox, engine *A
 // WithdrawBashCompletion retracts only the matching queued completion and its
 // durable inbox record; pid alone is insufficient because processes are reused.
 func (w *Worker) WithdrawBashCompletion(inbox *core.SessionInbox, engine *AgentSessionEngine, notice core.BashConsumedNotice) error {
+	if w == nil {
+		return nil
+	}
+	return w.withdrawBashCompletion(w.replacementGeneration.Load(), inbox, engine, notice)
+}
+
+func (w *Worker) withdrawBashCompletion(generation uint64, inbox *core.SessionInbox, engine *AgentSessionEngine, notice core.BashConsumedNotice) error {
 	if w == nil || w.Core == nil {
 		return nil
 	}
-	w.recoveryMu.Lock()
+	if err := w.lockEngineAdmission(generation); err != nil {
+		return err
+	}
 	defer w.recoveryMu.Unlock()
 	var journal *WorkerRecoveryJournal
 	if w.recoveryJournalReady {

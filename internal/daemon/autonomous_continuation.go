@@ -2,6 +2,7 @@ package daemon
 
 import (
 	"context"
+	"log"
 	"strings"
 	"sync"
 	"time"
@@ -16,6 +17,7 @@ const AutonomousContinuationQueueKey = "autonomous:continuation"
 type AutonomousContinuationGate struct {
 	mu             sync.Mutex
 	held           string
+	heldAdmission  func(string)
 	heldMessage    agent.AssistantMessage
 	awaitsWork     bool
 	backgroundBash func() int
@@ -41,7 +43,7 @@ func (g *AutonomousContinuationGate) SetBackgroundBashProbe(probe func() int) {
 func (g *AutonomousContinuationGate) Hold(text string) bool {
 	g.mu.Lock()
 	if g.backgroundBash != nil && g.backgroundBash() > 0 {
-		g.held, g.awaitsWork = text, true
+		g.held, g.heldAdmission, g.awaitsWork = text, g.admit, true
 		g.mu.Unlock()
 		return false
 	}
@@ -60,8 +62,8 @@ func (g *AutonomousContinuationGate) WorkSettled() bool {
 		g.mu.Unlock()
 		return false
 	}
-	text, admit := g.held, g.admit
-	g.held, g.awaitsWork = "", false
+	text, admit := g.held, g.heldAdmission
+	g.held, g.heldAdmission, g.awaitsWork = "", nil, false
 	g.mu.Unlock()
 	if admit != nil {
 		admit(text)
@@ -69,35 +71,33 @@ func (g *AutonomousContinuationGate) WorkSettled() bool {
 	return true
 }
 
-// HoldRLM defers the next continuation until descendants and background shells settle.
-func (g *AutonomousContinuationGate) HoldRLM(message agent.AssistantMessage) {
+func (g *AutonomousContinuationGate) holdRLM(message agent.AssistantMessage, admit func(string)) {
 	g.mu.Lock()
-	g.heldMessage, g.awaitsWork = message, true
+	g.heldMessage, g.heldAdmission, g.awaitsWork = message, admit, true
 	g.mu.Unlock()
 }
 
-// HoldThreshold retains text until the compaction boundary is finished.
-func (g *AutonomousContinuationGate) HoldThreshold(text string) {
+func (g *AutonomousContinuationGate) holdThreshold(text string, admit func(string)) {
 	g.mu.Lock()
-	g.held, g.awaitsWork = text, true
+	g.held, g.heldAdmission, g.awaitsWork = text, admit, true
 	g.mu.Unlock()
 }
 
-func (g *AutonomousContinuationGate) takeOwed() (agent.AssistantMessage, string, bool) {
+func (g *AutonomousContinuationGate) takeOwed() (agent.AssistantMessage, string, func(string), bool) {
 	g.mu.Lock()
 	defer g.mu.Unlock()
 	if !g.awaitsWork {
-		return agent.AssistantMessage{}, "", false
+		return agent.AssistantMessage{}, "", nil, false
 	}
-	message, text := g.heldMessage, g.held
-	g.heldMessage, g.held, g.awaitsWork = agent.AssistantMessage{}, "", false
-	return message, text, true
+	message, text, admit := g.heldMessage, g.held, g.heldAdmission
+	g.heldMessage, g.held, g.heldAdmission, g.awaitsWork = agent.AssistantMessage{}, "", nil, false
+	return message, text, admit, true
 }
 
 // Clear withdraws held work and purges any already queued continuation.
 func (g *AutonomousContinuationGate) Clear() {
 	g.mu.Lock()
-	g.held, g.awaitsWork = "", false
+	g.held, g.heldAdmission, g.awaitsWork = "", nil, false
 	purge := g.purge
 	g.mu.Unlock()
 	if purge != nil {
@@ -118,15 +118,19 @@ func (e *AgentSessionEngine) InstallAutonomousContinuationHook(a *agent.Agent) {
 	if a == nil {
 		return
 	}
-	e.autonomousContinuation.SetHooks(func(text string) {
-		if e.WorkerCallbacks().AutonomousAdmission != nil {
-			e.AdmitAutonomous(text)
+	callbacks := e.WorkerCallbacks()
+	originAdmission := func(text string) {
+		if callbacks.AutonomousAdmission != nil {
+			if err := callbacks.AutonomousAdmission(text); err != nil {
+				log.Printf("autonomous continuation rejected: %v", err)
+			}
 			return
 		}
 		a.FollowUp(agent.AgentMessageBatch{Messages: []agent.AgentMessage{autonomousContinuationRow(text)}})
-	}, func() {
-		if e.WorkerCallbacks().AutonomousQueuePurge != nil {
-			e.PurgeAutonomousQueue()
+	}
+	e.autonomousContinuation.SetHooks(originAdmission, func() {
+		if callbacks.AutonomousQueuePurge != nil {
+			callbacks.AutonomousQueuePurge()
 		}
 		a.RemoveQueuedMessages(func(message agent.AgentMessage) bool {
 			if message.User == nil {
@@ -137,6 +141,11 @@ func (e *AgentSessionEngine) InstallAutonomousContinuationHook(a *agent.Agent) {
 		})
 	})
 	a.SetContinuationHook(func(ctx context.Context, turn agent.ShouldStopAfterTurnContext, signal agent.AbortSignal) ([]agent.AgentMessage, error) {
+		if callbacks.SessionValid != nil {
+			if err := callbacks.SessionValid(); err != nil {
+				return nil, err
+			}
+		}
 		if signal.IsAborted() || e.SessionIsClosed() {
 			return nil, nil
 		}
@@ -156,7 +165,7 @@ func (e *AgentSessionEngine) InstallAutonomousContinuationHook(a *agent.Agent) {
 		children := e.HasRunningSubagents()
 		bash := handles.BackgroundBashProbe != nil && handles.BackgroundBashProbe() > 0
 		if children || bash {
-			e.autonomousContinuation.HoldRLM(turn.Message)
+			e.autonomousContinuation.holdRLM(turn.Message, originAdmission)
 			// Settlement may have already retried before the hold was recorded.
 			e.RetryOwedAutonomousContinuation(ctx)
 			return nil, nil
@@ -164,7 +173,7 @@ func (e *AgentSessionEngine) InstallAutonomousContinuationHook(a *agent.Agent) {
 		if handles.AutonomousBoundary.Session != nil && handles.AutonomousBoundary.Session.Session != nil {
 			if model, err := e.SessionModel(); err == nil && handles.AutonomousBoundary.Session.Session.AutoCompactionDue(model) {
 				if text := e.autonomousFollowUp(ctx, turn.Message); text != "" {
-					e.autonomousContinuation.HoldThreshold(text)
+					e.autonomousContinuation.holdThreshold(text, originAdmission)
 				}
 				return nil, nil
 			}
@@ -189,7 +198,7 @@ func (e *AgentSessionEngine) RetryOwedAutonomousContinuation(ctx context.Context
 	if handles.Session != nil && handles.Session.GoalOwnsContinuationWakeup() {
 		return false
 	}
-	message, text, ok := e.autonomousContinuation.takeOwed()
+	message, text, admit, ok := e.autonomousContinuation.takeOwed()
 	if !ok {
 		return false
 	}
@@ -199,9 +208,6 @@ func (e *AgentSessionEngine) RetryOwedAutonomousContinuation(ctx context.Context
 	if text == "" {
 		return false
 	}
-	e.autonomousContinuation.mu.Lock()
-	admit := e.autonomousContinuation.admit
-	e.autonomousContinuation.mu.Unlock()
 	if admit != nil {
 		admit(text)
 	}

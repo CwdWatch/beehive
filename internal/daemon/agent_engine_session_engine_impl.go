@@ -125,7 +125,8 @@ func (e *AgentSessionEngine) RunPrompt(ctx context.Context, request PromptReques
 }
 
 // runPromptInner forwards one model turn to the bound core session.
-func (e *AgentSessionEngine) runPromptInner(ctx context.Context, admission TurnAdmission, request PromptRequest, emit func(EngineEvent) bool, episode *promptEpisode) error {
+func (e *AgentSessionEngine) runPromptInner(ctx context.Context, admission TurnAdmission, request PromptRequest, emit func(EngineEvent) bool, episode *promptEpisode) (result error) {
+	goalAdmission := e.captureGoalAdmission()
 	if admission == FreshPrompt && !request.SkipPromptTemplates {
 		if strings.HasPrefix(request.Message, "/skill:") {
 			request.Message = e.ExpandSkillSubmission(ctx, request.Message)
@@ -159,6 +160,7 @@ func (e *AgentSessionEngine) runPromptInner(ctx context.Context, admission TurnA
 	if handles == nil || handles.Session == nil || handles.Session.Session == nil || handles.TurnAgent == nil {
 		return errors.New("session not built")
 	}
+	defer func() { result = errors.Join(result, handles.Session.FlushDeferredGoalRollbacks()) }()
 	live := handles.Session.Session
 	defer emitPluginFailureNotices(live.Plugins, emit)
 	if admission == FreshPrompt && len(request.CustomMessage) == 0 && len(request.Batch) == 0 {
@@ -411,7 +413,7 @@ func (e *AgentSessionEngine) runPromptInner(ctx context.Context, admission TurnA
 				if len(update) > 0 {
 					updatePtr = &update
 				}
-				if err := e.AdmitGoal(GoalTurnEndWork{Request: PromptRequest{Source: "user", CustomMessage: customMessage}, GoalUpdate: updatePtr, BudgetLimit: true}); err != nil {
+				if err := e.admitGoal(GoalTurnEndWork{Request: PromptRequest{Source: "user", CustomMessage: customMessage}, GoalUpdate: updatePtr, BudgetLimit: true}, goalAdmission); err != nil {
 					return err
 				}
 			}
@@ -595,7 +597,7 @@ func (e *AgentSessionEngine) runPromptInner(ctx context.Context, admission TurnA
 				}
 			}
 			blockers := e.refreshGoalContinuationWork()
-			if _, err := e.admitGoalContinuation(ctx, core.ContinuationTriggerTurnEnd, blockers); err != nil {
+			if _, err := e.admitGoalContinuationWith(ctx, core.ContinuationTriggerTurnEnd, blockers, goalAdmission); err != nil {
 				return errors.Join(promptErr, err)
 			}
 		}

@@ -292,6 +292,8 @@ func (w *Worker) HandleWorkerDeliverMessage(payload json.RawMessage) DaemonRespo
 	if err := w.requireCreated(command); err != nil {
 		return responseFailure(nil, command, err.Error(), nil)
 	}
+	w.replacementGate.Lock()
+	defer w.replacementGate.Unlock()
 	delivery, err := ParseAgentDeliveryInput(payload, w.agentMessages.Paused())
 	if err != nil {
 		return responseFailure(nil, command, err.Error(), nil)
@@ -1162,7 +1164,9 @@ func (w *Worker) HandleShutdown(ctx context.Context, payload json.RawMessage) (r
 		wasInterrupted := w.shutdownInterrupted
 		w.shutdownMu.Unlock()
 		var continueTurn bool
-		w.recoveryMu.Lock()
+		if _, err := w.lockAdmissionRecovery(ctx); err != nil {
+			return fail(err.Error())
+		}
 		err := loop.Do(context.Background(), func(core *SessionCore) error {
 			continueTurn = wasInterrupted && !core.TurnCompleted
 			if continueTurn {

@@ -49,8 +49,8 @@ func TestShutdownAfterPickupBeforeTurnCancellationInstallation(t *testing.T) {
 		},
 	}
 	go runner.Run(ctx)
-	if err := w.Enqueue(LaneFollowUp, QueuedItem{Message: "pending", Priority: PriorityHuman, Policy: TurnDirect}); err != nil {
-		t.Fatal(err)
+	if response := w.HandlePrompt(json.RawMessage(`{"message":"pending"}`), false); !response.Success {
+		t.Fatal(response.Error)
 	}
 	select {
 	case <-picked:
@@ -82,7 +82,7 @@ func TestShutdownAfterPickupBeforeTurnCancellationInstallation(t *testing.T) {
 	default:
 	}
 	snapshot := w.Snapshot()
-	if len(snapshot.followUpItems()) != 1 || snapshot.followUpItems()[0].Message != "pending" {
-		t.Fatalf("picked-up prompt not restored: %+v", snapshot.followUpItems())
+	if len(snapshot.steeringItems()) != 1 || snapshot.steeringItems()[0].Message != "pending" {
+		t.Fatalf("picked-up prompt not restored: %+v", snapshot.steeringItems())
 	}
 }

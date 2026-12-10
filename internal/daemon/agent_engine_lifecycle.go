@@ -413,8 +413,7 @@ func (e *AgentSessionEngine) SetRLMProgressNoteEmit(emit core.RlmProgressNoteEmi
 
 // BuildWiring snapshots worker sinks for adoption by a new core session.
 func (e *AgentSessionEngine) BuildWiring() SessionBuildWiring {
-	e.wiringMu.Lock()
-	defer e.wiringMu.Unlock()
+	e.wiringMu.RLock()
 	var semantic *core.SemanticEdgeIdentity
 	if e.semanticIdentity != nil {
 		copy := *e.semanticIdentity
@@ -422,12 +421,15 @@ func (e *AgentSessionEngine) BuildWiring() SessionBuildWiring {
 	}
 	var script *string
 	if e.childScript != nil {
-		v := *e.childScript
-		script = &v
+		value := *e.childScript
+		script = &value
 	}
-	resources := e.CreateResources()
-	scope := e.StartupScope()
-	return SessionBuildWiring{CompactionSummarySink: e.compactionSummarySink, RLMUsageStore: e.rlmUsageStore, ProgressNoteEmit: e.progressNoteEmit, RLMProgressNoteEmit: e.rlmProgressNoteEmit, HostRequestHandlers: e.ExtraHostHandlers(), RLMDepth: e.rlmDepth.Load(), RLMMaxDepth: e.rlmMaxDepth.Load(), FactoryChild: e.factoryChild.Load(), ChildScript: script, SemanticEdges: semantic, Resources: resources, StartupScope: scope}
+	callbacks := e.workerCallbacks
+	wiring := SessionBuildWiring{CompactionSummarySink: e.compactionSummarySink, RLMUsageStore: e.rlmUsageStore, ProgressNoteEmit: e.progressNoteEmit, RLMProgressNoteEmit: e.rlmProgressNoteEmit, RLMDepth: e.rlmDepth.Load(), RLMMaxDepth: e.rlmMaxDepth.Load(), FactoryChild: e.factoryChild.Load(), ChildScript: script, SemanticEdges: semantic}
+	e.wiringMu.RUnlock()
+	wiring.Resources, wiring.StartupScope = e.CreateResources(), e.StartupScope()
+	wiring.HostRequestHandlers = e.extraHostHandlers(callbacks)
+	return wiring
 }
 
 // SessionFile returns the current durable session path snapshot.
@@ -610,15 +612,32 @@ func (e *AgentSessionEngine) FinishPromptContextAdoption(adopted *PromptContextB
 
 // ExtraHostHandlers installs worker operations which must be routed through the supervisor.
 func (e *AgentSessionEngine) ExtraHostHandlers() *core.HostRequestHandlers {
+	return e.extraHostHandlers(e.WorkerCallbacks())
+}
+
+func (e *AgentSessionEngine) extraHostHandlers(callbacks EngineCallbacks) *core.HostRequestHandlers {
 	handlers := &core.HostRequestHandlers{}
-	e.registerExtraHostHandlers(handlers)
+	e.registerExtraHostHandlers(handlers, callbacks)
 	return handlers
 }
 
-func (e *AgentSessionEngine) registerExtraHostHandlers(handlers *core.HostRequestHandlers) {
+func (e *AgentSessionEngine) registerExtraHostHandlers(handlers *core.HostRequestHandlers, callbacks EngineCallbacks) {
 	core.RegisterKernelNoticeHostHandlers(
-		func(notice core.KernelNotice) error { return e.DispatchKernelNotice(notice) },
-		func(notice core.BashConsumedNotice) error { return e.DispatchBashConsumed(notice) },
+		func(notice core.KernelNotice) error {
+			if callbacks.KernelNotice != nil {
+				return callbacks.KernelNotice(notice)
+			}
+			return nil
+		},
+		func(notice core.BashConsumedNotice) error {
+			if callbacks.BashConsumed != nil {
+				if err := callbacks.BashConsumed(notice); err != nil {
+					return err
+				}
+				e.RetryGoalContinuation()
+			}
+			return nil
+		},
 		handlers,
 	)
 	if e.config.SupervisorLink == nil || e.link == nil {

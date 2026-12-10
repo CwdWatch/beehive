@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"log"
 	"time"
 
@@ -38,31 +39,47 @@ func (w *Worker) WaitForSettled(ctx context.Context) error {
 // TeardownForReplacement clears queued work, aborts and settles active work,
 // retires the runtime, then closes its children in that order.
 func (w *Worker) TeardownForReplacement(ctx context.Context) error {
-	if w == nil || w.Core == nil {
+	if w == nil {
 		return errors.New("worker is unavailable")
 	}
+	pause := w.inputPauses.HoldQueuedWorkPause("session_replacement")
+	defer w.releaseQueuedWorkPause(pause)
+	loop, releaseLoop := w.acquireSessionLoop()
+	defer releaseLoop()
 	w.recoveryMu.Lock()
-	w.lockCore()
-	if w.mailbox != nil {
-		var ids []string
-		for _, lane := range [][]QueuedItem{w.Core.steeringItems(), w.Core.followUpItems()} {
+	var ids []string
+	if err := loop.Do(context.Background(), func(core *SessionCore) error {
+		if core == nil {
+			return errors.New("worker is unavailable")
+		}
+		for _, lane := range [][]QueuedItem{core.steeringItems(), core.followUpItems()} {
 			for _, item := range lane {
 				if item.InputID != "" {
 					ids = append(ids, item.InputID)
 				}
 			}
 		}
+		return nil
+	}); err != nil {
+		w.recoveryMu.Unlock()
+		return err
+	}
+	if w.mailbox != nil {
 		if err := w.mailbox.WithdrawMany(ids); err != nil {
-			w.unlockCore()
 			w.recoveryMu.Unlock()
 			return err
 		}
 	}
-	w.Core.setQueues(nil, nil)
-	w.Core.AbortRequested, w.Core.TurnCancelled = true, true
-	close(w.stateChanged)
-	w.stateChanged = make(chan struct{})
-	w.unlockCore()
+	if err := loop.Do(context.Background(), func(core *SessionCore) error {
+		core.setQueues(nil, nil)
+		core.AbortRequested, core.TurnCancelled = true, true
+		close(w.stateChanged)
+		w.stateChanged = make(chan struct{})
+		return nil
+	}); err != nil {
+		w.recoveryMu.Unlock()
+		return err
+	}
 	w.recoveryMu.Unlock()
 	if engine, ok := w.Engine.(interface{ MarkSessionClosed() }); ok {
 		engine.MarkSessionClosed()
@@ -77,6 +94,26 @@ func (w *Worker) TeardownForReplacement(ctx context.Context) error {
 	if err := w.WaitForSettled(ctx); err != nil {
 		return err
 	}
+	if engine, ok := w.Engine.(*AgentSessionEngine); ok {
+		if gate := engine.goalContinuation; gate != nil {
+			gate.mu.Lock()
+			held := gate.held
+			gate.held = nil
+			gate.mu.Unlock()
+			if held != nil {
+				if held.work.DeferRollback != nil {
+					held.work.DeferRollback()
+				} else {
+					ReleaseGoalContinuationHandle(held.work.PendingHandle)
+				}
+			}
+		}
+		if handles := engine.BuiltHandles(); handles != nil && handles.Session != nil {
+			if err := handles.Session.FlushDeferredGoalRollbacks(); err != nil {
+				return fmt.Errorf("flush rejected goal continuations: %w", err)
+			}
+		}
+	}
 	engine, ok := w.Engine.(interface{ TeardownForReplacement(context.Context) error })
 	if !ok {
 		return errors.New("session engine does not support replacement teardown")
@@ -89,6 +126,14 @@ func (w *Worker) TeardownForReplacement(ctx context.Context) error {
 		return errors.New("session engine does not support child close")
 	}
 	return children.CloseRlmChildren(string(ChildCloseReplaced))
+}
+
+func (w *Worker) releaseQueuedWorkPause(pause *QueuedWorkPause) {
+	pause.Close()
+	select {
+	case w.Work <- struct{}{}:
+	default:
+	}
 }
 
 // RebindReplacement refreshes child identity only after runtime state is rebound.

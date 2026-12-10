@@ -144,8 +144,8 @@ func TestStopJoinsTurnCheckpoint(t *testing.T) {
 	if err := w.Start(context.Background()); err != nil {
 		t.Fatal(err)
 	}
-	if err := w.Enqueue(LaneFollowUp, QueuedItem{Message: "test", Priority: PriorityHuman, Policy: TurnDirect}); err != nil {
-		t.Fatal(err)
+	if response := w.HandlePrompt(json.RawMessage(`{"message":"test"}`), false); !response.Success {
+		t.Fatal(response.Error)
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()

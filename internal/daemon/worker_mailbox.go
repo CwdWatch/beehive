@@ -1,14 +1,69 @@
 package daemon
 
 import (
+	"context"
 	"crypto/sha256"
 	"encoding/json"
+	"errors"
 	"fmt"
 
 	"github.com/csmoke66/beehive/internal/core"
 	"github.com/csmoke66/beehive/internal/types"
 	"github.com/google/uuid"
 )
+
+var errSessionReplacing = errors.New("session replacement in progress")
+
+type sessionReplacementState struct {
+	generation uint64
+	done       chan struct{}
+}
+
+// lockAdmissionRecovery waits without worker locks and returns with recoveryMu
+// held. A second overlapping replacement is reported instead of retried again.
+func (w *Worker) lockAdmissionRecovery(ctx context.Context) (bool, error) {
+	waited := false
+	for attempt := 0; attempt < 2; attempt++ {
+		w.recoveryMu.Lock()
+		state := w.replacement.Load()
+		if state == nil {
+			return waited, nil
+		}
+		w.recoveryMu.Unlock()
+		if attempt != 0 {
+			return waited, fmt.Errorf("%w: generation %d", errSessionReplacing, state.generation)
+		}
+		waited = true
+		select {
+		case <-state.done:
+		case <-ctx.Done():
+			return waited, ctx.Err()
+		}
+	}
+	return waited, errSessionReplacing
+}
+
+var errEngineSessionReplaced = errors.New("engine admission belongs to a replaced session")
+
+func (w *Worker) checkEngineAdmissionGeneration(generation uint64) error {
+	if w.replacement.Load() != nil || w.replacementGeneration.Load() != generation {
+		return errEngineSessionReplaced
+	}
+	return nil
+}
+
+// lockEngineAdmission returns with recoveryMu held only for the current session generation.
+func (w *Worker) lockEngineAdmission(generation uint64) error {
+	if err := w.checkEngineAdmissionGeneration(generation); err != nil {
+		return err
+	}
+	w.recoveryMu.Lock()
+	if err := w.checkEngineAdmissionGeneration(generation); err != nil {
+		w.recoveryMu.Unlock()
+		return err
+	}
+	return nil
+}
 
 // openInputMailbox recovers the mailbox before publishing the created session.
 func openInputMailbox(store *SessionFile, steering, followUp []QueuedItem) (*core.Mailbox, []QueuedItem, []QueuedItem, error) {
@@ -273,6 +328,9 @@ func restoreInboxMailbox(mailbox *core.Mailbox, engine *AgentSessionEngine, stor
 
 // acceptInboxInputLocked requires recoveryMu and the core lock.
 func (w *Worker) acceptInboxInputLocked(notice *core.InboxNotice, lane Lane, withoutWake bool) (string, bool, error) {
+	if state := w.replacement.Load(); state != nil {
+		return "", false, fmt.Errorf("%w: generation %d", errSessionReplacing, state.generation)
+	}
 	if w.mailbox == nil {
 		return "", false, nil
 	}
@@ -314,6 +372,9 @@ func (w *Worker) acceptInboxInputLocked(notice *core.InboxNotice, lane Lane, wit
 
 // acceptQueueInputLocked requires recoveryMu and the core lock.
 func (w *Worker) acceptQueueInputLocked(item *QueuedItem, lane Lane) (bool, error) {
+	if state := w.replacement.Load(); state != nil {
+		return false, fmt.Errorf("%w: generation %d", errSessionReplacing, state.generation)
+	}
 	if w.mailbox == nil {
 		return false, nil
 	}

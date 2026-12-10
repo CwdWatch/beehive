@@ -172,6 +172,26 @@ func (s *SessionEngine) RollbackGoalContinuation(decision GoalContinuationDecisi
 	return nil
 }
 
+// DeferGoalContinuationRollback records a rejected mint without waiting for storage.
+func (s *SessionEngine) DeferGoalContinuationRollback(decision GoalContinuationDecision) {
+	s.deferredGoalMu.Lock()
+	s.deferredGoalRollbacks = append(s.deferredGoalRollbacks, decision)
+	s.deferredGoalMu.Unlock()
+}
+
+// FlushDeferredGoalRollbacks persists rejected mints at turn settlement or runtime retirement.
+func (s *SessionEngine) FlushDeferredGoalRollbacks() error {
+	s.deferredGoalMu.Lock()
+	pending := s.deferredGoalRollbacks
+	s.deferredGoalRollbacks = nil
+	s.deferredGoalMu.Unlock()
+	var result error
+	for _, decision := range pending {
+		result = errors.Join(result, s.RollbackGoalContinuation(decision))
+	}
+	return result
+}
+
 // FailGoalForTerminalError records an error stop without ending the goal.
 func (s *SessionEngine) FailGoalForTerminalError(errorMessage, providerFailureKind *string) error {
 	s.goalMu.Lock()

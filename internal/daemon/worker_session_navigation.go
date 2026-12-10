@@ -49,6 +49,23 @@ func (w *Worker) requireCreatedResponse(command string) *DaemonResponse {
 func (w *Worker) runSessionReplacement(ctx context.Context, command string, target *preparedReplacement) DaemonResponse {
 	w.replacementGate.Lock()
 	defer w.replacementGate.Unlock()
+	w.recoveryMu.Lock()
+	previousGeneration := w.replacementGeneration.Load()
+	state := &sessionReplacementState{generation: w.replacementGeneration.Add(1), done: make(chan struct{})}
+	w.replacement.Store(state)
+	w.recoveryMu.Unlock()
+	installed := false
+	defer func() {
+		w.recoveryMu.Lock()
+		if !installed {
+			w.replacementGeneration.Store(previousGeneration)
+		}
+		w.replacement.Store(nil)
+		close(state.done)
+		w.recoveryMu.Unlock()
+	}()
+	pause := w.inputPauses.HoldQueuedWorkPause(command)
+	defer w.releaseQueuedWorkPause(pause)
 	loop, releaseLoop := w.acquireSessionLoop()
 	defer releaseLoop()
 	fail := func(err error) DaemonResponse {
@@ -126,6 +143,10 @@ func (w *Worker) runSessionReplacement(ctx context.Context, command string, targ
 			}
 		}
 		return fail(err)
+	}
+	installed = true
+	if engine, ok := w.Engine.(*AgentSessionEngine); ok {
+		w.installWorkerEngineWiring(engine)
 	}
 	if previousLease != nil && previousLease != target.Lease {
 		previousLease.Release()
@@ -331,7 +352,7 @@ func (w *Worker) waitTurnEnd(ctx context.Context) error {
 func (w *Worker) HandleFork(ctx context.Context, payload json.RawMessage) DaemonResponse {
 	const command = "fork"
 	pause := w.inputPauses.HoldQueuedWorkPause(command)
-	defer pause.Close()
+	defer w.releaseQueuedWorkPause(pause)
 	var request struct {
 		EntryID  string `json:"entryId"`
 		Position string `json:"position"`

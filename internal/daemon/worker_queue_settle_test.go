@@ -112,20 +112,17 @@ func TestWorkerSettleCheckpointsDrainedQueue(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer w.closeRecoveryJournal()
-	done := make(chan TurnSettle, 1)
-	if err := w.Enqueue(LaneFollowUp, QueuedItem{Message: "once", Policy: TurnDirect, Done: done}); err != nil {
-		t.Fatal(err)
-	}
-	w.checkpointQueueRecovery(QueueCheckpoint{Admitted: true, Operation: "follow_up_queued"})
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 	if err := w.Start(ctx); err != nil {
 		t.Fatal(err)
 	}
+	done := make(chan DaemonResponse, 1)
+	go func() { done <- w.HandlePrompt(json.RawMessage(`{"message":"once"}`), true) }()
 	select {
-	case turn := <-done:
-		if turn.acceptedRows != 1 {
-			t.Fatalf("prompt was not accepted: %+v", turn)
+	case response := <-done:
+		if !response.Success {
+			t.Fatalf("prompt failed: %+v", response)
 		}
 	case <-ctx.Done():
 		t.Fatal("turn did not settle")
