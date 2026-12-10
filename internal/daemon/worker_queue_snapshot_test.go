@@ -9,6 +9,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/csmoke66/beehive/internal/core"
 )
 
 func TestQueueAdmissionsRefuseFailedCheckpoint(t *testing.T) {
@@ -62,6 +64,218 @@ func TestQueueMutationRefusesFailedCheckpoint(t *testing.T) {
 	case <-done:
 		t.Fatal("waiter settled despite failed mutation")
 	default:
+	}
+}
+
+func TestQueueMovePersistsMailboxOrder(t *testing.T) {
+	dir := t.TempDir()
+	store := NewSessionFile(dir, nil, 0)
+	store.Path = filepath.Join(dir, "session.jsonl")
+	if err := store.Rewrite(); err != nil {
+		t.Fatal(err)
+	}
+	mailbox, err := core.OpenMailbox(store.Path + ".mailbox")
+	if err != nil {
+		t.Fatal(err)
+	}
+	w := NewWorker(WorkerConfig{ActiveSessionID: "active"}, nil)
+	setCreatedForTest(w)
+	w.mailbox = mailbox
+	for _, text := range []string{"first", "second"} {
+		item := QueuedItem{InputID: text, Message: text}
+		if _, err := w.acceptQueueInputLocked(&item, LaneSteering); err != nil {
+			t.Fatal(err)
+		}
+		w.Core.Steering = append(w.Core.Steering, item)
+	}
+	response := w.HandleMutateQueuedMessage(map[string]any{"lane": "steering", "index": json.Number("0"), "expectedText": "first", "mutation": map[string]any{"type": "move", "direction": json.Number("1")}})
+	if response["success"] != true {
+		t.Fatalf("mutation failed: %+v", response)
+	}
+	if err := mailbox.Close(); err != nil {
+		t.Fatal(err)
+	}
+	mailbox, steering, _, err := openInputMailbox(store, nil, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer mailbox.Close()
+	if len(steering) != 2 || steering[0].Message != "second" || steering[1].Message != "first" {
+		t.Fatalf("order not restored: %+v", steering)
+	}
+}
+
+func TestQueueMutationPersistsMailboxReplacement(t *testing.T) {
+	dir := t.TempDir()
+	store := NewSessionFile(dir, nil, 0)
+	store.Path = filepath.Join(dir, "session.jsonl")
+	if err := store.Rewrite(); err != nil {
+		t.Fatal(err)
+	}
+	mailbox, err := core.OpenMailbox(store.Path + ".mailbox")
+	if err != nil {
+		t.Fatal(err)
+	}
+	w := NewWorker(WorkerConfig{ActiveSessionID: "active"}, nil)
+	setCreatedForTest(w)
+	w.mailbox = mailbox
+	item := QueuedItem{InputID: "one", Message: "old"}
+	if _, err := w.acceptQueueInputLocked(&item, LaneSteering); err != nil {
+		t.Fatal(err)
+	}
+	w.Core.Steering = []QueuedItem{item}
+	response := w.HandleMutateQueuedMessage(map[string]any{"lane": "steering", "index": json.Number("0"), "expectedText": "old", "mutation": map[string]any{"type": "replace", "text": "new", "lane": "followUp"}})
+	if response["success"] != true {
+		t.Fatalf("mutation failed: %+v", response)
+	}
+	if err := mailbox.Close(); err != nil {
+		t.Fatal(err)
+	}
+	mailbox, steering, followUp, err := openInputMailbox(store, nil, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer mailbox.Close()
+	if len(steering) != 0 || len(followUp) != 1 || followUp[0].Message != "new" {
+		t.Fatalf("replacement not restored: %+v, %+v", steering, followUp)
+	}
+}
+
+func TestQueueMutationWithdrawsMailboxInput(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "mailbox")
+	mailbox, err := core.OpenMailbox(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	w := NewWorker(WorkerConfig{ActiveSessionID: "active"}, nil)
+	setCreatedForTest(w)
+	w.mailbox = mailbox
+	item := QueuedItem{InputID: "one", Message: "remove"}
+	if _, err := w.acceptQueueInputLocked(&item, LaneSteering); err != nil {
+		t.Fatal(err)
+	}
+	w.Core.Steering = []QueuedItem{item}
+	response := w.HandleMutateQueuedMessage(map[string]any{"lane": "steering", "index": json.Number("0"), "expectedText": "remove", "mutation": map[string]any{"type": "delete"}})
+	if response["success"] != true {
+		t.Fatalf("mutation failed: %+v", response)
+	}
+	if err := mailbox.Close(); err != nil {
+		t.Fatal(err)
+	}
+	mailbox, err = core.OpenMailbox(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer mailbox.Close()
+	if pending := mailbox.Pending(); len(pending) != 0 {
+		t.Fatalf("deleted input will replay: %+v", pending)
+	}
+}
+
+func TestMailboxRecoverySkipsTranscriptInputWithoutDeliveredMarker(t *testing.T) {
+	dir := t.TempDir()
+	store := NewSessionFile(dir, nil, 0)
+	store.Path = filepath.Join(dir, "session.jsonl")
+	if err := store.Rewrite(); err != nil {
+		t.Fatal(err)
+	}
+	mailbox, err := core.OpenMailbox(store.Path + ".mailbox")
+	if err != nil {
+		t.Fatal(err)
+	}
+	w := NewWorker(WorkerConfig{}, nil)
+	w.mailbox = mailbox
+	item := QueuedItem{InputID: "delivered", Message: "already persisted"}
+	if _, err := w.acceptQueueInputLocked(&item, LaneSteering); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := store.PersistEntry("message", map[string]json.RawMessage{"message": json.RawMessage(`{"role":"user","content":"already persisted"}`), "inputId": json.RawMessage(`"delivered"`)}, NowISO()); err != nil {
+		t.Fatal(err)
+	}
+	if err := mailbox.Close(); err != nil {
+		t.Fatal(err)
+	}
+	mailbox, steering, followUp, err := openInputMailbox(store, nil, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer mailbox.Close()
+	if len(steering) != 0 || len(followUp) != 0 || len(mailbox.Pending()) != 0 {
+		t.Fatalf("delivered input replayed: %v, %v, %v", steering, followUp, mailbox.Pending())
+	}
+	if !mailbox.Has("delivered") {
+		t.Fatal("recovered id lost")
+	}
+}
+
+func TestPromptRefusesFailedMailboxAppend(t *testing.T) {
+	mailbox, err := core.OpenMailbox(filepath.Join(t.TempDir(), "mailbox"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	w := NewWorker(WorkerConfig{ActiveSessionID: "active"}, nil)
+	setCreatedForTest(w)
+	w.mailbox = mailbox
+	if err := mailbox.Close(); err != nil {
+		t.Fatal(err)
+	}
+	response := w.HandlePrompt(json.RawMessage(`{"message":"not durable"}`), false)
+	if response.Success || len(w.Core.Steering) != 0 {
+		t.Fatalf("failed append admitted prompt: %+v, %+v", response, w.Core.Steering)
+	}
+}
+
+func TestAbortRefusesFailedMailboxWithdrawal(t *testing.T) {
+	mailbox, err := core.OpenMailbox(filepath.Join(t.TempDir(), "mailbox"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	w := NewWorker(WorkerConfig{ActiveSessionID: "active"}, nil)
+	setCreatedForTest(w)
+	w.mailbox = mailbox
+	item := QueuedItem{InputID: "one", Message: "keep"}
+	if _, err := w.acceptQueueInputLocked(&item, LaneSteering); err != nil {
+		t.Fatal(err)
+	}
+	w.Core.Steering = []QueuedItem{item}
+	if err := mailbox.Close(); err != nil {
+		t.Fatal(err)
+	}
+	response := w.HandleAbort()
+	if response.Success || len(w.Core.Steering) != 1 || w.Core.AbortRequested {
+		t.Fatalf("failed withdrawal changed state: response=%+v queue=%+v", response, w.Core.Steering)
+	}
+}
+
+func TestClearQueueWithdrawsMailboxInput(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "mailbox")
+	mailbox, err := core.OpenMailbox(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	w := NewWorker(WorkerConfig{ActiveSessionID: "active"}, nil)
+	setCreatedForTest(w)
+	w.mailbox = mailbox
+	item := QueuedItem{InputID: "one", Message: "remove"}
+	if _, err := w.acceptQueueInputLocked(&item, LaneSteering); err != nil {
+		t.Fatal(err)
+	}
+	w.Core.Steering = []QueuedItem{item}
+	if response := w.HandleClearQueue(); !response.Success {
+		t.Fatalf("clear failed: %+v", response)
+	}
+	if err := mailbox.Close(); err != nil {
+		t.Fatal(err)
+	}
+	mailbox, err = core.OpenMailbox(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer mailbox.Close()
+	if pending := mailbox.Pending(); len(pending) != 0 {
+		t.Fatalf("cleared input will replay: %+v", pending)
 	}
 }
 

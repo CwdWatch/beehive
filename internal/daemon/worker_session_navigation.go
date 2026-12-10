@@ -59,12 +59,35 @@ func (w *Worker) runSessionReplacement(ctx context.Context, command string, targ
 		w.RebindWorkerCWD(*target.CWD)
 	}
 	file := target.File
+	mailbox, steering, followUp, err := openInputMailbox(file, nil, nil)
+	if err != nil {
+		w.lockCore()
+		currentLease := w.sessionLease
+		w.unlockCore()
+		if target.Lease != nil && target.Lease != currentLease {
+			target.Lease.Release()
+		}
+		return responseFailure(nil, command, "Could not open input mailbox: "+err.Error(), nil)
+	}
+	w.recoveryMu.Lock()
+	if w.mailbox != nil {
+		if err := w.mailbox.Close(); err != nil {
+			w.recoveryMu.Unlock()
+			if mailbox != nil {
+				mailbox.Close()
+			}
+			return responseFailure(nil, command, "Could not close input mailbox: "+err.Error(), nil)
+		}
+	}
+	w.mailbox = mailbox
+	w.recoveryMu.Unlock()
 	ReadSessionInfo(file.Path)
 	activeMS, epoch := file.CompactionClockState()
 	branch := file.BranchFileEntries()
 	w.lockCore()
 	w.Core.RestoreCompactionClock(activeMS, epoch)
 	w.Core.Store = file
+	w.Core.Steering, w.Core.FollowUp = steering, followUp
 	previousLease := w.sessionLease
 	w.sessionLease = target.Lease
 	w.unlockCore()

@@ -28,10 +28,11 @@ type Input struct {
 }
 
 type mailboxRecord struct {
-	Action string `json:"action"`
-	Input  *Input `json:"input,omitempty"`
-	ID     string `json:"id,omitempty"`
-	State  string `json:"state,omitempty"`
+	Action string   `json:"action"`
+	Input  *Input   `json:"input,omitempty"`
+	ID     string   `json:"id,omitempty"`
+	State  string   `json:"state,omitempty"`
+	IDs    []string `json:"ids,omitempty"`
 }
 type mailboxLine struct {
 	Record   json.RawMessage `json:"record"`
@@ -132,12 +133,39 @@ func (m *Mailbox) apply(r mailboxRecord) error {
 		m.seen[r.Input.ID] = "accepted"
 		m.pending[r.Input.ID] = *r.Input
 		m.order = append(m.order, r.Input.ID)
+	case "reordered":
+		if len(r.IDs) != len(m.pending) {
+			return errors.New("invalid mailbox order")
+		}
+		ids := make(map[string]bool, len(r.IDs))
+		for _, id := range r.IDs {
+			if _, ok := m.pending[id]; !ok || ids[id] {
+				return errors.New("invalid mailbox order")
+			}
+			ids[id] = true
+		}
+		m.order = append([]string(nil), r.IDs...)
+	case "updated":
+		if r.Input == nil || m.seen[r.Input.ID] != "accepted" {
+			return errors.New("invalid updated id")
+		}
+		m.pending[r.Input.ID] = *r.Input
 	case "withdrawn", "delivered":
 		if m.seen[r.ID] == "" {
 			return errors.New("unknown settled id")
 		}
 		m.seen[r.ID] = r.Action
 		delete(m.pending, r.ID)
+	case "withdrawn_many":
+		for _, id := range r.IDs {
+			if m.seen[id] == "" {
+				return errors.New("unknown settled id")
+			}
+		}
+		for _, id := range r.IDs {
+			m.seen[id] = "withdrawn"
+			delete(m.pending, id)
+		}
 	case "settled":
 		if r.ID == "" || m.seen[r.ID] != "" || (r.State != "delivered" && r.State != "withdrawn") {
 			return errors.New("invalid settled id")
@@ -208,8 +236,50 @@ func (m *Mailbox) Accept(item *Input) error {
 	return m.append(mailboxRecord{Action: "accepted", Input: &copyItem})
 }
 
+// Reorder durably records the order of all pending input IDs.
+func (m *Mailbox) Reorder(ids []string) error {
+	if len(ids) != len(m.pending) {
+		return errors.New("invalid mailbox order")
+	}
+	seen := make(map[string]bool, len(ids))
+	for _, id := range ids {
+		if _, ok := m.pending[id]; !ok || seen[id] {
+			return errors.New("invalid mailbox order")
+		}
+		seen[id] = true
+	}
+	return m.append(mailboxRecord{Action: "reordered", IDs: ids})
+}
+
+// Update durably replaces the payload of an accepted, pending input.
+func (m *Mailbox) Update(item Input) error {
+	if _, ok := m.pending[item.ID]; !ok {
+		return fmt.Errorf("input %q is not pending", item.ID)
+	}
+	item.Message = append(json.RawMessage(nil), item.Message...)
+	item.Images = append(json.RawMessage(nil), item.Images...)
+	return m.append(mailboxRecord{Action: "updated", Input: &item})
+}
+
 // Withdraw durably removes a pending input. Settling an already settled ID is idempotent.
 func (m *Mailbox) Withdraw(id string) error { return m.settle(id, "withdrawn") }
+
+// WithdrawMany durably removes a group of pending inputs in one record.
+func (m *Mailbox) WithdrawMany(ids []string) error {
+	pending := make([]string, 0, len(ids))
+	for _, id := range ids {
+		if m.seen[id] == "" {
+			return fmt.Errorf("unknown input id %q", id)
+		}
+		if _, ok := m.pending[id]; ok {
+			pending = append(pending, id)
+		}
+	}
+	if len(pending) == 0 {
+		return nil
+	}
+	return m.append(mailboxRecord{Action: "withdrawn_many", IDs: pending})
+}
 
 // Delivered durably marks a pending input as delivered.
 func (m *Mailbox) Delivered(id string) error { return m.settle(id, "delivered") }
@@ -222,6 +292,9 @@ func (m *Mailbox) settle(id, action string) error {
 	}
 	return m.append(mailboxRecord{Action: action, ID: id})
 }
+
+// Has reports whether an input ID has been accepted, including settled IDs.
+func (m *Mailbox) Has(id string) bool { return m.seen[id] != "" }
 
 // Pending returns inputs in admission order.
 func (m *Mailbox) Pending() []Input {

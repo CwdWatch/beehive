@@ -187,6 +187,13 @@ func (s *WorkerTurnEventSink) Emit(event EngineEvent) bool {
 	}
 	if event.Type == "agent_end" { /* boundary intentionally persisted only as wire frame */
 	}
+	inputID := ""
+	if s.accepted < len(s.batch) && !s.prefixRows && (event.Type == "user_message" || event.Type == "custom_message") {
+		inputID = s.batch[s.accepted].InputID
+		if inputID != "" {
+			projected.Fields["inputId"] = mustJSON(inputID)
+		}
+	}
 	if err := persistProjectedEvent(c, projected, w.Config.AgentDir); err != nil {
 		s.outcome = &TurnSettle{Kind: TurnFailed, Text: "Could not persist turn event: " + err.Error()}
 		w.unlockCore()
@@ -286,6 +293,20 @@ func (s *WorkerTurnEventSink) Emit(event EngineEvent) bool {
 		s.coalescer.SendDirect(direct, w.Events)
 	}
 	w.unlockCore()
+	if inputID != "" {
+		w.recoveryMu.Lock()
+		var err error
+		if w.mailbox != nil {
+			err = w.mailbox.Delivered(inputID)
+		}
+		w.recoveryMu.Unlock()
+		if err != nil {
+			w.lockCore()
+			s.outcome = &TurnSettle{Kind: TurnFailed, Text: "Could not mark input delivered: " + err.Error()}
+			w.unlockCore()
+			return false
+		}
+	}
 	return true
 }
 
@@ -392,7 +413,11 @@ func persistProjectedEvent(c *SessionCore, e engineEventProjection, agentDir str
 	switch e.Kind {
 	case "user_message", "assistant_message", "tool_result_message":
 		if c.Store != nil {
-			if _, err := c.Store.PersistEntry("message", map[string]json.RawMessage{"message": e.Message}, NowISO()); err != nil {
+			fields := map[string]json.RawMessage{"message": e.Message}
+			if id := e.Fields["inputId"]; len(id) != 0 {
+				fields["inputId"] = id
+			}
+			if _, err := c.Store.PersistEntry("message", fields, NowISO()); err != nil {
 				return err
 			}
 		}
@@ -477,6 +502,9 @@ func persistProjectedEvent(c *SessionCore, e engineEventProjection, agentDir str
 	case "custom_message":
 		if c.Store != nil {
 			fields := rawObject(e.Message)
+			if id := e.Fields["inputId"]; len(id) != 0 {
+				fields["inputId"] = id
+			}
 			switch rawStringValue(fields["customType"]) {
 			case core.IPYTHON_STATE_CUSTOM_TYPE, core.GoalContextCustomType:
 				delete(fields, "timestamp")

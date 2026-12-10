@@ -16,6 +16,8 @@ import (
 	"syscall"
 	"testing"
 	"time"
+
+	"github.com/csmoke66/beehive/internal/core"
 )
 
 func TestMain(m *testing.M) {
@@ -435,6 +437,136 @@ print("PYGOAL" + "SUCCESS")
 		row := f.command(map[string]any{"type": "create", "sessionPath": path, "config": map[string]any{"provider": "openai", "model": "text"}})
 		return row["data"].(map[string]any)
 	}
+	t.Run("mailbox follows session replacement", func(t *testing.T) {
+		f.t = t
+		session := create("mailbox-switch", nil)
+		active := id(session)
+		oldPath := session["sessionFile"].(string)
+		pause := f.command(map[string]any{"type": "acquire_session_input_pause", "activeSessionId": active, "leaseKey": "switch-test"})
+		f.command(map[string]any{"type": "prompt", "activeSessionId": active, "message": "MAILBOX_SWITCH_CLEARED"})
+		queued := f.command(map[string]any{"type": "get_queue", "activeSessionId": active})
+		queueJSON, err := json.Marshal(queued["data"])
+		if err != nil || !strings.Contains(string(queueJSON), "MAILBOX_SWITCH_CLEARED") {
+			t.Fatalf("prompt was not queued before replacement: %s (%v)", queueJSON, err)
+		}
+		f.command(map[string]any{"type": "new_session", "activeSessionId": active})
+		oldMailbox, err := core.OpenMailbox(oldPath + ".mailbox")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if pending := oldMailbox.Pending(); len(pending) != 0 {
+			t.Fatalf("old session retained cleared input: %+v", pending)
+		}
+		if err := oldMailbox.Close(); err != nil {
+			t.Fatal(err)
+		}
+		state := f.command(map[string]any{"type": "get_state", "activeSessionId": active})["data"].(map[string]any)
+		newPath, ok := state["sessionFile"].(string)
+		if !ok || newPath == "" || newPath == oldPath {
+			t.Fatalf("new session path: %#v", state)
+		}
+		f.command(map[string]any{"type": "release_session_input_pause", "activeSessionId": active, "pauseId": pause["data"].(map[string]any)["pauseId"]})
+		f.command(map[string]any{"type": "prompt_and_wait", "activeSessionId": active, "message": "MAILBOX_SWITCH_MARKER"})
+		data, err := os.ReadFile(newPath + ".mailbox")
+		if err != nil || !strings.Contains(string(data), "MAILBOX_SWITCH_MARKER") {
+			t.Fatalf("new session mailbox missing input: %s, %v", data, err)
+		}
+	})
+	f.t = t
+	t.Run("mailbox recovers transcript without delivered marker", func(t *testing.T) {
+		f.t = t
+		session := create("mailbox-transcript", nil)
+		active := id(session)
+		f.command(map[string]any{"type": "prompt_and_wait", "activeSessionId": active, "message": "MAILBOX_TRANSCRIPT_MARKER", "admissionId": "mailbox-transcript-id"})
+		path := session["sessionFile"].(string)
+		mailboxPath := path + ".mailbox"
+		data, err := os.ReadFile(mailboxPath)
+		if err != nil {
+			t.Fatal(err)
+		}
+		end := len(data) - 1
+		if end < 0 || data[end] != '\n' {
+			t.Fatal("mailbox record incomplete")
+		}
+		start := strings.LastIndexByte(string(data[:end]), '\n') + 1
+		var last struct {
+			Record struct {
+				Action string `json:"action"`
+			} `json:"record"`
+		}
+		if err := json.Unmarshal(data[start:end], &last); err != nil || last.Record.Action != "delivered" {
+			t.Fatalf("last record is not delivery: %s (%v)", data[start:end], err)
+		}
+		file, err := os.OpenFile(mailboxPath, os.O_WRONLY, 0)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := file.Truncate(int64(start)); err != nil {
+			t.Fatal(err)
+		}
+		if err := file.Sync(); err != nil {
+			t.Fatal(err)
+		}
+		if err := file.Close(); err != nil {
+			t.Fatal(err)
+		}
+		worker, err := supervisor.registry.Resolve(active)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := syscall.Kill(int(worker.DescriptorSnapshot().PID), syscall.SIGKILL); err != nil {
+			t.Fatal(err)
+		}
+		restart(t)
+		session = reopen(path)
+		active = id(session)
+		f.command(map[string]any{"type": "prompt_and_wait", "activeSessionId": active, "message": "MAILBOX_TRANSCRIPT_MARKER", "admissionId": "mailbox-transcript-id"})
+		rows := f.command(map[string]any{"type": "get_messages", "activeSessionId": active})
+		raw, err := json.Marshal(rows["data"])
+		if err != nil {
+			t.Fatal(err)
+		}
+		if count := strings.Count(string(raw), "MAILBOX_TRANSCRIPT_MARKER"); count != 1 {
+			t.Fatalf("input appeared %d times in transcript: %s", count, raw)
+		}
+	})
+	f.t = t
+	t.Run("mailbox retry after worker kill", func(t *testing.T) {
+		f.t = t
+		session := create("mailbox-retry", nil)
+		active := id(session)
+		f.command(map[string]any{"type": "acquire_session_input_pause", "activeSessionId": active, "leaseKey": "mailbox-test"})
+		f.command(map[string]any{"type": "prompt", "activeSessionId": active, "message": "MAILBOX_RETRY_MARKER", "admissionId": "mailbox-retry-id"})
+		queue := f.command(map[string]any{"type": "get_queue", "activeSessionId": active})
+		queueJSON, err := json.Marshal(queue["data"])
+		if err != nil || !strings.Contains(string(queueJSON), "MAILBOX_RETRY_MARKER") {
+			t.Fatalf("prompt was not queued before worker kill: %s (%v)", queueJSON, err)
+		}
+		path := session["sessionFile"].(string)
+		worker, err := supervisor.registry.Resolve(active)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := syscall.Kill(int(worker.DescriptorSnapshot().PID), syscall.SIGKILL); err != nil {
+			t.Fatal(err)
+		}
+		restart(t)
+		session = reopen(path)
+		active = id(session)
+		if nextRequestWith(t, requests, "MAILBOX_RETRY_MARKER") == "" {
+			t.Fatal("accepted input did not reach the model after restart")
+		}
+		f.command(map[string]any{"type": "prompt_and_wait", "activeSessionId": active, "message": "MAILBOX_RETRY_MARKER", "admissionId": "mailbox-retry-id"})
+		rows := f.command(map[string]any{"type": "get_messages", "activeSessionId": active})
+		raw, err := json.Marshal(rows["data"])
+		if err != nil {
+			t.Fatal(err)
+		}
+		if count := strings.Count(string(raw), "MAILBOX_RETRY_MARKER"); count != 1 {
+			t.Fatalf("input appeared %d times in transcript: %s", count, raw)
+		}
+	})
+	f.t = t
 	t.Run("delete running child retires worker", func(t *testing.T) {
 		f.t = t
 		defer close(releaseDeleteChild)

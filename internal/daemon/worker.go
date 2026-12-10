@@ -96,6 +96,7 @@ type Worker struct {
 	promptAdmissions        WorkerAdmissions
 	recoveryMu              sync.Mutex
 	recoveryJournal         *WorkerRecoveryJournal
+	mailbox                 *core.Mailbox
 	recoveryJournalReady    bool
 	createMu                sync.Mutex
 	sessionLease            *SessionLease
@@ -129,6 +130,12 @@ func (w *Worker) closeRecoveryJournal() error {
 	w.recoveryMu.Lock()
 	defer w.recoveryMu.Unlock()
 	w.recoveryJournalReady = false
+	if w.mailbox != nil {
+		if err := w.mailbox.Close(); err != nil {
+			return err
+		}
+		w.mailbox = nil
+	}
 	if w.recoveryJournal == nil {
 		return nil
 	}
@@ -192,7 +199,7 @@ func (w *Worker) Start(ctx context.Context) error {
 		SpawnRunningChildrenWatch(engine.children, w.rosterPushes, runCtx.Done())
 	}
 	var activeTurnSink *WorkerTurnEventSink
-	runner := &TurnRunner{Worker: w, Core: w.Core, Mu: &w.Mu, Work: w.Work, BeforeExecute: func(_ Lane, batch []QueuedItem) {
+	runner := &TurnRunner{Worker: w, Core: w.Core, Mu: &w.Mu, Work: w.Work, Paused: w.inputPauses.Paused, BeforeExecute: func(_ Lane, batch []QueuedItem) {
 		if engine, ok := w.Engine.(*AgentSessionEngine); ok {
 			engine.beginChildTurn()
 		}

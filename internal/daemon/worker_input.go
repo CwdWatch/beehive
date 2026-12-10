@@ -202,9 +202,10 @@ func (w *Worker) HandleCancelPromptAdmission(payload json.RawMessage) DaemonResp
 	if err := json.Unmarshal(payload, &fields); err != nil {
 		return responseFailure(nil, "cancel_prompt_admission", "invalid payload", nil)
 	}
+	w.recoveryMu.Lock()
 	w.lockCore()
 	admissionID := fields.AdmissionID
-	admissionStatus, admitted := w.promptAdmissions.cancel(admissionID)
+	admissionStatus, admitted := w.promptAdmissions.status(admissionID)
 	_, running := w.Core.RunningAdmissionIDs[admissionID]
 	queued := false
 	for _, items := range [][]QueuedItem{w.Core.Steering, w.Core.FollowUp} {
@@ -215,7 +216,23 @@ func (w *Worker) HandleCancelPromptAdmission(payload json.RawMessage) DaemonResp
 			}
 		}
 	}
-	wasQueued := admitted && (admissionStatus == AdmissionCancelled || (fields.CancelOwned && admissionStatus == AdmissionOwned && queued))
+	wasQueued := admitted && ((admissionStatus == AdmissionWaiting || admissionStatus == AdmissionCancelled) || (fields.CancelOwned && admissionStatus == AdmissionOwned && queued))
+	if wasQueued && w.mailbox != nil {
+		var ids []string
+		for _, items := range [][]QueuedItem{w.Core.Steering, w.Core.FollowUp} {
+			for _, item := range items {
+				if item.AdmissionID != nil && *item.AdmissionID == admissionID && item.InputID != "" {
+					ids = append(ids, item.InputID)
+				}
+			}
+		}
+		if err := w.mailbox.WithdrawMany(ids); err != nil {
+			w.unlockCore()
+			w.recoveryMu.Unlock()
+			return responseFailure(nil, "cancel_prompt_admission", "Could not persist prompt cancellation: "+err.Error(), nil)
+		}
+	}
+	admissionStatus, admitted = w.promptAdmissions.cancel(admissionID)
 	if wasQueued {
 		remove := func(items []QueuedItem) []QueuedItem {
 			out := items[:0]
@@ -254,6 +271,7 @@ func (w *Worker) HandleCancelPromptAdmission(payload json.RawMessage) DaemonResp
 		w.clearWithdrawnProgressNoteLocked()
 	}
 	w.unlockCore()
+	w.recoveryMu.Unlock()
 	if wasQueued {
 		w.checkpointQueueRecovery(QueueCheckpoint{Operation: "queue_dropped"})
 		w.notifyInboxWork()
@@ -453,6 +471,13 @@ func (w *Worker) HandlePrompt(payload json.RawMessage, wait bool) DaemonResponse
 			}
 		}()
 	}
+	w.replacementGate.Lock()
+	gateHeld := true
+	defer func() {
+		if gateHeld {
+			w.replacementGate.Unlock()
+		}
+	}()
 	w.recoveryMu.Lock()
 	w.lockCore()
 	if !w.Core.Created {
@@ -480,7 +505,7 @@ func (w *Worker) HandlePrompt(payload json.RawMessage, wait bool) DaemonResponse
 	if streaming != "steer" && busy {
 		lane = LaneFollowUp
 	}
-	item := QueuedItem{Message: message, Priority: PriorityHuman, CustomMessage: custom, Images: images, Policy: TurnDirect, SkipPromptTemplates: expandPromptTemplates != nil && !*expandPromptTemplates}
+	item := QueuedItem{InputID: admissionID, Message: message, Priority: PriorityHuman, CustomMessage: custom, Images: images, Policy: TurnDirect, SkipPromptTemplates: expandPromptTemplates != nil && !*expandPromptTemplates}
 	if admissionID != "" {
 		if !w.promptAdmissions.commit(admissionID) {
 			w.unlockCore()
@@ -501,6 +526,18 @@ func (w *Worker) HandlePrompt(payload json.RawMessage, wait bool) DaemonResponse
 		done = make(chan TurnSettle, 1)
 		item.Done = done
 	}
+	duplicate, err := w.acceptQueueInputLocked(&item, lane)
+	if err != nil {
+		w.Core.QueuedInputSuspended = wasSuspended
+		w.unlockCore()
+		w.recoveryMu.Unlock()
+		return failure(fmt.Sprintf("Could not persist prompt: %v", err))
+	}
+	if duplicate {
+		w.unlockCore()
+		w.recoveryMu.Unlock()
+		return responseSuccess(nil, command, nil)
+	}
 	oldSteering := append([]QueuedItem(nil), w.Core.Steering...)
 	oldFollowUp := append([]QueuedItem(nil), w.Core.FollowUp...)
 	w.Core.Enqueue(lane, item)
@@ -508,7 +545,7 @@ func (w *Worker) HandlePrompt(payload json.RawMessage, wait bool) DaemonResponse
 	if lane == LaneFollowUp {
 		operation = "follow_up_queued"
 	}
-	if journal := w.recoveryJournal; journal != nil {
+	if journal := w.recoveryJournal; journal != nil && w.mailbox == nil {
 		if err := w.recordInboxQueue(journal, operation, true, w.Core.Steering, w.Core.FollowUp); err != nil {
 			w.Core.Steering, w.Core.FollowUp = oldSteering, oldFollowUp
 			w.Core.QueuedInputSuspended = wasSuspended
@@ -522,6 +559,8 @@ func (w *Worker) HandlePrompt(payload json.RawMessage, wait bool) DaemonResponse
 	w.stateChanged = make(chan struct{})
 	w.unlockCore()
 	w.recoveryMu.Unlock()
+	w.replacementGate.Unlock()
+	gateHeld = false
 	if busy {
 		w.emitActionUpdateFresh()
 	}
@@ -553,8 +592,9 @@ func (w *Worker) HandleQueue(payload json.RawMessage, lane Lane) DaemonResponse 
 	if json.Unmarshal(payload, &fields) != nil {
 		return failure("Invalid queue payload")
 	}
-	var message string
+	var message, inputID string
 	_ = json.Unmarshal(fields["message"], &message)
+	_ = json.Unmarshal(fields["admissionId"], &inputID)
 	custom, err := parseCustomMessage(fields["customMessage"])
 	if err != nil {
 		return failure(err.Error())
@@ -574,6 +614,8 @@ func (w *Worker) HandleQueue(payload json.RawMessage, lane Lane) DaemonResponse 
 		return failure(inboxNoticeIntakeError())
 	}
 	images := parsePromptImages(payload)
+	w.replacementGate.Lock()
+	defer w.replacementGate.Unlock()
 	w.recoveryMu.Lock()
 	w.lockCore()
 	if !w.Core.Created {
@@ -584,12 +626,24 @@ func (w *Worker) HandleQueue(payload json.RawMessage, lane Lane) DaemonResponse 
 	wasSuspended := w.Core.QueuedInputSuspended
 	oldSteering, oldFollowUp := append([]QueuedItem(nil), w.Core.Steering...), append([]QueuedItem(nil), w.Core.FollowUp...)
 	w.Core.QueuedInputSuspended = false
-	item := QueuedItem{Message: message, Priority: PriorityHuman, CustomMessage: custom, Images: images, QueueVisible: true, Policy: TurnQueued}
+	item := QueuedItem{InputID: inputID, Message: message, Priority: PriorityHuman, CustomMessage: custom, Images: images, QueueVisible: true, Policy: TurnQueued}
 	if custom != nil {
 		item.Priority = PriorityBackground
 	}
+	duplicate, err := w.acceptQueueInputLocked(&item, lane)
+	if err != nil {
+		w.Core.QueuedInputSuspended = wasSuspended
+		w.unlockCore()
+		w.recoveryMu.Unlock()
+		return failure(fmt.Sprintf("Could not persist queued input: %v", err))
+	}
+	if duplicate {
+		w.unlockCore()
+		w.recoveryMu.Unlock()
+		return responseSuccess(nil, command, map[string]any{"queued": true})
+	}
 	w.Core.Enqueue(lane, item)
-	if journal := w.recoveryJournal; journal != nil {
+	if journal := w.recoveryJournal; journal != nil && w.mailbox == nil {
 		if err := w.recordInboxQueue(journal, command+"_queued", true, w.Core.Steering, w.Core.FollowUp); err != nil {
 			w.Core.Steering, w.Core.FollowUp = oldSteering, oldFollowUp
 			w.Core.QueuedInputSuspended = wasSuspended
@@ -632,22 +686,42 @@ func (w *Worker) routeChildStatusNotice(custom json.RawMessage, lane Lane) bool 
 
 // HandleAbort cancels the active turn and parks queue-visible inputs.
 func (w *Worker) HandleAbort() DaemonResponse {
-	w.requestAbort(false)
+	if err := w.requestAbort(false); err != nil {
+		return responseFailure(nil, "abort", err.Error(), nil)
+	}
 	return responseSuccess(nil, "abort", nil)
 }
 
 // HandleAbortAndSendQueued resumes preserved queue-visible work after aborting the active turn.
 func (w *Worker) HandleAbortAndSendQueued() DaemonResponse {
-	w.requestAbort(true)
+	if err := w.requestAbort(true); err != nil {
+		return responseFailure(nil, "abort_and_send_queued", err.Error(), nil)
+	}
 	return responseSuccess(nil, "abort_and_send_queued", nil)
 }
 
-func (w *Worker) requestAbort(sendQueued bool) {
+func (w *Worker) requestAbort(sendQueued bool) error {
 	if w == nil || w.Core == nil {
-		return
+		return nil
 	}
+	w.recoveryMu.Lock()
 	w.lockCore()
 	core := w.Core
+	if w.mailbox != nil {
+		var ids []string
+		for _, lane := range [][]QueuedItem{core.Steering, core.FollowUp} {
+			for _, item := range lane {
+				if !item.QueueVisible && item.InputID != "" {
+					ids = append(ids, item.InputID)
+				}
+			}
+		}
+		if err := w.mailbox.WithdrawMany(ids); err != nil {
+			w.unlockCore()
+			w.recoveryMu.Unlock()
+			return fmt.Errorf("could not persist abort: %w", err)
+		}
+	}
 	core.AbortRequested = true
 	core.TurnCancelled = true
 	core.QueuedInputSuspended = true
@@ -693,6 +767,7 @@ func (w *Worker) requestAbort(sendQueued bool) {
 	close(w.stateChanged)
 	w.stateChanged = make(chan struct{})
 	w.unlockCore()
+	w.recoveryMu.Unlock()
 	w.clearWithdrawnProgressNote()
 	w.checkpointQueueRecovery(QueueCheckpoint{Operation: "queue_purged"})
 	if engine, ok := w.Engine.(interface{ AbortCompaction() bool }); ok {
@@ -710,6 +785,7 @@ func (w *Worker) requestAbort(sendQueued bool) {
 		default:
 		}
 	}
+	return nil
 }
 
 // HandleClearQueue removes pending inputs and settles their synchronous waiters.
@@ -719,10 +795,27 @@ func (w *Worker) HandleClearQueue() DaemonResponse {
 	if w == nil || w.Core == nil {
 		return fail("Session is still initializing")
 	}
+	w.recoveryMu.Lock()
 	w.lockCore()
 	if !w.Core.Created {
 		w.unlockCore()
+		w.recoveryMu.Unlock()
 		return fail("Session is still initializing")
+	}
+	if w.mailbox != nil {
+		var ids []string
+		for _, lane := range [][]QueuedItem{w.Core.Steering, w.Core.FollowUp} {
+			for _, item := range lane {
+				if item.InputID != "" {
+					ids = append(ids, item.InputID)
+				}
+			}
+		}
+		if err := w.mailbox.WithdrawMany(ids); err != nil {
+			w.unlockCore()
+			w.recoveryMu.Unlock()
+			return fail("Could not persist queue clear: " + err.Error())
+		}
 	}
 	var dropped []json.RawMessage
 	drain := func(lane []QueuedItem) ([]QueuedItem, []string) {
@@ -760,6 +853,7 @@ func (w *Worker) HandleClearQueue() DaemonResponse {
 	close(w.stateChanged)
 	w.stateChanged = make(chan struct{})
 	w.unlockCore()
+	w.recoveryMu.Unlock()
 	w.clearWithdrawnProgressNote()
 	w.checkpointQueueRecovery(QueueCheckpoint{Operation: "queue_purged"})
 	w.notifyInboxWork()
@@ -806,7 +900,9 @@ func (w *Worker) HandleAbortAndClearQueue() DaemonResponse {
 	if !cleared.Success {
 		return cleared
 	}
-	w.requestAbort(false)
+	if err := w.requestAbort(false); err != nil {
+		return responseFailure(nil, "abort_and_clear_queue", err.Error(), nil)
+	}
 	return responseSuccess(nil, "abort_and_clear_queue", cleared.Data)
 }
 
