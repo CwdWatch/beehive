@@ -100,9 +100,6 @@ type AgentMessageBatch struct{ Messages []AgentMessage }
 func SingleAgentMessage(m AgentMessage) AgentMessageBatch {
 	return AgentMessageBatch{Messages: []AgentMessage{m}}
 }
-func BatchAgentMessages(m []AgentMessage) AgentMessageBatch {
-	return AgentMessageBatch{Messages: append([]AgentMessage(nil), m...)}
-}
 
 type AgentPromptInput struct {
 	Messages []AgentMessage

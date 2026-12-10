@@ -563,10 +563,6 @@ func ToolResult(s string) AgentToolResult {
 	return AgentToolResult{Content: []ToolResultContent{ToolResultText(s)}}
 }
 
-func ToolErrorResult(s string) AgentToolResult {
-	return AgentToolResult{Content: []ToolResultContent{ToolResultText(s)}, Details: map[string]any{}}
-}
-
 type ToolProgressCadence struct{ AfterMS, EveryMS uint64 }
 
 func DefaultToolProgressCadence() ToolProgressCadence { return ToolProgressCadence{60000, 60000} }

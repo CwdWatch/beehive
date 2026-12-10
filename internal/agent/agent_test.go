@@ -34,7 +34,7 @@ func TestPendingMessageQueueModesKeepBatchBoundaries(t *testing.T) {
 	a, b, c := User("a"), User("b"), User("c")
 	one := queuedMessages{mode: QueueOneAtATime}
 	one.enqueue(SingleAgentMessage(a))
-	one.enqueue(BatchAgentMessages([]AgentMessage{b, c}))
+	one.enqueue(AgentMessageBatch{Messages: []AgentMessage{b, c}})
 	if got := one.drain(); !reflect.DeepEqual(got, []AgentMessage{a}) {
 		t.Fatalf("one-at-a-time first drain = %#v", got)
 	}
@@ -43,7 +43,7 @@ func TestPendingMessageQueueModesKeepBatchBoundaries(t *testing.T) {
 	}
 	all := queuedMessages{mode: QueueAll}
 	all.enqueue(SingleAgentMessage(a))
-	all.enqueue(BatchAgentMessages([]AgentMessage{b, c}))
+	all.enqueue(AgentMessageBatch{Messages: []AgentMessage{b, c}})
 	if got := all.drain(); !reflect.DeepEqual(got, []AgentMessage{a, b, c}) {
 		t.Fatalf("all-mode drain = %#v", got)
 	}
