@@ -18,6 +18,7 @@ func init() {
  CREATE INDEX rlm_ledger_events_key ON rlm_ledger_events(ledger_key, id);
  CREATE TABLE rlm_ledger_imports (ledger_key TEXT PRIMARY KEY);
  CREATE TABLE rlm_subagent_display (session_dir TEXT PRIMARY KEY, status TEXT NOT NULL, payload TEXT NOT NULL);
+ CREATE TABLE rlm_legacy_registry_sources (source TEXT PRIMARY KEY, payload TEXT NOT NULL);
  CREATE TABLE rlm_legacy_registry (parent TEXT NOT NULL, child_id TEXT NOT NULL, payload TEXT NOT NULL, PRIMARY KEY(parent,child_id));
  `})
 	db.RegisterImporter(db.Importer{Area: "ledger_events", Run: importLedgerEvents})

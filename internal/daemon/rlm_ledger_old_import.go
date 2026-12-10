@@ -70,11 +70,13 @@ func importOldRegistries(ctx context.Context, home string, d *db.DB) error {
 		payload string
 	}
 	var rows []row
+	sources := make(map[string]string)
 	for _, path := range paths {
 		data, e := os.ReadFile(path)
 		if e != nil {
 			return e
 		}
+		sources[path] = string(data)
 		parent := parents[filepath.Base(filepath.Dir(path))]
 		latest := map[string]LegacyRLMSubagentEntry{}
 		for _, line := range strings.Split(string(data), "\n") {
@@ -141,6 +143,11 @@ func importOldRegistries(ctx context.Context, home string, d *db.DB) error {
 		}
 	}
 	err = d.Tx(ctx, func(tx *sql.Tx) error {
+		for path, payload := range sources {
+			if _, e := tx.ExecContext(ctx, `INSERT OR IGNORE INTO rlm_legacy_registry_sources(source,payload) VALUES(?,?)`, path, payload); e != nil {
+				return e
+			}
+		}
 		key := filepath.Base(rlmLedgerPath(home, sessions))
 		var count int
 		if e := tx.QueryRowContext(ctx, `SELECT count(*) FROM rlm_ledger_events WHERE ledger_key=?`, key).Scan(&count); e != nil {

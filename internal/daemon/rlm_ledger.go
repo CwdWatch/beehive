@@ -110,17 +110,11 @@ func rlmLedgerPath(agentDir, sessionsDir string) string {
 	return filepath.Join(agentDir, RLM_LEDGER_DIR, HashKey(canonicalSessionsDir, 16)+".jsonl")
 }
 
-func RlmLedgerPath(agentDir, sessionsDir string) string {
-	return rlmLedgerPath(CanonicalSessionPath(agentDir), CanonicalSessionPath(sessionsDir))
-}
-
 func NewRLMChildLedger(agentDir, sessionsDir string) *RLMChildLedger {
 	canonicalAgentDir := CanonicalSessionPath(agentDir)
 	canonicalSessionsDir := CanonicalSessionPath(sessionsDir)
 	return &RLMChildLedger{path: rlmLedgerPath(canonicalAgentDir, canonicalSessionsDir), agentDir: canonicalAgentDir, sessionsDir: canonicalSessionsDir, sessionsDirConfigured: sessionsDir != ""}
 }
-
-func (l *RLMChildLedger) LedgerPath() string { return l.path }
 
 func (l *RLMChildLedger) Warm() {
 	_, _, _ = l.Read()
