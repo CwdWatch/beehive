@@ -276,7 +276,7 @@ func (w *backwardWalk) absorbPathEntry(entry *types.FileEntry) {
 		return
 	}
 	fields := entry.Fields.Values
-	if w.goal == nil && entry.Type == "custom" && windowRawString(fields, "customType") == GoalStateCustomType {
+	if w.goal == nil && entry.Type == "custom" && rawString(fields, "customType") == GoalStateCustomType {
 		var data any
 		if json.Unmarshal(fields["data"], &data) == nil && IsPersistedGoalState(data) {
 			var goal types.GoalState
@@ -286,7 +286,7 @@ func (w *backwardWalk) absorbPathEntry(entry *types.FileEntry) {
 			}
 		}
 	}
-	if !w.AnthropicWarningShown && entry.Type == "custom" && windowRawString(fields, "customType") == "anthropic_subscription_warning_shown" {
+	if !w.AnthropicWarningShown && entry.Type == "custom" && rawString(fields, "customType") == "anthropic_subscription_warning_shown" {
 		var data struct {
 			Shown bool `json:"shown"`
 		}
@@ -295,7 +295,7 @@ func (w *backwardWalk) absorbPathEntry(entry *types.FileEntry) {
 	}
 	switch entry.Type {
 	case "thinking_level_change":
-		v := windowRawString(fields, "thinkingLevel")
+		v := rawString(fields, "thinkingLevel")
 		if w.thinking == nil {
 			w.thinking = &v
 		}
@@ -307,7 +307,7 @@ func (w *backwardWalk) absorbPathEntry(entry *types.FileEntry) {
 			w.tier = tier
 		}
 	case "model_change":
-		v := [2]string{windowRawString(fields, "provider"), windowRawString(fields, "modelId")}
+		v := [2]string{rawString(fields, "provider"), rawString(fields, "modelId")}
 		if w.model == nil {
 			w.model = &v
 		}
@@ -414,7 +414,7 @@ func (w *backwardWalk) finalizeRows() {
 				latest["attribution:"+target] = index
 			}
 		case "custom":
-			customType := windowRawString(data, "customType")
+			customType := rawString(data, "customType")
 			if customType == "provider_quota_park" || customType == "provider_quota_resume" {
 				keep[index] = true
 			}
@@ -444,11 +444,6 @@ func (w *backwardWalk) foldOlderUsage() {
 		w.olderPathStats.CacheWrite += u.cacheWrite
 		w.olderPathStats.Cost += u.cost
 	}
-}
-func windowRawString(fields map[string]json.RawMessage, key string) string {
-	var v string
-	_ = json.Unmarshal(fields[key], &v)
-	return v
 }
 
 type WindowedSessionStore struct {
@@ -641,10 +636,10 @@ func applyWindowAttributions(entries []types.FileEntry, metadata []string) {
 		if json.Unmarshal([]byte(line), &row) != nil {
 			continue
 		}
-		if windowRawString(row, "type") != "child_usage_attributed" {
+		if rawString(row, "type") != "child_usage_attributed" {
 			continue
 		}
-		target := windowRawString(row, "targetId")
+		target := rawString(row, "targetId")
 		usage := row["aggregateUsage"]
 		for i := range entries {
 			if entries[i].ID == target && entries[i].Type == "message" && entryRole(entries[i]) == "assistant" {
@@ -678,7 +673,7 @@ func (w *WindowedSessionStore) TakeRetained() ([]types.FileEntry, []string) {
 }
 func (w *WindowedSessionStore) AppendEntry(entry types.FileEntry) {
 	if !w.detached && entry.Type == "child_usage_attributed" {
-		target := windowRawString(entry.Fields.Values, "targetId")
+		target := rawString(entry.Fields.Values, "targetId")
 		usage := entry.Fields.Values["aggregateUsage"]
 		for i := len(w.entries) - 1; i >= 0; i-- {
 			if w.entries[i].ID == target && w.entries[i].Type == "message" && entryRole(w.entries[i]) == "assistant" {

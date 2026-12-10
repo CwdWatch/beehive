@@ -155,11 +155,6 @@ func decodeMessage(msg types.AgentMessage) map[string]json.RawMessage {
 	_ = json.Unmarshal(msg.Raw, &obj)
 	return obj
 }
-func textField(obj map[string]json.RawMessage, key string) string {
-	var value string
-	_ = json.Unmarshal(obj[key], &value)
-	return value
-}
 func decodeMap(raw json.RawMessage) map[string]json.RawMessage {
 	var value map[string]json.RawMessage
 	_ = json.Unmarshal(raw, &value)
@@ -181,17 +176,17 @@ func ExtractFileOpsFromMessage(message types.AgentMessage, ops *FileOperations) 
 		_ = json.Unmarshal(obj["content"], &content)
 		for _, raw := range content {
 			block := decodeMap(raw)
-			if textField(block, "type") != "toolCall" && textField(block, "type") != "tool_call" {
+			if rawString(block, "type") != "toolCall" && rawString(block, "type") != "tool_call" {
 				continue
 			}
-			name := textField(block, "name")
+			name := rawString(block, "name")
 			args := decodeMap(block["arguments"])
 			if name == "edit" {
-				appendPath(ops.Edited, textField(args, "path"))
+				appendPath(ops.Edited, rawString(args, "path"))
 			}
 		}
 	case "toolResult":
-		toolName := textField(obj, "toolName")
+		toolName := rawString(obj, "toolName")
 		if !strings.Contains(strings.ToLower(toolName), "python") {
 			return
 		}
@@ -199,7 +194,7 @@ func ExtractFileOpsFromMessage(message types.AgentMessage, ops *FileOperations) 
 		var diffs []json.RawMessage
 		_ = json.Unmarshal(details["diffs"], &diffs)
 		for _, diff := range diffs {
-			appendPath(ops.Edited, textField(decodeMap(diff), "path"))
+			appendPath(ops.Edited, rawString(decodeMap(diff), "path"))
 		}
 	}
 }
@@ -221,14 +216,14 @@ func SerializeConversation(messages []types.AgentMessage) string {
 			texts, thoughts, calls := []string{}, []string{}, []string{}
 			for _, raw := range blocks {
 				block := decodeMap(raw)
-				switch textField(block, "type") {
+				switch rawString(block, "type") {
 				case "text":
-					texts = append(texts, textField(block, "text"))
+					texts = append(texts, rawString(block, "text"))
 				case "thinking":
-					thoughts = append(thoughts, textField(block, "thinking"))
+					thoughts = append(thoughts, rawString(block, "thinking"))
 				case "toolCall", "tool_call":
-					name := textField(block, "name")
-					id := textField(block, "id")
+					name := rawString(block, "name")
+					id := rawString(block, "id")
 					args := decodeMap(block["arguments"])
 					keys := make([]string, 0, len(args))
 					for key := range args {
@@ -267,10 +262,10 @@ func SerializeConversation(messages []types.AgentMessage) string {
 				continue
 			}
 			suffix := ""
-			if i, ok := indices[textField(obj, "toolCallId")]; ok {
+			if i, ok := indices[rawString(obj, "toolCallId")]; ok {
 				suffix = fmt.Sprintf(" #%d", i)
 			}
-			name := textField(obj, "toolName")
+			name := rawString(obj, "toolName")
 			isError := string(obj["isError"]) == "true"
 			label := fmt.Sprintf("[Tool result (%s)%s]", name, suffix)
 			if isError {
@@ -283,11 +278,11 @@ func SerializeConversation(messages []types.AgentMessage) string {
 				parts = append(parts, "[Custom]: "+content)
 			}
 		case "bashExecution":
-			parts = append(parts, "[Bash execution]: "+textField(obj, "command"))
+			parts = append(parts, "[Bash execution]: "+rawString(obj, "command"))
 		case "branchSummary":
-			parts = append(parts, "[Branch summary]: "+textField(obj, "summary"))
+			parts = append(parts, "[Branch summary]: "+rawString(obj, "summary"))
 		case "compactionSummary":
-			parts = append(parts, "[Compaction summary]: "+textField(obj, "summary"))
+			parts = append(parts, "[Compaction summary]: "+rawString(obj, "summary"))
 		}
 	}
 	return strings.Join(parts, "\n\n")
