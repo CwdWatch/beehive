@@ -23,20 +23,7 @@ func CalculateCostValues(model *Model, usage *Usage, overrides *CostOverrides) U
 func ClampThinkingLevel(model *types.Model, level types.ModelThinkingLevel) types.ModelThinkingLevel {
 	return types.ClampThinkingLevel(model, level)
 }
-func GetSupportedThinkingLevels(model *types.Model) []types.ModelThinkingLevel {
-	return types.GetSupportedThinkingLevels(model)
-}
 func SupportsThinking(model *types.Model) bool { return types.SupportsThinking(model) }
-func ModelsAreEqual(a, b *types.Model) bool    { return types.ModelsAreEqual(a, b) }
-func ThinkingLevelFromStr(value string) *types.ModelThinkingLevel {
-	return types.ThinkingLevelFromStr(value)
-}
-func ThinkingLevelMapFromPairs(pairs []struct {
-	Level types.ModelThinkingLevel
-	Value *string
-}) map[types.ModelThinkingLevel]*string {
-	return types.ThinkingLevelMapFromPairs(pairs)
-}
 
 var ExtendedThinkingLevels = types.ExtendedThinkingLevels
 var SupportedThinkingLevels = types.SupportedThinkingLevels

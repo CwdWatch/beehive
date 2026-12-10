@@ -31,7 +31,6 @@ var fallbackModels = []fallbackModel{
 }
 
 func ptrString(s string) *string { return &s }
-func ptrBool(b bool) *bool       { return &b }
 
 var generatedModelCatalog = makeModelCatalog()
 
@@ -53,7 +52,6 @@ func makeModelCatalog() map[string]map[string]*types.Model {
 	}
 	return out
 }
-func GetModel(provider, modelID string) *types.Model { return generatedModelCatalog[provider][modelID] }
 func GetModels(provider string) []*types.Model {
 	m := generatedModelCatalog[provider]
 	out := make([]*types.Model, 0, len(m))
