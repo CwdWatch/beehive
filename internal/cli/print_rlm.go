@@ -605,7 +605,7 @@ func (h *inlineHost) Spawn(request core.RlmSpawnRequest) (core.RlmSpawnHandle, e
 	node.childrenMu.Unlock()
 	kickoff := fmt.Sprintf("[task from parent]\n\n%s", request.Prompt)
 	from, _ := json.Marshal(node.endpoint())
-	row, err := core.CreateAgentSessionMessageRow(core.AgentSessionMessageRowPayload{ID: "spawn:" + childID, Prompt: kickoff, Message: request.Prompt, From: from, FromRelationship: relationshipPtr(core.AgentFamilyParent), Timestamp: NowMs()})
+	row, err := core.CreateAgentSessionMessageRow(core.AgentSessionMessageRowPayload{ID: "spawn:" + childID, Prompt: kickoff, Message: request.Prompt, From: from, FromRelationship: new(core.AgentFamilyParent), Timestamp: NowMs()})
 	if err != nil {
 		return core.RlmSpawnHandle{}, err
 	}
@@ -702,7 +702,7 @@ func (h *inlineHost) Collect(targets []string, timeoutMS uint64) ([]core.RlmChil
 			if unsettled {
 				status = "running"
 			}
-			results = append(results, core.RlmChildResult{RlmChildID: child.RlmChildID, SessionName: name, SessionDir: &child.Node.SessionDir, Status: status, Settled: !unsettled, AnswerPreview: previewPtr(state.AnswerText), AnswerText: state.AnswerText, Error: state.Error, DurationMS: &duration, RepliedSinceTask: boolPtr(state.RepliedSinceTask)})
+			results = append(results, core.RlmChildResult{RlmChildID: child.RlmChildID, SessionName: name, SessionDir: &child.Node.SessionDir, Status: status, Settled: !unsettled, AnswerPreview: previewPtr(state.AnswerText), AnswerText: state.AnswerText, Error: state.Error, DurationMS: &duration, RepliedSinceTask: new(state.RepliedSinceTask)})
 		}
 		if allSettled || !time.Now().Before(deadline) {
 			return results, nil
@@ -766,7 +766,7 @@ func rosterEntry(child *InlineChild, state InlineChildState, unsettled bool) cor
 	if name == nil {
 		name = &child.RlmChildID
 	}
-	return core.RlmSubagentEntry{RlmChildID: child.RlmChildID, ActiveSessionID: &child.Node.SessionID, SessionID: &child.Node.SessionID, SessionName: *name, SessionDir: child.Node.SessionDir, Status: status, DurationMS: &duration, AnswerPreview: previewPtr(state.AnswerText), RepliedSinceTask: boolPtr(state.RepliedSinceTask), LastActivityAt: &state.StartedAtMS}
+	return core.RlmSubagentEntry{RlmChildID: child.RlmChildID, ActiveSessionID: &child.Node.SessionID, SessionID: &child.Node.SessionID, SessionName: *name, SessionDir: child.Node.SessionDir, Status: status, DurationMS: &duration, AnswerPreview: previewPtr(state.AnswerText), RepliedSinceTask: new(state.RepliedSinceTask), LastActivityAt: &state.StartedAtMS}
 }
 
 func previewPtr(value *string) *string {
@@ -776,8 +776,6 @@ func previewPtr(value *string) *string {
 	text := daemon.CompactRLMText(*value)
 	return &text
 }
-func boolPtr(value bool) *bool                                                         { return &value }
-func relationshipPtr(value core.AgentFamilyRelationship) *core.AgentFamilyRelationship { return &value }
 
 func renameSession(node *InlineSessionNode, name string) error {
 	parent := node.parentNode()
@@ -902,7 +900,7 @@ func (m *inlineMessages) SendAgentMessage(input core.AgentMessageSendInput) (cor
 	default:
 		return core.AgentMessageReceipt{}, fmt.Errorf("unknown family relationship")
 	}
-	prompt := core.CreateAgentSessionMessagePrompt(core.AgentMessagePromptPayload{Message: input.Message, SenderName: node.nameOrID(), FromRelationship: relationshipPtr(relationship)})
+	prompt := core.CreateAgentSessionMessagePrompt(core.AgentMessagePromptPayload{Message: input.Message, SenderName: node.nameOrID(), FromRelationship: new(relationship)})
 	id := core.CreateAgentSessionMessageID()
 	from, err := json.Marshal(node.endpoint())
 	if err != nil {
@@ -912,7 +910,7 @@ func (m *inlineMessages) SendAgentMessage(input core.AgentMessageSendInput) (cor
 	if err != nil {
 		return core.AgentMessageReceipt{}, err
 	}
-	row, err := core.CreateAgentSessionMessageRow(core.AgentSessionMessageRowPayload{ID: id, Prompt: prompt, Message: input.Message, From: from, FromRelationship: relationshipPtr(relationship), Target: target, Timestamp: NowMs()})
+	row, err := core.CreateAgentSessionMessageRow(core.AgentSessionMessageRowPayload{ID: id, Prompt: prompt, Message: input.Message, From: from, FromRelationship: new(relationship), Target: target, Timestamp: NowMs()})
 	if err != nil {
 		return core.AgentMessageReceipt{}, err
 	}

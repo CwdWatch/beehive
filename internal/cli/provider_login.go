@@ -195,11 +195,10 @@ func ProviderLogout(agentDir string, row web.ProviderRow) ProviderAuthResult {
 func AnthropicSubscriptionWarning(agentDir string) *string {
 	auth := core.NewFileAuthStorage(agentDir, core.NoOAuth{})
 	if c, ok := auth.GetAll().Credential("anthropic"); ok && c.Type == "oauth" {
-		return stringPtr(anthropicSubscriptionAuthWarning)
+		return new(anthropicSubscriptionAuthWarning)
 	}
 	if key := auth.GetAPIKey("anthropic"); key != nil && strings.HasPrefix(*key, "sk-ant-oat") {
-		return stringPtr(anthropicSubscriptionAuthWarning)
+		return new(anthropicSubscriptionAuthWarning)
 	}
 	return nil
 }
-func stringPtr(s string) *string { return &s }
