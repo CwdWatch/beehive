@@ -226,25 +226,23 @@ func readConnectionModelDetails(engine SessionEngine) connectionModelDetails {
 			details.identity[1] = *selection.Model
 		}
 	}
+	var published bool
+	if agent, ok := engine.(*AgentSessionEngine); ok {
+		if facts := agent.publishedServingModel.Load(); facts != nil && facts.identity == details.identity {
+			details.model = append(json.RawMessage(nil), facts.model...)
+			details.availableThinkingLevels = make([]string, len(facts.levels))
+			copy(details.availableThinkingLevels, facts.levels)
+			published = true
+		}
+	}
 	if resolvedEngine, ok := engine.(interface {
 		SessionModel() (types.Model, error)
 		ModelContextWindow() *uint64
 	}); ok {
 		details.modelContextWindow = resolvedEngine.ModelContextWindow()
-		if model, err := resolvedEngine.SessionModel(); err == nil {
-			details.model = rawJSON(struct {
-				ID            string `json:"id"`
-				Name          string `json:"name"`
-				API           string `json:"api"`
-				Provider      string `json:"provider"`
-				Reasoning     bool   `json:"reasoning"`
-				ContextWindow uint64 `json:"contextWindow"`
-			}{model.ID, model.Name, model.Api, model.Provider, model.Reasoning, model.ContextWindow})
-			if model.Reasoning {
-				details.availableThinkingLevels = make([]string, 0)
-				for _, level := range types.GetSupportedThinkingLevels(&model) {
-					details.availableThinkingLevels = append(details.availableThinkingLevels, level.WireName())
-				}
+		if !published {
+			if model, err := resolvedEngine.SessionModel(); err == nil {
+				details.model, details.availableThinkingLevels = servingModelWire(model)
 			}
 		}
 	}
