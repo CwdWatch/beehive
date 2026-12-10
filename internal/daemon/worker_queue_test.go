@@ -3,6 +3,7 @@ package daemon
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -153,6 +154,61 @@ func TestWithdrawBashCompletionClearsNoteOnlyWhenIdleQueueEmpties(t *testing.T) 
 			}
 		})
 	}
+}
+
+func TestQueueMutationDoesNotWaitForWorkerLock(t *testing.T) {
+	worker := NewWorker(WorkerConfig{ActiveSessionID: "session"}, nil)
+	mailbox, err := core.OpenMailbox(filepath.Join(t.TempDir(), "mailbox"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer mailbox.Close()
+	worker.mailbox = mailbox
+	item := QueuedItem{Message: "original", QueueVisible: true}
+	if _, err := worker.acceptQueueInputLocked(&item, LaneSteering); err != nil {
+		t.Fatal(err)
+	}
+	worker.Core.setQueue(LaneSteering, []QueuedItem{item})
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	defer cancel()
+	loopCtx, stopLoop := context.WithCancel(context.Background())
+	loop := newSessionLoop(loopCtx, worker.Core)
+	worker.sessionMu.Lock()
+	worker.sessionLoop, worker.sessionRefs = loop, 1
+	worker.sessionMu.Unlock()
+	defer func() { stopLoop(); <-loop.stopped }()
+	worker.Mu.Lock()
+	locked := true
+	defer func() {
+		if locked {
+			worker.Mu.Unlock()
+		}
+	}()
+	result := make(chan error, 1)
+	go func() {
+		status, changed, err := worker.mutateQueueLane(LaneSteering, 0, "original", map[string]any{"text": "updated"}, "replace")
+		if err == nil && (status != "applied" || !changed) {
+			err = fmt.Errorf("mutation status %q changed=%t", status, changed)
+		}
+		result <- err
+	}()
+	select {
+	case err := <-result:
+		if err != nil {
+			t.Fatal(err)
+		}
+	case <-ctx.Done():
+		t.Fatal("queue mutation waited for worker lock")
+	}
+	if got := loop.Snapshot().sessionActions().Steering; len(got) != 1 || got[0] != "updated" {
+		t.Fatalf("queue = %v", got)
+	}
+	pending := mailbox.Pending()
+	if len(pending) != 1 || !strings.Contains(string(pending[0].Message), "updated") {
+		t.Fatalf("mailbox = %+v", pending)
+	}
+	worker.Mu.Unlock()
+	locked = false
 }
 
 func TestQueueMoveRequiresAnIntegerDirection(t *testing.T) {
