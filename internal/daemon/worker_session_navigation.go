@@ -49,36 +49,41 @@ func (w *Worker) requireCreatedResponse(command string) *DaemonResponse {
 func (w *Worker) runSessionReplacement(ctx context.Context, command string, target *preparedReplacement) DaemonResponse {
 	w.replacementGate.Lock()
 	defer w.replacementGate.Unlock()
-	if err := w.TeardownForReplacement(ctx); err != nil {
-		w.lockCore()
-		currentLease := w.sessionLease
-		w.unlockCore()
-		if target.Lease != currentLease {
+	loop, releaseLoop := w.acquireSessionLoop()
+	defer releaseLoop()
+	fail := func(err error) DaemonResponse {
+		var currentLease *SessionLease
+		lookupErr := loop.Do(context.Background(), func(*SessionCore) error { currentLease = w.sessionLease; return nil })
+		if lookupErr == nil && target.Lease != nil && target.Lease != currentLease {
 			target.Lease.Release()
+		}
+		if lookupErr != nil {
+			err = errors.Join(err, fmt.Errorf("capture current session lease: %w", lookupErr))
 		}
 		return responseFailure(nil, command, err.Error(), nil)
 	}
+	if err := w.TeardownForReplacement(ctx); err != nil {
+		return fail(err)
+	}
 	if target.CWD != nil {
-		w.RebindWorkerCWD(*target.CWD)
+		if err := w.RebindWorkerCWD(*target.CWD); err != nil {
+			return fail(fmt.Errorf("rebind session cwd: %w", err))
+		}
 	}
 	file := target.File
 	mailbox, steering, followUp, err := openInputMailbox(file, nil, nil)
 	if err != nil {
-		w.lockCore()
-		currentLease := w.sessionLease
-		w.unlockCore()
-		if target.Lease != nil && target.Lease != currentLease {
-			target.Lease.Release()
-		}
-		return responseFailure(nil, command, "Could not open input mailbox: "+err.Error(), nil)
+		return fail(fmt.Errorf("Could not open input mailbox: %w", err))
 	}
 	if engine, ok := w.Engine.(*AgentSessionEngine); ok {
 		steering, followUp, err = restoreInboxMailbox(mailbox, engine, file, steering, followUp)
 		if err != nil {
 			if mailbox != nil {
-				mailbox.Close()
+				if closeErr := mailbox.Close(); closeErr != nil {
+					err = errors.Join(err, fmt.Errorf("close staged input mailbox: %w", closeErr))
+				}
 			}
-			return responseFailure(nil, command, "Could not restore input mailbox: "+err.Error(), nil)
+			return fail(fmt.Errorf("Could not restore input mailbox: %w", err))
 		}
 	}
 	w.recoveryMu.Lock()
@@ -86,9 +91,11 @@ func (w *Worker) runSessionReplacement(ctx context.Context, command string, targ
 		if err := w.mailbox.Close(); err != nil {
 			w.recoveryMu.Unlock()
 			if mailbox != nil {
-				mailbox.Close()
+				if closeErr := mailbox.Close(); closeErr != nil {
+					err = errors.Join(err, fmt.Errorf("close staged input mailbox: %w", closeErr))
+				}
 			}
-			return responseFailure(nil, command, "Could not close input mailbox: "+err.Error(), nil)
+			return fail(fmt.Errorf("Could not close input mailbox: %w", err))
 		}
 	}
 	w.mailbox = mailbox
@@ -96,14 +103,30 @@ func (w *Worker) runSessionReplacement(ctx context.Context, command string, targ
 	ReadSessionInfo(file.Path)
 	activeMS, epoch := file.CompactionClockState()
 	branch := file.BranchFileEntries()
-	w.lockCore()
-	w.Core.RestoreCompactionClock(activeMS, epoch)
-	w.Core.Store = file
-	clear(w.inboxReadIDs)
-	w.Core.setQueues(steering, followUp)
-	previousLease := w.sessionLease
-	w.sessionLease = target.Lease
-	w.unlockCore()
+	var previousLease *SessionLease
+	if err := loop.Do(context.Background(), func(core *SessionCore) error {
+		if core == nil {
+			return errors.New("Session is still initializing")
+		}
+		core.RestoreCompactionClock(activeMS, epoch)
+		core.Store = file
+		clear(w.inboxReadIDs)
+		core.setQueues(steering, followUp)
+		previousLease, w.sessionLease = w.sessionLease, target.Lease
+		return nil
+	}); err != nil {
+		w.recoveryMu.Lock()
+		if w.mailbox == mailbox {
+			w.mailbox = nil
+		}
+		w.recoveryMu.Unlock()
+		if mailbox != nil {
+			if closeErr := mailbox.Close(); closeErr != nil {
+				err = errors.Join(err, fmt.Errorf("close staged input mailbox: %w", closeErr))
+			}
+		}
+		return fail(err)
+	}
 	if previousLease != nil && previousLease != target.Lease {
 		previousLease.Release()
 	}
@@ -129,10 +152,8 @@ func (w *Worker) runSessionReplacement(ctx context.Context, command string, targ
 	}
 	w.PrewarmReplacementSession()
 	w.PushRosterDelta()
-	w.lockCore()
-	active := w.Core.Busy
+	active := w.coreSnapshot().Busy
 	ref := NewHerdrSessionRef(optionalString(file.Path), workerCreateStringPointer(file.SessionID()))
-	w.unlockCore()
 	w.herdr.SessionStarted(active, ref)
 	return responseSuccess(nil, command, map[string]any{"cancelled": false})
 }

@@ -110,3 +110,88 @@ func TestNavigationTurnInterruptionRunsOnSessionLoop(t *testing.T) {
 		t.Fatal("navigation interrupted the turn outside the session loop")
 	}
 }
+
+func TestRebindCWDCommitsOnSessionLoop(t *testing.T) {
+	w := NewWorker(WorkerConfig{ActiveSessionID: "session"}, nil)
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	unblock := holdNavigationLoop(t, ctx, w)
+	done := make(chan error, 1)
+	go func() { done <- w.RebindWorkerCWD("/next") }()
+	var early bool
+	var err error
+	select {
+	case err = <-done:
+		early = true
+	case <-time.After(2 * time.Second):
+	}
+	unblock()
+	if !early {
+		select {
+		case err = <-done:
+		case <-ctx.Done():
+			t.Fatal("CWD rebind did not complete")
+		}
+	}
+	if err != nil {
+		t.Fatal(err)
+	}
+	if early {
+		t.Fatal("CWD changed outside the session loop")
+	}
+	if got := w.coreSnapshot().CWD; got != "/next" {
+		t.Fatalf("published CWD = %q", got)
+	}
+}
+
+type navigationReplacementProbe struct {
+	*ScriptedEngine
+	teardown chan struct{}
+}
+
+func (e *navigationReplacementProbe) TeardownForReplacement(context.Context) error {
+	close(e.teardown)
+	return nil
+}
+func (e *navigationReplacementProbe) CloseRlmChildren(string) error { return nil }
+
+func TestReplacementInstallsCoreOnSessionLoop(t *testing.T) {
+	engine := &navigationReplacementProbe{ScriptedEngine: &ScriptedEngine{}, teardown: make(chan struct{})}
+	w := NewWorker(WorkerConfig{ActiveSessionID: "session", AgentDir: t.TempDir()}, engine)
+	w.lockCore()
+	w.Core.Created = true
+	w.Core.Store = NewSessionFile("/old", nil, 0)
+	w.unlockCore()
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	unblock := holdNavigationLoop(t, ctx, w)
+	next := NewSessionFile("/next", nil, 0)
+	done := make(chan DaemonResponse, 1)
+	go func() { done <- w.runSessionReplacement(ctx, "switch_session", &preparedReplacement{File: next}) }()
+	select {
+	case <-engine.teardown:
+	case <-ctx.Done():
+		t.Fatal("replacement teardown did not finish")
+	}
+	var early bool
+	select {
+	case <-done:
+		early = true
+	case <-time.After(2 * time.Second):
+	}
+	unblock()
+	if !early {
+		select {
+		case <-done:
+		case <-ctx.Done():
+			t.Fatal("replacement did not complete")
+		}
+	}
+	if early {
+		t.Fatal("replacement installed core outside the session loop")
+	}
+	store := w.coreSnapshot().storeSnapshot()
+	if store == nil || store.SessionID != next.SessionID() {
+		t.Fatal("replacement store was not published")
+	}
+}
