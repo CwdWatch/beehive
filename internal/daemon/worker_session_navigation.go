@@ -16,21 +16,24 @@ import (
 // sessionNavigationFor snapshots the live session's directory, cwd, depth and lease for a
 // replacement's prepare phase.
 func (w *Worker) sessionNavigationFor(command string) (*sessionNavigation, error) {
-	w.lockCore()
-	defer w.unlockCore()
-	store := w.Core.Store
-	if store == nil {
-		return nil, fmt.Errorf("Session is still initializing")
-	}
-	depth := uint64(0)
-	if persisted := store.RLMDepth(); persisted != nil {
-		depth = uint64(*persisted)
-	}
-	n := &sessionNavigation{CurrentCWD: w.Core.CWD, RLMDepth: depth, AgentDir: w.Config.AgentDir, CurrentSessionPath: store.Path, CurrentLease: w.sessionLease}
-	if store.Path != "" {
-		n.SessionDir = filepath.Dir(store.Path)
-	}
-	return n, nil
+	loop, releaseLoop := w.acquireSessionLoop()
+	defer releaseLoop()
+	var navigation *sessionNavigation
+	err := loop.Do(context.Background(), func(core *SessionCore) error {
+		if core == nil || core.Store == nil {
+			return fmt.Errorf("Session is still initializing")
+		}
+		depth := uint64(0)
+		if persisted := core.Store.RLMDepth(); persisted != nil {
+			depth = uint64(*persisted)
+		}
+		navigation = &sessionNavigation{CurrentCWD: core.CWD, RLMDepth: depth, AgentDir: w.Config.AgentDir, CurrentSessionPath: core.Store.Path, CurrentLease: w.sessionLease}
+		if core.Store.Path != "" {
+			navigation.SessionDir = filepath.Dir(core.Store.Path)
+		}
+		return nil
+	})
+	return navigation, err
 }
 
 func (w *Worker) requireCreatedResponse(command string) *DaemonResponse {
@@ -271,22 +274,36 @@ func (w *Worker) HandleSetSessionCWD(ctx context.Context, payload json.RawMessag
 // waitTurnEnd interrupts the running turn, if any, and waits for it to settle with its aborted
 // row suppressed.
 func (w *Worker) waitTurnEnd(ctx context.Context) error {
-	w.lockCore()
-	busy := w.Core.Busy
-	if busy {
-		w.Core.AbortRequested = true
-		w.Core.TurnCancelled = true
-		w.Core.SuppressAbortedRow = true
+	loop, releaseLoop := w.acquireSessionLoop()
+	defer releaseLoop()
+	var busy bool
+	if err := loop.Do(context.Background(), func(core *SessionCore) error {
+		if core == nil {
+			return fmt.Errorf("Session is still initializing")
+		}
+		busy = core.Busy
+		if busy {
+			core.AbortRequested, core.TurnCancelled, core.SuppressAbortedRow = true, true, true
+		}
+		return nil
+	}); err != nil {
+		return err
 	}
-	w.unlockCore()
 	if busy {
 		w.Engine.AbortInFlightTurn()
 	}
-	err := w.WaitForSettled(ctx)
-	w.lockCore()
-	w.Core.SuppressAbortedRow = false
-	w.unlockCore()
-	return err
+	settledErr := w.WaitForSettled(ctx)
+	cleanupErr := loop.Do(context.Background(), func(core *SessionCore) error {
+		core.SuppressAbortedRow = false
+		return nil
+	})
+	if settledErr == nil {
+		return cleanupErr
+	}
+	if cleanupErr == nil {
+		return settledErr
+	}
+	return errors.Join(settledErr, cleanupErr)
 }
 
 // HandleFork replaces the live runtime with a fork of the current session at an entry.
