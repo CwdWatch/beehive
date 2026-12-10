@@ -6,6 +6,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"fmt"
+	"log"
 	"os"
 	"path/filepath"
 	"sort"
@@ -146,10 +147,12 @@ func FactoryEnabled(agentDir string) bool {
 func LoadHarnessState(dir string, scope HarnessScope) HarnessState {
 	d, key, err := harnessStore(dir, scope)
 	if err != nil {
+		log.Printf("cannot open harness state %s (%s): %v", dir, scope, err)
 		return EmptyHarnessState()
 	}
 	state, err := readHarnessDB(context.Background(), d, key, scope)
 	if err != nil {
+		log.Printf("cannot read harness state %s (%s): %v", dir, scope, err)
 		return EmptyHarnessState()
 	}
 	return state
