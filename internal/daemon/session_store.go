@@ -2,7 +2,6 @@ package daemon
 
 import (
 	"bytes"
-	"context"
 	"encoding/json"
 	"fmt"
 	"strings"
@@ -355,29 +354,10 @@ func (q *SessionMessagesQuery) ReadTranscript(transcripts *core.Transcripts, ref
 	if q == nil {
 		return nil, fmt.Errorf("session messages query is nil")
 	}
-	id := core.SessionIDFromRef(ref)
-	header, err := transcripts.Header(context.Background(), id)
+	store, err := OpenSessionTranscript(transcripts, ref)
 	if err != nil {
 		return nil, err
 	}
-	lines, _, err := transcripts.Lines(context.Background(), id, 0)
-	if err != nil {
-		return nil, err
-	}
-	decoded, err := decodeSessionHeader([]byte(header))
-	if err != nil {
-		return nil, err
-	}
-	store := &SessionFile{Path: id, Header: decoded, byID: make(map[string]int)}
-	for _, line := range lines {
-		var entry SessionStoreEntry
-		if json.Unmarshal([]byte(line), &entry) == nil && entry.Type != "" {
-			store.appendIndexedEntry(entry)
-			store.LeafID = entry.ID
-		}
-	}
-	foldChildUsageAttributions(store.Entries)
-	store.publishStoreState()
 	messages := q.Read(store, nil)
 	if messages == nil {
 		return nil, fmt.Errorf("session history is unavailable")
