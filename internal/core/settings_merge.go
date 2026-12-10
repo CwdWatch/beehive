@@ -39,16 +39,7 @@ func mergeSettingsValue(base, override json.RawMessage) json.RawMessage {
 
 func migrateSettingsDocument(document *types.OrderedObject) {
 	if queueMode, ok := document.Values["queueMode"]; ok {
-		// serde_json's preserve_order Map::remove swaps in the last key.
-		for i, key := range document.Keys {
-			if key == "queueMode" {
-				last := len(document.Keys) - 1
-				document.Keys[i] = document.Keys[last]
-				document.Keys = document.Keys[:last]
-				break
-			}
-		}
-		delete(document.Values, "queueMode")
+		swapRemoveSettingsField(document, "queueMode")
 		if _, exists := document.Values["steeringMode"]; !exists {
 			document.Set("steeringMode", queueMode)
 		}
@@ -69,16 +60,7 @@ func migrateSettingsDocument(document *types.OrderedObject) {
 		}
 	}
 	if skills, ok := document.Values["skills"]; ok {
-		// serde_json's preserve_order Map::remove swaps in the last key.
-		for i, key := range document.Keys {
-			if key == "skills" {
-				last := len(document.Keys) - 1
-				document.Keys[i] = document.Keys[last]
-				document.Keys = document.Keys[:last]
-				break
-			}
-		}
-		delete(document.Values, "skills")
+		swapRemoveSettingsField(document, "skills")
 		var skillsObject types.OrderedObject
 		if json.Unmarshal(skills, &skillsObject) == nil {
 			if enabled, exists := skillsObject.Values["enableSkillCommands"]; exists {
@@ -101,16 +83,7 @@ func migrateSettingsDocument(document *types.OrderedObject) {
 		var retryObject types.OrderedObject
 		if json.Unmarshal(retry, &retryObject) == nil {
 			if maxDelay, exists := retryObject.Values["maxDelayMs"]; exists {
-				// serde_json's preserve_order Map::remove swaps in the last key.
-				for i, key := range retryObject.Keys {
-					if key == "maxDelayMs" {
-						last := len(retryObject.Keys) - 1
-						retryObject.Keys[i] = retryObject.Keys[last]
-						retryObject.Keys = retryObject.Keys[:last]
-						break
-					}
-				}
-				delete(retryObject.Values, "maxDelayMs")
+				swapRemoveSettingsField(&retryObject, "maxDelayMs")
 				var decoded any
 				if json.Unmarshal(maxDelay, &decoded) == nil {
 					if _, isNumber := decoded.(float64); isNumber {
@@ -138,16 +111,7 @@ func migrateSettingsDocument(document *types.OrderedObject) {
 	if markdown, ok := document.Values["markdown"]; ok {
 		var object types.OrderedObject
 		if json.Unmarshal(markdown, &object) != nil {
-			// serde_json Map::remove swaps the last key into the removed slot.
-			for i, key := range document.Keys {
-				if key == "markdown" {
-					last := len(document.Keys) - 1
-					document.Keys[i] = document.Keys[last]
-					document.Keys = document.Keys[:last]
-					break
-				}
-			}
-			delete(document.Values, "markdown")
+			swapRemoveSettingsField(document, "markdown")
 		}
 	}
 }

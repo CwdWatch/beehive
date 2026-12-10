@@ -1,5 +1,5 @@
 import { wire, WireError, send, type CommandBody } from "../wire";
-import { navigate } from "../app/router";
+import { navigate, watchRoute } from "../app/router";
 import { SAVED_REMOVED_EVENT } from "./savedSessions";
 
 export type CreateOptions = {
@@ -74,13 +74,8 @@ export async function openSelectedSession(selection: SessionSelection, staged: b
 }
 
 function beginSelection(selection: SessionSelection, claim?: Promise<ContinueLaunch>, previous?: Promise<void>) {
-  const initialHash = location.hash;
-  let leftRoute = false;
-  const markDeparture = (event: HashChangeEvent) => {
-    if (!event.newURL || new URL(event.newURL).hash !== initialHash) leftRoute = true;
-  };
-  const current = () => !leftRoute && location.hash === initialHash;
-  window.addEventListener("hashchange", markDeparture);
+  const route = watchRoute();
+  const { initialHash, current } = route;
   const done = (async () => {
     try {
       let id: string;
@@ -112,7 +107,7 @@ function beginSelection(selection: SessionSelection, claim?: Promise<ContinueLau
       }
       await openSession(id);
     } finally {
-      window.removeEventListener("hashchange", markDeparture);
+      route.dispose();
     }
   })();
   return { current, done };

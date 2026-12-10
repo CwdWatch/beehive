@@ -60,7 +60,7 @@ class RLMSubagentActivity:
 class RLMSubagent:
     """One direct child row: `status` is `running` | `completed` | `error` |
     `cancelled` (a cancelled child keeps its status verbatim in the
-    registry row, the TS-era semantics)."""
+    registry row)."""
 
     rlm_child_id: str
     active_session_id: str | None
@@ -252,7 +252,7 @@ async def host_request(request_type: str, payload: dict[str, Any] | None = None)
     """Send a typed request to the Beehive host and await its reply.
 
     This is the kernel side of the generic host bridge: Python skills call
-    ``await host_request("<type>", {...})`` and the TypeScript host dispatches
+    ``await host_request("<type>", {...})`` and the Beehive host dispatches
     on the type. Raises RuntimeError when the host reports an error or when no
     handler for the type is registered in this session.
     """
@@ -415,29 +415,11 @@ async def find_models(query: str = "", limit: int = 8) -> list[RLMModel]:
     return [_model_from_payload(model) for model in models]
 
 
-def _optional_str_field(payload: dict[str, Any], field: str, operation: str) -> str | None:
+def _optional_field(payload: dict[str, Any], field: str, operation: str, expected: type) -> Any:
     value = payload.get(field)
     if value is None:
         return None
-    if not isinstance(value, str):
-        raise RuntimeError(f"{operation} entry has invalid {field}")
-    return value
-
-
-def _optional_int_field(payload: dict[str, Any], field: str, operation: str) -> int | None:
-    value = payload.get(field)
-    if value is None:
-        return None
-    if not isinstance(value, int) or isinstance(value, bool):
-        raise RuntimeError(f"{operation} entry has invalid {field}")
-    return value
-
-
-def _optional_bool_field(payload: dict[str, Any], field: str, operation: str) -> bool | None:
-    value = payload.get(field)
-    if value is None:
-        return None
-    if not isinstance(value, bool):
+    if not isinstance(value, expected) or (expected is int and isinstance(value, bool)):
         raise RuntimeError(f"{operation} entry has invalid {field}")
     return value
 
@@ -486,14 +468,14 @@ def _subagent_from_payload(payload: Any, operation: str = "rlm.list_subagents") 
         session_dir=Path(session_dir),
         status=status,
         activity=_optional_activity_field(payload, operation),
-        tool_use_count=_optional_int_field(payload, "tool_use_count", operation),
-        duration_ms=_optional_int_field(payload, "duration_ms", operation),
-        answer_preview=_optional_str_field(payload, "answer_preview", operation),
-        replied_since_task=_optional_bool_field(payload, "replied_since_task", operation),
-        progress_note=_optional_str_field(payload, "progress_note", operation),
-        label=_optional_str_field(payload, "label", operation),
-        last_activity_at=_optional_int_field(payload, "last_activity_at", operation),
-        activity_stale_ms=_optional_int_field(payload, "activity_stale_ms", operation),
+        tool_use_count=_optional_field(payload, "tool_use_count", operation, int),
+        duration_ms=_optional_field(payload, "duration_ms", operation, int),
+        answer_preview=_optional_field(payload, "answer_preview", operation, str),
+        replied_since_task=_optional_field(payload, "replied_since_task", operation, bool),
+        progress_note=_optional_field(payload, "progress_note", operation, str),
+        label=_optional_field(payload, "label", operation, str),
+        last_activity_at=_optional_field(payload, "last_activity_at", operation, int),
+        activity_stale_ms=_optional_field(payload, "activity_stale_ms", operation, int),
     )
 
 

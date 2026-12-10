@@ -7,8 +7,9 @@ import importlib.util
 import json
 import os
 from pathlib import Path
+from typing import Any
 
-# httpx is imported inside each `_fetch_*` on first call: importing it at
+# httpx is imported inside `_search_json` on first call: importing it at
 # module level would put its full import cost on every kernel bootstrap, in
 # every session, even when no search is ever run. `find_spec` keeps the
 # import-time contract — importing this module still fails with the same
@@ -30,7 +31,6 @@ def _agent_dir() -> Path:
     """Resolve the Beehive config dir the same way the runtime does."""
     raw = (
         os.environ.get("BEEHIVE_CODING_AGENT_DIR")
-        or os.environ.get("BEEHIVE_CODING_AGENT_DIR")
         or str(Path.home() / ".beehive")
     )
     return Path(raw).expanduser()
@@ -126,25 +126,26 @@ def _format_serper_results(data: dict, query: str, num_results: int = 5) -> str:
     return "\n\n---\n\n".join(sections)
 
 
-async def _fetch_serper(query: str, api_key: str, timeout: int = 45, num_results: int = 5) -> str:
-    """Execute a single Serper API search."""
+async def _search_json(name: str, url: str, method: str, timeout: int, **kwargs: Any) -> dict:
     import httpx
 
     try:
         async with httpx.AsyncClient(timeout=timeout) as client:
-            resp = await client.post(
-                "https://google.serper.dev/search",
-                json={"q": query},
-                headers={
-                    "X-API-KEY": api_key,
-                    "Content-Type": "application/json",
-                },
-            )
+            resp = await getattr(client, method)(url, **kwargs)
             resp.raise_for_status()
-            data = resp.json()
+            return resp.json()
     except httpx.HTTPStatusError as e:
         body = e.response.text if e.response is not None else ""
-        raise RuntimeError(f"Serper search error ({e.response.status_code}): {body}") from e
+        raise RuntimeError(f"{name} search error ({e.response.status_code}): {body}") from e
+
+
+async def _fetch_serper(query: str, api_key: str, timeout: int = 45, num_results: int = 5) -> str:
+    """Execute a single Serper API search."""
+    data = await _search_json(
+        "Serper", "https://google.serper.dev/search", "post", timeout,
+        json={"q": query},
+        headers={"X-API-KEY": api_key, "Content-Type": "application/json"},
+    )
 
     return _format_serper_results(data, query, num_results=num_results)
 
@@ -160,20 +161,11 @@ def _format_eco_results(data: dict, query: str, num_results: int = 5) -> str:
 
 async def _fetch_eco(query: str, api_key: str, timeout: int = 45, num_results: int = 5) -> str:
     """Execute a single You.com Eco Search (at most 10 results per page)."""
-    import httpx
-
-    try:
-        async with httpx.AsyncClient(timeout=timeout) as client:
-            resp = await client.get(
-                "https://ydc-index.io/v1/eco_search",
-                params={"query": query},
-                headers={"X-API-Key": api_key},
-            )
-            resp.raise_for_status()
-            data = resp.json()
-    except httpx.HTTPStatusError as e:
-        body = e.response.text if e.response is not None else ""
-        raise RuntimeError(f"Eco search error ({e.response.status_code}): {body}") from e
+    data = await _search_json(
+        "Eco", "https://ydc-index.io/v1/eco_search", "get", timeout,
+        params={"query": query},
+        headers={"X-API-Key": api_key},
+    )
 
     return _format_eco_results(data, query, num_results=num_results)
 
@@ -196,20 +188,11 @@ def _format_deepseek_results(data: dict, query: str, num_results: int = 5) -> st
 
 async def _fetch_deepseek(query: str, api_key: str, timeout: int = 45, num_results: int = 5) -> str:
     """Execute a single DeepSeek web search (POST /v1/tools/search; query is 1-128 chars)."""
-    import httpx
-
-    try:
-        async with httpx.AsyncClient(timeout=timeout) as client:
-            resp = await client.post(
-                "https://api.deepseek.com/v1/tools/search",
-                json={"query": query[:128], "count": max(1, min(num_results, 50))},
-                headers={"Authorization": f"Bearer {api_key}"},
-            )
-            resp.raise_for_status()
-            data = resp.json()
-    except httpx.HTTPStatusError as e:
-        body = e.response.text if e.response is not None else ""
-        raise RuntimeError(f"DeepSeek search error ({e.response.status_code}): {body}") from e
+    data = await _search_json(
+        "DeepSeek", "https://api.deepseek.com/v1/tools/search", "post", timeout,
+        json={"query": query[:128], "count": max(1, min(num_results, 50))},
+        headers={"Authorization": f"Bearer {api_key}"},
+    )
 
     return _format_deepseek_results(data, query, num_results=num_results)
 

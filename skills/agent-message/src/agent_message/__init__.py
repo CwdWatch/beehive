@@ -1,7 +1,7 @@
 """Beehive session-to-session messaging skill.
 
-All routing and sender identity live in the TypeScript daemon. These functions
-only call the host bridge exposed inside the Beehive kernel.
+Routing and sender identity live in the daemon. These functions call the
+host bridge exposed inside the Beehive kernel.
 """
 
 from __future__ import annotations

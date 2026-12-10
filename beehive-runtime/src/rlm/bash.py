@@ -57,7 +57,7 @@ _ASYNCIO_WRAPPER_CALLBACKS = {
 # an await still running after _YIELD_AFTER_SECONDS degrades to returning the
 # live handle instead of blocking (the [bash-done] notice collects it). The
 # kernel bootstrap flips the flag from the host-handler registry — one source
-# of truth; the window stays here, never on the Rust side.
+# of truth; the window stays here.
 _completion_notices_wired = False
 _YIELD_AFTER_SECONDS = 1.0
 
@@ -1616,8 +1616,8 @@ def _process_start_id(pid: int) -> str | None:
         # absolute path (bare `ps` stays only as the exotic-POSIX last resort).
         ps = "/bin/ps" if sys.platform == "darwin" else "ps"
         # `lstart` renders in the subprocess timezone and locale, so pin both
-        # for a durable identity (TS getPsProcessStartId; the Rust host reads
-        # the same pinned values - an unpinned match would drift on non-UTC
+        # for a durable identity (the host reads the same pinned values;
+        # an unpinned match would drift on non-UTC
         # hosts and the identity comparison would never agree).
         out = subprocess.run(
             [ps, "-p", str(pid), "-o", "lstart="],
@@ -1632,7 +1632,7 @@ def _process_start_id(pid: int) -> str | None:
 
 
 def _record_journal(pid: int, active: bool) -> bool:
-    # Best-effort per the TS (core/orphan-process-journal.ts): journaling
+    # Best-effort journaling:
     # failures never fail the spawn - a misconfigured owner pid is the only
     # hard False. Identity-free records (no processStartId) are valid and
     # still safely reaped on POSIX (the group-scoped kill).
@@ -1656,7 +1656,7 @@ def _record_journal(pid: int, active: bool) -> bool:
         "recordedAt": datetime.now(timezone.utc).isoformat(),
     }
     data = (json.dumps(record) + "\n").encode()
-    # TS parity (core/orphan-process-journal.ts): process tracking must not
+    # Process tracking must not
     # make a successfully spawned command fail - a journal that cannot be
     # written (a vanished dir, a full disk) means the command runs untracked,
     # never that the spawn dies. The short-write guard still drops truncated

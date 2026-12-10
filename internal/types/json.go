@@ -12,6 +12,16 @@ type OrderedObject struct {
 	Values map[string]json.RawMessage
 }
 
+func unknownOrderedFields(fields OrderedObject, known map[string]bool) OrderedObject {
+	rest := NewOrderedObject()
+	for _, key := range fields.Keys {
+		if !known[key] {
+			rest.Set(key, fields.Values[key])
+		}
+	}
+	return rest
+}
+
 func NewOrderedObject() OrderedObject { return OrderedObject{Values: map[string]json.RawMessage{}} }
 func (o *OrderedObject) Set(k string, v json.RawMessage) {
 	if o.Values == nil {

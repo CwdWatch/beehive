@@ -5,18 +5,18 @@ import (
 	"fmt"
 )
 
-// Command tags come from the variant schema; unknown fields remain accepted by the Rust flatten map.
-var knownDaemonCommandTypes = func() map[string]bool {
-	known := make(map[string]bool, len(daemonCommandFieldKinds))
-	for commandType := range daemonCommandFieldKinds {
-		known[commandType] = true
+func daemonVariantTypes(schema map[string][]daemonCommandFieldSchema) map[string]bool {
+	known := make(map[string]bool, len(schema))
+	for variant := range schema {
+		known[variant] = true
 	}
 	return known
-}()
-var knownDaemonOutboundTypes = map[string]bool{"daemon_closing": true, "daemon_hello": true, "heartbeats_changed": true, "response": true, "roster_update": true, "session_attached": true, "session_binding": true, "session_closed": true, "session_detached": true, "session_event": true, "session_list_item": true, "session_list_progress": true, "session_replaced": true, "session_resynced": true, "session_snapshot_begin": true, "session_snapshot_chunk": true, "session_snapshot_end": true, "session_snapshot_failed": true, "side_question_event": true}
-var knownDaemonWorkerTypes = map[string]bool{"roster_delta": true, "roster_heartbeat": true}
+}
 
-var knownDaemonWorkerCommandTypes = map[string]bool{"worker_archive_and_shutdown": true, "worker_auth": true, "worker_cancel_update": true, "worker_commit_update": true, "worker_deliver_message": true, "worker_passivate_idle_children": true, "worker_prepare_update": true, "worker_register_peer_transport": true, "worker_subscribe": true, "worker_unsubscribe": true}
+var knownDaemonCommandTypes = daemonVariantTypes(daemonCommandFieldKinds)
+var knownDaemonOutboundTypes = daemonVariantTypes(daemonOutboundFieldKinds)
+var knownDaemonWorkerTypes = daemonVariantTypes(daemonWorkerRosterFieldKinds)
+var knownDaemonWorkerCommandTypes = daemonVariantTypes(daemonWorkerCommandFieldKinds)
 
 func taggedRaw(raw json.RawMessage, tag string, allowed map[string]bool) error {
 	var m map[string]json.RawMessage
@@ -287,14 +287,7 @@ func (v *DaemonPeerCommand) UnmarshalJSON(b []byte) error {
 }
 func (v DaemonPeerCommand) MarshalJSON() ([]byte, error) { return marshalRaw(v.Raw) }
 func (v *DaemonWorkerCommand) UnmarshalJSON(b []byte) error {
-	var m map[string]json.RawMessage
-	if e := json.Unmarshal(b, &m); e != nil {
-		return e
-	}
-	var typ string
-	_ = json.Unmarshal(m["type"], &typ)
-	var err error
-	typ, err = validateTaggedRequired(b, "type", knownDaemonWorkerCommandTypes, daemonWorkerCommandRequiredFields)
+	typ, err := validateTaggedRequired(b, "type", knownDaemonWorkerCommandTypes, daemonWorkerCommandRequiredFields)
 	if err != nil {
 		return err
 	}
