@@ -223,8 +223,10 @@ func (s *SessionFile) appendIndexedEntry(entry SessionStoreEntry) {
 				if target.Type == "message" && json.Unmarshal(target.Fields["message"], &envelope) == nil && envelope.Role == "assistant" && json.Unmarshal(target.Fields["message"], &message) == nil && message != nil {
 					message["usage"] = aggregate
 					if encoded, err := json.Marshal(message); err == nil {
-						s.Entries = append([]SessionStoreEntry(nil), s.Entries...)
-						target = &s.Entries[position]
+						if !s.bulkLoading {
+							s.Entries = append([]SessionStoreEntry(nil), s.Entries...)
+							target = &s.Entries[position]
+						}
 						fields := make(map[string]json.RawMessage, len(target.Fields))
 						for key, value := range target.Fields {
 							fields[key] = value

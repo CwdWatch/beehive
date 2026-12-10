@@ -227,6 +227,9 @@ type SessionFile struct {
 	pendingStart   int
 	hasPending     bool
 	pendingRewrite bool
+	// bulkLoading marks a store being filled before anyone else can see its
+	// entries, so attribution folds may update targets in place.
+	bulkLoading bool
 }
 
 func openSessionWindow(ref string) (*core.WindowedSessionStore, error) {

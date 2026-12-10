@@ -154,7 +154,7 @@ func OpenSessionTranscript(transcripts *core.Transcripts, ref string) (*SessionF
 	if err != nil {
 		return nil, err
 	}
-	store := &SessionFile{Path: id, Header: header, byID: make(map[string]int)}
+	store := &SessionFile{Path: id, Header: header, byID: make(map[string]int), bulkLoading: true}
 	for _, line := range lines {
 		var entry SessionStoreEntry
 		if json.Unmarshal([]byte(line), &entry) == nil && entry.Type != "" {
@@ -162,6 +162,7 @@ func OpenSessionTranscript(transcripts *core.Transcripts, ref string) (*SessionF
 			store.LeafID = entry.ID
 		}
 	}
+	store.bulkLoading = false
 	foldChildUsageAttributions(store.Entries)
 	store.publishStoreState()
 	return store, nil
