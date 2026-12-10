@@ -22,7 +22,7 @@ func TestLifecycleFailurePersistsReadableAssistant(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 	const failure = "agent loop stream function is nil"
-	if err := loop.Prompt(ctx, agent.PromptText("hello")); err == nil || err.Error() != failure {
+	if err := loop.Prompt(ctx, agent.AgentPromptInput{Text: new("hello")}); err == nil || err.Error() != failure {
 		t.Fatalf("prompt error = %v, want %q", err, failure)
 	}
 	if err := store.FlushNow(); err != nil {
