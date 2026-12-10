@@ -57,6 +57,9 @@ type SessionLease struct {
 }
 
 func CanonicalSessionPath(path string) string {
+	if path != "." && path != ".." && filepath.Base(path) == path && filepath.Ext(path) != ".jsonl" {
+		return path
+	}
 	abs, err := filepath.Abs(path)
 	if err != nil {
 		return path

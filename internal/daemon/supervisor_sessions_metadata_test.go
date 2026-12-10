@@ -2,25 +2,27 @@ package daemon
 
 import (
 	"context"
-	"os"
 	"path/filepath"
 	"testing"
+
+	"github.com/csmoke66/beehive/internal/core"
 )
 
 func TestHandleListHydratesPassiveChildMetadata(t *testing.T) {
 	root := t.TempDir()
+	t.Setenv("BEEHIVE_CODING_AGENT_DIR", root)
 	sessions := filepath.Join(root, "sessions")
-	parent := filepath.Join(sessions, "parent.jsonl")
-	child := filepath.Join(root, "child", "session.jsonl")
-	for _, path := range []string{parent, child} {
-		if err := os.MkdirAll(filepath.Dir(path), 0700); err != nil {
-			t.Fatal(err)
+	parent, child := "parent", "child"
+	transcripts, err := core.TranscriptsForHome(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, id := range []string{parent, child} {
+		header := `{"type":"session","id":"` + id + `","timestamp":"2026-01-01T00:00:00.000Z","cwd":"/work"}`
+		if id == child {
+			header = `{"type":"session","id":"child","timestamp":"2026-01-01T00:00:00.000Z","cwd":"/work","parentSession":"parent","rlmDepth":1}`
 		}
-		id := "parent"
-		if path == child {
-			id = "child"
-		}
-		if err := os.WriteFile(path, []byte(`{"type":"session","id":"`+id+`","timestamp":"2026-01-01T00:00:00.000Z","cwd":"/work"}`+"\n"), 0600); err != nil {
+		if err := transcripts.Create(context.Background(), id, header); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -45,9 +47,15 @@ func TestHandleListHydratesPassiveChildMetadata(t *testing.T) {
 	if len(rows) != 2 {
 		t.Fatalf("rows = %#v", rows)
 	}
-	row, ok := rows[1].(passiveSummary)
-	if !ok {
-		t.Fatalf("passive row = %#v", rows[1])
+	var row passiveSummary
+	for _, candidate := range rows {
+		if passive, ok := candidate.(passiveSummary); ok {
+			row = passive
+			break
+		}
+	}
+	if row == nil {
+		t.Fatalf("no passive child in %#v", rows)
 	}
 	if row["spawnCode"] != code || row["rlmParentNodeId"] != node {
 		t.Fatalf("passive metadata = %#v", row)
