@@ -61,7 +61,11 @@ func (e *AgentSessionEngine) buildCoreSession(ctx context.Context, model types.M
 	sessionFile := e.SessionFile()
 	manager := core.NewSessionManager(e.config.CWD)
 	if sessionFile != nil && *sessionFile != "" {
-		manager.SetSessionFile(*sessionFile, nil)
+		var err error
+		manager, err = core.OpenWindowedSessionManager(e.config.CWD, *sessionFile)
+		if err != nil {
+			return nil, fmt.Errorf("open session window: %w", err)
+		}
 	}
 	inboxDir := ""
 	if sessionFile != nil {

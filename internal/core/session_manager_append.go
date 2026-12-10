@@ -22,7 +22,7 @@ func (m *SessionManager) indexPushedEntryRetained(id string) (string, error) {
 	}
 	if entryID := entry.EntryID(); entryID != nil {
 		m.byID[*entryID] = index
-		m.setLeafID(entryID)
+		m.leafID = entryID
 	}
 	return id, writeErr
 }

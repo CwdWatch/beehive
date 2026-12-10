@@ -26,6 +26,34 @@ func newSessionManager(cwd, sessionDir string, sessionFile *string, persist bool
 }
 func NewSessionManager(cwd string) *SessionManager { return InMemory(cwd) }
 
+// OpenWindowedSessionManager opens the retained context without loading older transcript rows.
+func OpenWindowedSessionManager(cwd, ref string) (*SessionManager, error) {
+	store, err := DefaultTranscripts()
+	if err != nil {
+		return nil, err
+	}
+	id := SessionIDFromRef(ref)
+	window, err := OpenWindow(store, id)
+	if err != nil {
+		return nil, err
+	}
+	manager := NewSessionManager(cwd)
+	if window == nil {
+		manager.SetSessionFile(id, nil)
+		return manager, nil
+	}
+	entries := window.Entries()
+	var header types.SessionHeader
+	if len(entries) == 0 || entries[0].Type != "session" || json.Unmarshal(mustMarshalObject(entries[0].Fields), &header) != nil || header.Version == nil || *header.Version < CurrentSessionVersion || (header.ParentSession != nil && !ValidRLMDepth(header.RlmDepth)) {
+		manager.SetSessionFile(id, nil)
+		return manager, nil
+	}
+	manager.sessionID = id
+	manager.sessionFile = &id
+	manager.AdoptWindow(window)
+	return manager, nil
+}
+
 func Persisted(cwd, sessionDir string) *SessionManager {
 	return newSessionManager(cwd, sessionDir, nil, true)
 }
