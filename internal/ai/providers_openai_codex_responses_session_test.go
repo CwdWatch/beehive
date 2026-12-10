@@ -2,6 +2,26 @@ package ai
 
 import "testing"
 
+func GetDebugStats(sessionID string) *WebSocketDebugStats {
+	codexSessionState.mu.Lock()
+	defer codexSessionState.mu.Unlock()
+	v, ok := codexSessionState.Stats[sessionID]
+	if !ok {
+		return nil
+	}
+	return &v
+}
+func ResetDebugStats(sessionID *string) {
+	codexSessionState.mu.Lock()
+	defer codexSessionState.mu.Unlock()
+	if sessionID == nil {
+		codexSessionState.Stats = map[string]WebSocketDebugStats{}
+		codexSessionState.Fallback = map[string]bool{}
+		return
+	}
+	delete(codexSessionState.Stats, *sessionID)
+	delete(codexSessionState.Fallback, *sessionID)
+}
 func TestWebsocketSSEFallbackLifecycle(t *testing.T) {
 	session := "test-session-" + t.Name()
 	ResetDebugStats(&session)

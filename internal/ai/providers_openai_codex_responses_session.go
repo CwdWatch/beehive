@@ -65,26 +65,6 @@ func RecordWebsocketFailure(sessionID *string, err error) {
 	s.WebSocketFallbackActive = &v
 	codexSessionState.Stats[*sessionID] = s
 }
-func GetDebugStats(sessionID string) *WebSocketDebugStats {
-	codexSessionState.mu.Lock()
-	defer codexSessionState.mu.Unlock()
-	v, ok := codexSessionState.Stats[sessionID]
-	if !ok {
-		return nil
-	}
-	return &v
-}
-func ResetDebugStats(sessionID *string) {
-	codexSessionState.mu.Lock()
-	defer codexSessionState.mu.Unlock()
-	if sessionID == nil {
-		codexSessionState.Stats = map[string]WebSocketDebugStats{}
-		codexSessionState.Fallback = map[string]bool{}
-		return
-	}
-	delete(codexSessionState.Stats, *sessionID)
-	delete(codexSessionState.Fallback, *sessionID)
-}
 func RecordRequestStats(sessionID string, reused, useCachedContext bool, requestBody map[string]any) {
 	codexSessionState.mu.Lock()
 	defer codexSessionState.mu.Unlock()
