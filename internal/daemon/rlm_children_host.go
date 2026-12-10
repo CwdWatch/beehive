@@ -14,6 +14,7 @@ import (
 
 	"github.com/csmoke66/beehive/internal/ai"
 	"github.com/csmoke66/beehive/internal/core"
+	"github.com/csmoke66/beehive/internal/db"
 	"github.com/csmoke66/beehive/internal/types"
 	"github.com/google/uuid"
 )
@@ -260,7 +261,7 @@ func (s *SupervisorChildSessions) Spawn(request core.RlmSpawnRequest) (core.RlmS
 			return
 		}
 		rowArgument := stringPointer(string(rowData))
-		if err := s.promptChild(context.Background(), created.activeSessionID, prompt, rowArgument); err != nil && !sessionFileCarriesSpawnKickoff(created.sessionFile, "spawn:"+childID) {
+		if err := s.promptChild(context.Background(), created.activeSessionID, prompt, rowArgument); err != nil && !sessionFileCarriesSpawnKickoff(s.AgentDir(), created.sessionFile, "spawn:"+childID) {
 			if retryErr := s.promptChild(context.Background(), created.activeSessionID, prompt, rowArgument); retryErr != nil {
 				_ = s.killChild(context.Background(), created.activeSessionID, ChildCloseKilled)
 				if !s.settleFailed(childID, fmt.Sprintf("%v; retry failed: %v", err, retryErr)) {
@@ -681,23 +682,31 @@ func valueOr(p *string, fallback string) string {
 }
 func stringPointer(v string) *string { return &v }
 
-func sessionFileCarriesSpawnKickoff(path *string, spawnRowID string) bool {
+func sessionFileCarriesSpawnKickoff(agentDir string, path *string, spawnRowID string) bool {
 	if path == nil || *path == "" {
 		return false
 	}
-	content, err := os.ReadFile(*path)
+	d, err := db.OpenHome(agentDir)
 	if err != nil {
 		return false
 	}
-	for _, line := range strings.Split(string(content), "\n") {
+	rows, err := d.Query(`SELECT line FROM session_entries WHERE session_id = ? AND type = 'custom_message'`, core.SessionIDFromRef(*path))
+	if err != nil {
+		return false
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var line string
+		if rows.Scan(&line) != nil {
+			return false
+		}
 		var row struct {
-			Type       string `json:"type"`
 			CustomType string `json:"customType"`
 			Details    struct {
 				ID string `json:"id"`
 			} `json:"details"`
 		}
-		if json.Unmarshal([]byte(line), &row) == nil && row.Type == "custom_message" && row.CustomType == core.AgentMessageCustomType && row.Details.ID == spawnRowID {
+		if json.Unmarshal([]byte(line), &row) == nil && row.CustomType == core.AgentMessageCustomType && row.Details.ID == spawnRowID {
 			return true
 		}
 	}

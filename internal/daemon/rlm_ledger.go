@@ -6,9 +6,9 @@ import (
 
 	"encoding/json"
 	"fmt"
+	"github.com/csmoke66/beehive/internal/core"
 	"github.com/csmoke66/beehive/internal/db"
 	"math"
-	"os"
 	"path/filepath"
 	"slices"
 	"sort"
@@ -91,18 +91,14 @@ type DeletedModelUsage struct {
 	Cost       float64
 }
 type RLMChildLedger struct {
-	cacheMu                  sync.Mutex
-	deletedCacheKey          string
-	deletedCache             map[string][]DeletedChildUsage
-	deletedCacheValid        bool
-	artifactIndex            map[string]string
-	artifactDirectories      map[string]os.FileInfo
-	artifactDirectoryMissing map[string]bool
-	artifactIndexReady       bool
-	path                     string
-	agentDir                 string
-	sessionsDir              string
-	sessionsDirConfigured    bool
+	cacheMu               sync.Mutex
+	deletedCacheKey       string
+	deletedCache          map[string][]DeletedChildUsage
+	deletedCacheValid     bool
+	path                  string
+	agentDir              string
+	sessionsDir           string
+	sessionsDirConfigured bool
 }
 
 func rlmLedgerPath(agentDir, sessionsDir string) string {
@@ -120,115 +116,24 @@ func (l *RLMChildLedger) Warm() {
 	_, _, _ = l.Read()
 }
 
-// ResolveLiveSessionPath resolves a ledger path by current path or durable session ID.
-// It mirrors the daemon's artifact layout: <agent>/session-artifacts/<partition>/<partition>/<session>.jsonl.
+// ResolveLiveSessionPath resolves a recorded session reference against the transcript store.
 func (l *RLMChildLedger) ResolveLiveSessionPath(recorded string) (string, bool) {
-	if info, err := os.Stat(recorded); err == nil && info.Mode().IsRegular() {
-		return CanonicalSessionPath(recorded), true
-	}
-	stem := strings.TrimSuffix(filepath.Base(recorded), filepath.Ext(recorded))
-	if stem == "" {
+	id := core.SessionIDFromRef(recorded)
+	if id == "" {
 		return "", false
 	}
-	candidate := filepath.Join(l.sessionsDir, stem+".jsonl")
-	if info, err := os.Stat(candidate); err == nil && info.Mode().IsRegular() {
-		return CanonicalSessionPath(candidate), true
-	}
-	path, ok := l.resolveArtifactSessionPath(stem)
-	if !ok {
+	d, err := db.OpenHome(l.agentDir)
+	if err != nil {
 		return "", false
 	}
-	return CanonicalSessionPath(path), true
-}
-
-func sameDirectoryIdentity(before os.FileInfo, wasMissing bool, current os.FileInfo, err error) bool {
-	if wasMissing {
-		return os.IsNotExist(err)
-	}
-	return err == nil && before != nil && os.SameFile(before, current) && before.Size() == current.Size() && before.ModTime() == current.ModTime()
-}
-
-func (l *RLMChildLedger) resolveArtifactSessionPath(stem string) (string, bool) {
-	l.cacheMu.Lock()
-	defer l.cacheMu.Unlock()
-	if l.artifactIndexReady {
-		unchanged := true
-		for path, info := range l.artifactDirectories {
-			current, err := os.Stat(path)
-			if !sameDirectoryIdentity(info, false, current, err) {
-				unchanged = false
-				break
-			}
-		}
-		if unchanged {
-			for path := range l.artifactDirectoryMissing {
-				current, err := os.Stat(path)
-				if !sameDirectoryIdentity(nil, true, current, err) {
-					unchanged = false
-					break
-				}
-			}
-		}
-		if !unchanged {
-			l.artifactIndexReady = false
-		}
-	}
-	if !l.artifactIndexReady {
-		l.artifactIndex = map[string]string{}
-		l.artifactDirectories = map[string]os.FileInfo{}
-		l.artifactDirectoryMissing = map[string]bool{}
-		root := filepath.Join(l.agentDir, RlmSessionArtifactsDir)
-		dirs := []string{root}
-		parents, err := os.ReadDir(root)
-		if err == nil {
-			for _, parent := range parents {
-				if !parent.IsDir() {
-					continue
-				}
-				parentPath := filepath.Join(root, parent.Name())
-				dirs = append(dirs, parentPath)
-				subs, readErr := os.ReadDir(parentPath)
-				if readErr != nil {
-					continue
-				}
-				for _, sub := range subs {
-					if !sub.IsDir() {
-						continue
-					}
-					subPath := filepath.Join(parentPath, sub.Name())
-					dirs = append(dirs, subPath)
-					files, filesErr := os.ReadDir(subPath)
-					if filesErr != nil {
-						continue
-					}
-					for _, file := range files {
-						path := filepath.Join(subPath, file.Name())
-						if !file.IsDir() && filepath.Ext(path) == ".jsonl" {
-							l.artifactIndex[strings.TrimSuffix(filepath.Base(path), filepath.Ext(path))] = path
-						}
-					}
-				}
-			}
-		}
-		for _, dir := range dirs {
-			info, statErr := os.Stat(dir)
-			if statErr == nil {
-				l.artifactDirectories[dir] = info
-			} else if os.IsNotExist(statErr) {
-				l.artifactDirectoryMissing[dir] = true
-			}
-		}
-		l.artifactIndexReady = true
-	}
-	path, ok := l.artifactIndex[stem]
-	if !ok {
+	var found int
+	if err := d.QueryRow(`SELECT 1 FROM sessions WHERE id = ?`, id).Scan(&found); err != nil {
 		return "", false
 	}
-	info, err := os.Stat(path)
-	return path, err == nil && info.Mode().IsRegular()
+	return CanonicalSessionPath(recorded), true
 }
 
-// EdgeIsLive reports whether an edge's child still resolves to a live session file.
+// EdgeIsLive reports whether both endpoints of an undeleted edge exist.
 func (l *RLMChildLedger) EdgeIsLive(childID string, child string) bool {
 	canonical := CanonicalSessionPath(child)
 	edges, _, err := l.Read()
@@ -239,11 +144,9 @@ func (l *RLMChildLedger) EdgeIsLive(childID string, child string) bool {
 		if edge.ChildID != childID || edge.Deleted || CanonicalSessionPath(edge.Child) != canonical {
 			continue
 		}
-		childInfo, childErr := os.Stat(edge.Child)
-		parentInfo, parentErr := os.Stat(edge.Parent)
-		if childErr == nil && parentErr == nil && childInfo.Mode().IsRegular() && parentInfo.Mode().IsRegular() {
-			return true
-		}
+		_, parentOK := l.ResolveLiveSessionPath(edge.Parent)
+		_, childOK := l.ResolveLiveSessionPath(edge.Child)
+		return parentOK && childOK
 	}
 	return false
 }
@@ -500,16 +403,20 @@ func (l *RLMChildLedger) foldDeletedChildren(edges []ReplayLedgerEdge) (map[stri
 		return nil, err
 	}
 	fmt.Fprintf(&key, "ledger|%s\n", ledgerJSON)
+	d, err := db.OpenHome(l.agentDir)
+	if err != nil {
+		return nil, err
+	}
 	for _, edge := range edges {
 		if !edge.Deleted {
 			continue
 		}
-		path := CanonicalSessionPath(edge.Child)
-		info, err := os.Stat(path)
-		if err != nil && !os.IsNotExist(err) {
+		var seq sql.NullInt64
+		if err := d.QueryRow(`SELECT max(seq) FROM session_entries WHERE session_id = ?`, core.SessionIDFromRef(edge.Child)).Scan(&seq); err != nil {
 			return nil, err
 		}
-		fmt.Fprintf(&key, "%s|%v\n", path, info)
+		_, exists := l.ResolveLiveSessionPath(edge.Child)
+		fmt.Fprintf(&key, "%s|%v|%v\n", edge.Child, exists, seq)
 	}
 	cacheKey := key.String()
 	l.cacheMu.Lock()
@@ -571,12 +478,8 @@ func (l *RLMChildLedger) foldDeletedChildrenUncached(edges []ReplayLedgerEdge) (
 		if live[child] || claimed[child] {
 			continue
 		}
-		info, err := os.Stat(child)
-		if err == nil && info.Mode().IsRegular() && filepath.Dir(child) == CanonicalSessionPath(l.sessionsDir) {
+		if _, exists := l.ResolveLiveSessionPath(child); exists && filepath.Dir(child) == CanonicalSessionPath(l.sessionsDir) {
 			continue
-		}
-		if err != nil && !os.IsNotExist(err) {
-			return nil, err
 		}
 		claimed[child] = true
 		parent := canonical(edge.Parent)
