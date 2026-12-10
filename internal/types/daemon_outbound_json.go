@@ -9,16 +9,6 @@ import (
 var savedSessionInfoFields = map[string]bool{"path": true, "id": true, "cwd": true, "name": true, "state": true, "parentSessionPath": true, "rlmDepth": true, "created": true, "modified": true, "messageCount": true, "firstMessage": true, "usage": true, "model": true}
 var sessionSnapshotFields = map[string]bool{"activeSessionId": true, "summary": true, "state": true, "messages": true, "sessionContext": true, "sessionTree": true, "lastEventSequence": true, "lastEventCursor": true, "parent": true, "children": true}
 
-func outboundRest(fields OrderedObject, known map[string]bool) OrderedObject {
-	rest := NewOrderedObject()
-	for _, key := range fields.Keys {
-		if !known[key] {
-			rest.Set(key, fields.Values[key])
-		}
-	}
-	return rest
-}
-
 func marshalOutboundWithRest(value any, rest OrderedObject, known map[string]bool) ([]byte, error) {
 	raw, err := json.Marshal(value)
 	if err != nil {
@@ -70,7 +60,7 @@ func (v *DaemonSavedSessionInfo) UnmarshalJSON(raw []byte) error {
 			*value = nil
 		}
 	}
-	decoded.Rest = outboundRest(fields, savedSessionInfoFields)
+	decoded.Rest = unknownOrderedFields(fields, savedSessionInfoFields)
 	*v = DaemonSavedSessionInfo(decoded)
 	return nil
 }
@@ -105,7 +95,7 @@ func (v *DaemonSessionSnapshot) UnmarshalJSON(raw []byte) error {
 			*value = nil
 		}
 	}
-	decoded.Rest = outboundRest(fields, sessionSnapshotFields)
+	decoded.Rest = unknownOrderedFields(fields, sessionSnapshotFields)
 	*v = DaemonSessionSnapshot(decoded)
 	return nil
 }
