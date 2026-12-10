@@ -391,14 +391,6 @@ func revivedRuntimeMetadata(summary map[string]any) map[string]any {
 	return metadata
 }
 
-// FailUnsentRequest resolves a pending route with the retryable not-connected refusal when
-// the worker writer proves that its frame never reached the socket.
-func FailUnsentRequest(resident *ResidentWorker, requestID string) {
-	id := requestID
-	response := responseFailure(&id, "route", WorkerNotConnected, nil)
-	resident.ResolvePending(requestID, WorkerReply{Typed: &response})
-}
-
 func decodeTypedDaemonResponse(reply WorkerReply) (DaemonResponse, error) {
 	return reply.TypedResponse()
 }

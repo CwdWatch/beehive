@@ -5,7 +5,7 @@ import (
 	"testing"
 )
 
-func TestMessageTextJoinsTextBlocks(t *testing.T) {
+func TestContentToTextJoinsTextBlocks(t *testing.T) {
 	got := ContentToText(json.RawMessage(`[{"type":"text","text":"hello "},{"type":"image"},{"type":"text","text":"world"}]`))
 	if got != "hello  world" {
 		t.Fatalf("ContentToText()=%q", got)

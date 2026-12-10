@@ -166,6 +166,3 @@ func (s *ConnectionSink) WaitFlushed(gate uint64) {
 		s.cond.Wait()
 	}
 }
-
-// MarshalOutboundFrame creates the JSON payload for an outbound event.
-func MarshalOutboundFrame(value any) ([]byte, error) { return json.Marshal(value) }
