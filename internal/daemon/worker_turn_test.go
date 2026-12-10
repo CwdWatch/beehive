@@ -13,7 +13,7 @@ import (
 func TestTurnRunnerPicksAndSettlesQueuedBatch(t *testing.T) {
 	core := NewSessionCore("s")
 	done := make(chan TurnSettle, 1)
-	core.Steering = []QueuedItem{{Message: "hello", Priority: PriorityHuman, Done: done, Policy: TurnQueued}}
+	core.setQueue(LaneSteering, []QueuedItem{{Message: "hello", Priority: PriorityHuman, Done: done, Policy: TurnQueued}})
 	work := make(chan struct{}, 1)
 	work <- struct{}{}
 	ctx, cancel := context.WithCancel(context.Background())
@@ -36,7 +36,7 @@ func TestTurnRunnerDeliversGoalContinuationWhenInboxWakesPaused(t *testing.T) {
 	state := NewSessionCore("s")
 	state.IgnoredBackgroundWakes = ignoredWakeLimit
 	done := make(chan TurnSettle, 1)
-	state.FollowUp = []QueuedItem{{Message: "goal continuation", Priority: PriorityBackground, Policy: TurnInjected, Done: done}}
+	state.setQueue(LaneFollowUp, []QueuedItem{{Message: "goal continuation", Priority: PriorityBackground, Policy: TurnInjected, Done: done}})
 	work := make(chan struct{}, 1)
 	work <- struct{}{}
 	ctx, cancel := context.WithCancel(context.Background())
@@ -56,7 +56,7 @@ func TestTurnRunnerDoesNotCountForegroundTurnAsIgnoredWake(t *testing.T) {
 	coreState := NewSessionCore("s")
 	coreState.IgnoredBackgroundWakes = ignoredWakeLimit - 1
 	done := make(chan TurnSettle, 1)
-	coreState.Steering = []QueuedItem{{Message: "human", Priority: PriorityHuman, Done: done, Policy: TurnQueued}}
+	coreState.setQueue(LaneSteering, []QueuedItem{{Message: "human", Priority: PriorityHuman, Done: done, Policy: TurnQueued}})
 	inbox := core.NewMemorySessionInbox()
 	inbox.Push(core.InboxNotice{Text: "unread"}, 1)
 	engine, err := NewAgentSessionEngine(AgentEngineConfig{})
@@ -116,7 +116,7 @@ func TestSettleIdleRequeuesUnacceptedShutdownTail(t *testing.T) {
 	core := NewSessionCore("s")
 	core.Busy = true
 	core.ShutdownRequested = true
-	core.Steering = []QueuedItem{{Message: "already queued"}}
+	core.setQueue(LaneSteering, []QueuedItem{{Message: "already queued"}})
 	queueKey := InboxLowPiggybackQueueKey
 	batch := []QueuedItem{
 		{Message: "accepted"},
@@ -131,8 +131,8 @@ func TestSettleIdleRequeuesUnacceptedShutdownTail(t *testing.T) {
 		t.Fatal("settled worker remains busy")
 	}
 	want := []QueuedItem{{Message: "restore"}, {Message: "already queued"}}
-	if !reflect.DeepEqual(core.Steering, want) {
-		t.Fatalf("requeued items = %#v, want %#v", core.Steering, want)
+	if !reflect.DeepEqual(core.steeringItems(), want) {
+		t.Fatalf("requeued items = %#v, want %#v", core.steeringItems(), want)
 	}
 }
 
@@ -188,7 +188,7 @@ func TestTurnRunnerContinuesQueuedWorkAfterFailure(t *testing.T) {
 			state.RunningToolCalls["old"] = struct{}{}
 			id := "admitted"
 			done := make(chan TurnSettle, 1)
-			state.Steering = []QueuedItem{{Message: "first", AdmissionID: &id}, {Message: "second", Done: done}}
+			state.setQueue(LaneSteering, []QueuedItem{{Message: "first", AdmissionID: &id}, {Message: "second", Done: done}})
 			state.SteeringMode = "one-at-a-time"
 			work := make(chan struct{}, 1)
 			work <- struct{}{}
@@ -224,7 +224,7 @@ func TestTurnRunnerParksBusyWhenQueuedInputIsSuspended(t *testing.T) {
 	state := NewSessionCore("s")
 	state.Busy = true
 	state.QueuedInputSuspended = true
-	state.Steering = []QueuedItem{{Message: "queued"}}
+	state.setQueue(LaneSteering, []QueuedItem{{Message: "queued"}})
 	mu := &sync.Mutex{}
 	work := make(chan struct{})
 	ctx, cancel := context.WithCancel(context.Background())
@@ -234,7 +234,7 @@ func TestTurnRunnerParksBusyWhenQueuedInputIsSuspended(t *testing.T) {
 	work <- struct{}{}
 	work <- struct{}{} // The first wake has been processed.
 	mu.Lock()
-	busy, queued := state.Busy, len(state.Steering)
+	busy, queued := state.Busy, len(state.steeringItems())
 	mu.Unlock()
 	cancel()
 	<-finished
@@ -246,7 +246,7 @@ func TestTurnRunnerParksBusyWhenQueuedInputIsSuspended(t *testing.T) {
 func TestTurnRunnerWaitsForCompactionBeforePickup(t *testing.T) {
 	state := NewSessionCore("s")
 	state.Compacting = true
-	state.Steering = []QueuedItem{{Message: "queued"}}
+	state.setQueue(LaneSteering, []QueuedItem{{Message: "queued"}})
 	mu := &sync.Mutex{}
 	work := make(chan struct{})
 	ctx, cancel := context.WithCancel(context.Background())

@@ -107,7 +107,7 @@ func (w *Worker) Activity() core.HeartbeatSessionActivity {
 		IsRetrying:            coreState.RetryAbortRequested,
 		IsBashRunning:         w.userBash != nil && w.userBash.IsRunning(),
 		HasPendingSessionWork: len(coreState.PendingNextTurn) != 0,
-		UnfinishedActionCount: len(coreState.Steering) + len(coreState.FollowUp),
+		UnfinishedActionCount: len(coreState.steeringItems()) + len(coreState.followUpItems()),
 	}
 }
 
@@ -165,8 +165,8 @@ func (w *Worker) QueueScheduledFire(ctx context.Context, job core.AgentCronJob) 
 		w.recoveryMu.Unlock()
 		return ScheduledJobSkipped, nil
 	}
-	steering := append([]QueuedItem(nil), w.Core.Steering...)
-	followUp := append([]QueuedItem(nil), w.Core.FollowUp...)
+	steering := append([]QueuedItem(nil), w.Core.steeringItems()...)
+	followUp := append([]QueuedItem(nil), w.Core.followUpItems()...)
 	var replaced []QueuedItem
 	if core.IsHeartbeatCronJob(job) {
 		remove := func(queue []QueuedItem) []QueuedItem {
@@ -195,7 +195,7 @@ func (w *Worker) QueueScheduledFire(ctx context.Context, job core.AgentCronJob) 
 			return ScheduledJobSkipped, fmt.Errorf("persist scheduled fire: %w", err)
 		}
 	}
-	w.Core.Steering, w.Core.FollowUp = steering, followUp
+	w.Core.setQueues(steering, followUp)
 	for _, queued := range replaced {
 		if queued.Done != nil {
 			queued.Done <- TurnSettle{Kind: TurnWithdrawn, Text: QueuedPromptDeleted}
@@ -261,8 +261,8 @@ func (w *Worker) withdrawScheduledItem(matches func(QueuedItem) bool) bool {
 		}
 		return kept
 	}
-	w.Core.Steering = remove(w.Core.Steering)
-	w.Core.FollowUp = remove(w.Core.FollowUp)
+	w.Core.setQueue(LaneSteering, remove(w.Core.steeringItems()))
+	w.Core.setQueue(LaneFollowUp, remove(w.Core.followUpItems()))
 	w.clearWithdrawnProgressNoteLocked()
 	w.unlockCore()
 	if removed {

@@ -464,7 +464,8 @@ func (w *Worker) HandleCreate(ctx context.Context, payload json.RawMessage) Daem
 	w.recoveryMu.Unlock()
 	w.lockCore()
 	w.Core.CWD, w.Core.Store, w.Core.Created = request.CWD, store, true
-	w.Core.Steering, w.Core.FollowUp, w.Core.QueuedInputSuspended = steering, followUp, suspended
+	w.Core.setQueues(steering, followUp)
+	w.Core.QueuedInputSuspended = suspended
 	w.Core.AutoCompactionEnabled = autoCompaction
 	steeringMode, followUpMode := settings.GetSteeringMode(), settings.GetFollowUpMode()
 	w.Core.SteeringMode, w.Core.FollowUpMode = string(steeringMode), string(followUpMode)

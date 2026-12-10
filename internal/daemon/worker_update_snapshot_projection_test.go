@@ -11,8 +11,8 @@ func TestUpdateSnapshotProjectsRestoredSuspendedQueue(t *testing.T) {
 	setCreatedForTest(worker)
 	worker.Core.QueuedInputSuspended = true
 	label := "visible preview"
-	worker.Core.Steering = []QueuedItem{{Message: "actual prompt", Preview: &label}}
-	worker.Core.FollowUp = []QueuedItem{{Message: "later"}}
+	worker.Core.setQueue(LaneSteering, []QueuedItem{{Message: "actual prompt", Preview: &label}})
+	worker.Core.setQueue(LaneFollowUp, []QueuedItem{{Message: "later"}})
 
 	response := worker.HandleUpdateSnapshot()
 	if !response.Success {

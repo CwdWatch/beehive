@@ -13,7 +13,7 @@ func TestResumeQueueCheckpointsIdleSuspensionBeforeWake(t *testing.T) {
 	w := NewWorker(WorkerConfig{ActiveSessionID: "active", RecoveryJournalPath: path}, nil)
 	setCreatedForTest(w)
 	w.Core.QueuedInputSuspended = true
-	w.Core.FollowUp = []QueuedItem{{Message: "parked", QueueVisible: true}}
+	w.Core.setQueue(LaneFollowUp, []QueuedItem{{Message: "parked", QueueVisible: true}})
 	w.recoveryMu.Lock()
 	_, err := w.recoveryJournalLocked()
 	w.recoveryMu.Unlock()
@@ -58,7 +58,7 @@ func TestResumeQueuePreservesRecoveryWhenCheckpointIsUnsafe(t *testing.T) {
 			w := NewWorker(WorkerConfig{ActiveSessionID: "active", RecoveryJournalPath: path}, nil)
 			setCreatedForTest(w)
 			w.Core.QueuedInputSuspended = true
-			w.Core.FollowUp = []QueuedItem{{Message: "saved admission"}}
+			w.Core.setQueue(LaneFollowUp, []QueuedItem{{Message: "saved admission"}})
 			w.recoveryMu.Lock()
 			journal, err := w.recoveryJournalLocked()
 			w.recoveryMu.Unlock()
@@ -68,7 +68,7 @@ func TestResumeQueuePreservesRecoveryWhenCheckpointIsUnsafe(t *testing.T) {
 			defer w.closeRecoveryJournal()
 			w.checkpointQueueRecovery(QueueCheckpoint{Admitted: true, Operation: "follow_up_queued"})
 			w.Core.Busy = tc.busy
-			w.Core.FollowUp = []QueuedItem{{Message: "remaining"}}
+			w.Core.setQueue(LaneFollowUp, []QueuedItem{{Message: "remaining"}})
 			// A directory cannot be opened for append. Busy resume must not try.
 			journal.path = dir
 			reply := w.DispatchCommand(context.Background(), "resume_queue", nil)

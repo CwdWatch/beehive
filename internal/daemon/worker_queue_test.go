@@ -36,7 +36,7 @@ func TestWithdrawBashCompletionClearsNoteOnlyWhenIdleQueueEmpties(t *testing.T) 
 				worker.Core.Enqueue(LaneSteering, QueuedItem{Message: "next prompt"})
 			}
 			worker.WithdrawBashCompletion(nil, engine, notice)
-			if len(worker.Core.FollowUp) != 0 {
+			if len(worker.Core.followUpItems()) != 0 {
 				t.Fatal("completion was not withdrawn")
 			}
 			if got, want := notes.LatestNote() != nil, tc.busy || tc.otherQueued; got != want {
@@ -51,10 +51,10 @@ func TestQueueMoveRequiresAnIntegerDirection(t *testing.T) {
 		t.Run(tc.direction, func(t *testing.T) {
 			worker := NewWorker(WorkerConfig{}, nil)
 			setCreatedForTest(worker)
-			worker.Core.Steering = []QueuedItem{{Message: "first"}, {Message: "second"}}
+			worker.Core.setQueue(LaneSteering, []QueuedItem{{Message: "first"}, {Message: "second"}})
 			reply := worker.DispatchCommand(context.Background(), "mutate_queued_message", json.RawMessage(`{"lane":"steering","index":0,"expectedText":"first","mutation":{"type":"move","direction":`+tc.direction+`}}`))
-			if !reply.Success || worker.Snapshot().Steering[0].Message != tc.want {
-				t.Fatalf("direction %s: queue=%+v, response=%+v", tc.direction, worker.Snapshot().Steering, reply)
+			if !reply.Success || worker.Snapshot().steeringItems()[0].Message != tc.want {
+				t.Fatalf("direction %s: queue=%+v, response=%+v", tc.direction, worker.Snapshot().steeringItems(), reply)
 			}
 		})
 	}
@@ -83,7 +83,7 @@ func TestRestoredTurnPolicyUsesPreparationOnlyForDirect(t *testing.T) {
 
 func TestGatherDeliveryBatchRespectsClassAndCustomBoundary(t *testing.T) {
 	core := NewSessionCore("s")
-	core.Steering = []QueuedItem{{Message: "a", Priority: PriorityHuman, Policy: TurnQueued}, {Message: "b", Priority: PriorityHuman, Policy: TurnQueued}, {Message: "custom", Priority: PriorityHuman, Policy: TurnQueued, CustomMessage: []byte(`{"role":"custom","customType":"x"}`)}, {Message: "d", Priority: PriorityHuman, Policy: TurnQueued}}
+	core.setQueue(LaneSteering, []QueuedItem{{Message: "a", Priority: PriorityHuman, Policy: TurnQueued}, {Message: "b", Priority: PriorityHuman, Policy: TurnQueued}, {Message: "custom", Priority: PriorityHuman, Policy: TurnQueued, CustomMessage: []byte(`{"role":"custom","customType":"x"}`)}, {Message: "d", Priority: PriorityHuman, Policy: TurnQueued}})
 	batch := gatherDeliveryBatch(core, LaneSteering)
 	if len(batch) != 2 || batch[0].Message != "a" || batch[1].Message != "b" {
 		t.Fatalf("unexpected batch: %#v", batch)
@@ -97,11 +97,11 @@ func TestGatherDeliveryBatchRespectsClassAndCustomBoundary(t *testing.T) {
 func TestGatherDeliveryBatchStopsAtSessionCommand(t *testing.T) {
 	core := NewSessionCore("s")
 	core.SteeringMode = "all"
-	core.Steering = []QueuedItem{
+	core.setQueue(LaneSteering, []QueuedItem{
 		{Message: "before", Policy: TurnQueued},
 		{Message: "/goal status", Policy: TurnQueued},
 		{Message: "after", Policy: TurnQueued},
-	}
+	})
 	got := gatherDeliveryBatch(core, LaneSteering)
 	if len(got) != 1 || got[0].Message != "before" {
 		t.Fatalf("command must terminate same-class batch: %#v", got)
@@ -128,10 +128,10 @@ func TestGoalFollowUpPreservesRequestPayloadAndBudgetLane(t *testing.T) {
 		Request:    PromptRequest{Message: "continue", CustomMessage: custom, Images: []json.RawMessage{image}},
 		GoalUpdate: &goal, BudgetLimit: true,
 	})
-	if len(worker.Core.Steering) != 1 || len(worker.Core.FollowUp) != 0 {
-		t.Fatalf("budget follow-up lane: steering=%d follow-up=%d", len(worker.Core.Steering), len(worker.Core.FollowUp))
+	if len(worker.Core.steeringItems()) != 1 || len(worker.Core.followUpItems()) != 0 {
+		t.Fatalf("budget follow-up lane: steering=%d follow-up=%d", len(worker.Core.steeringItems()), len(worker.Core.followUpItems()))
 	}
-	item := worker.Core.Steering[0]
+	item := worker.Core.steeringItems()[0]
 	if item.Message != "continue" || string(item.CustomMessage) != string(custom) || len(item.Images) != 1 || item.Images[0].Data != "abc" {
 		t.Fatalf("goal follow-up payload was not preserved: %#v", item)
 	}
@@ -145,7 +145,7 @@ func TestInboxArrivalCountsAllUnreadNotices(t *testing.T) {
 	if _, err := worker.AdmitInboxNotice(inbox, engine, core.InboxNotice{Class: core.InboxClassAgentMessage, Text: "new"}, LaneSteering, nil); err != nil {
 		t.Fatal(err)
 	}
-	if queue := worker.Core.Steering; len(queue) != 1 || !strings.Contains(queue[0].Message, "; 2 unread.") {
+	if queue := worker.Core.steeringItems(); len(queue) != 1 || !strings.Contains(queue[0].Message, "; 2 unread.") {
 		t.Fatalf("wake did not count the existing heartbeat: %+v", queue)
 	}
 }
@@ -158,8 +158,8 @@ func TestInboxNoticeWithoutWakePersistsWithoutQueueRow(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(inbox.WaitingMessages()) != 1 || len(worker.Core.Steering) != 0 || len(worker.Core.FollowUp) != 0 {
-		t.Fatalf("no-wake admission changed wrong state: inbox=%d steering=%d follow-up=%d", len(inbox.WaitingMessages()), len(worker.Core.Steering), len(worker.Core.FollowUp))
+	if len(inbox.WaitingMessages()) != 1 || len(worker.Core.steeringItems()) != 0 || len(worker.Core.followUpItems()) != 0 {
+		t.Fatalf("no-wake admission changed wrong state: inbox=%d steering=%d follow-up=%d", len(inbox.WaitingMessages()), len(worker.Core.steeringItems()), len(worker.Core.followUpItems()))
 	}
 }
 
@@ -170,8 +170,8 @@ func TestInboxReminderAdmissionCoalescesAndPreservesUnreadMail(t *testing.T) {
 	engine := &AgentSessionEngine{inbox: inbox}
 	worker.AdmitInboxReminder(inbox, engine)
 	worker.AdmitInboxReminder(inbox, engine)
-	if len(worker.Core.Steering) != 1 || worker.Core.Steering[0].QueueKey == nil || *worker.Core.Steering[0].QueueKey != InboxReminderQueueKey {
-		t.Fatalf("reminder rows did not coalesce: %#v", worker.Core.Steering)
+	if len(worker.Core.steeringItems()) != 1 || worker.Core.steeringItems()[0].QueueKey == nil || *worker.Core.steeringItems()[0].QueueKey != InboxReminderQueueKey {
+		t.Fatalf("reminder rows did not coalesce: %#v", worker.Core.steeringItems())
 	}
 	if got := len(inbox.WaitingMessages()); got != 1 {
 		t.Fatalf("reminder admission consumed unread inbox messages: %d", got)
@@ -180,8 +180,8 @@ func TestInboxReminderAdmissionCoalescesAndPreservesUnreadMail(t *testing.T) {
 
 func TestQueuedBashCompletionNoticeCount(t *testing.T) {
 	core := NewSessionCore("s")
-	core.Steering = []QueuedItem{{CustomMessage: []byte(`{"customType":"async_bash_completion"}`)}, {CustomMessage: []byte(`{"customType":"other"}`)}}
-	core.FollowUp = []QueuedItem{{CustomMessage: []byte(`{"customType":"async_bash_completion"}`)}}
+	core.setQueue(LaneSteering, []QueuedItem{{CustomMessage: []byte(`{"customType":"async_bash_completion"}`)}, {CustomMessage: []byte(`{"customType":"other"}`)}})
+	core.setQueue(LaneFollowUp, []QueuedItem{{CustomMessage: []byte(`{"customType":"async_bash_completion"}`)}})
 	if got := QueuedBashCompletionNotices(core); got != 2 {
 		t.Fatalf("got %d queued bash completions, want 2", got)
 	}
@@ -217,17 +217,22 @@ func TestQueueMutationMethodsAdvanceRevision(t *testing.T) {
 	c := NewSessionCore("session")
 	before := c.queueRevision
 	c.Enqueue(LaneSteering, QueuedItem{Message: "first"})
-	if c.queueRevision == before || len(c.Steering) != 1 || c.Steering[0].Message != "first" {
+	if c.queueRevision == before || len(c.steeringItems()) != 1 || c.steeringItems()[0].Message != "first" {
 		t.Fatalf("enqueue: %+v", c)
 	}
 	before = c.queueRevision
 	batch := gatherDeliveryBatch(c, LaneSteering)
-	if c.queueRevision == before || len(batch) != 1 || batch[0].Message != "first" || len(c.Steering) != 0 {
+	if c.queueRevision == before || len(batch) != 1 || batch[0].Message != "first" || len(c.steeringItems()) != 0 {
 		t.Fatalf("pickup: %+v / %+v", batch, c)
 	}
 	before = c.queueRevision
 	c.setQueues([]QueuedItem{{Message: "steer"}}, []QueuedItem{{Message: "follow"}})
-	if c.queueRevision == before || len(c.Steering) != 1 || len(c.FollowUp) != 1 || c.Steering[0].Message != "steer" || c.FollowUp[0].Message != "follow" {
+	if c.queueRevision == before || len(c.steeringItems()) != 1 || len(c.followUpItems()) != 1 || c.steeringItems()[0].Message != "steer" || c.followUpItems()[0].Message != "follow" {
 		t.Fatalf("replacement: %+v", c)
+	}
+	before = c.queueRevision
+	c.mutateQueue(LaneSteering, func(items []QueuedItem) { items[0].Message = "updated" })
+	if c.queueRevision == before || c.steeringItems()[0].Message != "updated" {
+		t.Fatalf("in-place update: %+v", c)
 	}
 }

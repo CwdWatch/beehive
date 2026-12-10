@@ -94,7 +94,7 @@ func TestWorkerWaitForIdleTracksBusyAndQueuedState(t *testing.T) {
 	case <-ctx.Done():
 		t.Fatal("idle waiter did not wake")
 	}
-	worker.Core.Steering = []QueuedItem{{Message: "queued"}}
+	worker.Core.setQueue(LaneSteering, []QueuedItem{{Message: "queued"}})
 	worker.Core.QueuedInputSuspended = true
 	if err := worker.WaitForIdle(ctx); err != nil {
 		t.Fatal(err)

@@ -90,7 +90,7 @@ func TestWorkerCapturesPromptContextBoundaryOnlyForFileBackedStore(t *testing.T)
 			done := make(chan TurnSettle, 1)
 			worker.lockCore()
 			worker.Core.Store = &SessionFile{Path: test.path, LeafID: test.leaf, byID: make(map[string]int)}
-			worker.Core.Steering = []QueuedItem{{Message: "prompt", Priority: PriorityHuman, Policy: TurnQueued, Done: done}}
+			worker.Core.setQueue(LaneSteering, []QueuedItem{{Message: "prompt", Priority: PriorityHuman, Policy: TurnQueued, Done: done}})
 			worker.unlockCore()
 			if err := worker.Start(context.Background()); err != nil {
 				t.Fatal(err)
@@ -131,10 +131,10 @@ func TestWorkerPromptBatchDoesNotRepeatAnchor(t *testing.T) {
 	secondDone := make(chan TurnSettle, 1)
 	worker.lockCore()
 	worker.Core.SteeringMode = "all"
-	worker.Core.Steering = []QueuedItem{
+	worker.Core.setQueue(LaneSteering, []QueuedItem{
 		{Message: "anchor", Priority: PriorityHuman, Policy: TurnQueued, Done: firstDone},
 		{Message: "co-delivered", Priority: PriorityHuman, Policy: TurnQueued, Done: secondDone},
-	}
+	})
 	worker.unlockCore()
 	if err := worker.Start(context.Background()); err != nil {
 		t.Fatal(err)

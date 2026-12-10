@@ -30,7 +30,7 @@ func TestHeartbeatWithdrawalPersistsWithUnrelatedNoticeAcrossRestart(t *testing.
 	if len(want) != 1 || want[0].Class != core.InboxClassAgentMessage || want[0].Text != "keep" {
 		t.Fatalf("remaining messages: %#v", want)
 	}
-	if got := worker.Core.Steering; len(got) != 1 || !strings.Contains(got[0].Message, "; 1 unread.") {
+	if got := worker.Core.steeringItems(); len(got) != 1 || !strings.Contains(got[0].Message, "; 1 unread.") {
 		t.Fatalf("wake after withdrawal: %#v", got)
 	}
 	reopened := core.OpenSessionInbox(dir)

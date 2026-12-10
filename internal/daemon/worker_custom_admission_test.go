@@ -23,9 +23,9 @@ func TestCustomMessageCanonicalizedAtAdmission(t *testing.T) {
 			if !response.Success {
 				t.Fatal(response)
 			}
-			items := worker.Core.Steering
+			items := worker.Core.steeringItems()
 			if command == "follow_up" {
-				items = worker.Core.FollowUp
+				items = worker.Core.followUpItems()
 			}
 			want := `{"role":"custom","customType":"fixture","details":{"n":2.0}}`
 			if got := string(items[0].CustomMessage); got != want {

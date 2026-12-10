@@ -81,7 +81,7 @@ func TestShutdownAfterPickupBeforeTurnCancellationInstallation(t *testing.T) {
 	default:
 	}
 	snapshot := w.Snapshot()
-	if len(snapshot.FollowUp) != 1 || snapshot.FollowUp[0].Message != "pending" {
-		t.Fatalf("picked-up prompt not restored: %+v", snapshot.FollowUp)
+	if len(snapshot.followUpItems()) != 1 || snapshot.followUpItems()[0].Message != "pending" {
+		t.Fatalf("picked-up prompt not restored: %+v", snapshot.followUpItems())
 	}
 }

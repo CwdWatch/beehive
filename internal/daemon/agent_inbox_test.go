@@ -37,8 +37,8 @@ func TestHighPriorityInboxMessageInterruptsFollowUp(t *testing.T) {
 	if _, err := worker.AdmitInboxNotice(inbox, engine, notice, LaneFollowUp, nil); err != nil {
 		t.Fatal(err)
 	}
-	if len(worker.Core.Steering) != 1 || len(worker.Core.FollowUp) != 0 || !strings.Contains(worker.Core.Steering[0].Message, "urgent") {
-		t.Fatalf("high priority must interrupt: steering=%+v follow-up=%+v", worker.Core.Steering, worker.Core.FollowUp)
+	if len(worker.Core.steeringItems()) != 1 || len(worker.Core.followUpItems()) != 0 || !strings.Contains(worker.Core.steeringItems()[0].Message, "urgent") {
+		t.Fatalf("high priority must interrupt: steering=%+v follow-up=%+v", worker.Core.steeringItems(), worker.Core.followUpItems())
 	}
 }
 
@@ -57,8 +57,8 @@ func TestFullInboxFollowUpKeepsDeliveryLane(t *testing.T) {
 	if _, err := worker.AdmitInboxNotice(inbox, engine, notice, LaneFollowUp, nil); err != nil {
 		t.Fatal(err)
 	}
-	if len(worker.Core.Steering) != 0 || len(worker.Core.FollowUp) != 1 || !strings.Contains(worker.Core.FollowUp[0].Message, "follow up") {
-		t.Fatalf("full inbox ignored follow-up lane: steering=%+v follow-up=%+v", worker.Core.Steering, worker.Core.FollowUp)
+	if len(worker.Core.steeringItems()) != 0 || len(worker.Core.followUpItems()) != 1 || !strings.Contains(worker.Core.followUpItems()[0].Message, "follow up") {
+		t.Fatalf("full inbox ignored follow-up lane: steering=%+v follow-up=%+v", worker.Core.steeringItems(), worker.Core.followUpItems())
 	}
 }
 
@@ -92,8 +92,8 @@ func TestAgentInboxDeliveryResumesStoppedSession(t *testing.T) {
 	worker.Core.QueuedInputSuspended = true
 	worker.Core.IgnoredBackgroundWakes = ignoredWakeLimit
 	queued, err := worker.AdmitInboxNotice(inbox, engine, core.InboxNotice{Class: core.InboxClassAgentMessage, Text: "report"}, LaneSteering, nil)
-	if err != nil || queued || worker.Core.QueuedInputSuspended || worker.Core.BackgroundWakesPaused() || len(worker.Core.Steering) != 1 {
-		t.Fatalf("queued=%v suspended=%v steering=%v err=%v", queued, worker.Core.QueuedInputSuspended, worker.Core.Steering, err)
+	if err != nil || queued || worker.Core.QueuedInputSuspended || worker.Core.BackgroundWakesPaused() || len(worker.Core.steeringItems()) != 1 {
+		t.Fatalf("queued=%v suspended=%v steering=%v err=%v", queued, worker.Core.QueuedInputSuspended, worker.Core.steeringItems(), err)
 	}
 }
 
@@ -109,8 +109,8 @@ func TestInboxReadDoesNotWithdrawUndeliveredAgentMessage(t *testing.T) {
 	}
 	inbox.DrainMatching(core.InboxReadFilter{})
 	workerAgentMessageInbox{engine: engine, inbox: inbox}.RefreshWakeRows(worker.Core)
-	if len(worker.Core.Steering) != 1 || !strings.Contains(worker.Core.Steering[0].Message, message) {
-		t.Fatalf("read removed pending message: %v", worker.Core.Steering)
+	if len(worker.Core.steeringItems()) != 1 || !strings.Contains(worker.Core.steeringItems()[0].Message, message) {
+		t.Fatalf("read removed pending message: %v", worker.Core.steeringItems())
 	}
 }
 
@@ -121,8 +121,8 @@ func TestAgentInboxArrivalContainsFullMessage(t *testing.T) {
 	worker := NewWorker(WorkerConfig{}, engine)
 	message := "parent request in full"
 	_, err := worker.AdmitInboxNotice(inbox, engine, core.InboxNotice{Class: core.InboxClassAgentMessage, Text: message}, LaneSteering, nil)
-	if err != nil || len(worker.Core.Steering) != 1 || !strings.Contains(worker.Core.Steering[0].Message, message) {
-		t.Fatalf("arrival=%v err=%v", worker.Core.Steering, err)
+	if err != nil || len(worker.Core.steeringItems()) != 1 || !strings.Contains(worker.Core.steeringItems()[0].Message, message) {
+		t.Fatalf("arrival=%v err=%v", worker.Core.steeringItems(), err)
 	}
 }
 
@@ -141,12 +141,12 @@ func TestLowInboxArrivalJoinsNextWake(t *testing.T) {
 	if len(batch) != 2 || batch[0].Text != "low" || batch[1].Text != "medium" {
 		t.Fatalf("arrival batch = %#v, want low followed by medium", batch)
 	}
-	if len(worker.Core.Steering) != 1 {
-		t.Fatalf("steering = %#v, want one coalesced wake", worker.Core.Steering)
+	if len(worker.Core.steeringItems()) != 1 {
+		t.Fatalf("steering = %#v, want one coalesced wake", worker.Core.steeringItems())
 	}
 	preview, text := core.ArrivalNotice(batch, 2)
 	text = inbox.WithPersistenceErrorClause(core.AppendInboxPriorityDetails(text, batch))
-	item := worker.Core.Steering[0]
+	item := worker.Core.steeringItems()[0]
 	if item.Message != text || item.Preview == nil || *item.Preview != preview {
 		t.Fatalf("wake = %#v, want preview %q and message %q", item, preview, text)
 	}
@@ -164,8 +164,8 @@ func TestReminderDoesNotFlushFullLowPriorityInbox(t *testing.T) {
 	}
 	worker.AdmitInboxReminder(inbox, engine)
 	count, _, _ := inbox.Count()
-	if count != core.DefaultAgentMessageMaxPendingPerSession || len(worker.Core.Steering) != 0 {
-		t.Fatalf("low priority inbox count=%d, steering=%#v; reminder must not deliver it", count, worker.Core.Steering)
+	if count != core.DefaultAgentMessageMaxPendingPerSession || len(worker.Core.steeringItems()) != 0 {
+		t.Fatalf("low priority inbox count=%d, steering=%#v; reminder must not deliver it", count, worker.Core.steeringItems())
 	}
 }
 
@@ -204,11 +204,11 @@ func TestRetiredInboxCannotWithdrawReplacementBashCompletion(t *testing.T) {
 	worker.Core.Enqueue(LaneFollowUp, QueuedItem{CustomMessage: row})
 	notice := core.BashConsumedNotice{PID: 42, Command: "fixture"}
 	worker.WithdrawBashCompletion(retired, engine, notice)
-	if len(worker.Core.FollowUp) != 1 {
+	if len(worker.Core.followUpItems()) != 1 {
 		t.Fatal("retired inbox removed the replacement's completion")
 	}
 	worker.WithdrawBashCompletion(replacement, engine, notice)
-	if len(worker.Core.FollowUp) != 0 {
+	if len(worker.Core.followUpItems()) != 0 {
 		t.Fatal("live inbox did not remove its completion")
 	}
 }
@@ -277,8 +277,8 @@ func TestInboxReadPublishesReconciledQueue(t *testing.T) {
 	engine.PushToLiveInbox(inbox, core.InboxNotice{Class: core.InboxClassHeartbeat, Text: "first"}, 1)
 	engine.PushToLiveInbox(inbox, core.InboxNotice{Class: core.InboxClassBashDone, Text: "second"}, 2)
 	worker.lockCore()
-	worker.Core.Steering = []QueuedItem{{Message: "old", Preview: inboxStringPtr("old"), QueueKey: inboxStringPtr(InboxArrivalQueueKey), CustomMessage: inboxNoticeRow("old", "arrival", 1)}}
-	worker.Core.FollowUp = []QueuedItem{{Message: "old", QueueKey: inboxStringPtr(InboxReminderQueueKey), CustomMessage: inboxNoticeRow("old", "reminder", 1)}}
+	worker.Core.setQueue(LaneSteering, []QueuedItem{{Message: "old", Preview: inboxStringPtr("old"), QueueKey: inboxStringPtr(InboxArrivalQueueKey), CustomMessage: inboxNoticeRow("old", "arrival", 1)}})
+	worker.Core.setQueue(LaneFollowUp, []QueuedItem{{Message: "old", QueueKey: inboxStringPtr(InboxReminderQueueKey), CustomMessage: inboxNoticeRow("old", "reminder", 1)}})
 	worker.unlockCore()
 	events := worker.Events.Subscribe()
 	var handlers core.HostRequestHandlers
@@ -312,7 +312,7 @@ func TestInboxReadPublishesReconciledQueue(t *testing.T) {
 			t.Fatal("read did not publish action update")
 		}
 		worker.lockCore()
-		for _, lane := range [][]QueuedItem{worker.Core.Steering, worker.Core.FollowUp} {
+		for _, lane := range [][]QueuedItem{worker.Core.steeringItems(), worker.Core.followUpItems()} {
 			for _, item := range lane {
 				var row struct {
 					Content string `json:"content"`
@@ -338,6 +338,6 @@ func TestNewBashCompletionWakesPausedSession(t *testing.T) {
 		t.Fatal(err)
 	}
 	if worker.Core.BackgroundWakesPaused() || worker.Core.HoldsBackgroundWakes() {
-		t.Fatalf("new bash completion stayed held: ignored=%d queue=%v", worker.Core.IgnoredBackgroundWakes, worker.Core.FollowUp)
+		t.Fatalf("new bash completion stayed held: ignored=%d queue=%v", worker.Core.IgnoredBackgroundWakes, worker.Core.followUpItems())
 	}
 }

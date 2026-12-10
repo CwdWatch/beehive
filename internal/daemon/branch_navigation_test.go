@@ -301,7 +301,7 @@ func TestNavigateTreeResumesQueuedWork(t *testing.T) {
 		byID:   map[string]int{"first": 0, "second": 1},
 		LeafID: "second",
 	}
-	worker.Core.Steering = []QueuedItem{{}}
+	worker.Core.setQueue(LaneSteering, []QueuedItem{{}})
 	stateChanged := worker.stateChanged
 
 	response := worker.HandleNavigateTree(context.Background(), json.RawMessage(`{"targetId":"first"}`))
@@ -311,7 +311,7 @@ func TestNavigateTreeResumesQueuedWork(t *testing.T) {
 	if worker.Core.QueuedInputSuspended {
 		t.Fatal("navigation left queued input suspended")
 	}
-	if len(worker.Core.Steering) != 1 {
+	if len(worker.Core.steeringItems()) != 1 {
 		t.Fatal("navigation dropped queued steering input")
 	}
 	select {

@@ -54,9 +54,9 @@ func TestScheduledFirePayload(t *testing.T) {
 				t.Fatal("fire did not enqueue")
 			}
 			w.lockCore()
-			queue := w.Core.FollowUp
+			queue := w.Core.followUpItems()
 			if heartbeat {
-				queue = w.Core.Steering
+				queue = w.Core.steeringItems()
 			}
 			if len(queue) != 1 {
 				w.unlockCore()
@@ -98,8 +98,8 @@ func TestScheduledFirePayload(t *testing.T) {
 		ctx, cancel := context.WithTimeout(context.Background(), time.Second)
 		defer cancel()
 		outcome, err := w.QueueScheduledFire(ctx, job)
-		if err != nil || outcome != ScheduledJobSkipped || len(w.Core.FollowUp) != 0 || len(w.Core.Steering) != 0 {
-			t.Fatalf("inactive fire: outcome=%v err=%v steering=%d follow-up=%d", outcome, err, len(w.Core.Steering), len(w.Core.FollowUp))
+		if err != nil || outcome != ScheduledJobSkipped || len(w.Core.followUpItems()) != 0 || len(w.Core.steeringItems()) != 0 {
+			t.Fatalf("inactive fire: outcome=%v err=%v steering=%d follow-up=%d", outcome, err, len(w.Core.steeringItems()), len(w.Core.followUpItems()))
 		}
 	})
 }
@@ -107,12 +107,12 @@ func TestScheduledFirePayload(t *testing.T) {
 func TestScheduledWorkerActivityIncludesPausedQueue(t *testing.T) {
 	w := NewWorker(WorkerConfig{}, nil)
 	w.Core.QueuedInputSuspended = true
-	w.Core.FollowUp = []QueuedItem{{Message: "user"}}
+	w.Core.setQueue(LaneFollowUp, []QueuedItem{{Message: "user"}})
 	source := "heartbeat"
 	if !core.ShouldDeferHeartbeatCronJob(core.AgentCronJob{Source: &source}, w.Activity()) {
 		t.Fatal("heartbeat must defer for a paused user queue")
 	}
-	w.Core.FollowUp = nil
+	w.Core.setQueue(LaneFollowUp, nil)
 	w.Core.RunningToolCalls["tool"] = struct{}{}
 	if core.ShouldDeferHeartbeatCronJob(core.AgentCronJob{Source: &source}, w.Activity()) {
 		t.Fatal("a tool alone is not queued work")
@@ -156,8 +156,8 @@ func TestScheduledWorkerFireSettleAndPolicy(t *testing.T) {
 			t.Fatalf("fire returned before enqueue: %v", got)
 		}
 		w.lockCore()
-		item := w.Core.FollowUp[0]
-		w.Core.FollowUp = nil
+		item := w.Core.followUpItems()[0]
+		w.Core.setQueue(LaneFollowUp, nil)
 		w.unlockCore()
 		if item.Policy != TurnInjected {
 			t.Errorf("policy = %v, want injected", item.Policy)
@@ -226,7 +226,7 @@ func TestScheduledFireDeadlineRecordsAdmissionAndCoalescesHeartbeat(t *testing.T
 			t.Fatalf("deadline outcome %v, want admitted", got)
 		}
 		w.lockCore()
-		count := len(w.Core.Steering)
+		count := len(w.Core.steeringItems())
 		w.unlockCore()
 		if count != 1 {
 			t.Fatalf("after fire %d queue has %d entries, want 1", i, count)
@@ -240,8 +240,8 @@ func TestScheduledFireDeadlineRecordsAdmissionAndCoalescesHeartbeat(t *testing.T
 	}()
 	<-w.Work
 	w.lockCore()
-	admissionID := *w.Core.Steering[0].AdmissionID
-	w.Core.Steering = nil
+	admissionID := *w.Core.steeringItems()[0].AdmissionID
+	w.Core.setQueue(LaneSteering, nil)
 	w.Core.RunningAdmissionIDs[admissionID] = struct{}{}
 	cancelled := false
 	w.turnCancel = func() { cancelled = true }

@@ -53,11 +53,11 @@ func TestCancelOneOfTwoParkedPlainJobFires(t *testing.T) {
 	start(firstCtx, first)
 	start(deadline, second)
 	w.lockCore()
-	if len(w.Core.FollowUp) != 2 {
+	if len(w.Core.followUpItems()) != 2 {
 		w.unlockCore()
 		t.Fatal("expected two parked fires")
 	}
-	firstItem, secondItem := w.Core.FollowUp[0], w.Core.FollowUp[1]
+	firstItem, secondItem := w.Core.followUpItems()[0], w.Core.followUpItems()[1]
 	w.unlockCore()
 	if firstItem.AdmissionID == nil || secondItem.AdmissionID == nil || *firstItem.AdmissionID == *secondItem.AdmissionID {
 		t.Fatal("fires must have distinct admission IDs")
@@ -72,7 +72,7 @@ func TestCancelOneOfTwoParkedPlainJobFires(t *testing.T) {
 		t.Fatal("cancelled fire did not return")
 	}
 	w.lockCore()
-	remaining := append([]QueuedItem(nil), w.Core.FollowUp...)
+	remaining := append([]QueuedItem(nil), w.Core.followUpItems()...)
 	w.unlockCore()
 	if len(remaining) != 1 || remaining[0].AdmissionID == nil || *remaining[0].AdmissionID != *secondItem.AdmissionID {
 		t.Fatalf("remaining queue = %+v, want second fire", remaining)

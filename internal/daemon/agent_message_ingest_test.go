@@ -18,11 +18,11 @@ func TestClearQueuedAgentMessagesRetainsClientAndReportsInboxLane(t *testing.T) 
 	key := "arrival"
 	core := NewSessionCore("s")
 	agent := "peer"
-	core.Steering = []QueuedItem{{Message: "client"}, {Message: "agent", AgentMessage: &agent}}
-	core.FollowUp = []QueuedItem{{Message: "wake", QueueKey: &key}}
+	core.setQueue(LaneSteering, []QueuedItem{{Message: "client"}, {Message: "agent", AgentMessage: &agent}})
+	core.setQueue(LaneFollowUp, []QueuedItem{{Message: "wake", QueueKey: &key}})
 	inbox := &testInboxWithdraw{messages: []string{"from inbox"}}
 	cleared := ClearQueuedAgentMessages(core, inbox, "arrival")
-	if len(core.Steering) != 1 || core.Steering[0].Message != "client" || len(cleared["followUp"]) != 1 || cleared["followUp"][0] != "from inbox" {
+	if len(core.steeringItems()) != 1 || core.steeringItems()[0].Message != "client" || len(cleared["followUp"]) != 1 || cleared["followUp"][0] != "from inbox" {
 		t.Fatalf("unexpected clear: %#v, %#v", core, cleared)
 	}
 }
@@ -45,21 +45,21 @@ func TestAgentMessageCommandsDispatchAndClearOnlyAgentItems(t *testing.T) {
 	worker := NewWorker(WorkerConfig{ActiveSessionID: "s"}, nil)
 	setCreatedForTest(worker)
 	sender := "peer"
-	worker.Core.Steering = []QueuedItem{{Message: "agent", AgentMessage: &sender}, {Message: "client"}}
+	worker.Core.setQueue(LaneSteering, []QueuedItem{{Message: "agent", AgentMessage: &sender}, {Message: "client"}})
 
 	paused := worker.DispatchCommand(context.Background(), "agent_messages_pause", json.RawMessage(`{}`))
 	if !paused.Success || paused.Data.(map[string]any)["paused"] != true {
 		t.Fatalf("pause response = %#v", paused)
 	}
-	if len(worker.Core.Steering) != 1 || worker.Core.Steering[0].Message != "client" {
-		t.Fatalf("pause removed client prompt: %#v", worker.Core.Steering)
+	if len(worker.Core.steeringItems()) != 1 || worker.Core.steeringItems()[0].Message != "client" {
+		t.Fatalf("pause removed client prompt: %#v", worker.Core.steeringItems())
 	}
 	cleared := worker.DispatchCommand(context.Background(), "agent_messages_clear", json.RawMessage(`{}`))
 	if !cleared.Success || cleared.Data.(map[string][]string)["steering"] == nil || len(cleared.Data.(map[string][]string)["steering"]) != 0 {
 		t.Fatalf("clear response = %#v", cleared)
 	}
-	if len(worker.Core.Steering) != 1 || worker.Core.Steering[0].Message != "client" {
-		t.Fatalf("clear removed client prompt: %#v", worker.Core.Steering)
+	if len(worker.Core.steeringItems()) != 1 || worker.Core.steeringItems()[0].Message != "client" {
+		t.Fatalf("clear removed client prompt: %#v", worker.Core.steeringItems())
 	}
 }
 
@@ -90,7 +90,7 @@ func TestAgentMessageClearPersistsQueueRemoval(t *testing.T) {
 			setCreatedForTest(worker)
 			sender := "peer"
 			row := json.RawMessage(`{"role":"custom","customType":"agent_message","details":{"message":"peer"}}`)
-			worker.Core.Steering = []QueuedItem{{Message: "peer", AgentMessage: &sender, CustomMessage: row}}
+			worker.Core.setQueue(LaneSteering, []QueuedItem{{Message: "peer", AgentMessage: &sender, CustomMessage: row}})
 			journal, err := worker.recoveryJournalLocked()
 			if err != nil {
 				t.Fatal(err)
@@ -119,16 +119,16 @@ func TestAgentMessageInboxRefreshesExistingWakeRows(t *testing.T) {
 	engine.PushToLiveInbox(inbox, core.InboxNotice{Class: core.InboxClassAgentMessage, Sender: &sender, Text: "urgent\x1b", Meta: map[string]any{"priority": "high"}}, 1)
 	session := NewSessionCore("s")
 	arrivalKey, reminderKey := inboxArrivalQueueKey, inboxReminderQueueKey
-	session.FollowUp = []QueuedItem{{QueueKey: &arrivalKey, Preview: inboxStringPtr("old arrival"), Message: "old arrival", CustomMessage: inboxNoticeRow("old arrival", "arrival", 1)}}
-	session.Steering = []QueuedItem{{QueueKey: &reminderKey, Message: "old reminder", CustomMessage: inboxNoticeRow("old reminder", "reminder", 1)}}
+	session.setQueue(LaneFollowUp, []QueuedItem{{QueueKey: &arrivalKey, Preview: inboxStringPtr("old arrival"), Message: "old arrival", CustomMessage: inboxNoticeRow("old arrival", "arrival", 1)}})
+	session.setQueue(LaneSteering, []QueuedItem{{QueueKey: &reminderKey, Message: "old reminder", CustomMessage: inboxNoticeRow("old reminder", "reminder", 1)}})
 
 	workerAgentMessageInbox{engine: engine, inbox: inbox}.RefreshWakeRows(session)
-	if got, want := *session.FollowUp[0].Preview, "Inbox: 1 new message (agent-message)"; got != want {
+	if got, want := *session.followUpItems()[0].Preview, "Inbox: 1 new message (agent-message)"; got != want {
 		t.Fatalf("arrival preview = %q, want %q", got, want)
 	}
 	const detail = `urgent\u{1b}`
-	if !strings.Contains(session.FollowUp[0].Message, detail) || !strings.Contains(session.Steering[0].Message, detail) {
-		t.Fatalf("wake detail mismatch: arrival %q, reminder %q", session.FollowUp[0].Message, session.Steering[0].Message)
+	if !strings.Contains(session.followUpItems()[0].Message, detail) || !strings.Contains(session.steeringItems()[0].Message, detail) {
+		t.Fatalf("wake detail mismatch: arrival %q, reminder %q", session.followUpItems()[0].Message, session.steeringItems()[0].Message)
 	}
 }
 
@@ -141,8 +141,8 @@ func TestAgentMessagePauseWithdrawsDurableInboxMessages(t *testing.T) {
 	worker := NewWorker(WorkerConfig{ActiveSessionID: "s"}, engine)
 	setCreatedForTest(worker)
 	arrivalKey, reminderKey := inboxArrivalQueueKey, inboxReminderQueueKey
-	worker.Core.FollowUp = []QueuedItem{{QueueKey: &arrivalKey, Message: "arrival"}}
-	worker.Core.Steering = []QueuedItem{{QueueKey: &reminderKey, Message: "reminder"}}
+	worker.Core.setQueue(LaneFollowUp, []QueuedItem{{QueueKey: &arrivalKey, Message: "arrival"}})
+	worker.Core.setQueue(LaneSteering, []QueuedItem{{QueueKey: &reminderKey, Message: "reminder"}})
 
 	response := worker.DispatchCommand(context.Background(), "agent_messages_pause", json.RawMessage(`{}`))
 	if !response.Success {
@@ -151,7 +151,7 @@ func TestAgentMessagePauseWithdrawsDurableInboxMessages(t *testing.T) {
 	if count, _, _ := inbox.Count(); count != 0 {
 		t.Fatalf("agent messages remain in inbox: %d", count)
 	}
-	if len(worker.Core.Steering) != 0 || len(worker.Core.FollowUp) != 0 {
-		t.Fatalf("stale wake rows remain: steering=%#v followUp=%#v", worker.Core.Steering, worker.Core.FollowUp)
+	if len(worker.Core.steeringItems()) != 0 || len(worker.Core.followUpItems()) != 0 {
+		t.Fatalf("stale wake rows remain: steering=%#v followUp=%#v", worker.Core.steeringItems(), worker.Core.followUpItems())
 	}
 }

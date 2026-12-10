@@ -164,8 +164,8 @@ func (w *Worker) AdmitInboxReminder(inbox *core.SessionInbox, engine *AgentSessi
 		return
 	}
 	message = inbox.WithPersistenceErrorClause(message)
-	steering := removeInboxReminderRows(append([]QueuedItem(nil), w.Core.Steering...))
-	followUp := removeInboxReminderRows(append([]QueuedItem(nil), w.Core.FollowUp...))
+	steering := removeInboxReminderRows(append([]QueuedItem(nil), w.Core.steeringItems()...))
+	followUp := removeInboxReminderRows(append([]QueuedItem(nil), w.Core.followUpItems()...))
 	steering = append(steering, QueuedItem{Priority: PriorityBackground, Preview: inboxStringPtr("Inbox reminder"), Message: message, CustomMessage: inboxNoticeRow(message, types.InboxNoticeClassReminder, uint64(time.Now().UnixMilli())), QueueKey: inboxStringPtr(InboxReminderQueueKey), Policy: TurnInjected})
 	if journal != nil {
 		busy := w.Core.Busy || len(steering) != 0 || len(followUp) != 0
@@ -173,7 +173,7 @@ func (w *Worker) AdmitInboxReminder(inbox *core.SessionInbox, engine *AgentSessi
 			return
 		}
 	}
-	w.Core.Steering, w.Core.FollowUp = steering, followUp
+	w.Core.setQueues(steering, followUp)
 	w.notifyInboxWork()
 }
 
@@ -208,7 +208,7 @@ func removeInboxRows(items []QueuedItem, keys ...string) []QueuedItem {
 }
 
 func (w *Worker) checkpointInboxQueue(journal *WorkerRecoveryJournal, operation string, busy bool) error {
-	return w.recordInboxQueue(journal, operation, busy, w.Core.Steering, w.Core.FollowUp)
+	return w.recordInboxQueue(journal, operation, busy, w.Core.steeringItems(), w.Core.followUpItems())
 }
 
 func (w *Worker) recordInboxQueue(journal *WorkerRecoveryJournal, operation string, busy bool, steering, followUp []QueuedItem) error {

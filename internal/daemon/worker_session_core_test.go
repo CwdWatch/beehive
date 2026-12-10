@@ -19,11 +19,11 @@ func TestBackgroundWakePauseAndPriorityOverride(t *testing.T) {
 	if !core.HoldsBackgroundWakes() {
 		t.Fatal("background wake should be held")
 	}
-	core.Steering = []QueuedItem{{Priority: PriorityHuman}}
+	core.setQueue(LaneSteering, []QueuedItem{{Priority: PriorityHuman}})
 	if core.HoldsBackgroundWakes() {
 		t.Fatal("human item must wake paused queue")
 	}
-	core.Steering = nil
+	core.setQueue(LaneSteering, nil)
 	core.InboxReadSincePickup = true
 	if core.SettleBackgroundWake(1) {
 		t.Fatal("read mail counted as ignored wake")
@@ -105,7 +105,7 @@ func TestSessionCoreSequenceAndEnqueue(t *testing.T) {
 	}
 	core.Enqueue(LaneSteering, QueuedItem{Message: "background", Priority: PriorityBackground})
 	core.Enqueue(LaneSteering, QueuedItem{Message: "human", Priority: PriorityHuman})
-	if core.Steering[0].Message != "human" {
+	if core.steeringItems()[0].Message != "human" {
 		t.Fatal("enqueue did not honor priority")
 	}
 }
@@ -117,7 +117,7 @@ func TestEnqueueOwnsQueuedPayload(t *testing.T) {
 	core.Enqueue(LaneSteering, QueuedItem{CustomMessage: payload, Preview: &preview})
 	payload[34] = 'x'
 	preview = "after"
-	if string(core.Steering[0].CustomMessage) != `{"role":"custom","customType":"before"}` || *core.Steering[0].Preview != "before" {
+	if string(core.steeringItems()[0].CustomMessage) != `{"role":"custom","customType":"before"}` || *core.steeringItems()[0].Preview != "before" {
 		t.Fatal("queued item aliases caller memory")
 	}
 }

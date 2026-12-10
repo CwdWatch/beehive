@@ -56,7 +56,7 @@ func (w *Worker) checkpointQueueRecovery(checkpoint QueueCheckpoint) error {
 
 // clearWithdrawnProgressNoteLocked removes a note only after its reported queue is empty.
 func (w *Worker) clearWithdrawnProgressNoteLocked() {
-	if w.Core == nil || w.Core.Busy || len(w.Core.Steering) != 0 || len(w.Core.FollowUp) != 0 {
+	if w.Core == nil || w.Core.Busy || len(w.Core.steeringItems()) != 0 || len(w.Core.followUpItems()) != 0 {
 		return
 	}
 	if engine, ok := w.Engine.(*AgentSessionEngine); ok {
@@ -97,8 +97,8 @@ func (w *Worker) WithdrawDrainedInboxNotice(engine *AgentSessionEngine, inbox *c
 	engine.inboxMu.Unlock()
 	w.clearWithdrawnProgressNoteLocked()
 	if changed && journal != nil {
-		busy := w.Core.Busy || len(w.Core.Steering) != 0 || len(w.Core.FollowUp) != 0
-		_ = w.recordInboxQueue(journal, "queue_mutated", busy, w.Core.Steering, w.Core.FollowUp)
+		busy := w.Core.Busy || len(w.Core.steeringItems()) != 0 || len(w.Core.followUpItems()) != 0
+		_ = w.recordInboxQueue(journal, "queue_mutated", busy, w.Core.steeringItems(), w.Core.followUpItems())
 	}
 	w.unlockCore()
 	if changed {
@@ -115,7 +115,7 @@ func (w *Worker) AdmitAutonomousFollowUp(text string) {
 		return
 	}
 	w.lockCore()
-	w.Core.FollowUp = append(w.Core.FollowUp, QueuedItem{Message: text, Priority: PriorityBackground, QueueKey: inboxStringPtr(AutonomousQueueKey), Policy: TurnInjected})
+	w.Core.setQueue(LaneFollowUp, append(w.Core.followUpItems(), QueuedItem{Message: text, Priority: PriorityBackground, QueueKey: inboxStringPtr(AutonomousQueueKey), Policy: TurnInjected}))
 	w.unlockCore()
 	w.checkpointQueueRecovery(QueueCheckpoint{Admitted: true, Operation: "follow_up_queued"})
 	w.notifyInboxWork()
@@ -139,7 +139,7 @@ func (w *Worker) AdmitKernelNotice(notice core.KernelNotice, closed func() bool)
 		policy, visible = TurnQueued, true
 	}
 	preview := notice.PreviewLabel + ": " + content
-	w.Core.Steering = append(w.Core.Steering, QueuedItem{Message: content, Priority: PriorityBackground, Preview: &preview, CustomMessage: custom, QueueVisible: visible, Policy: policy})
+	w.Core.setQueue(LaneSteering, append(w.Core.steeringItems(), QueuedItem{Message: content, Priority: PriorityBackground, Preview: &preview, CustomMessage: custom, QueueVisible: visible, Policy: policy}))
 	w.unlockCore()
 	w.checkpointQueueRecovery(QueueCheckpoint{Admitted: true, Operation: "steer_queued"})
 	w.notifyInboxWork()
@@ -186,8 +186,8 @@ func flushFullInbox(w *Worker, journal *WorkerRecoveryJournal, inbox *core.Sessi
 		if w.Core.Busy {
 			item.Policy = TurnQueued
 		}
-		steering := removeInboxRows(append([]QueuedItem(nil), w.Core.Steering...), InboxArrivalQueueKey, InboxReminderQueueKey)
-		follow := removeInboxRows(append([]QueuedItem(nil), w.Core.FollowUp...), InboxArrivalQueueKey, InboxReminderQueueKey)
+		steering := removeInboxRows(append([]QueuedItem(nil), w.Core.steeringItems()...), InboxArrivalQueueKey, InboxReminderQueueKey)
+		follow := removeInboxRows(append([]QueuedItem(nil), w.Core.followUpItems()...), InboxArrivalQueueKey, InboxReminderQueueKey)
 		operation := "steer_queued"
 		if lane == LaneFollowUp {
 			follow = EnqueuePriority(follow, item)
@@ -198,7 +198,7 @@ func flushFullInbox(w *Worker, journal *WorkerRecoveryJournal, inbox *core.Sessi
 		if w.recordInboxQueue(journal, operation, true, steering, follow) != nil {
 			return false
 		}
-		w.Core.Steering, w.Core.FollowUp = steering, follow
+		w.Core.setQueues(steering, follow)
 		accepted = true
 		return true
 	}) && accepted
@@ -217,11 +217,11 @@ func flushHighInbox(w *Worker, journal *WorkerRecoveryJournal, inbox *core.Sessi
 		if w.Core.Busy {
 			item.Policy = TurnQueued
 		}
-		steering := append([]QueuedItem{item}, w.Core.Steering...)
-		if w.recordInboxQueue(journal, "steer_queued", true, steering, w.Core.FollowUp) != nil {
+		steering := append([]QueuedItem{item}, w.Core.steeringItems()...)
+		if w.recordInboxQueue(journal, "steer_queued", true, steering, w.Core.followUpItems()) != nil {
 			return false
 		}
-		w.Core.Steering = steering
+		w.Core.setQueue(LaneSteering, steering)
 		accepted = true
 		return true
 	}) && accepted
@@ -268,10 +268,10 @@ func (w *Worker) admitInboxNotice(engine *AgentSessionEngine, inbox *core.Sessio
 	if agentMessage {
 		_, _, classes := inbox.Count()
 		count := int(classes[core.InboxClassAgentMessage])
-		if pendingAgentMessages(count, w.Core.Steering, w.Core.FollowUp) >= core.DefaultAgentMessageMaxPendingPerSession {
+		if pendingAgentMessages(count, w.Core.steeringItems(), w.Core.followUpItems()) >= core.DefaultAgentMessageMaxPendingPerSession {
 			engine.inboxMu.Unlock()
 			if withoutWake || journal == nil || !flushFullInbox(w, journal, inbox, LaneSteering) {
-				return false, core.AssertAgentMessageQueueCapacity(pendingAgentMessages(count, w.Core.Steering, w.Core.FollowUp), core.DefaultAgentMessageMaxPendingPerSession)
+				return false, core.AssertAgentMessageQueueCapacity(pendingAgentMessages(count, w.Core.steeringItems(), w.Core.followUpItems()), core.DefaultAgentMessageMaxPendingPerSession)
 			}
 			engine.inboxMu.Lock()
 			if engine.inbox != inbox {
@@ -281,9 +281,9 @@ func (w *Worker) admitInboxNotice(engine *AgentSessionEngine, inbox *core.Sessio
 			engine.inboxArrivals = nil
 			_, _, classes = inbox.Count()
 			count = int(classes[core.InboxClassAgentMessage])
-			if pendingAgentMessages(count, w.Core.Steering, w.Core.FollowUp) >= core.DefaultAgentMessageMaxPendingPerSession {
+			if pendingAgentMessages(count, w.Core.steeringItems(), w.Core.followUpItems()) >= core.DefaultAgentMessageMaxPendingPerSession {
 				engine.inboxMu.Unlock()
-				return false, core.AssertAgentMessageQueueCapacity(pendingAgentMessages(count, w.Core.Steering, w.Core.FollowUp), core.DefaultAgentMessageMaxPendingPerSession)
+				return false, core.AssertAgentMessageQueueCapacity(pendingAgentMessages(count, w.Core.steeringItems(), w.Core.followUpItems()), core.DefaultAgentMessageMaxPendingPerSession)
 			}
 		}
 	}
@@ -315,7 +315,7 @@ func (w *Worker) admitInboxNotice(engine *AgentSessionEngine, inbox *core.Sessio
 		if priority == core.InboxPriorityHigh {
 			flushLane = LaneSteering
 		}
-		for _, queued := range w.Core.Steering {
+		for _, queued := range w.Core.steeringItems() {
 			if queued.QueueKey != nil && *queued.QueueKey == InboxArrivalQueueKey {
 				flushLane = LaneSteering
 				break
@@ -328,14 +328,14 @@ func (w *Worker) admitInboxNotice(engine *AgentSessionEngine, inbox *core.Sessio
 		}
 		if priority == core.InboxPriorityHigh && flushHighInbox(w, journal, inbox) {
 			refreshAgentInboxRows(engine, inbox, w.Core)
-			_ = w.recordInboxQueue(journal, "queue_mutated", true, w.Core.Steering, w.Core.FollowUp)
+			_ = w.recordInboxQueue(journal, "queue_mutated", true, w.Core.steeringItems(), w.Core.followUpItems())
 			w.notifyInboxWork()
 			return queued, nil
 		}
 	}
 	batch, _ := engine.inboxArrivalBatch(inbox)
 	coalescing := false
-	for _, item := range append(append([]QueuedItem{}, w.Core.Steering...), w.Core.FollowUp...) {
+	for _, item := range append(append([]QueuedItem{}, w.Core.steeringItems()...), w.Core.followUpItems()...) {
 		if item.QueueKey != nil && *item.QueueKey == "inbox:arrival" {
 			coalescing = true
 			break
@@ -358,17 +358,17 @@ func (w *Worker) admitInboxNotice(engine *AgentSessionEngine, inbox *core.Sessio
 		policy, visible = TurnQueued, true
 	}
 	if coalescing {
-		for _, item := range w.Core.Steering {
+		for _, item := range w.Core.steeringItems() {
 			if item.QueueKey != nil && *item.QueueKey == "inbox:arrival" {
 				lane = LaneSteering
 			}
 		}
 	}
-	w.Core.Steering = removeInboxRows(w.Core.Steering, "inbox:arrival")
-	w.Core.FollowUp = removeInboxRows(w.Core.FollowUp, "inbox:arrival")
+	w.Core.setQueue(LaneSteering, removeInboxRows(w.Core.steeringItems(), "inbox:arrival"))
+	w.Core.setQueue(LaneFollowUp, removeInboxRows(w.Core.followUpItems(), "inbox:arrival"))
 	w.Core.Enqueue(lane, QueuedItem{Message: text, Priority: PriorityBackground, Preview: &preview, CustomMessage: custom, QueueKey: inboxStringPtr("inbox:arrival"), QueueVisible: visible, Policy: policy})
 	if journal != nil {
-		_ = w.recordInboxQueue(journal, "steer_queued", true, w.Core.Steering, w.Core.FollowUp)
+		_ = w.recordInboxQueue(journal, "steer_queued", true, w.Core.steeringItems(), w.Core.followUpItems())
 	}
 	if priority != core.InboxPriorityLow {
 		w.notifyInboxWork()
@@ -395,8 +395,8 @@ func (w *Worker) AdmitClosedSessionInboxNotice(inbox *core.SessionInbox, engine 
 	}
 	_, _, classes := inbox.Count()
 	count := int(classes[core.InboxClassAgentMessage])
-	if pendingAgentMessages(count, w.Core.Steering, w.Core.FollowUp) >= core.DefaultAgentMessageMaxPendingPerSession {
-		return false, core.AssertAgentMessageQueueCapacity(pendingAgentMessages(count, w.Core.Steering, w.Core.FollowUp), core.DefaultAgentMessageMaxPendingPerSession)
+	if pendingAgentMessages(count, w.Core.steeringItems(), w.Core.followUpItems()) >= core.DefaultAgentMessageMaxPendingPerSession {
+		return false, core.AssertAgentMessageQueueCapacity(pendingAgentMessages(count, w.Core.steeringItems(), w.Core.followUpItems()), core.DefaultAgentMessageMaxPendingPerSession)
 	}
 	queued := w.Core.Busy
 	if notice.Class == core.InboxClassAgentMessage {
@@ -455,8 +455,8 @@ func (w *Worker) WithdrawBashCompletion(inbox *core.SessionInbox, engine *AgentS
 		}
 		return keep
 	}
-	w.Core.Steering = remove(w.Core.Steering)
-	w.Core.FollowUp = remove(w.Core.FollowUp)
+	w.Core.setQueue(LaneSteering, remove(w.Core.steeringItems()))
+	w.Core.setQueue(LaneFollowUp, remove(w.Core.followUpItems()))
 	rowsChanged := false
 	if inbox != nil && engine != nil {
 		if inbox.WithdrawBashCompletion(notice.PID, notice.Command) != nil {
@@ -466,8 +466,8 @@ func (w *Worker) WithdrawBashCompletion(inbox *core.SessionInbox, engine *AgentS
 	}
 	w.clearWithdrawnProgressNoteLocked()
 	if (removed || rowsChanged) && journal != nil {
-		busy := w.Core.Busy || len(w.Core.Steering) != 0 || len(w.Core.FollowUp) != 0
-		_ = w.recordInboxQueue(journal, "queue_purged", busy, w.Core.Steering, w.Core.FollowUp)
+		busy := w.Core.Busy || len(w.Core.steeringItems()) != 0 || len(w.Core.followUpItems()) != 0
+		_ = w.recordInboxQueue(journal, "queue_purged", busy, w.Core.steeringItems(), w.Core.followUpItems())
 	}
 	w.unlockCore()
 }
@@ -503,44 +503,48 @@ func refreshAgentInboxRowsLocked(engine *AgentSessionEngine, inbox *core.Session
 	engine.inboxArrivals = batch
 	changed := false
 	if len(batch) == 0 || core.EffectiveInboxPriority(batch) == core.InboxPriorityLow {
-		before := len(state.Steering) + len(state.FollowUp)
-		state.Steering = removeInboxRows(state.Steering, "inbox:arrival")
-		state.FollowUp = removeInboxRows(state.FollowUp, "inbox:arrival")
-		changed = before != len(state.Steering)+len(state.FollowUp)
+		before := len(state.steeringItems()) + len(state.followUpItems())
+		state.setQueue(LaneSteering, removeInboxRows(state.steeringItems(), "inbox:arrival"))
+		state.setQueue(LaneFollowUp, removeInboxRows(state.followUpItems(), "inbox:arrival"))
+		changed = before != len(state.steeringItems())+len(state.followUpItems())
 	} else {
 		preview, text := core.ArrivalNotice(batch, count)
 		text = core.AppendInboxPriorityDetails(text, batch)
 		text = inbox.WithPersistenceErrorClause(text)
-		for _, lane := range []*[]QueuedItem{&state.Steering, &state.FollowUp} {
-			for i := range *lane {
-				item := &(*lane)[i]
+		for _, lane := range []Lane{LaneSteering, LaneFollowUp} {
+			items := state.queueItems(lane)
+			for i := range items {
+				item := &items[i]
 				if item.QueueKey != nil && *item.QueueKey == "inbox:arrival" && (item.Message != text || item.Preview == nil || *item.Preview != preview) {
 					changed = rerenderInboxNotice(item, text) || changed
 					item.Preview = &preview
 				}
 			}
+			state.setQueue(lane, items)
 		}
 	}
 	if count == 0 {
-		before := len(state.Steering) + len(state.FollowUp)
-		state.Steering = removeInboxRows(state.Steering, InboxReminderQueueKey)
-		state.FollowUp = removeInboxRows(state.FollowUp, InboxReminderQueueKey)
-		changed = changed || before != len(state.Steering)+len(state.FollowUp)
+		before := len(state.steeringItems()) + len(state.followUpItems())
+		state.setQueue(LaneSteering, removeInboxRows(state.steeringItems(), InboxReminderQueueKey))
+		state.setQueue(LaneFollowUp, removeInboxRows(state.followUpItems(), InboxReminderQueueKey))
+		changed = changed || before != len(state.steeringItems())+len(state.followUpItems())
 	} else if _, reminder, ok := core.UnreadInboxReminder(inbox.WaitingMessages()); ok {
 		reminder = inbox.WithPersistenceErrorClause(reminder)
-		for _, lane := range []*[]QueuedItem{&state.Steering, &state.FollowUp} {
-			for i := range *lane {
-				item := &(*lane)[i]
+		for _, lane := range []Lane{LaneSteering, LaneFollowUp} {
+			items := state.queueItems(lane)
+			for i := range items {
+				item := &items[i]
 				if item.QueueKey != nil && *item.QueueKey == InboxReminderQueueKey && rerenderInboxNotice(item, reminder) {
 					changed = true
 				}
 			}
+			state.setQueue(lane, items)
 		}
 	} else {
-		before := len(state.Steering) + len(state.FollowUp)
-		state.Steering = removeInboxRows(state.Steering, InboxReminderQueueKey)
-		state.FollowUp = removeInboxRows(state.FollowUp, InboxReminderQueueKey)
-		changed = changed || before != len(state.Steering)+len(state.FollowUp)
+		before := len(state.steeringItems()) + len(state.followUpItems())
+		state.setQueue(LaneSteering, removeInboxRows(state.steeringItems(), InboxReminderQueueKey))
+		state.setQueue(LaneFollowUp, removeInboxRows(state.followUpItems(), InboxReminderQueueKey))
+		changed = changed || before != len(state.steeringItems())+len(state.followUpItems())
 	}
 	return changed
 }

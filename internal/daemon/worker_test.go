@@ -31,11 +31,11 @@ func TestWorkerStateFacade(t *testing.T) {
 		t.Fatal(err)
 	}
 	snapshot := w.Snapshot()
-	if len(snapshot.Steering) != 1 || snapshot.Steering[0].Message != "hello" {
-		t.Fatalf("unexpected snapshot: %#v", snapshot.Steering)
+	if len(snapshot.steeringItems()) != 1 || snapshot.steeringItems()[0].Message != "hello" {
+		t.Fatalf("unexpected snapshot: %#v", snapshot.steeringItems())
 	}
-	snapshot.Steering[0].Message = "changed"
-	if w.Snapshot().Steering[0].Message != "hello" {
+	snapshot.steeringItems()[0].Message = "changed"
+	if w.Snapshot().steeringItems()[0].Message != "hello" {
 		t.Fatal("snapshot shares the live queue backing array")
 	}
 	ctx, cancel := context.WithCancel(context.Background())

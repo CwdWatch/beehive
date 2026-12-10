@@ -41,8 +41,8 @@ func (w *Worker) RecordShutdownRecovery() error {
 	if journal == nil {
 		return nil
 	}
-	busy := !core.QueuedInputSuspended && (len(core.Steering) > 0 || len(core.FollowUp) > 0)
-	if err := journal.RecordQueueSnapshot(core.ActiveSessionID, queueLaneRecords(core.Steering), queueLaneRecords(core.FollowUp), core.QueuedInputSuspended); err != nil {
+	busy := !core.QueuedInputSuspended && (len(core.steeringItems()) > 0 || len(core.followUpItems()) > 0)
+	if err := journal.RecordQueueSnapshot(core.ActiveSessionID, queueLaneRecords(core.steeringItems()), queueLaneRecords(core.followUpItems()), core.QueuedInputSuspended); err != nil {
 		return fmt.Errorf("record shutdown input snapshot: %w", err)
 	}
 	if err := journal.Record(core.ActiveSessionID, sessionID, sessionFile, busy, "shutdown"); err != nil {

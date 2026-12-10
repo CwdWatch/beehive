@@ -17,7 +17,7 @@ func TestCompactionWaitFailureCanRetryAndResumeQueue(t *testing.T) {
 	w := NewWorker(WorkerConfig{ActiveSessionID: "active", RecoveryJournalPath: path}, engine)
 	setCreatedForTest(w)
 	w.Core.Busy = true
-	w.Core.FollowUp = []QueuedItem{{Message: "pending", QueueVisible: true}}
+	w.Core.setQueue(LaneFollowUp, []QueuedItem{{Message: "pending", QueueVisible: true}})
 	w.recoveryMu.Lock()
 	_, err = w.recoveryJournalLocked()
 	w.recoveryMu.Unlock()
@@ -62,7 +62,7 @@ func TestCompletedExternalCompactionResumesPendingInput(t *testing.T) {
 	engine := &compactionOutcomeEngineForTest{ScriptedEngine: base, outcome: CompactionOutcome{Kind: "skipped", Message: "nothing to compact"}}
 	w := NewWorker(WorkerConfig{ActiveSessionID: "active"}, engine)
 	setCreatedForTest(w)
-	w.Core.FollowUp = []QueuedItem{{Message: "pending", QueueVisible: true}}
+	w.Core.setQueue(LaneFollowUp, []QueuedItem{{Message: "pending", QueueVisible: true}})
 	w.HandleCompaction(context.Background(), json.RawMessage(`{}`))
 	if w.Core.QueuedInputSuspended {
 		t.Fatal("completed compaction left pending input suspended")

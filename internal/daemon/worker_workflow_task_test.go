@@ -36,12 +36,12 @@ func TestEnqueueWorkflowContinuationUsesBusyLane(t *testing.T) {
 	core := NewSessionCore("session")
 	core.Busy = true
 	enqueueWorkflowContinuation(core, "run")
-	if len(core.Steering) != 0 || len(core.FollowUp) != 1 || core.FollowUp[0].Policy != TurnQueued || !core.FollowUp[0].QueueVisible {
+	if len(core.steeringItems()) != 0 || len(core.followUpItems()) != 1 || core.followUpItems()[0].Policy != TurnQueued || !core.followUpItems()[0].QueueVisible {
 		t.Fatalf("core=%+v", core)
 	}
 	core.Busy = false
 	enqueueWorkflowContinuation(core, "idle")
-	if len(core.Steering) != 1 || core.Steering[0].Policy != TurnDirect || core.Steering[0].QueueVisible {
+	if len(core.steeringItems()) != 1 || core.steeringItems()[0].Policy != TurnDirect || core.steeringItems()[0].QueueVisible {
 		t.Fatalf("core=%+v", core)
 	}
 }
@@ -152,7 +152,7 @@ func TestWorkflowContextRewriteFailureDoesNotContinue(t *testing.T) {
 	if result.State != "failed" || result.Error == "" {
 		t.Fatalf("status: %s", status)
 	}
-	if len(worker.Core.Steering) != 0 || len(worker.Core.FollowUp) != 0 {
+	if len(worker.Core.steeringItems()) != 0 || len(worker.Core.followUpItems()) != 0 {
 		t.Fatal("continued after context rewrite failed")
 	}
 }
@@ -244,7 +244,7 @@ func TestWorkflowContextRebuildFailureDoesNotContinue(t *testing.T) {
 	if result.State != "failed" || !strings.Contains(result.Error, "rebuild failed") {
 		t.Fatalf("status: %s", status)
 	}
-	if len(worker.Core.Steering) != 0 || len(worker.Core.FollowUp) != 0 {
+	if len(worker.Core.steeringItems()) != 0 || len(worker.Core.followUpItems()) != 0 {
 		t.Fatal("continued after context rebuild failed")
 	}
 	entries := worker.Core.Store.Entries
@@ -274,7 +274,7 @@ func TestWorkflowContextPersistenceFailureDoesNotContinue(t *testing.T) {
 	if result.State != "failed" || !strings.Contains(result.Error, "persist context rewrite") {
 		t.Fatalf("status: %s", status)
 	}
-	if len(worker.Core.Steering) != 0 || len(worker.Core.FollowUp) != 0 {
+	if len(worker.Core.steeringItems()) != 0 || len(worker.Core.followUpItems()) != 0 {
 		t.Fatal("continued after context persistence failed")
 	}
 }

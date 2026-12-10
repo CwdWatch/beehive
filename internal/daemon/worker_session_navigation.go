@@ -87,7 +87,7 @@ func (w *Worker) runSessionReplacement(ctx context.Context, command string, targ
 	w.lockCore()
 	w.Core.RestoreCompactionClock(activeMS, epoch)
 	w.Core.Store = file
-	w.Core.Steering, w.Core.FollowUp = steering, followUp
+	w.Core.setQueues(steering, followUp)
 	previousLease := w.sessionLease
 	w.sessionLease = target.Lease
 	w.unlockCore()

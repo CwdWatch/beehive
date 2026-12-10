@@ -15,8 +15,7 @@ type SessionCore struct {
 	LastEventSequence                                                                   uint64
 	Store                                                                               *SessionFile
 	CWD                                                                                 string
-	Steering                                                                            []QueuedItem
-	FollowUp                                                                            []QueuedItem
+	queues                                                                              sessionQueues
 	queueRevision                                                                       uint64
 	Busy, Created                                                                       bool
 	AttachedClientIDs                                                                   []string
@@ -67,26 +66,46 @@ func NewSessionCore(activeSessionID string) *SessionCore {
 		PendingNextTurn:       []json.RawMessage{},
 	}
 }
+
+type sessionQueues struct {
+	steering, followUp []QueuedItem
+}
+
+func (c SessionCore) steeringItems() []QueuedItem { return c.queues.steering }
+func (c SessionCore) followUpItems() []QueuedItem { return c.queues.followUp }
+
+func (c *SessionCore) queueItems(lane Lane) []QueuedItem {
+	if lane == LaneFollowUp {
+		return c.queues.followUp
+	}
+	return c.queues.steering
+}
+
 func (c *SessionCore) setQueue(lane Lane, items []QueuedItem) {
 	if lane == LaneFollowUp {
-		c.FollowUp = items
+		c.queues.followUp = items
 	} else {
-		c.Steering = items
+		c.queues.steering = items
 	}
 	c.queueRevision++
 }
 
+func (c *SessionCore) mutateQueue(lane Lane, mutate func([]QueuedItem)) {
+	mutate(c.queueItems(lane))
+	c.queueRevision++
+}
+
 func (c *SessionCore) setQueues(steering, followUp []QueuedItem) {
-	c.Steering, c.FollowUp = steering, followUp
+	c.queues.steering, c.queues.followUp = steering, followUp
 	c.queueRevision++
 }
 
 func (c *SessionCore) Enqueue(lane Lane, item QueuedItem) {
 	item = cloneQueuedItem(item)
 	if lane == LaneFollowUp {
-		c.setQueue(lane, EnqueuePriority(c.FollowUp, item))
+		c.setQueue(lane, EnqueuePriority(c.followUpItems(), item))
 	} else {
-		c.setQueue(lane, EnqueuePriority(c.Steering, item))
+		c.setQueue(lane, EnqueuePriority(c.steeringItems(), item))
 	}
 }
 func (c *SessionCore) BackgroundWakesPaused() bool {
@@ -96,7 +115,7 @@ func (c *SessionCore) HoldsBackgroundWakes() bool {
 	if !c.BackgroundWakesPaused() {
 		return false
 	}
-	for _, lane := range [][]QueuedItem{c.Steering, c.FollowUp} {
+	for _, lane := range [][]QueuedItem{c.steeringItems(), c.followUpItems()} {
 		for _, item := range lane {
 			if item.Priority != PriorityBackground || item.QueueKey == nil || (*item.QueueKey != InboxArrivalQueueKey && *item.QueueKey != InboxReminderQueueKey) {
 				return false
@@ -113,7 +132,7 @@ func (c *SessionCore) SettleBackgroundWake(unread int) bool {
 	return c.IgnoredBackgroundWakes == ignoredWakeLimit
 }
 func (c *SessionCore) HasOngoingWork() bool {
-	return c.Busy || c.Compacting || len(c.Steering) > 0 || len(c.FollowUp) > 0
+	return c.Busy || c.Compacting || len(c.steeringItems()) > 0 || len(c.followUpItems()) > 0
 }
 func (c *SessionCore) CompactionClock() (uint64, *uint64) {
 	return c.CompactionClockAt(time.Now(), uint64(time.Now().UnixMilli()))

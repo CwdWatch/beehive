@@ -65,7 +65,7 @@ func TestJoinedRunnerRecoveryReopensSettledTurnAndPendingQueue(t *testing.T) {
 	}
 	w.lockCore()
 	w.Core.QueuedInputSuspended = true
-	w.Core.FollowUp = append(w.Core.FollowUp, QueuedItem{Message: "pending user", Policy: TurnDirect, Priority: PriorityHuman})
+	w.Core.setQueue(LaneFollowUp, append(w.Core.followUpItems(), QueuedItem{Message: "pending user", Policy: TurnDirect, Priority: PriorityHuman}))
 	w.unlockCore()
 	w.checkpointQueueRecovery(QueueCheckpoint{Admitted: true, Operation: "follow_up_queued"})
 	close(engine.release)

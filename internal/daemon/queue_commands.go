@@ -73,8 +73,8 @@ func (w *Worker) mutateQueueLane(lane Lane, index int, expected string, mutation
 	defer w.recoveryMu.Unlock()
 	w.lockCore()
 	defer w.unlockCore()
-	steering := append([]QueuedItem(nil), w.Core.Steering...)
-	followUp := append([]QueuedItem(nil), w.Core.FollowUp...)
+	steering := append([]QueuedItem(nil), w.Core.steeringItems()...)
+	followUp := append([]QueuedItem(nil), w.Core.followUpItems()...)
 	queue := &steering
 	if lane == LaneFollowUp {
 		queue = &followUp
@@ -144,9 +144,9 @@ func (w *Worker) mutateQueueLane(lane Lane, index int, expected string, mutation
 		}
 	}
 	if kind == "replace" && w.mailbox != nil {
-		original := w.Core.Steering
+		original := w.Core.steeringItems()
 		if lane == LaneFollowUp {
-			original = w.Core.FollowUp
+			original = w.Core.followUpItems()
 		}
 		id := original[index].InputID
 		if id != "" {
@@ -168,9 +168,9 @@ func (w *Worker) mutateQueueLane(lane Lane, index int, expected string, mutation
 		}
 	}
 	if kind == "delete" && w.mailbox != nil {
-		original := w.Core.Steering
+		original := w.Core.steeringItems()
 		if lane == LaneFollowUp {
-			original = w.Core.FollowUp
+			original = w.Core.followUpItems()
 		}
 		if id := original[index].InputID; id != "" {
 			if err := w.mailbox.Withdraw(id); err != nil {
@@ -178,7 +178,7 @@ func (w *Worker) mutateQueueLane(lane Lane, index int, expected string, mutation
 			}
 		}
 	}
-	w.Core.Steering, w.Core.FollowUp = steering, followUp
+	w.Core.setQueues(steering, followUp)
 	w.Core.QueuedInputSuspended = false
 	w.clearWithdrawnProgressNoteLocked()
 	if done != nil {

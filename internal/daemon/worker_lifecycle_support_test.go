@@ -65,7 +65,7 @@ func TestAutomaticResumeCheckpointFailureCanBeRetried(t *testing.T) {
 	w := NewWorker(WorkerConfig{ActiveSessionID: "active", RecoveryJournalPath: path}, nil)
 	setCreatedForTest(w)
 	w.Core.QueuedInputSuspended = true
-	w.Core.FollowUp = []QueuedItem{{Message: "pending", QueueVisible: true}}
+	w.Core.setQueue(LaneFollowUp, []QueuedItem{{Message: "pending", QueueVisible: true}})
 	journal, err := w.recoveryJournalLocked()
 	if err != nil {
 		t.Fatal(err)
@@ -76,7 +76,7 @@ func TestAutomaticResumeCheckpointFailureCanBeRetried(t *testing.T) {
 	// A directory cannot be opened for append, simulating a transient write failure.
 	journal.path = filepath.Dir(path)
 	w.resumeQueuedInput()
-	if !w.Core.QueuedInputSuspended || len(w.Core.FollowUp) != 1 {
+	if !w.Core.QueuedInputSuspended || len(w.Core.followUpItems()) != 1 {
 		t.Fatalf("failed checkpoint lost suspension or queued work: %+v", w.Core)
 	}
 	select {

@@ -21,7 +21,7 @@ func TestHeartbeatAcceptanceSurvivesInboxAndQueueRestart(t *testing.T) {
 	worker.Core.Busy = true
 	marker := "pending"
 	for range core.DefaultAgentMessageMaxPendingPerSession {
-		worker.Core.FollowUp = append(worker.Core.FollowUp, QueuedItem{Message: "pending agent message", AgentMessage: &marker})
+		worker.Core.setQueue(LaneFollowUp, append(worker.Core.followUpItems(), QueuedItem{Message: "pending agent message", AgentMessage: &marker}))
 	}
 	_, err := worker.recoveryJournalLocked()
 	if err != nil {

@@ -35,15 +35,15 @@ func TestScheduledFireRefusesFailedCheckpoint(t *testing.T) {
 	source := "heartbeat"
 	key := "heartbeat:job"
 	done := make(chan TurnSettle, 1)
-	w.Core.Steering = []QueuedItem{{Message: "existing", QueueKey: &key, Done: done}}
+	w.Core.setQueue(LaneSteering, []QueuedItem{{Message: "existing", QueueKey: &key, Done: done}})
 	ctx := scheduledDeadlineContext{done: make(chan struct{})}
 	close(ctx.done)
 	_, err = w.QueueScheduledFire(ctx, core.AgentCronJob{ID: "job", Source: &source, Status: core.JobStatusActive, SessionID: store.Header.ID, SessionFile: session, Prompt: "check"})
 	if err == nil {
 		t.Fatal("fire accepted despite checkpoint failure")
 	}
-	if len(w.Core.Steering) != 1 || w.Core.Steering[0].Message != "existing" {
-		t.Fatalf("queue changed: %+v", w.Core.Steering)
+	if len(w.Core.steeringItems()) != 1 || w.Core.steeringItems()[0].Message != "existing" {
+		t.Fatalf("queue changed: %+v", w.Core.steeringItems())
 	}
 	select {
 	case <-done:
@@ -92,11 +92,11 @@ func TestDirectHeartbeatWithdrawalAfterQueueRecovery(t *testing.T) {
 	case <-time.After(5 * time.Second):
 		t.Fatal("fire did not settle")
 	}
-	if len(first.Core.Steering) != 1 || first.Core.Steering[0].AdmissionID == nil {
-		t.Fatalf("initial queue: %+v", first.Core.Steering)
+	if len(first.Core.steeringItems()) != 1 || first.Core.steeringItems()[0].AdmissionID == nil {
+		t.Fatalf("initial queue: %+v", first.Core.steeringItems())
 	}
 	first.Core.QueuedInputSuspended = true
-	first.Core.FollowUp = []QueuedItem{{Message: "unrelated", Priority: PriorityHuman, Policy: TurnQueued}}
+	first.Core.setQueue(LaneFollowUp, []QueuedItem{{Message: "unrelated", Priority: PriorityHuman, Policy: TurnQueued}})
 	first.checkpointQueueRecovery(QueueCheckpoint{Admitted: true, Operation: "queue_suspended"})
 	if err := first.closeRecoveryJournal(); err != nil {
 		t.Fatal(err)
@@ -113,9 +113,10 @@ func TestDirectHeartbeatWithdrawalAfterQueueRecovery(t *testing.T) {
 	if steering[0].AdmissionID != nil || steering[0].QueueKey == nil || *steering[0].QueueKey != "heartbeat:job" {
 		t.Fatalf("recovered heartbeat: %+v", steering[0])
 	}
-	restarted.Core.Steering, restarted.Core.FollowUp, restarted.Core.QueuedInputSuspended = steering, follow, suspended
+	restarted.Core.setQueues(steering, follow)
+	restarted.Core.QueuedInputSuspended = suspended
 	restarted.RemoveQueuedHeartbeat(job, nil)
-	if len(restarted.Core.Steering) != 0 || len(restarted.Core.FollowUp) != 1 || restarted.Core.FollowUp[0].Message != "unrelated" {
+	if len(restarted.Core.steeringItems()) != 0 || len(restarted.Core.followUpItems()) != 1 || restarted.Core.followUpItems()[0].Message != "unrelated" {
 		t.Fatalf("withdrawal: %+v", restarted.Core)
 	}
 	if err := restarted.closeRecoveryJournal(); err != nil {

@@ -22,8 +22,8 @@ func TestSuspendedPromptRequiresStringStreamingBehavior(t *testing.T) {
 			setCreatedForTest(worker)
 			worker.Core.QueuedInputSuspended = true
 			response := worker.HandlePrompt(json.RawMessage(tt.payload), false)
-			if response.Success != tt.admitted || worker.Core.QueuedInputSuspended == tt.admitted || (len(worker.Core.Steering) == 1) != tt.admitted {
-				t.Fatalf("response=%+v suspended=%v queued=%d", response, worker.Core.QueuedInputSuspended, len(worker.Core.Steering))
+			if response.Success != tt.admitted || worker.Core.QueuedInputSuspended == tt.admitted || (len(worker.Core.steeringItems()) == 1) != tt.admitted {
+				t.Fatalf("response=%+v suspended=%v queued=%d", response, worker.Core.QueuedInputSuspended, len(worker.Core.steeringItems()))
 			}
 		})
 	}

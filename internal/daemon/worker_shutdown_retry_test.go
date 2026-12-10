@@ -20,7 +20,7 @@ func TestShutdownTimeoutRejectsPromptAndCanRetry(t *testing.T) {
 	if response.Success {
 		t.Fatal("prompt admitted after shutdown started")
 	}
-	if len(w.Snapshot().Steering) != 0 {
+	if len(w.Snapshot().steeringItems()) != 0 {
 		t.Fatal("prompt entered queue after shutdown started")
 	}
 	close(done)

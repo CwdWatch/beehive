@@ -103,8 +103,8 @@ func TestWorkerInputPauseLeaseOwnershipAndCancellation(t *testing.T) {
 	cancelled := worker.HandleCancelPromptAdmission(json.RawMessage(`{"admissionId":"admission-1"}`))
 	var status map[string]string
 	encodedStatus, _ := json.Marshal(cancelled.Data)
-	if err := json.Unmarshal(encodedStatus, &status); err != nil || status["status"] != "cancelled" || len(worker.Core.Steering) != 0 {
-		t.Fatalf("queued admission not cancelled: response=%#v queue=%#v err=%v", cancelled, worker.Core.Steering, err)
+	if err := json.Unmarshal(encodedStatus, &status); err != nil || status["status"] != "cancelled" || len(worker.Core.steeringItems()) != 0 {
+		t.Fatalf("queued admission not cancelled: response=%#v queue=%#v err=%v", cancelled, worker.Core.steeringItems(), err)
 	}
 	select {
 	case result := <-serverResult:
@@ -129,10 +129,10 @@ func TestCancelOwnedQueuedPromptSettlesWaitingCaller(t *testing.T) {
 			result <- worker.HandlePrompt(json.RawMessage(`{"message":"queued","admissionId":"queued"}`), true)
 		}()
 		synctest.Wait()
-		if len(worker.Core.FollowUp) != 1 {
+		if len(worker.Core.followUpItems()) != 1 {
 			t.Fatal("prompt_and_wait did not queue behind the active turn")
 		}
-		done := worker.Core.FollowUp[0].Done
+		done := worker.Core.followUpItems()[0].Done
 		cancel := worker.HandleCancelPromptAdmission(json.RawMessage(`{"admissionId":"queued","cancelOwned":true}`))
 		synctest.Wait()
 		if len(result) == 0 {
@@ -144,7 +144,7 @@ func TestCancelOwnedQueuedPromptSettlesWaitingCaller(t *testing.T) {
 		if reply := <-result; reply.Success || reply.Error == nil || *reply.Error != "Prompt did not complete" {
 			t.Fatalf("prompt_and_wait returned %+v, want cancellation failure", reply)
 		}
-		if !cancel.Success || len(worker.Core.FollowUp) != 0 || worker.Core.AbortRequested {
+		if !cancel.Success || len(worker.Core.followUpItems()) != 0 || worker.Core.AbortRequested {
 			t.Fatalf("cancellation did not remove only the queued prompt: %+v", cancel)
 		}
 	})
@@ -259,8 +259,8 @@ func TestStoppedSessionStartsAgentMessages(t *testing.T) {
 	}
 	worker.lockCore()
 	defer worker.unlockCore()
-	if len(worker.Core.Steering) != 1 || worker.Core.QueuedInputSuspended || worker.Core.BackgroundWakesPaused() {
-		t.Fatalf("steering=%d suspended=%v wakePaused=%v", len(worker.Core.Steering), worker.Core.QueuedInputSuspended, worker.Core.BackgroundWakesPaused())
+	if len(worker.Core.steeringItems()) != 1 || worker.Core.QueuedInputSuspended || worker.Core.BackgroundWakesPaused() {
+		t.Fatalf("steering=%d suspended=%v wakePaused=%v", len(worker.Core.steeringItems()), worker.Core.QueuedInputSuspended, worker.Core.BackgroundWakesPaused())
 	}
 }
 
@@ -395,7 +395,7 @@ func TestAgentDeliveryUsesFirstStringSenderLabel(t *testing.T) {
 			if reply := worker.HandleWorkerDeliverMessage(payload); !reply.Success {
 				t.Fatalf("delivery rejected: %+v", reply)
 			}
-			if got := worker.Core.Steering[0].Message; got != "[agent-message from "+tc.promptLabel+"]\n\nhello" {
+			if got := worker.Core.steeringItems()[0].Message; got != "[agent-message from "+tc.promptLabel+"]\n\nhello" {
 				t.Errorf("queued prompt = %q", got)
 			}
 		})
@@ -406,14 +406,14 @@ func TestDirectAgentDeliveryCountsOrdinaryPromptsTowardCapacity(t *testing.T) {
 	worker := NewWorker(WorkerConfig{ActiveSessionID: "s1"}, nil)
 	setCreatedForTest(worker)
 	for range 10 {
-		worker.Core.Steering = append(worker.Core.Steering, QueuedItem{Message: "prompt"})
-		worker.Core.FollowUp = append(worker.Core.FollowUp, QueuedItem{Message: "follow-up"})
+		worker.Core.setQueue(LaneSteering, append(worker.Core.steeringItems(), QueuedItem{Message: "prompt"}))
+		worker.Core.setQueue(LaneFollowUp, append(worker.Core.followUpItems(), QueuedItem{Message: "follow-up"}))
 	}
 	response := worker.HandleWorkerDeliverMessage(json.RawMessage(`{"message":"hello"}`))
 	if response.Success || response.Error == nil || *response.Error != "Target session has too many pending messages: 20 unfinished, limit is 20" {
 		t.Fatalf("delivery at capacity: %+v", response)
 	}
-	if len(worker.Core.Steering) != 10 || len(worker.Core.FollowUp) != 10 {
+	if len(worker.Core.steeringItems()) != 10 || len(worker.Core.followUpItems()) != 10 {
 		t.Fatal("rejected delivery modified the queue")
 	}
 }
@@ -428,7 +428,7 @@ func TestChildReplyGoalRetryObservesQueuedDelivery(t *testing.T) {
 	var probes []bool
 	engine.SetWorkerCallbacks(EngineCallbacks{
 		GoalAdmissionProbe: func() bool {
-			queued := len(worker.Snapshot().Steering) != 0
+			queued := len(worker.Snapshot().steeringItems()) != 0
 			probes = append(probes, queued)
 			return queued
 		},
@@ -508,7 +508,7 @@ func TestWorkerDeliveryValidatesWithoutTrimmingMessage(t *testing.T) {
 	if err := json.Unmarshal(reply.Data.(json.RawMessage), &receipt); err != nil || receipt.Message != message {
 		t.Fatalf("receipt message = %q (%v), want %q", receipt.Message, err, message)
 	}
-	row := worker.Core.Steering[0]
+	row := worker.Core.steeringItems()[0]
 	if row.Message != "[agent-message from unknown]\n\n"+message || row.AgentMessage == nil || *row.AgentMessage != message {
 		t.Fatalf("queued message = %q (%+v)", row.Message, row)
 	}
@@ -522,11 +522,11 @@ func TestWorkerDeliverMessageAdmitsDirectAgentRow(t *testing.T) {
 	if !response.Success {
 		t.Fatalf("delivery rejected: %#v", response)
 	}
-	if len(worker.Core.FollowUp) != 1 || worker.Core.FollowUp[0].AgentMessage == nil || *worker.Core.FollowUp[0].AgentMessage != "hello from child" {
-		t.Fatalf("direct delivery row missing: %#v", worker.Core.FollowUp)
+	if len(worker.Core.followUpItems()) != 1 || worker.Core.followUpItems()[0].AgentMessage == nil || *worker.Core.followUpItems()[0].AgentMessage != "hello from child" {
+		t.Fatalf("direct delivery row missing: %#v", worker.Core.followUpItems())
 	}
-	if worker.Core.FollowUp[0].Message != "[agent-message from child:child]\n\nhello from child" || len(worker.Core.FollowUp[0].CustomMessage) == 0 {
-		t.Fatalf("direct message rendering lost: %#v", worker.Core.FollowUp[0])
+	if worker.Core.followUpItems()[0].Message != "[agent-message from child:child]\n\nhello from child" || len(worker.Core.followUpItems()[0].CustomMessage) == 0 {
+		t.Fatalf("direct message rendering lost: %#v", worker.Core.followUpItems()[0])
 	}
 }
 
@@ -538,10 +538,10 @@ func TestWorkerHandlePromptAdmitsAndRespectsSuspendedInput(t *testing.T) {
 		t.Fatalf("prompt rejected: %+v", response)
 	}
 	snapshot := worker.Snapshot()
-	if len(snapshot.Steering) != 1 || snapshot.Steering[0].Message != "hello" || snapshot.Steering[0].Policy != TurnDirect {
-		t.Fatalf("unexpected queue: %+v", snapshot.Steering)
+	if len(snapshot.steeringItems()) != 1 || snapshot.steeringItems()[0].Message != "hello" || snapshot.steeringItems()[0].Policy != TurnDirect {
+		t.Fatalf("unexpected queue: %+v", snapshot.steeringItems())
 	}
-	worker.Core.Steering = nil
+	worker.Core.setQueue(LaneSteering, nil)
 	worker.Core.QueuedInputSuspended = true
 	response = worker.HandlePrompt(json.RawMessage(`{"message":"next"}`), false)
 	if response.Success || response.Error == nil || *response.Error != QueuedInputSuspended {
@@ -559,7 +559,7 @@ func TestWorkerPromptDisablesTemplateExpansionAfterQueueRecovery(t *testing.T) {
 	if response := worker.HandlePrompt(json.RawMessage(`{"message":"/literal","expandPromptTemplates":false}`), false); !response.Success {
 		t.Fatalf("queue response: %+v", response)
 	}
-	pending := worker.Snapshot().Steering
+	pending := worker.Snapshot().steeringItems()
 	if len(pending) != 1 {
 		t.Fatalf("queued prompts: %+v", pending)
 	}
@@ -579,8 +579,8 @@ func TestWorkerHandleQueueAdmitsVisibleItemsAndResumes(t *testing.T) {
 		t.Fatalf("queue response: %+v", response)
 	}
 	snapshot := worker.Snapshot()
-	if len(snapshot.FollowUp) != 1 || !snapshot.FollowUp[0].QueueVisible || snapshot.FollowUp[0].Policy != TurnQueued {
-		t.Fatalf("unexpected queue: %+v", snapshot.FollowUp)
+	if len(snapshot.followUpItems()) != 1 || !snapshot.followUpItems()[0].QueueVisible || snapshot.followUpItems()[0].Policy != TurnQueued {
+		t.Fatalf("unexpected queue: %+v", snapshot.followUpItems())
 	}
 }
 
@@ -602,7 +602,7 @@ func TestWorkerQueueRequiresSingleUseCapabilityForChildStatus(t *testing.T) {
 	if got := worker.HandleQueue(raw, LaneFollowUp); !got.Success {
 		t.Fatalf("rejected a minted child status notice: %+v", got)
 	}
-	if got := worker.HandleQueue(raw, LaneFollowUp); got.Success || len(worker.Snapshot().FollowUp) != 1 {
+	if got := worker.HandleQueue(raw, LaneFollowUp); got.Success || len(worker.Snapshot().followUpItems()) != 1 {
 		t.Fatalf("replayed child status notice: %+v", got)
 	}
 }
@@ -612,11 +612,11 @@ func TestWorkerAbortParksQueueVisibleInputsThenResumesThem(t *testing.T) {
 	setCreatedForTest(worker)
 	worker.HandleQueue(json.RawMessage(`{"message":"keep"}`), LaneSteering)
 	worker.HandleAbort()
-	if !worker.Core.QueuedInputSuspended || len(worker.Core.Steering) != 1 {
+	if !worker.Core.QueuedInputSuspended || len(worker.Core.steeringItems()) != 1 {
 		t.Fatalf("abort did not park visible queue: %+v", worker.Core)
 	}
 	worker.HandleAbortAndSendQueued()
-	if worker.Core.QueuedInputSuspended || !worker.Core.ForcedAllSteering || !worker.Core.Steering[0].ForcedBatch {
+	if worker.Core.QueuedInputSuspended || !worker.Core.ForcedAllSteering || !worker.Core.steeringItems()[0].ForcedBatch {
 		t.Fatalf("abort-and-send did not resume preserved inputs: %+v", worker.Core)
 	}
 }
@@ -651,7 +651,7 @@ func TestWorkerGetQueueAndResumeQueue(t *testing.T) {
 	setCreatedForTest(worker)
 	worker.Core.QueuedInputSuspended = true
 	preview := "shown"
-	worker.Core.Steering = []QueuedItem{{Message: "raw", Preview: &preview}}
+	worker.Core.setQueue(LaneSteering, []QueuedItem{{Message: "raw", Preview: &preview}})
 	response := worker.DispatchCommand(context.Background(), "get_queue", nil)
 	if !response.Success {
 		t.Fatalf("get queue: %+v", response)
@@ -706,7 +706,7 @@ func TestWorkerShutdownStopsAdmissionAndPreservesQueuedInputs(t *testing.T) {
 	if !response.Success {
 		t.Fatalf("shutdown: %+v", response)
 	}
-	if !worker.Core.ShutdownRequested || worker.Core.QueuedInputSuspended || len(worker.Core.Steering) != 1 {
+	if !worker.Core.ShutdownRequested || worker.Core.QueuedInputSuspended || len(worker.Core.steeringItems()) != 1 {
 		t.Fatalf("shutdown state: %+v", worker.Core)
 	}
 }
@@ -720,8 +720,8 @@ func TestShutdownRecoveryFailureCanRetryWithoutLosingQueue(t *testing.T) {
 	w := NewWorker(WorkerConfig{ActiveSessionID: "active", RecoveryJournalPath: path}, nil)
 	setCreatedForTest(w)
 	w.Core.Busy = true
-	w.Core.Steering = []QueuedItem{{Message: "pending steering", QueueVisible: true}}
-	w.Core.FollowUp = []QueuedItem{{Message: "pending follow-up", QueueVisible: true}}
+	w.Core.setQueue(LaneSteering, []QueuedItem{{Message: "pending steering", QueueVisible: true}})
+	w.Core.setQueue(LaneFollowUp, []QueuedItem{{Message: "pending follow-up", QueueVisible: true}})
 	w.turnCancel = func() {
 		w.lockCore()
 		w.Core.Busy = false
@@ -1055,7 +1055,7 @@ func TestWorkerGetStateProjectsRustSessionSummary(t *testing.T) {
 	worker.rosterDeltaSequence.Store(4)
 	setCreatedForTest(worker)
 	worker.Core.Store = store
-	worker.Core.Steering = []QueuedItem{{Message: "next"}}
+	worker.Core.setQueue(LaneSteering, []QueuedItem{{Message: "next"}})
 	response := worker.DispatchCommand(context.Background(), "get_state", nil)
 	if !response.Success {
 		t.Fatalf("get state: %+v", response)

@@ -58,14 +58,14 @@ func (w *Worker) withdrawHeartbeat(jobID string, scope heartbeatWithdrawal) bool
 			}
 			return kept
 		}
-		w.Core.Steering = remove(w.Core.Steering)
-		w.Core.FollowUp = remove(w.Core.FollowUp)
+		w.Core.setQueue(LaneSteering, remove(w.Core.steeringItems()))
+		w.Core.setQueue(LaneFollowUp, remove(w.Core.followUpItems()))
 	}
 	if removed {
 		w.clearWithdrawnProgressNoteLocked()
 		if journal != nil {
-			busy := w.Core.Busy || len(w.Core.Steering) != 0 || len(w.Core.FollowUp) != 0
-			_ = w.recordInboxQueue(journal, "queue_purged", busy, w.Core.Steering, w.Core.FollowUp)
+			busy := w.Core.Busy || len(w.Core.steeringItems()) != 0 || len(w.Core.followUpItems()) != 0
+			_ = w.recordInboxQueue(journal, "queue_purged", busy, w.Core.steeringItems(), w.Core.followUpItems())
 		}
 	}
 	w.unlockCore()

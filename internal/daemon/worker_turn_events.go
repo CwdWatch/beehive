@@ -150,7 +150,7 @@ func (s *WorkerTurnEventSink) Emit(event EngineEvent) bool {
 		s.engineTurnEnded = true
 	}
 	compactionEmission := event.Type == "compaction" || c.Compacting && (event.Type == "compaction_start" || event.Type == "compaction_end" || event.Type == "custom_message")
-	moreQueued := event.Type == "agent_end" && (len(c.Steering) > 0 || len(c.FollowUp) > 0)
+	moreQueued := event.Type == "agent_end" && (len(c.steeringItems()) > 0 || len(c.followUpItems()) > 0)
 	if event.Type == "agent_end" && !moreQueued {
 		if engine, ok := w.Engine.(interface{ ClearProgressNote() }); ok {
 			engine.ClearProgressNote()

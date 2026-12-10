@@ -32,8 +32,8 @@ func TestCompactActionLabel(t *testing.T) {
 func TestSessionSnapshotUsesPreviewAndBothLanes(t *testing.T) {
 	preview := "human label"
 	core := NewSessionCore("active")
-	core.Steering = []QueuedItem{{Message: "body", Preview: &preview}, {Message: "second"}}
-	core.FollowUp = []QueuedItem{{Message: "later"}}
+	core.setQueue(LaneSteering, []QueuedItem{{Message: "body", Preview: &preview}, {Message: "second"}})
+	core.setQueue(LaneFollowUp, []QueuedItem{{Message: "later"}})
 	got := sessionSnapshot(core)
 	if got.QueuedCount != 3 || len(got.Steering) != 2 || got.Steering[0] != preview || got.Steering[1] != "second" || len(got.FollowUps) != 1 || got.FollowUps[0] != "later" {
 		t.Fatalf("unexpected snapshot: %#v", got)
@@ -43,18 +43,18 @@ func TestSessionSnapshotUsesPreviewAndBothLanes(t *testing.T) {
 func TestSessionSnapshotIncludesTypedQueueMetadataAndActiveAction(t *testing.T) {
 	activeLabel := "working"
 	core := NewSessionCore("active")
-	core.Steering = []QueuedItem{
+	core.setQueue(LaneSteering, []QueuedItem{
 		{Message: "child", CustomMessage: rawJSON(map[string]string{"customType": RLMChildTerminalNoticeCustomType})},
 		{Message: "internal", Policy: TurnInjected},
 		{Message: "visible internal", Policy: TurnInjected, QueueVisible: true},
 		{Message: "inbox", CustomMessage: rawJSON(map[string]string{"customType": types.InboxNoticeCustomType})},
 		{Message: "user", Preview: &activeLabel},
-	}
-	core.FollowUp = []QueuedItem{
+	})
+	core.setQueue(LaneFollowUp, []QueuedItem{
 		{Message: "internal", Policy: TurnInjected},
 		{Message: "inbox", CustomMessage: rawJSON(map[string]string{"customType": types.InboxNoticeCustomType})},
 		{Message: "child", CustomMessage: rawJSON(map[string]string{"customType": RLMChildTerminalNoticeCustomType})},
-	}
+	})
 	core.ActiveAction = rawJSON(SessionActionActive{Kind: "tool", Phase: "running", Label: &activeLabel})
 
 	got := sessionSnapshot(core)
@@ -80,11 +80,13 @@ func TestSessionSnapshotIncludesTypedQueueMetadataAndActiveAction(t *testing.T) 
 
 func TestConnectionStateCaptureKeepsQueueProjectionAtCapture(t *testing.T) {
 	worker := NewWorker(WorkerConfig{ActiveSessionID: "active"}, nil)
-	worker.Core.Steering = []QueuedItem{{Message: "first"}, {Message: "second"}}
+	worker.Core.setQueue(LaneSteering, []QueuedItem{{Message: "first"}, {Message: "second"}})
 	_, captured := worker.connectionStateCapture()
 	worker.lockCore()
-	worker.Core.Steering[0].Message = "changed"
-	worker.Core.Steering[0], worker.Core.Steering[1] = worker.Core.Steering[1], worker.Core.Steering[0]
+	worker.Core.mutateQueue(LaneSteering, func(items []QueuedItem) {
+		items[0].Message = "changed"
+		items[0], items[1] = items[1], items[0]
+	})
 	worker.unlockCore()
 	if want := []string{"first", "second"}; !reflect.DeepEqual(captured.sessionActions.Steering, want) {
 		t.Fatalf("captured steering = %v, want %v", captured.sessionActions.Steering, want)
@@ -218,14 +220,14 @@ func TestSummarySnapshotDoesNotAliasMutableCore(t *testing.T) {
 	w.lockCore()
 	w.Core.Created = true
 	w.Core.ParentSessionID = &parent
-	w.Core.Steering = []QueuedItem{{Message: "original"}}
+	w.Core.setQueue(LaneSteering, []QueuedItem{{Message: "original"}})
 	w.unlockCore()
 	snapshot := w.summaryInputsAndSnapshot()
 	w.lockCore()
-	w.Core.Steering[0].Message = "changed"
+	w.Core.mutateQueue(LaneSteering, func(items []QueuedItem) { items[0].Message = "changed" })
 	*w.Core.ParentSessionID = "changed"
 	w.unlockCore()
-	if got := snapshot.Core.Steering[0].Message; got != "original" {
+	if got := snapshot.Core.steeringItems()[0].Message; got != "original" {
 		t.Fatalf("queue alias: %q", got)
 	}
 	if snapshot.Core.ParentSessionID == nil || *snapshot.Core.ParentSessionID != "parent" {

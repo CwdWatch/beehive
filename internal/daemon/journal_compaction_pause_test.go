@@ -16,7 +16,7 @@ func TestCompactionResumeSurvivesJournalReplay(t *testing.T) {
 	engine := &compactionOutcomeEngineForTest{ScriptedEngine: base, outcome: CompactionOutcome{Kind: "skipped"}}
 	w := NewWorker(WorkerConfig{ActiveSessionID: "active", RecoveryJournalPath: path}, engine)
 	setCreatedForTest(w)
-	w.Core.Steering = []QueuedItem{{Message: "steer", QueueVisible: true}}
+	w.Core.setQueue(LaneSteering, []QueuedItem{{Message: "steer", QueueVisible: true}})
 	w.recoveryMu.Lock()
 	_, err = w.recoveryJournalLocked()
 	w.recoveryMu.Unlock()
@@ -44,7 +44,7 @@ func TestAutomaticResumeSurvivesJournalReplay(t *testing.T) {
 	w := NewWorker(WorkerConfig{ActiveSessionID: "active", RecoveryJournalPath: path}, nil)
 	setCreatedForTest(w)
 	w.Core.QueuedInputSuspended = true
-	w.Core.FollowUp = []QueuedItem{{Message: "pending", QueueVisible: true}}
+	w.Core.setQueue(LaneFollowUp, []QueuedItem{{Message: "pending", QueueVisible: true}})
 	w.recoveryMu.Lock()
 	_, err := w.recoveryJournalLocked()
 	w.recoveryMu.Unlock()

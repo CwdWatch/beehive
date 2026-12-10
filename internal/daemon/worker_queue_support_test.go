@@ -17,11 +17,11 @@ func TestQueueCheckpointReplacementPreservesNestedPayloadOnReopen(t *testing.T) 
 		t.Fatal(err)
 	}
 	defer w.closeRecoveryJournal()
-	w.Core.Steering = []QueuedItem{{Message: "old", CustomMessage: json.RawMessage(`{"role":"custom","customType":"notice","details":{"nested":["old"]}}`)}}
+	w.Core.setQueue(LaneSteering, []QueuedItem{{Message: "old", CustomMessage: json.RawMessage(`{"role":"custom","customType":"notice","details":{"nested":["old"]}}`)}})
 	w.checkpointQueueRecovery(QueueCheckpoint{Admitted: true, Operation: "queue_mutated"})
 	preview, key := "preview", "key"
-	w.Core.Steering = []QueuedItem{{Message: "new", Priority: PriorityPinned, Preview: &preview, QueueKey: &key, QueueVisible: true, Policy: TurnDirect, ForcedBatch: true, SkipPromptTemplates: true, Images: []PromptImage{{Data: "a+/=", MIMEType: "image/png"}}, CustomMessage: json.RawMessage(`{"role":"custom","customType":"notice","details":{"nested":[{"large":9007199254740993,"text":"replacement"},null,true],"empty":{}}}`)}}
-	w.Core.FollowUp = []QueuedItem{{Message: "follow", Priority: PriorityBackground, Policy: TurnInjected, CustomMessage: json.RawMessage(`{"role":"custom","customType":"agent_message","details":{"message":"body","nested":[1,2]}}`)}}
+	w.Core.setQueue(LaneSteering, []QueuedItem{{Message: "new", Priority: PriorityPinned, Preview: &preview, QueueKey: &key, QueueVisible: true, Policy: TurnDirect, ForcedBatch: true, SkipPromptTemplates: true, Images: []PromptImage{{Data: "a+/=", MIMEType: "image/png"}}, CustomMessage: json.RawMessage(`{"role":"custom","customType":"notice","details":{"nested":[{"large":9007199254740993,"text":"replacement"},null,true],"empty":{}}}`)}})
+	w.Core.setQueue(LaneFollowUp, []QueuedItem{{Message: "follow", Priority: PriorityBackground, Policy: TurnInjected, CustomMessage: json.RawMessage(`{"role":"custom","customType":"agent_message","details":{"message":"body","nested":[1,2]}}`)}})
 	w.Core.QueuedInputSuspended = true
 	want := queueLanes(w.Core)
 	w.checkpointQueueRecovery(QueueCheckpoint{Admitted: true, Operation: "queue_mutated"})
@@ -39,7 +39,8 @@ func TestQueueCheckpointReplacementPreservesNestedPayloadOnReopen(t *testing.T) 
 		if err != nil || !suspended {
 			t.Fatalf("restore suspended=%v err=%v", suspended, err)
 		}
-		restored := &SessionCore{Steering: steering, FollowUp: follow}
+		restored := &SessionCore{}
+		restored.setQueues(steering, follow)
 		if got := queueLanes(restored); !reflect.DeepEqual(got, want) {
 			t.Fatalf("restored lanes = %+v, want %+v", got, want)
 		}

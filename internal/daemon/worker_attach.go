@@ -36,15 +36,7 @@ func (w *Worker) attachInputsCapture(clientCaps []string) attachInputSnapshot {
 		var historyBefore *string
 		var lastUser *uint64
 		if w.Core != nil {
-			core = *w.Core
-			core.Steering = make([]QueuedItem, len(w.Core.Steering))
-			for i, item := range w.Core.Steering {
-				core.Steering[i] = cloneQueuedItem(item)
-			}
-			core.FollowUp = make([]QueuedItem, len(w.Core.FollowUp))
-			for i, item := range w.Core.FollowUp {
-				core.FollowUp[i] = cloneQueuedItem(item)
-			}
+			core = cloneSessionCore(w.Core)
 			messages = []json.RawMessage{}
 			if core.Store != nil && WantsWindowed(clientCaps) {
 				page := core.Store.TranscriptPage(TranscriptPage{From: "end", Limit: attachTailMessageBudget})
@@ -497,7 +489,7 @@ func attachSessionSummaryWithInputs(w *Worker, core SessionCore, inputs summaryI
 	if core.Busy || core.Compacting || subagentsRunning {
 		activity = "working"
 	}
-	active := core.Busy || core.Compacting || len(core.Steering)+len(core.FollowUp) > 0
+	active := core.Busy || core.Compacting || len(core.steeringItems())+len(core.followUpItems()) > 0
 	activeSessionID, runtimeKind := core.ActiveSessionID, core.RuntimeKind
 	rlfDepth := core.RLMDepth
 	toolCount := core.ToolUseCount

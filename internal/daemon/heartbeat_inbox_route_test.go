@@ -51,7 +51,7 @@ func TestQueueHooksHeartbeatDurableInboxAdmission(t *testing.T) {
 			if len(messages) != 2 || messages[0].Class != core.InboxClassHeartbeat || messages[0].Sender == nil || *messages[0].Sender != "first" || !strings.HasSuffix(messages[0].Text, "\n\nfirst prompt") || messages[1].Class != core.InboxClassHeartbeat || messages[1].Sender == nil || *messages[1].Sender != "second" || !strings.HasSuffix(messages[1].Text, "\n\nsecond prompt") {
 				t.Fatalf("durable messages = %#v", messages)
 			}
-			steering, followUp := worker.Core.Steering, worker.Core.FollowUp
+			steering, followUp := worker.Core.steeringItems(), worker.Core.followUpItems()
 			var lane, other []QueuedItem
 			if tc.want == LaneSteering {
 				lane, other = steering, followUp

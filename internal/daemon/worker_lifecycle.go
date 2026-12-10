@@ -128,7 +128,7 @@ func (w *Worker) WaitForIdle(ctx context.Context) error {
 	for {
 		w.lockCore()
 		core := w.Core
-		idle := !core.Busy && (len(core.Steering) == 0 && len(core.FollowUp) == 0 || core.QueuedInputSuspended || w.inputPauses.Paused())
+		idle := !core.Busy && (len(core.steeringItems()) == 0 && len(core.followUpItems()) == 0 || core.QueuedInputSuspended || w.inputPauses.Paused())
 		changed := w.stateChanged
 		w.unlockCore()
 		if idle {
@@ -371,7 +371,7 @@ func (w *Worker) handleCompaction(ctx context.Context, payload json.RawMessage, 
 			ReleaseGoalContinuationHandle(*atomic.Bool)
 		}); ok && isActiveGoal(engine.GoalStateValue()) {
 			w.lockCore()
-			hasQueued := len(w.Core.Steering) != 0 || len(w.Core.FollowUp) != 0
+			hasQueued := len(w.Core.steeringItems()) != 0 || len(w.Core.followUpItems()) != 0
 			w.unlockCore()
 			if !hasQueued {
 				continuation, mintErr := engine.MintPostCompactionGoalContinuation(ctx)

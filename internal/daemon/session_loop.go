@@ -65,7 +65,7 @@ func snapshotSessionCore(core *SessionCore) *SessionSnapshot {
 	if core == nil {
 		return &SessionSnapshot{}
 	}
-	s := &SessionSnapshot{ActiveSessionID: core.ActiveSessionID, CWD: core.CWD, Busy: core.Busy, Created: core.Created, Compacting: core.Compacting, SteeringCount: len(core.Steering), FollowUpCount: len(core.FollowUp), QueuedInputSuspended: core.QueuedInputSuspended, ShutdownRequested: core.ShutdownRequested}
+	s := &SessionSnapshot{ActiveSessionID: core.ActiveSessionID, CWD: core.CWD, Busy: core.Busy, Created: core.Created, Compacting: core.Compacting, SteeringCount: len(core.steeringItems()), FollowUpCount: len(core.followUpItems()), QueuedInputSuspended: core.QueuedInputSuspended, ShutdownRequested: core.ShutdownRequested}
 	if core.Store != nil {
 		s.SessionFilePath = core.Store.Path
 		// The core snapshot holds only the store's independent atomic publisher.

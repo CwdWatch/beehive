@@ -209,8 +209,8 @@ func (w *Worker) HandleRestoreActions(payload map[string]any) map[string]any {
 	}
 	w.recoveryMu.Lock()
 	w.lockCore()
-	steering := append([]QueuedItem(nil), w.Core.Steering...)
-	followUp := append([]QueuedItem(nil), w.Core.FollowUp...)
+	steering := append([]QueuedItem(nil), w.Core.steeringItems()...)
+	followUp := append([]QueuedItem(nil), w.Core.followUpItems()...)
 	for _, action := range actions {
 		item := action.Item
 		item.Images = action.Images
@@ -228,7 +228,7 @@ func (w *Worker) HandleRestoreActions(payload map[string]any) map[string]any {
 			return map[string]any{"success": false, "error": "Could not persist restored actions: " + err.Error()}
 		}
 	}
-	w.Core.Steering, w.Core.FollowUp = steering, followUp
+	w.Core.setQueues(steering, followUp)
 	w.unlockCore()
 	w.recoveryMu.Unlock()
 	if len(actions) > 0 {

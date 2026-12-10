@@ -21,7 +21,7 @@ func TestScheduledHeartbeatWithdrawalRefreshesInboxWake(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	if got := worker.Core.Steering; len(got) != 1 || !strings.Contains(got[0].Message, "; 2 unread.") {
+	if got := worker.Core.steeringItems(); len(got) != 1 || !strings.Contains(got[0].Message, "; 2 unread.") {
 		t.Fatalf("initial wake: %#v", got)
 	}
 	hooks.RemoveQueuedHeartbeat(jobs[0])
@@ -29,14 +29,14 @@ func TestScheduledHeartbeatWithdrawalRefreshesInboxWake(t *testing.T) {
 	if len(waiting) != 1 || waiting[0].Sender == nil || *waiting[0].Sender != "second" {
 		t.Fatalf("withdrawal changed wrong notices: %#v", waiting)
 	}
-	if got := worker.Core.Steering; len(got) != 1 || !strings.Contains(got[0].Message, "; 1 unread.") {
+	if got := worker.Core.steeringItems(); len(got) != 1 || !strings.Contains(got[0].Message, "; 1 unread.") {
 		t.Fatalf("wake was not refreshed: %#v", got)
 	}
 	hooks.RemoveQueuedHeartbeat(jobs[1])
 	if got := inbox.WaitingMessages(); len(got) != 0 {
 		t.Fatalf("notices remain: %#v", got)
 	}
-	if len(worker.Core.Steering) != 0 || len(worker.Core.FollowUp) != 0 {
-		t.Fatalf("empty inbox retained a wake: steering=%#v follow-up=%#v", worker.Core.Steering, worker.Core.FollowUp)
+	if len(worker.Core.steeringItems()) != 0 || len(worker.Core.followUpItems()) != 0 {
+		t.Fatalf("empty inbox retained a wake: steering=%#v follow-up=%#v", worker.Core.steeringItems(), worker.Core.followUpItems())
 	}
 }

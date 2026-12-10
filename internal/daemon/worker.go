@@ -555,7 +555,7 @@ func (w *Worker) WaitIdle(ctx context.Context) error {
 	}
 	for {
 		w.lockCore()
-		idle := !w.Core.Busy && !w.Core.Compacting && len(w.Core.Steering) == 0 && len(w.Core.FollowUp) == 0
+		idle := !w.Core.Busy && !w.Core.Compacting && len(w.Core.steeringItems()) == 0 && len(w.Core.followUpItems()) == 0
 		changed := w.stateChanged
 		w.unlockCore()
 		if idle {
@@ -594,15 +594,15 @@ func cloneSessionCore(core *SessionCore) SessionCore {
 		return SessionCore{}
 	}
 	copy := *core
-	copy.Steering = make([]QueuedItem, len(core.Steering))
-	for i, item := range core.Steering {
-		copy.Steering[i] = cloneQueuedItem(item)
-		copy.Steering[i].Done = nil
+	copy.queues.steering = make([]QueuedItem, len(core.steeringItems()))
+	for i, item := range core.steeringItems() {
+		copy.queues.steering[i] = cloneQueuedItem(item)
+		copy.queues.steering[i].Done = nil
 	}
-	copy.FollowUp = make([]QueuedItem, len(core.FollowUp))
-	for i, item := range core.FollowUp {
-		copy.FollowUp[i] = cloneQueuedItem(item)
-		copy.FollowUp[i].Done = nil
+	copy.queues.followUp = make([]QueuedItem, len(core.followUpItems()))
+	for i, item := range core.followUpItems() {
+		copy.queues.followUp[i] = cloneQueuedItem(item)
+		copy.queues.followUp[i].Done = nil
 	}
 	if core.AttachedClientIDs != nil {
 		copy.AttachedClientIDs = make([]string, len(core.AttachedClientIDs))

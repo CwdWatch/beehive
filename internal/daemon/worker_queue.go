@@ -152,7 +152,7 @@ func QueuedBashCompletionNotices(coreState *SessionCore) int {
 		return 0
 	}
 	count := 0
-	for _, lane := range [][]QueuedItem{coreState.Steering, coreState.FollowUp} {
+	for _, lane := range [][]QueuedItem{coreState.steeringItems(), coreState.followUpItems()} {
 		for _, item := range lane {
 			var row struct {
 				CustomType string `json:"customType"`
@@ -240,23 +240,23 @@ func parseCustomMessage(value json.RawMessage) (json.RawMessage, error) {
 }
 
 func gatherDeliveryBatch(core *SessionCore, lane Lane) []QueuedItem {
-	items := &core.Steering
+	items := core.steeringItems()
 	mode := core.SteeringMode
 	if lane == LaneFollowUp {
-		items = &core.FollowUp
+		items = core.followUpItems()
 		mode = core.FollowUpMode
 	}
-	if len(*items) == 0 {
+	if len(items) == 0 {
 		return nil
 	}
-	defer func() { core.setQueue(lane, *items) }()
-	first := (*items)[0]
+	defer func() { core.setQueue(lane, items) }()
+	first := items[0]
 	forced := lane == LaneSteering && core.ForcedAllSteering && first.ForcedBatch
 	core.TurnCancelled = false
 	core.TurnCompleted = false
 	if lane == LaneSteering && core.ForcedAllSteering && !forced {
 		armed := false
-		for _, item := range *items {
+		for _, item := range items {
 			if item.ForcedBatch {
 				armed = true
 				break
@@ -268,17 +268,17 @@ func gatherDeliveryBatch(core *SessionCore, lane Lane) []QueuedItem {
 	}
 	batchable := len(first.CustomMessage) == 0 && first.Policy != TurnDirect && parsePromptSessionCommand(first.Message) == nil
 	batch := []QueuedItem{first}
-	*items = (*items)[1:]
+	items = items[1:]
 	if !batchable || (!forced && mode != "all") {
 		return batch
 	}
-	for len(*items) > 0 {
-		next := (*items)[0]
+	for len(items) > 0 {
+		next := items[0]
 		if next.Policy != first.Policy || next.SkipPromptTemplates != first.SkipPromptTemplates || len(next.CustomMessage) > 0 || (forced && !next.ForcedBatch) || parsePromptSessionCommand(next.Message) != nil {
 			break
 		}
 		batch = append(batch, next)
-		*items = (*items)[1:]
+		items = items[1:]
 	}
 	return batch
 }
@@ -312,7 +312,7 @@ func queueLaneRecords(items []QueuedItem) []WorkerQueueItemRecord {
 
 // QueueLanes snapshots both lanes without changing their admission order.
 func queueLanes(core *SessionCore) QueueLanes {
-	return QueueLanes{Steering: queueLaneRecords(core.Steering), FollowUp: queueLaneRecords(core.FollowUp)}
+	return QueueLanes{Steering: queueLaneRecords(core.steeringItems()), FollowUp: queueLaneRecords(core.followUpItems())}
 }
 
 func mustMarshalPriority(priority QueuePriority) json.RawMessage {

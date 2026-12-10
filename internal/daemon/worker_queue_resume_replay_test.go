@@ -19,7 +19,7 @@ func TestFailedAutomaticResumeSurvivesWorkerRestart(t *testing.T) {
 	first := NewWorker(config, nil)
 	setCreatedForTest(first)
 	first.Core.QueuedInputSuspended = true
-	first.Core.FollowUp = []QueuedItem{{Message: "pending", QueueVisible: true, Priority: PriorityHuman, Policy: TurnQueued}}
+	first.Core.setQueue(LaneFollowUp, []QueuedItem{{Message: "pending", QueueVisible: true, Priority: PriorityHuman, Policy: TurnQueued}})
 	journal, err := first.recoveryJournalLocked()
 	if err != nil {
 		t.Fatal(err)
@@ -56,7 +56,7 @@ func TestFailedAutomaticResumeSurvivesWorkerRestart(t *testing.T) {
 	t.Cleanup(restarted.sessionLease.Release)
 	t.Cleanup(restarted.Core.Store.ClearWindowView)
 	t.Cleanup(func() { _ = restarted.closeRecoveryJournal() })
-	if !restarted.Core.QueuedInputSuspended || len(restarted.Core.FollowUp) != 1 || restarted.Core.FollowUp[0].Message != "pending" {
+	if !restarted.Core.QueuedInputSuspended || len(restarted.Core.followUpItems()) != 1 || restarted.Core.followUpItems()[0].Message != "pending" {
 		t.Fatalf("restarted queue: %+v", restarted.Core)
 	}
 	select {

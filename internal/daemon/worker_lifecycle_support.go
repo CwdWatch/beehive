@@ -43,7 +43,7 @@ func (w *Worker) TeardownForReplacement(ctx context.Context) error {
 	w.lockCore()
 	if w.mailbox != nil {
 		var ids []string
-		for _, lane := range [][]QueuedItem{w.Core.Steering, w.Core.FollowUp} {
+		for _, lane := range [][]QueuedItem{w.Core.steeringItems(), w.Core.followUpItems()} {
 			for _, item := range lane {
 				if item.InputID != "" {
 					ids = append(ids, item.InputID)

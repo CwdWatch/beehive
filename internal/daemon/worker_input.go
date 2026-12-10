@@ -208,7 +208,7 @@ func (w *Worker) HandleCancelPromptAdmission(payload json.RawMessage) DaemonResp
 	admissionStatus, admitted := w.promptAdmissions.status(admissionID)
 	_, running := w.Core.RunningAdmissionIDs[admissionID]
 	queued := false
-	for _, items := range [][]QueuedItem{w.Core.Steering, w.Core.FollowUp} {
+	for _, items := range [][]QueuedItem{w.Core.steeringItems(), w.Core.followUpItems()} {
 		for _, item := range items {
 			if item.AdmissionID != nil && *item.AdmissionID == admissionID {
 				queued = true
@@ -219,7 +219,7 @@ func (w *Worker) HandleCancelPromptAdmission(payload json.RawMessage) DaemonResp
 	wasQueued := admitted && ((admissionStatus == AdmissionWaiting || admissionStatus == AdmissionCancelled) || (fields.CancelOwned && admissionStatus == AdmissionOwned && queued))
 	if wasQueued && w.mailbox != nil {
 		var ids []string
-		for _, items := range [][]QueuedItem{w.Core.Steering, w.Core.FollowUp} {
+		for _, items := range [][]QueuedItem{w.Core.steeringItems(), w.Core.followUpItems()} {
 			for _, item := range items {
 				if item.AdmissionID != nil && *item.AdmissionID == admissionID && item.InputID != "" {
 					ids = append(ids, item.InputID)
@@ -250,8 +250,8 @@ func (w *Worker) HandleCancelPromptAdmission(payload json.RawMessage) DaemonResp
 			}
 			return out
 		}
-		w.Core.Steering = remove(w.Core.Steering)
-		w.Core.FollowUp = remove(w.Core.FollowUp)
+		w.Core.setQueue(LaneSteering, remove(w.Core.steeringItems()))
+		w.Core.setQueue(LaneFollowUp, remove(w.Core.followUpItems()))
 		w.promptAdmissions.clear(admissionID)
 	}
 	abortRunning := admitted && fields.CancelOwned && admissionStatus == AdmissionOwned && running
@@ -397,13 +397,13 @@ func (w *Worker) HandleWorkerDeliverMessage(payload json.RawMessage) DaemonRespo
 		return responseFailure(nil, command, "Agent messaging is paused", nil)
 	}
 	queued = w.Core.Busy
-	if err := core.AssertAgentMessageQueueCapacity(len(w.Core.Steering)+len(w.Core.FollowUp), core.DefaultAgentMessageMaxPendingPerSession); err != nil {
+	if err := core.AssertAgentMessageQueueCapacity(len(w.Core.steeringItems())+len(w.Core.followUpItems()), core.DefaultAgentMessageMaxPendingPerSession); err != nil {
 		w.unlockCore()
 		w.recoveryMu.Unlock()
 		return responseFailure(nil, command, err.Error(), nil)
 	}
 	wasSuspended, ignored := w.Core.QueuedInputSuspended, w.Core.IgnoredBackgroundWakes
-	oldSteering, oldFollowUp := append([]QueuedItem(nil), w.Core.Steering...), append([]QueuedItem(nil), w.Core.FollowUp...)
+	oldSteering, oldFollowUp := append([]QueuedItem(nil), w.Core.steeringItems()...), append([]QueuedItem(nil), w.Core.followUpItems()...)
 	w.Core.QueuedInputSuspended = false
 	w.Core.IgnoredBackgroundWakes = 0
 	preview := core.AgentMessageReceivedPreviewLabel + ": " + delivery.Message
@@ -413,8 +413,8 @@ func (w *Worker) HandleWorkerDeliverMessage(payload json.RawMessage) DaemonRespo
 		operation = "follow_up_queued"
 	}
 	if journal := w.recoveryJournal; journal != nil {
-		if err := w.recordInboxQueue(journal, operation, true, w.Core.Steering, w.Core.FollowUp); err != nil {
-			w.Core.Steering, w.Core.FollowUp = oldSteering, oldFollowUp
+		if err := w.recordInboxQueue(journal, operation, true, w.Core.steeringItems(), w.Core.followUpItems()); err != nil {
+			w.Core.setQueues(oldSteering, oldFollowUp)
 			w.Core.QueuedInputSuspended, w.Core.IgnoredBackgroundWakes = wasSuspended, ignored
 			w.unlockCore()
 			w.recoveryMu.Unlock()
@@ -538,16 +538,16 @@ func (w *Worker) HandlePrompt(payload json.RawMessage, wait bool) DaemonResponse
 		w.recoveryMu.Unlock()
 		return responseSuccess(nil, command, nil)
 	}
-	oldSteering := append([]QueuedItem(nil), w.Core.Steering...)
-	oldFollowUp := append([]QueuedItem(nil), w.Core.FollowUp...)
+	oldSteering := append([]QueuedItem(nil), w.Core.steeringItems()...)
+	oldFollowUp := append([]QueuedItem(nil), w.Core.followUpItems()...)
 	w.Core.Enqueue(lane, item)
 	operation := "steer_queued"
 	if lane == LaneFollowUp {
 		operation = "follow_up_queued"
 	}
 	if journal := w.recoveryJournal; journal != nil && w.mailbox == nil {
-		if err := w.recordInboxQueue(journal, operation, true, w.Core.Steering, w.Core.FollowUp); err != nil {
-			w.Core.Steering, w.Core.FollowUp = oldSteering, oldFollowUp
+		if err := w.recordInboxQueue(journal, operation, true, w.Core.steeringItems(), w.Core.followUpItems()); err != nil {
+			w.Core.setQueues(oldSteering, oldFollowUp)
 			w.Core.QueuedInputSuspended = wasSuspended
 			w.unlockCore()
 			w.recoveryMu.Unlock()
@@ -624,7 +624,7 @@ func (w *Worker) HandleQueue(payload json.RawMessage, lane Lane) DaemonResponse 
 		return failure("Session is still initializing")
 	}
 	wasSuspended := w.Core.QueuedInputSuspended
-	oldSteering, oldFollowUp := append([]QueuedItem(nil), w.Core.Steering...), append([]QueuedItem(nil), w.Core.FollowUp...)
+	oldSteering, oldFollowUp := append([]QueuedItem(nil), w.Core.steeringItems()...), append([]QueuedItem(nil), w.Core.followUpItems()...)
 	w.Core.QueuedInputSuspended = false
 	item := QueuedItem{InputID: inputID, Message: message, Priority: PriorityHuman, CustomMessage: custom, Images: images, QueueVisible: true, Policy: TurnQueued}
 	if custom != nil {
@@ -644,8 +644,8 @@ func (w *Worker) HandleQueue(payload json.RawMessage, lane Lane) DaemonResponse 
 	}
 	w.Core.Enqueue(lane, item)
 	if journal := w.recoveryJournal; journal != nil && w.mailbox == nil {
-		if err := w.recordInboxQueue(journal, command+"_queued", true, w.Core.Steering, w.Core.FollowUp); err != nil {
-			w.Core.Steering, w.Core.FollowUp = oldSteering, oldFollowUp
+		if err := w.recordInboxQueue(journal, command+"_queued", true, w.Core.steeringItems(), w.Core.followUpItems()); err != nil {
+			w.Core.setQueues(oldSteering, oldFollowUp)
 			w.Core.QueuedInputSuspended = wasSuspended
 			w.unlockCore()
 			w.recoveryMu.Unlock()
@@ -709,7 +709,7 @@ func (w *Worker) requestAbort(sendQueued bool) error {
 	core := w.Core
 	if w.mailbox != nil {
 		var ids []string
-		for _, lane := range [][]QueuedItem{core.Steering, core.FollowUp} {
+		for _, lane := range [][]QueuedItem{core.steeringItems(), core.followUpItems()} {
 			for _, item := range lane {
 				if !item.QueueVisible && item.InputID != "" {
 					ids = append(ids, item.InputID)
@@ -745,22 +745,24 @@ func (w *Worker) requestAbort(sendQueued bool) error {
 		}
 		return kept
 	}
-	core.Steering = cancelInvisible(core.Steering)
-	core.FollowUp = cancelInvisible(core.FollowUp)
+	core.setQueue(LaneSteering, cancelInvisible(core.steeringItems()))
+	core.setQueue(LaneFollowUp, cancelInvisible(core.followUpItems()))
 	if sendQueued {
 		armed := false
-		for i := range core.Steering {
-			item := &core.Steering[i]
-			if item.QueueVisible && item.AgentMessage == nil && len(item.CustomMessage) == 0 {
-				item.ForcedBatch = true
-				armed = true
+		core.mutateQueue(LaneSteering, func(steering []QueuedItem) {
+			for i := range steering {
+				item := &steering[i]
+				if item.QueueVisible && item.AgentMessage == nil && len(item.CustomMessage) == 0 {
+					item.ForcedBatch = true
+					armed = true
+				}
 			}
-		}
+		})
 		if armed {
 			core.ForcedAllSteering = true
 		}
 	}
-	resume := sendQueued && !core.ShutdownRequested && (len(core.Steering) > 0 || len(core.FollowUp) > 0)
+	resume := sendQueued && !core.ShutdownRequested && (len(core.steeringItems()) > 0 || len(core.followUpItems()) > 0)
 	if resume {
 		core.QueuedInputSuspended = false
 	}
@@ -804,7 +806,7 @@ func (w *Worker) HandleClearQueue() DaemonResponse {
 	}
 	if w.mailbox != nil {
 		var ids []string
-		for _, lane := range [][]QueuedItem{w.Core.Steering, w.Core.FollowUp} {
+		for _, lane := range [][]QueuedItem{w.Core.steeringItems(), w.Core.followUpItems()} {
 			for _, item := range lane {
 				if item.InputID != "" {
 					ids = append(ids, item.InputID)
@@ -837,10 +839,10 @@ func (w *Worker) HandleClearQueue() DaemonResponse {
 		}
 		return nil, messages
 	}
-	steering, steeringText := drain(w.Core.Steering)
-	follow, followText := drain(w.Core.FollowUp)
-	w.Core.Steering = steering
-	w.Core.FollowUp = follow
+	steering, steeringText := drain(w.Core.steeringItems())
+	follow, followText := drain(w.Core.followUpItems())
+	w.Core.setQueue(LaneSteering, steering)
+	w.Core.setQueue(LaneFollowUp, follow)
 	w.Core.ForcedAllSteering = false
 	receiver := w.Config.ActiveSessionID
 	if store := w.Core.Store; store != nil {
@@ -926,7 +928,7 @@ func (w *Worker) HandleGetQueue() DaemonResponse {
 		}
 		return out
 	}
-	return responseSuccess(nil, command, map[string]any{"steering": project(w.Core.Steering), "followUp": project(w.Core.FollowUp)})
+	return responseSuccess(nil, command, map[string]any{"steering": project(w.Core.steeringItems()), "followUp": project(w.Core.followUpItems())})
 }
 
 // HandleResumeQueue releases the parked input lanes and wakes the turn pump.
@@ -948,7 +950,7 @@ func (w *Worker) HandleResumeQueue() DaemonResponse {
 		}
 		return fail("Session is still initializing")
 	}
-	hasQueue := len(core.Steering) > 0 || len(core.FollowUp) > 0
+	hasQueue := len(core.steeringItems()) > 0 || len(core.followUpItems()) > 0
 	if journal := w.recoveryJournal; journal != nil && core.QueuedInputSuspended && !core.Busy {
 		lanes := queueLanes(core)
 		var sessionID string
@@ -971,7 +973,7 @@ func (w *Worker) HandleResumeQueue() DaemonResponse {
 	w.wakeQueuedInput()
 	if !hasQueue {
 		w.lockCore()
-		hasQueue = len(w.Core.Steering) > 0 || len(w.Core.FollowUp) > 0
+		hasQueue = len(w.Core.steeringItems()) > 0 || len(w.Core.followUpItems()) > 0
 		w.unlockCore()
 		if !hasQueue {
 			return fail("No queued work to resume")
@@ -1131,7 +1133,7 @@ func (w *Worker) HandleShutdown(ctx context.Context, payload json.RawMessage) (r
 		continueTurn := w.shutdownInterrupted && !w.Core.TurnCancelled && !w.Core.TurnCompleted
 		w.shutdownInterrupted = false
 		if continueTurn {
-			w.Core.Steering = append([]QueuedItem{{Message: restartContinuationPrompt, Priority: PriorityHuman, Policy: TurnDirect}}, w.Core.Steering...)
+			w.Core.setQueue(LaneSteering, append([]QueuedItem{{Message: restartContinuationPrompt, Priority: PriorityHuman, Policy: TurnDirect}}, w.Core.steeringItems()...))
 		}
 		w.unlockCore()
 		if continueTurn {
@@ -1183,7 +1185,7 @@ func (w *Worker) HandleUpdateSnapshot() DaemonResponse {
 		journal, err := w.recoveryJournalLocked()
 		ephemeral := !w.recoveryJournalReady && journal != nil
 		if err == nil && journal != nil {
-			err = journal.RecordQueueSnapshot(core.ActiveSessionID, queueLaneRecords(core.Steering), queueLaneRecords(core.FollowUp), core.QueuedInputSuspended)
+			err = journal.RecordQueueSnapshot(core.ActiveSessionID, queueLaneRecords(core.steeringItems()), queueLaneRecords(core.followUpItems()), core.QueuedInputSuspended)
 		}
 		if ephemeral {
 			closeErr := journal.Close()
@@ -1205,7 +1207,7 @@ func (w *Worker) HandleUpdateSnapshot() DaemonResponse {
 		}
 		return out
 	}
-	data := map[string]any{"activeSessionId": core.ActiveSessionID, "sessionId": sessionID, "sessionFile": sessionFile, "cwd": core.CWD, "generation": core.Generation, "runtimeMetadata": map[string]any{"kind": core.RuntimeKind, "rlmChildId": core.RLMChildID, "parentSessionId": core.ParentSessionID, "rlmDepth": core.RLMDepth}, "queue": map[string]any{"actions": sessionSnapshot(&core), "steering": messages(core.Steering), "followUps": messages(core.FollowUp)}, "busy": core.Busy, "compacting": core.Compacting}
+	data := map[string]any{"activeSessionId": core.ActiveSessionID, "sessionId": sessionID, "sessionFile": sessionFile, "cwd": core.CWD, "generation": core.Generation, "runtimeMetadata": map[string]any{"kind": core.RuntimeKind, "rlmChildId": core.RLMChildID, "parentSessionId": core.ParentSessionID, "rlmDepth": core.RLMDepth}, "queue": map[string]any{"actions": sessionSnapshot(&core), "steering": messages(core.steeringItems()), "followUps": messages(core.followUpItems())}, "busy": core.Busy, "compacting": core.Compacting}
 	return responseSuccess(nil, command, data)
 }
 

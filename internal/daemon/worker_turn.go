@@ -114,7 +114,7 @@ func (r *TurnRunner) passivationSnapshot() turnPassivationSnapshot {
 		attached:     len(state.AttachedClientIDs) == 0,
 		compacting:   state.Compacting,
 		shutdown:     state.ShutdownRequested,
-		queued:       len(state.Steering) > 0 || len(state.FollowUp) > 0 || len(state.PendingNextTurn) > 0 || state.QueuedInputSuspended || w.inputPauses.Paused(),
+		queued:       len(state.steeringItems()) > 0 || len(state.followUpItems()) > 0 || len(state.PendingNextTurn) > 0 || state.QueuedInputSuspended || w.inputPauses.Paused(),
 		lastActivity: state.LastActivityMS,
 		cwd:          state.CWD,
 	}
@@ -232,12 +232,12 @@ func (r *TurnRunner) settleIdle(lane Lane, items []QueuedItem, settle TurnSettle
 	defer r.unlockCore()
 	core := r.Core
 	if core.ShutdownRequested && !core.TurnCancelled {
-		var laneItems *[]QueuedItem
+		var laneItems []QueuedItem
 		switch lane {
 		case LaneSteering:
-			laneItems = &core.Steering
+			laneItems = core.steeringItems()
 		case LaneFollowUp:
-			laneItems = &core.FollowUp
+			laneItems = core.followUpItems()
 		default:
 			return false
 		}
@@ -254,9 +254,9 @@ func (r *TurnRunner) settleIdle(lane Lane, items []QueuedItem, settle TurnSettle
 				restored = append(restored, item)
 			}
 		}
-		*laneItems = append(restored, (*laneItems)...)
+		core.setQueue(lane, append(restored, laneItems...))
 	}
-	moreQueued := len(core.Steering) > 0 || len(core.FollowUp) > 0
+	moreQueued := len(core.steeringItems()) > 0 || len(core.followUpItems()) > 0
 	if !moreQueued && r.Worker != nil {
 		if engine, ok := r.Worker.Engine.(interface{ ClearProgressNote() }); ok {
 			engine.ClearProgressNote()
@@ -307,10 +307,10 @@ func (r *TurnRunner) spawnCompactAutoRefine(ctx context.Context, engine *AgentSe
 // follow-ups queued behind them were otherwise never delivered.
 func nextDeliveryLane(core *SessionCore) Lane {
 	lane := LaneSteering
-	if len(core.Steering) == 0 || len(core.FollowUp) != 0 && core.FollowUpPassedOver > 0 {
+	if len(core.steeringItems()) == 0 || len(core.followUpItems()) != 0 && core.FollowUpPassedOver > 0 {
 		lane = LaneFollowUp
 	}
-	if lane == LaneSteering && len(core.FollowUp) != 0 {
+	if lane == LaneSteering && len(core.followUpItems()) != 0 {
 		core.FollowUpPassedOver++
 	} else if lane == LaneFollowUp {
 		core.FollowUpPassedOver = 0

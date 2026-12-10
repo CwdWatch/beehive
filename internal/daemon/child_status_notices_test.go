@@ -33,8 +33,8 @@ func TestAuthorizedChildStatusRoutesToDurableInbox(t *testing.T) {
 	if len(waiting) != 1 || waiting[0].Class != core.InboxClassChildExited || waiting[0].Text != "Child finished" || waiting[0].Sender == nil || *waiting[0].Sender != "fixture-child" {
 		t.Fatalf("reopened inbox = %+v", waiting)
 	}
-	if len(w.Core.FollowUp) != 1 || w.Core.FollowUp[0].QueueKey == nil || *w.Core.FollowUp[0].QueueKey != "inbox:arrival" || len(w.Core.Steering) != 0 {
-		t.Fatalf("expected exactly one inbox wake on follow-up lane, got %+v / %+v", w.Core.FollowUp, w.Core.Steering)
+	if len(w.Core.followUpItems()) != 1 || w.Core.followUpItems()[0].QueueKey == nil || *w.Core.followUpItems()[0].QueueKey != "inbox:arrival" || len(w.Core.steeringItems()) != 0 {
+		t.Fatalf("expected exactly one inbox wake on follow-up lane, got %+v / %+v", w.Core.followUpItems(), w.Core.steeringItems())
 	}
 }
 

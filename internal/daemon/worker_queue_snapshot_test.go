@@ -34,7 +34,7 @@ func TestQueueAdmissionsRefuseFailedCheckpoint(t *testing.T) {
 			if response.Success {
 				t.Fatal("input accepted after queue checkpoint failed")
 			}
-			if len(w.Core.Steering) != 0 || len(w.Core.FollowUp) != 0 {
+			if len(w.Core.steeringItems()) != 0 || len(w.Core.followUpItems()) != 0 {
 				t.Fatalf("failed admission left queued work: %+v", w.Core)
 			}
 		})
@@ -52,13 +52,13 @@ func TestQueueMutationRefusesFailedCheckpoint(t *testing.T) {
 	defer w.closeRecoveryJournal()
 	journal.path = dir
 	done := make(chan TurnSettle, 1)
-	w.Core.Steering = []QueuedItem{{Message: "preserve", Done: done}}
+	w.Core.setQueue(LaneSteering, []QueuedItem{{Message: "preserve", Done: done}})
 	response := w.HandleMutateQueuedMessage(map[string]any{"lane": "steering", "index": json.Number("0"), "expectedText": "preserve", "mutation": map[string]any{"type": "delete"}})
 	if response["success"] != false {
 		t.Fatalf("mutation accepted: %+v", response)
 	}
-	if len(w.Core.Steering) != 1 || w.Core.Steering[0].Message != "preserve" {
-		t.Fatalf("queue changed: %+v", w.Core.Steering)
+	if len(w.Core.steeringItems()) != 1 || w.Core.steeringItems()[0].Message != "preserve" {
+		t.Fatalf("queue changed: %+v", w.Core.steeringItems())
 	}
 	select {
 	case <-done:
@@ -86,7 +86,7 @@ func TestQueueMovePersistsMailboxOrder(t *testing.T) {
 		if _, err := w.acceptQueueInputLocked(&item, LaneSteering); err != nil {
 			t.Fatal(err)
 		}
-		w.Core.Steering = append(w.Core.Steering, item)
+		w.Core.setQueue(LaneSteering, append(w.Core.steeringItems(), item))
 	}
 	response := w.HandleMutateQueuedMessage(map[string]any{"lane": "steering", "index": json.Number("0"), "expectedText": "first", "mutation": map[string]any{"type": "move", "direction": json.Number("1")}})
 	if response["success"] != true {
@@ -123,7 +123,7 @@ func TestQueueMutationPersistsMailboxReplacement(t *testing.T) {
 	if _, err := w.acceptQueueInputLocked(&item, LaneSteering); err != nil {
 		t.Fatal(err)
 	}
-	w.Core.Steering = []QueuedItem{item}
+	w.Core.setQueue(LaneSteering, []QueuedItem{item})
 	response := w.HandleMutateQueuedMessage(map[string]any{"lane": "steering", "index": json.Number("0"), "expectedText": "old", "mutation": map[string]any{"type": "replace", "text": "new", "lane": "followUp"}})
 	if response["success"] != true {
 		t.Fatalf("mutation failed: %+v", response)
@@ -155,7 +155,7 @@ func TestQueueMutationWithdrawsMailboxInput(t *testing.T) {
 	if _, err := w.acceptQueueInputLocked(&item, LaneSteering); err != nil {
 		t.Fatal(err)
 	}
-	w.Core.Steering = []QueuedItem{item}
+	w.Core.setQueue(LaneSteering, []QueuedItem{item})
 	response := w.HandleMutateQueuedMessage(map[string]any{"lane": "steering", "index": json.Number("0"), "expectedText": "remove", "mutation": map[string]any{"type": "delete"}})
 	if response["success"] != true {
 		t.Fatalf("mutation failed: %+v", response)
@@ -221,8 +221,8 @@ func TestPromptRefusesFailedMailboxAppend(t *testing.T) {
 		t.Fatal(err)
 	}
 	response := w.HandlePrompt(json.RawMessage(`{"message":"not durable"}`), false)
-	if response.Success || len(w.Core.Steering) != 0 {
-		t.Fatalf("failed append admitted prompt: %+v, %+v", response, w.Core.Steering)
+	if response.Success || len(w.Core.steeringItems()) != 0 {
+		t.Fatalf("failed append admitted prompt: %+v, %+v", response, w.Core.steeringItems())
 	}
 }
 
@@ -238,13 +238,13 @@ func TestAbortRefusesFailedMailboxWithdrawal(t *testing.T) {
 	if _, err := w.acceptQueueInputLocked(&item, LaneSteering); err != nil {
 		t.Fatal(err)
 	}
-	w.Core.Steering = []QueuedItem{item}
+	w.Core.setQueue(LaneSteering, []QueuedItem{item})
 	if err := mailbox.Close(); err != nil {
 		t.Fatal(err)
 	}
 	response := w.HandleAbort()
-	if response.Success || len(w.Core.Steering) != 1 || w.Core.AbortRequested {
-		t.Fatalf("failed withdrawal changed state: response=%+v queue=%+v", response, w.Core.Steering)
+	if response.Success || len(w.Core.steeringItems()) != 1 || w.Core.AbortRequested {
+		t.Fatalf("failed withdrawal changed state: response=%+v queue=%+v", response, w.Core.steeringItems())
 	}
 }
 
@@ -262,7 +262,7 @@ func TestClearQueueWithdrawsMailboxInput(t *testing.T) {
 	if _, err := w.acceptQueueInputLocked(&item, LaneSteering); err != nil {
 		t.Fatal(err)
 	}
-	w.Core.Steering = []QueuedItem{item}
+	w.Core.setQueue(LaneSteering, []QueuedItem{item})
 	if response := w.HandleClearQueue(); !response.Success {
 		t.Fatalf("clear failed: %+v", response)
 	}
@@ -289,13 +289,13 @@ func TestRestoreActionsRefusesFailedCheckpoint(t *testing.T) {
 	}
 	defer w.closeRecoveryJournal()
 	journal.path = dir
-	w.Core.Steering = []QueuedItem{{Message: "existing"}}
+	w.Core.setQueue(LaneSteering, []QueuedItem{{Message: "existing"}})
 	response := w.HandleRestoreActions(map[string]any{"snapshot": map[string]any{"formatVersion": 1, "actions": []any{map[string]any{"id": "action", "payload": map[string]any{"text": "restored"}}}}})
 	if response["success"] != false {
 		t.Fatalf("restore accepted: %+v", response)
 	}
-	if len(w.Core.Steering) != 1 || w.Core.Steering[0].Message != "existing" || len(w.Core.FollowUp) != 0 {
-		t.Fatalf("queue changed: %+v, %+v", w.Core.Steering, w.Core.FollowUp)
+	if len(w.Core.steeringItems()) != 1 || w.Core.steeringItems()[0].Message != "existing" || len(w.Core.followUpItems()) != 0 {
+		t.Fatalf("queue changed: %+v, %+v", w.Core.steeringItems(), w.Core.followUpItems())
 	}
 }
 
@@ -313,8 +313,8 @@ func TestPromptRefusesFailedQueueCheckpoint(t *testing.T) {
 	if response.Success {
 		t.Fatal("prompt accepted after queue checkpoint failed")
 	}
-	if len(w.Core.Steering) != 0 {
-		t.Fatalf("failed admission left queued work: %+v", w.Core.Steering)
+	if len(w.Core.steeringItems()) != 0 {
+		t.Fatalf("failed admission left queued work: %+v", w.Core.steeringItems())
 	}
 }
 
@@ -345,8 +345,8 @@ func TestUpdateSnapshotDoesNotOverwriteNewerQueue(t *testing.T) {
 		runtime.Gosched()
 	}
 	w.lockCore()
-	w.Core.Steering = []QueuedItem{{Message: "new input", Priority: PriorityHuman}}
-	err = w.recordInboxQueue(journal, "steer_queued", true, w.Core.Steering, w.Core.FollowUp)
+	w.Core.setQueue(LaneSteering, []QueuedItem{{Message: "new input", Priority: PriorityHuman}})
+	err = w.recordInboxQueue(journal, "steer_queued", true, w.Core.steeringItems(), w.Core.followUpItems())
 	w.unlockCore()
 	w.recoveryMu.Unlock()
 	if err != nil {
@@ -428,8 +428,8 @@ func TestQueueRestoreNullPriorityUsesLegacyDefaults(t *testing.T) {
 func TestQueueSnapshotRoundTripKeepsOrderAndRecoveryFields(t *testing.T) {
 	preview, key, admission := "label", "cron:1", "transient"
 	core := NewSessionCore("active")
-	core.Steering = []QueuedItem{{Message: "plain", Priority: PriorityHuman, Preview: &preview, QueueKey: &key, AdmissionID: &admission, QueueVisible: true, Policy: TurnDirect, Images: []PromptImage{{Data: "abc", MIMEType: "image/png"}}}}
-	core.FollowUp = []QueuedItem{{Message: "injected", Priority: PriorityBackground, CustomMessage: json.RawMessage(`{"role":"custom","customType":"agent_message","details":{"message":"original"}}`), QueueVisible: false, Policy: TurnInjected}}
+	core.setQueue(LaneSteering, []QueuedItem{{Message: "plain", Priority: PriorityHuman, Preview: &preview, QueueKey: &key, AdmissionID: &admission, QueueVisible: true, Policy: TurnDirect, Images: []PromptImage{{Data: "abc", MIMEType: "image/png"}}}})
+	core.setQueue(LaneFollowUp, []QueuedItem{{Message: "injected", Priority: PriorityBackground, CustomMessage: json.RawMessage(`{"role":"custom","customType":"agent_message","details":{"message":"original"}}`), QueueVisible: false, Policy: TurnInjected}})
 	snapshot := queueLanes(core)
 	if len(snapshot.Steering) != 1 || len(snapshot.FollowUp) != 1 || snapshot.Steering[0].Message != "plain" || snapshot.FollowUp[0].Message != "injected" {
 		t.Fatalf("snapshot lost lane order: %#v", snapshot)
@@ -464,7 +464,7 @@ func TestQueueRestoreNullCustomMessageBatchesAsPlainPrompt(t *testing.T) {
 	}
 	core := NewSessionCore("active")
 	core.SteeringMode = "all"
-	core.Steering = steering
+	core.setQueue(LaneSteering, steering)
 	batch := gatherDeliveryBatch(core, LaneSteering)
 	if len(batch) != 2 || batch[0].Message != "first" || batch[1].Message != "second" {
 		t.Fatalf("restored plain prompts did not batch: %#v", batch)

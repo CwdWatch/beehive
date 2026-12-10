@@ -29,8 +29,8 @@ func TestMixedHeartbeatWithdrawalRecoveryKeepsUnrelatedRows(t *testing.T) {
 		}
 	}
 	targetKey, otherKey := "heartbeat:target", "heartbeat:other"
-	worker.Core.Steering = append(worker.Core.Steering, QueuedItem{Message: "target steering", QueueKey: &targetKey, Policy: TurnQueued}, QueuedItem{Message: "keep steering", QueueKey: &otherKey, Policy: TurnQueued})
-	worker.Core.FollowUp = append(worker.Core.FollowUp, QueuedItem{Message: "target follow", QueueKey: &targetKey, Policy: TurnQueued}, QueuedItem{Message: "keep follow", Priority: PriorityHuman, Policy: TurnQueued})
+	worker.Core.setQueue(LaneSteering, append(worker.Core.steeringItems(), QueuedItem{Message: "target steering", QueueKey: &targetKey, Policy: TurnQueued}, QueuedItem{Message: "keep steering", QueueKey: &otherKey, Policy: TurnQueued}))
+	worker.Core.setQueue(LaneFollowUp, append(worker.Core.followUpItems(), QueuedItem{Message: "target follow", QueueKey: &targetKey, Policy: TurnQueued}, QueuedItem{Message: "keep follow", Priority: PriorityHuman, Policy: TurnQueued}))
 	worker.Core.QueuedInputSuspended = true
 	worker.checkpointQueueRecovery(QueueCheckpoint{Admitted: true, Operation: "mixed_fixture"})
 	hooks := NewQueueHooks(worker)
@@ -49,7 +49,7 @@ func TestMixedHeartbeatWithdrawalRecoveryKeepsUnrelatedRows(t *testing.T) {
 			t.Fatalf("wrong queue rows: steering=%+v follow=%+v", steering, follow)
 		}
 	}
-	check(worker.Core.Steering, worker.Core.FollowUp, worker.Core.QueuedInputSuspended)
+	check(worker.Core.steeringItems(), worker.Core.followUpItems(), worker.Core.QueuedInputSuspended)
 	if err := worker.closeRecoveryJournal(); err != nil {
 		t.Fatal(err)
 	}

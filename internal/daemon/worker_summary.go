@@ -389,20 +389,20 @@ func sessionSnapshot(core *SessionCore) SessionActionSnapshot {
 		_ = json.Unmarshal(core.ActiveAction, &active)
 	}
 	return SessionActionSnapshot{
-		QueuedCount: uint32(len(core.Steering) + len(core.FollowUp)),
-		Steering:    lane(core.Steering),
-		FollowUps:   lane(core.FollowUp),
+		QueuedCount: uint32(len(core.steeringItems()) + len(core.followUpItems())),
+		Steering:    lane(core.steeringItems()),
+		FollowUps:   lane(core.followUpItems()),
 		RlmChildStatus: QueueLaneIndices{
-			Steering: indices(core.Steering, func(item QueuedItem) bool { return IsReservedChildStatusJSON(item.CustomMessage) }),
-			FollowUp: indices(core.FollowUp, func(item QueuedItem) bool { return IsReservedChildStatusJSON(item.CustomMessage) }),
+			Steering: indices(core.steeringItems(), func(item QueuedItem) bool { return IsReservedChildStatusJSON(item.CustomMessage) }),
+			FollowUp: indices(core.followUpItems(), func(item QueuedItem) bool { return IsReservedChildStatusJSON(item.CustomMessage) }),
 		},
 		InjectedPrompts: QueueLaneIndices{
-			Steering: indices(core.Steering, isInjectedPromptItem),
-			FollowUp: indices(core.FollowUp, isInjectedPromptItem),
+			Steering: indices(core.steeringItems(), isInjectedPromptItem),
+			FollowUp: indices(core.followUpItems(), isInjectedPromptItem),
 		},
 		InboxNotice: QueueLaneIndices{
-			Steering: indices(core.Steering, isInboxNoticeItem),
-			FollowUp: indices(core.FollowUp, isInboxNoticeItem),
+			Steering: indices(core.steeringItems(), isInboxNoticeItem),
+			FollowUp: indices(core.followUpItems(), isInboxNoticeItem),
 		},
 		Active: active,
 	}
