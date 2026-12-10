@@ -55,3 +55,24 @@ journal and the separate inbox journal.
    a time (queue/input, inbox/messaging, goal, compaction, lifecycle), deleting `w.Mu` uses as
    they move. `go test -race` must stay clean at every step.
 3. Delete the recovery-journal queue snapshots, inbox journal, and every lock the loop replaced.
+
+## Phase 2 inventory (go at 6d9f717e1)
+
+199 `w.Mu` / `recoveryMu` lock sites in 36 files of `internal/daemon`. Migration order (each step
+leaves the suite and `go test -race` green, and deletes the locks it replaces):
+
+1. Loop skeleton: `sessionLoop` (Do, published `*SessionSnapshot`, snapshot subscriptions) owning
+   `SessionCore`; `Worker.Snapshot()` and all read-only users (worker_summary, worker_attach,
+   worker_command_surfaces, goal_watchdog, worker_stall_dump, worker_orphan) read the snapshot.
+2. Input admission and queues: worker_input (32), worker_queue_support (15), queue_commands,
+   session_custom, agent_inbox, agent_message_ingest, worker_heartbeat_inbox*, scheduled jobs —
+   moved onto the loop together with the mailbox (phase 1) so admission = one fsynced append.
+3. Turn runner: worker.go (18), worker_turn, worker_turn_events, child_turn_notice — the runner
+   takes input from the loop and reports settles back as commands.
+4. Lifecycle and wiring: worker_lifecycle (10), worker_lifecycle_support (12), worker_create,
+   worker_engine_wiring (12), worker_runtime, worker_connection_*.
+5. Navigation and edits: branch_navigation (13), worker_session_navigation (12),
+   worker_context_edit, setting_switches, user_bash_exec, worker_acp_mcp, worker_workflow_task,
+   factory_activity, peer.
+6. Engine-side locks (`goalMu`, `wiringMu`, `inboxMu`, `stateMu`, `buildMu`): state they guard moves
+   onto the loop or becomes immutable after build; then delete them.
