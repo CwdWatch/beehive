@@ -111,33 +111,6 @@ func resolveProvider(api string) (Provider, error) {
 	}
 	return p, nil
 }
-func Stream(model *Model, context *Context, options *StreamOptions) (*AssistantMessageEventStream, error) {
-	if model == nil || context == nil {
-		return nil, errors.New("model and context are required")
-	}
-	provider, err := resolveProvider(model.Api)
-	if err != nil {
-		return nil, err
-	}
-	opts := options
-	if opts != nil {
-		copy := *opts
-		clampOutputBudget(model, context, &copy)
-		opts = &copy
-	}
-	return provider.Stream(*model, *context, opts), nil
-}
-func Complete(model *Model, context *Context, options *StreamOptions) (*types.AssistantMessage, error) {
-	stream, err := Stream(model, context, options)
-	if err != nil {
-		return nil, err
-	}
-	message := stream.Result()
-	if message == nil {
-		return nil, errors.New("provider stream ended without a final assistant message")
-	}
-	return message, nil
-}
 func StreamSimple(model *Model, context *Context, options *SimpleStreamOptions) (*AssistantMessageEventStream, error) {
 	if model == nil || context == nil {
 		return nil, errors.New("model and context are required")
