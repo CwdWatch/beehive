@@ -11,13 +11,3 @@ type SessionEngine interface {
 	AbortInFlightTurn()
 	SetQueueModes(steering, followUp string)
 }
-
-// EmitEvents forwards events in order and stops at the first cancellation.
-func EmitEvents(events []EngineEvent, emit func(EngineEvent) bool) bool {
-	for _, event := range events {
-		if !emit(event) {
-			return false
-		}
-	}
-	return true
-}
