@@ -38,9 +38,8 @@ func TestResumeQueueCheckpointsIdleSuspensionBeforeWake(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer journal.Close()
-	snapshots, err := journal.ReadQueueSnapshots()
-	if s, ok := snapshots["active"]; err != nil || !ok || s.Suspended || len(s.FollowUp) != 1 {
-		t.Fatalf("resume did not persist the parked queue: %+v, %v", s, err)
+	if got := journal.latest["active"].QueueSuspended; got == nil || *got {
+		t.Fatal("resume did not persist")
 	}
 }
 
@@ -89,9 +88,8 @@ func TestResumeQueuePreservesRecoveryWhenCheckpointIsUnsafe(t *testing.T) {
 					t.Fatal("busy resume did not wake pickup")
 				}
 			}
-			snapshots, err := journal.ReadQueueSnapshots()
-			if saved := snapshots["active"]; err != nil || !saved.Suspended || len(saved.FollowUp) != 1 || saved.FollowUp[0].Message != "saved admission" {
-				t.Fatalf("saved admission changed: %+v, %v", saved, err)
+			if got := journal.latest["active"].QueueSuspended; got == nil || !*got {
+				t.Fatal("failed resume changed durable suspension")
 			}
 		})
 	}
@@ -135,11 +133,7 @@ func TestWorkerSettleCheckpointsDrainedQueue(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer journal.Close()
-	snapshots, err := journal.ReadQueueSnapshots()
-	if err != nil {
-		t.Fatal(err)
-	}
-	if snapshot, ok := snapshots["active"]; !ok || len(snapshot.Steering)+len(snapshot.FollowUp) != 0 {
-		t.Fatalf("settled prompt survived in recovery queue: %+v", snapshot)
+	if journal.latest["active"].Busy {
+		t.Fatal("settled worker remained busy")
 	}
 }

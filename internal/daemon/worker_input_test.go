@@ -747,38 +747,8 @@ func TestShutdownRecoveryFailureCanRetryWithoutLosingQueue(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer journal.Close()
-	snapshots, err := journal.ReadQueueSnapshots()
-	if err != nil {
-		t.Fatal(err)
-	}
-	snapshot := snapshots["active"]
-	if snapshot.Suspended || len(snapshot.Steering) != 2 || snapshot.Steering[0].Message != restartContinuationPrompt || snapshot.Steering[1].Message != "pending steering" || len(snapshot.FollowUp) != 1 || snapshot.FollowUp[0].Message != "pending follow-up" {
-		t.Fatalf("restart queue: %+v", snapshot)
-	}
-}
-
-func TestWorkerUpdateSnapshotPersistsQueueLanes(t *testing.T) {
-	path := filepath.Join(t.TempDir(), "worker-journal.jsonl")
-	worker := NewWorker(WorkerConfig{ActiveSessionID: "active", RecoveryJournalPath: path}, nil)
-	setCreatedForTest(worker)
-	worker.Core.CWD = "/tmp/session"
-	worker.HandleQueue(json.RawMessage(`{"message":"saved"}`), LaneSteering)
-	response := worker.DispatchCommand(context.Background(), "update_snapshot", nil)
-	if !response.Success {
-		t.Fatalf("snapshot: %+v", response)
-	}
-	journal, err := OpenWorkerRecoveryJournal(path)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer journal.Close()
-	snapshots, err := journal.ReadQueueSnapshots()
-	if err != nil {
-		t.Fatal(err)
-	}
-	snapshot, ok := snapshots["active"]
-	if !ok || len(snapshot.Steering) != 1 {
-		t.Fatalf("persisted queue snapshot: %+v", snapshot)
+	if record := journal.latest["active"]; !record.Busy || record.QueueSuspended == nil || *record.QueueSuspended {
+		t.Fatalf("restart lifecycle state: %+v", record)
 	}
 }
 

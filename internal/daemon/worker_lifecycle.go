@@ -233,13 +233,12 @@ func (w *Worker) handleCompaction(ctx context.Context, payload json.RawMessage, 
 		wasSuppressAbortedRow := w.Core.SuppressAbortedRow
 		wasInputSuspended := w.Core.QueuedInputSuspended
 		if journal := w.recoveryJournal; journal != nil {
-			lanes := queueLanes(w.Core)
 			var sessionID string
 			var sessionFile *string
 			if w.Core.Store != nil {
 				sessionID, sessionFile = w.Core.Store.Header.ID, &w.Core.Store.Path
 			}
-			if err := journal.RecordQueueCheckpoint(w.Core.ActiveSessionID, sessionID, sessionFile, w.Core.Busy || len(lanes.Steering) != 0 || len(lanes.FollowUp) != 0, "queue_suspended", lanes.Steering, lanes.FollowUp, true); err != nil {
+			if err := journal.RecordQueueState(w.Core.ActiveSessionID, sessionID, sessionFile, w.Core.Busy || len(w.Core.steeringItems()) != 0 || len(w.Core.followUpItems()) != 0, "queue_suspended", true); err != nil {
 				w.unlockCore()
 				w.recoveryMu.Unlock()
 				return responseFailure(nil, command, "Could not persist queue suspension state", nil)

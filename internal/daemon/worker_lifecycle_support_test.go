@@ -96,9 +96,8 @@ func TestAutomaticResumeCheckpointFailureCanBeRetried(t *testing.T) {
 	default:
 		t.Fatal("successful retry did not wake the queue")
 	}
-	_, follow, suspended, err := restoreQueueSnapshot(journal, "active")
-	if err != nil || suspended || len(follow) != 1 || follow[0].Message != "pending" {
-		t.Fatalf("replayed follow=%+v suspended=%v err=%v", follow, suspended, err)
+	if got := journal.latest["active"].QueueSuspended; got == nil || *got {
+		t.Fatal("resume did not persist")
 	}
 }
 

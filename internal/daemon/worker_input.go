@@ -3,6 +3,7 @@ package daemon
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"github.com/csmoke66/beehive/internal/types"
 	"log"
@@ -727,16 +728,39 @@ func (w *Worker) requestAbort(sendQueued bool) error {
 	w.recoveryMu.Lock()
 	w.lockCore()
 	core := w.Core
-	if w.mailbox != nil {
-		var ids []string
-		for _, lane := range [][]QueuedItem{core.steeringItems(), core.followUpItems()} {
-			for _, item := range lane {
-				if !item.QueueVisible && item.InputID != "" {
-					ids = append(ids, item.InputID)
-				}
+	var ids []string
+	visible := 0
+	for _, lane := range [][]QueuedItem{core.steeringItems(), core.followUpItems()} {
+		for _, item := range lane {
+			if item.QueueVisible {
+				visible++
+			} else if item.InputID != "" {
+				ids = append(ids, item.InputID)
 			}
 		}
+	}
+	resume := sendQueued && !core.ShutdownRequested && visible > 0
+	var sessionID string
+	var sessionFile *string
+	if core.Store != nil {
+		sessionID, sessionFile = core.Store.Header.ID, &core.Store.Path
+	}
+	journal := w.recoveryJournal
+	if journal != nil {
+		if err := journal.RecordQueueState(core.ActiveSessionID, sessionID, sessionFile, core.Busy || visible > 0, "queue_purged", !resume); err != nil {
+			w.unlockCore()
+			w.recoveryMu.Unlock()
+			return fmt.Errorf("could not persist abort suspension: %w", err)
+		}
+	}
+	if w.mailbox != nil {
 		if err := w.mailbox.WithdrawMany(ids); err != nil {
+			if journal != nil {
+				rollbackErr := journal.RecordQueueState(core.ActiveSessionID, sessionID, sessionFile, core.Busy || len(core.steeringItems()) != 0 || len(core.followUpItems()) != 0, "abort_rollback", core.QueuedInputSuspended)
+				if rollbackErr != nil {
+					err = errors.Join(err, fmt.Errorf("restore suspension state: %w", rollbackErr))
+				}
+			}
 			w.unlockCore()
 			w.recoveryMu.Unlock()
 			return fmt.Errorf("could not persist abort: %w", err)
@@ -782,7 +806,6 @@ func (w *Worker) requestAbort(sendQueued bool) error {
 			core.ForcedAllSteering = true
 		}
 	}
-	resume := sendQueued && !core.ShutdownRequested && (len(core.steeringItems()) > 0 || len(core.followUpItems()) > 0)
 	if resume {
 		core.QueuedInputSuspended = false
 	}
@@ -791,7 +814,6 @@ func (w *Worker) requestAbort(sendQueued bool) error {
 	w.unlockCore()
 	w.recoveryMu.Unlock()
 	w.clearWithdrawnProgressNote()
-	w.checkpointQueueRecovery(QueueCheckpoint{Operation: "queue_purged"})
 	if engine, ok := w.Engine.(interface{ AbortCompaction() bool }); ok {
 		engine.AbortCompaction()
 	}
@@ -972,13 +994,12 @@ func (w *Worker) HandleResumeQueue() DaemonResponse {
 	}
 	hasQueue := len(core.steeringItems()) > 0 || len(core.followUpItems()) > 0
 	if journal := w.recoveryJournal; journal != nil && core.QueuedInputSuspended && !core.Busy {
-		lanes := queueLanes(core)
 		var sessionID string
 		var sessionFile *string
 		if core.Store != nil {
 			sessionID, sessionFile = core.Store.Header.ID, &core.Store.Path
 		}
-		if err := journal.RecordQueueCheckpoint(core.ActiveSessionID, sessionID, sessionFile, hasQueue, "queue_resumed", lanes.Steering, lanes.FollowUp, false); err != nil {
+		if err := journal.RecordQueueState(core.ActiveSessionID, sessionID, sessionFile, hasQueue, "queue_resumed", false); err != nil {
 			w.unlockCore()
 			w.recoveryMu.Unlock()
 			log.Printf("beehive: queue resume checkpoint failed: %v", err)
@@ -1222,7 +1243,6 @@ func (w *Worker) HandleUpdateSnapshot() DaemonResponse {
 	if err := w.requireCreated(command); err != nil {
 		return responseFailure(nil, command, err.Error(), nil)
 	}
-	w.recoveryMu.Lock()
 	core := w.Snapshot()
 	var sessionID any
 	var sessionFile any
@@ -1230,25 +1250,6 @@ func (w *Worker) HandleUpdateSnapshot() DaemonResponse {
 		sessionID = core.Store.Header.ID
 		sessionFile = core.Store.Path
 	}
-	if w.Config.RecoveryJournalPath != "" {
-		journal, err := w.recoveryJournalLocked()
-		ephemeral := !w.recoveryJournalReady && journal != nil
-		if err == nil && journal != nil {
-			err = journal.RecordQueueSnapshot(core.ActiveSessionID, queueLaneRecords(core.steeringItems()), queueLaneRecords(core.followUpItems()), core.QueuedInputSuspended)
-		}
-		if ephemeral {
-			closeErr := journal.Close()
-			w.recoveryJournal = nil
-			if err == nil {
-				err = closeErr
-			}
-		}
-		if err != nil {
-			w.recoveryMu.Unlock()
-			return responseFailure(nil, command, err.Error(), nil)
-		}
-	}
-	w.recoveryMu.Unlock()
 	messages := func(items []QueuedItem) []string {
 		out := make([]string, 0, len(items))
 		for _, item := range items {

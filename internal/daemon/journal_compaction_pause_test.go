@@ -33,9 +33,8 @@ func TestCompactionResumeSurvivesJournalReplay(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer j.Close()
-	steering, _, suspended, err := restoreQueueSnapshot(j, "active")
-	if err != nil || suspended || len(steering) != 1 || steering[0].Message != "steer" {
-		t.Fatalf("replayed steering=%+v suspended=%v err=%v", steering, suspended, err)
+	if got := j.latest["active"].QueueSuspended; got == nil || *got {
+		t.Fatal("compaction left the queue suspended")
 	}
 }
 
@@ -61,8 +60,7 @@ func TestAutomaticResumeSurvivesJournalReplay(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer j.Close()
-	_, follow, suspended, err := restoreQueueSnapshot(j, "active")
-	if err != nil || suspended || len(follow) != 1 || follow[0].Message != "pending" {
-		t.Fatalf("replayed follow=%+v suspended=%v err=%v", follow, suspended, err)
+	if got := j.latest["active"].QueueSuspended; got == nil || *got {
+		t.Fatal("resume did not persist")
 	}
 }

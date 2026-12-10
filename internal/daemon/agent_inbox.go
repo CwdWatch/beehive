@@ -221,7 +221,7 @@ func (w *Worker) recordInboxQueue(journal *WorkerRecoveryJournal, operation stri
 		sessionID = w.Core.Store.Header.ID
 		sessionFile = &w.Core.Store.Path
 	}
-	return journal.RecordQueueCheckpoint(w.Core.ActiveSessionID, sessionID, sessionFile, busy, operation, queueLaneRecords(steering), queueLaneRecords(followUp), w.Core.QueuedInputSuspended)
+	return journal.RecordQueueState(w.Core.ActiveSessionID, sessionID, sessionFile, busy, operation, w.Core.QueuedInputSuspended)
 }
 
 func inboxStringPtr(value string) *string { return &value }

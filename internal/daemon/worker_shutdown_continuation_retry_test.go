@@ -5,12 +5,20 @@ import (
 	"encoding/json"
 	"path/filepath"
 	"testing"
+
+	"github.com/csmoke66/beehive/internal/core"
 )
 
 func TestShutdownRetryPersistsInterruptedTurn(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "recovery.jsonl")
 	w := NewWorker(WorkerConfig{ActiveSessionID: "active", RecoveryJournalPath: path}, nil)
 	setCreatedForTest(w)
+	mailboxPath := filepath.Join(filepath.Dir(path), "mailbox")
+	var err error
+	w.mailbox, err = core.OpenMailbox(mailboxPath)
+	if err != nil {
+		t.Fatal(err)
+	}
 	w.Core.Busy = true
 	done := make(chan struct{})
 	w.runnerDone = done
@@ -31,17 +39,20 @@ func TestShutdownRetryPersistsInterruptedTurn(t *testing.T) {
 	if response := w.HandleShutdown(context.Background(), request); !response.Success {
 		t.Fatalf("shutdown retry: %+v", response)
 	}
-	journal, err := OpenWorkerRecoveryJournal(path)
+	mailbox, err := core.OpenMailbox(mailboxPath)
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer journal.Close()
-	snapshots, err := journal.ReadQueueSnapshots()
-	if err != nil {
+	defer mailbox.Close()
+	pending := mailbox.Pending()
+	if len(pending) != 1 {
+		t.Fatalf("restart inputs: %+v", pending)
+	}
+	var item WorkerQueueItemRecord
+	if err := json.Unmarshal(pending[0].Message, &item); err != nil {
 		t.Fatal(err)
 	}
-	snapshot := snapshots["active"]
-	if snapshot.Suspended || len(snapshot.Steering) != 1 || snapshot.Steering[0].Message != restartContinuationPrompt {
-		t.Fatalf("restart queue: %+v", snapshot)
+	if item.Message != restartContinuationPrompt {
+		t.Fatalf("restart input: %+v", item)
 	}
 }

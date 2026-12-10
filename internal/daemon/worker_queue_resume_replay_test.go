@@ -6,6 +6,8 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+
+	"github.com/csmoke66/beehive/internal/core"
 )
 
 func TestFailedAutomaticResumeSurvivesWorkerRestart(t *testing.T) {
@@ -19,7 +21,20 @@ func TestFailedAutomaticResumeSurvivesWorkerRestart(t *testing.T) {
 	first := NewWorker(config, nil)
 	setCreatedForTest(first)
 	first.Core.QueuedInputSuspended = true
-	first.Core.setQueue(LaneFollowUp, []QueuedItem{{Message: "pending", QueueVisible: true, Priority: PriorityHuman, Policy: TurnQueued}})
+	store, err := OpenSessionFile(sessionPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	first.Core.Store = store
+	first.mailbox, err = core.OpenMailbox(sessionPath + ".mailbox")
+	if err != nil {
+		t.Fatal(err)
+	}
+	item := QueuedItem{Message: "pending", QueueVisible: true, Priority: PriorityHuman, Policy: TurnQueued}
+	if _, err := first.acceptQueueInputLocked(&item, LaneFollowUp); err != nil {
+		t.Fatal(err)
+	}
+	first.Core.setQueue(LaneFollowUp, []QueuedItem{item})
 	journal, err := first.recoveryJournalLocked()
 	if err != nil {
 		t.Fatal(err)
@@ -79,8 +94,7 @@ func TestFailedAutomaticResumeSurvivesWorkerRestart(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer reopened.Close()
-	_, follow, suspended, err := restoreQueueSnapshot(reopened, "active")
-	if err != nil || suspended || len(follow) != 1 || follow[0].Message != "pending" {
-		t.Fatalf("resumed recovery: follow=%+v suspended=%v err=%v", follow, suspended, err)
+	if got := reopened.latest["active"].QueueSuspended; got == nil || *got {
+		t.Fatal("resume did not persist")
 	}
 }

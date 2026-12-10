@@ -273,7 +273,7 @@ func (w *Worker) Start(ctx context.Context) error {
 		if err := w.checkpointTurnBoundary(turn, "turn_started"); err != nil {
 			return err
 		}
-		if err := w.checkpointQueueRecovery(QueueCheckpoint{Admitted: true, Operation: "turn_started", TurnStarted: true}); err != nil {
+		if err := w.checkpointQueueRecovery(QueueCheckpoint{Admitted: true, Operation: "turn_started"}); err != nil {
 			return err
 		}
 		if engine, ok := w.Engine.(*AgentSessionEngine); ok {

@@ -5,11 +5,8 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
-	"reflect"
-	"runtime"
 	"strings"
 	"testing"
-	"time"
 
 	"github.com/csmoke66/beehive/internal/core"
 )
@@ -34,7 +31,7 @@ func TestInboxWakeRecoveryKeepsUnreadBody(t *testing.T) {
 	if _, err := store.PersistEntry("message", map[string]json.RawMessage{"message": json.RawMessage(`{"role":"custom","customType":"inbox_notice"}`), "inputIds": json.RawMessage(`["message-id"]`)}, NowISO()); err != nil {
 		t.Fatal(err)
 	}
-	mailbox, _, _, err = openInputMailbox(store, nil, nil)
+	mailbox, _, _, err = openInputMailbox(store, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -51,7 +48,7 @@ func TestLegacyQueueSnapshotImportsOnce(t *testing.T) {
 		t.Fatal(err)
 	}
 	legacy := []QueuedItem{{Message: "old queued input"}}
-	mailbox, steering, _, err := openInputMailbox(store, legacy, nil)
+	mailbox, steering, _, err := openInputMailbox(store, func() ([]QueuedItem, []QueuedItem, error) { return legacy, nil, nil })
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -72,7 +69,7 @@ func TestLegacyQueueSnapshotImportsOnce(t *testing.T) {
 		t.Fatal(err)
 	}
 	legacy = []QueuedItem{{Message: "old queued input"}}
-	mailbox, steering, _, err = openInputMailbox(store, legacy, nil)
+	mailbox, steering, _, err = openInputMailbox(store, func() ([]QueuedItem, []QueuedItem, error) { return legacy, nil, nil })
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -86,7 +83,7 @@ func TestLegacyQueueSnapshotImportsOnce(t *testing.T) {
 		t.Fatal(err)
 	}
 	legacy = []QueuedItem{{Message: "old queued input"}}
-	mailbox, steering, _, err = openInputMailbox(store, legacy, nil)
+	mailbox, steering, _, err = openInputMailbox(store, func() ([]QueuedItem, []QueuedItem, error) { return legacy, nil, nil })
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -178,7 +175,7 @@ func TestQueueMovePersistsMailboxOrder(t *testing.T) {
 	if err := mailbox.Close(); err != nil {
 		t.Fatal(err)
 	}
-	mailbox, steering, _, err := openInputMailbox(store, nil, nil)
+	mailbox, steering, _, err := openInputMailbox(store, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -214,7 +211,7 @@ func TestQueueMutationPersistsMailboxReplacement(t *testing.T) {
 	if err := mailbox.Close(); err != nil {
 		t.Fatal(err)
 	}
-	mailbox, steering, followUp, err := openInputMailbox(store, nil, nil)
+	mailbox, steering, followUp, err := openInputMailbox(store, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -279,7 +276,7 @@ func TestMailboxRecoverySkipsTranscriptInputWithoutDeliveredMarker(t *testing.T)
 	if err := mailbox.Close(); err != nil {
 		t.Fatal(err)
 	}
-	mailbox, steering, followUp, err := openInputMailbox(store, nil, nil)
+	mailbox, steering, followUp, err := openInputMailbox(store, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -309,13 +306,36 @@ func TestPromptRefusesFailedMailboxAppend(t *testing.T) {
 	}
 }
 
+func TestAbortRefusesFailedSuspensionCheckpoint(t *testing.T) {
+	dir := t.TempDir()
+	worker := NewWorker(WorkerConfig{ActiveSessionID: "active", RecoveryJournalPath: filepath.Join(dir, "journal")}, nil)
+	setCreatedForTest(worker)
+	journal, err := worker.recoveryJournalLocked()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer worker.closeRecoveryJournal()
+	journal.path = dir
+	if reply := worker.HandleAbort(); reply.Success {
+		t.Fatal("abort succeeded without recording suspension")
+	}
+	if worker.Core.QueuedInputSuspended {
+		t.Fatal("failed abort suspended in-memory input")
+	}
+}
+
 func TestAbortRefusesFailedMailboxWithdrawal(t *testing.T) {
 	mailbox, err := core.OpenMailbox(filepath.Join(t.TempDir(), "mailbox"))
 	if err != nil {
 		t.Fatal(err)
 	}
-	w := NewWorker(WorkerConfig{ActiveSessionID: "active"}, nil)
+	w := NewWorker(WorkerConfig{ActiveSessionID: "active", RecoveryJournalPath: filepath.Join(t.TempDir(), "journal")}, nil)
 	setCreatedForTest(w)
+	journal, err := w.recoveryJournalLocked()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer w.closeRecoveryJournal()
 	w.mailbox = mailbox
 	item := QueuedItem{InputID: "one", Message: "keep"}
 	if _, err := w.acceptQueueInputLocked(&item, LaneSteering); err != nil {
@@ -328,6 +348,9 @@ func TestAbortRefusesFailedMailboxWithdrawal(t *testing.T) {
 	response := w.HandleAbort()
 	if response.Success || len(w.Core.steeringItems()) != 1 || w.Core.AbortRequested {
 		t.Fatalf("failed withdrawal changed state: response=%+v queue=%+v", response, w.Core.steeringItems())
+	}
+	if state := journal.latest["active"].QueueSuspended; state == nil || *state {
+		t.Fatal("failed withdrawal left suspension recorded")
 	}
 }
 
@@ -398,94 +421,6 @@ func TestPromptRefusesFailedQueueCheckpoint(t *testing.T) {
 	}
 	if len(w.Core.steeringItems()) != 0 {
 		t.Fatalf("failed admission left queued work: %+v", w.Core.steeringItems())
-	}
-}
-
-func TestUpdateSnapshotDoesNotOverwriteNewerQueue(t *testing.T) {
-	dir := t.TempDir()
-	w := NewWorker(WorkerConfig{ActiveSessionID: "active", RecoveryJournalPath: filepath.Join(dir, "recovery")}, nil)
-	setCreatedForTest(w)
-	journal, err := w.recoveryJournalLocked()
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer w.closeRecoveryJournal()
-	w.recoveryMu.Lock()
-	done := make(chan DaemonResponse, 1)
-	go func() { done <- w.HandleUpdateSnapshot() }()
-	// Wait until the snapshot request is blocked on the held recovery lock.
-	deadline := time.Now().Add(time.Second)
-	for {
-		buf := make([]byte, 1<<20)
-		stack := string(buf[:runtime.Stack(buf, true)])
-		if strings.Contains(stack, "(*Worker).HandleUpdateSnapshot") && strings.Contains(stack, "sync.runtime_SemacquireMutex") {
-			break
-		}
-		if time.Now().After(deadline) {
-			w.recoveryMu.Unlock()
-			t.Fatal("snapshot did not reach recovery lock")
-		}
-		runtime.Gosched()
-	}
-	w.lockCore()
-	w.Core.setQueue(LaneSteering, []QueuedItem{{Message: "new input", Priority: PriorityHuman}})
-	err = w.recordInboxQueue(journal, "steer_queued", true, w.Core.steeringItems(), w.Core.followUpItems())
-	w.unlockCore()
-	w.recoveryMu.Unlock()
-	if err != nil {
-		t.Fatal(err)
-	}
-	if result := <-done; !result.Success {
-		t.Fatalf("snapshot failed: %+v", result)
-	}
-	steering, _, _, err := restoreQueueSnapshot(journal, "active")
-	if err != nil || len(steering) != 1 || steering[0].Message != "new input" {
-		t.Fatalf("new input lost: %+v, %v", steering, err)
-	}
-}
-
-func TestMixedQueueOrderingSurvivesWorkerCheckpoint(t *testing.T) {
-	path := filepath.Join(t.TempDir(), "worker.jsonl")
-	journal, err := OpenWorkerRecoveryJournal(path)
-	if err != nil {
-		t.Fatal(err)
-	}
-	worker := NewWorker(WorkerConfig{ActiveSessionID: "active"}, nil)
-	worker.recoveryJournal = journal
-	for _, entry := range []struct {
-		lane    Lane
-		message string
-	}{
-		{LaneFollowUp, "follow 1"}, {LaneSteering, "steer 1"},
-		{LaneFollowUp, "follow 2"}, {LaneSteering, "steer 2"},
-	} {
-		worker.Core.Enqueue(entry.lane, QueuedItem{Message: entry.message, Priority: PriorityHuman, Policy: TurnQueued})
-		worker.checkpointQueueRecovery(QueueCheckpoint{Admitted: true, Operation: "queued"})
-	}
-	if err := journal.Close(); err != nil {
-		t.Fatal(err)
-	}
-	journal, err = OpenWorkerRecoveryJournal(path)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer journal.Close()
-	steering, followUp, _, err := restoreQueueSnapshot(journal, "active")
-	if err != nil {
-		t.Fatal(err)
-	}
-	messages := func(items []QueuedItem) []string {
-		result := make([]string, 0, len(items))
-		for _, item := range items {
-			result = append(result, item.Message)
-		}
-		return result
-	}
-	if got, want := messages(steering), []string{"steer 1", "steer 2"}; !reflect.DeepEqual(got, want) {
-		t.Fatalf("steering = %v, want %v", got, want)
-	}
-	if got, want := messages(followUp), []string{"follow 1", "follow 2"}; !reflect.DeepEqual(got, want) {
-		t.Fatalf("follow-up = %v, want %v", got, want)
 	}
 }
 
