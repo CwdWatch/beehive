@@ -49,3 +49,4 @@
 - Inbox reads are settled with the Python tool call that performed them, preventing an earlier tool result from acknowledging the wrong read.
 - Turns interrupted by a worker crash now resume from a durable in-flight marker, and transient marker-write failures retry without starting the input twice.
 - Held autonomous continuations are saved before enqueue and withdrawn safely when autonomous mode changes, including during concurrent settlement.
+- Every kind of queued input (prompts, agent messages, notices, heartbeats, scheduled runs, goal, autonomous and workflow follow-ups) is now saved to the session mailbox before it is acknowledged; the older inbox journal and queue snapshots are only read once to migrate existing sessions.
