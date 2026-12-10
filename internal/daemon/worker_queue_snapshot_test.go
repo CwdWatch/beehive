@@ -41,6 +41,18 @@ func TestInboxWakeRecoveryKeepsUnreadBody(t *testing.T) {
 	}
 }
 
+func TestOpenInputMailboxWithoutPendingInputsSkipsTranscript(t *testing.T) {
+	store := NewSessionFile(t.TempDir(), nil, 0)
+	store.Path = filepath.Join(t.TempDir(), "unwritten.jsonl")
+	mailbox, _, _, err := openInputMailbox(store, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := mailbox.Close(); err != nil {
+		t.Fatal(err)
+	}
+}
+
 func TestLegacyQueueSnapshotImportsOnce(t *testing.T) {
 	store := NewSessionFile(t.TempDir(), nil, 0)
 	store.Path = filepath.Join(t.TempDir(), "session.jsonl")

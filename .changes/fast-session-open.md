@@ -1,0 +1,1 @@
+- Opening a saved session no longer re-reads its whole transcript for mailbox reconciliation when the mailbox has nothing pending or no legacy inbox to import, so large sessions reopen within the worker create timeout again.

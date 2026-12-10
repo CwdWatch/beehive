@@ -91,12 +91,17 @@ func openInputMailbox(store *SessionFile, loadLegacy func() ([]QueuedItem, []Que
 		mailbox.Close()
 		return nil, nil, nil, err
 	}
-	full, err := OpenSessionFile(store.Path)
-	if err != nil {
-		return fail(err)
-	}
 	var consumed, read []string
-	for _, row := range full.Entries {
+	var settled []SessionStoreEntry
+	// Only pending inputs can be settled, so the transcript scan is skipped when none are.
+	if len(mailbox.Pending()) > 0 {
+		full, err := OpenSessionFile(store.Path)
+		if err != nil {
+			return fail(err)
+		}
+		settled = full.Entries
+	}
+	for _, row := range settled {
 		var id string
 		if json.Unmarshal(row.Fields["inputId"], &id) == nil && id != "" && mailbox.Has(id) {
 			consumed = append(consumed, id)
@@ -220,12 +225,16 @@ func restoreInboxMailbox(mailbox *core.Mailbox, engine *AgentSessionEngine, stor
 		if err != nil {
 			return nil, nil, err
 		}
-		full, err := OpenSessionFile(store.Path)
-		if err != nil {
-			return nil, nil, err
+		var transcript []SessionStoreEntry
+		if len(legacy) > 0 {
+			full, err := OpenSessionFile(store.Path)
+			if err != nil {
+				return nil, nil, err
+			}
+			transcript = full.Entries
 		}
 		read := make(map[string]bool)
-		for _, row := range full.Entries {
+		for _, row := range transcript {
 			var message struct {
 				Role string `json:"role"`
 			}
