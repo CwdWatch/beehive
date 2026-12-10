@@ -1481,8 +1481,8 @@ func (w *Worker) HandleGetState() DaemonResponse {
 		SessionSummary
 		DaybreakBlue bool `json:"daybreakBlue"`
 	}{SessionSummary: attachSessionSummary(w, core)}
-	if engine, ok := w.Engine.(interface{ DaybreakBlue(context.Context) bool }); ok {
-		data.DaybreakBlue = engine.DaybreakBlue(context.Background())
+	if engine, ok := w.Engine.(interface{ PublishedDaybreakBlue() bool }); ok {
+		data.DaybreakBlue = engine.PublishedDaybreakBlue()
 	}
 	return responseSuccess(nil, command, data)
 }

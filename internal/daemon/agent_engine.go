@@ -62,6 +62,10 @@ type AgentSessionEngine struct {
 	liveModelMu             sync.RWMutex
 	providerTargetModel     *types.Model
 	publishedServingModel   atomic.Pointer[servingModelFacts]
+	daybreakState           atomic.Pointer[daybreakSnapshot]
+	daybreakFlight          atomic.Pointer[daybreakRefreshFlight]
+	daybreakEpoch           atomic.Uint64
+	daybreakRequested       atomic.Bool
 	providerTargetSlot      *core.ProviderTargetSlot
 	pluginLastTarget        *types.Model
 	pluginHostMu            sync.Mutex

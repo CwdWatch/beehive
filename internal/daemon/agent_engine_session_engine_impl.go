@@ -775,6 +775,7 @@ func (e *AgentSessionEngine) RestoreSessionModelWithContext(path string, preRead
 		return
 	}
 	e.modelSelection.Restore()
+	e.invalidateDaybreak()
 	var saved *SavedSessionContext
 	if preRead != nil {
 		saved = preRead
@@ -849,12 +850,20 @@ func (e *AgentSessionEngine) CurrentSelection() EngineModelSelection {
 
 // ConfigureModel applies only explicitly supplied fields and invalidates thinking resolution.
 func (e *AgentSessionEngine) ConfigureModel(selection EngineModelSelection) {
+	before := e.daybreakIdentity()
 	e.modelSelection.Configure(selection)
+	if before != e.daybreakIdentity() {
+		e.invalidateDaybreak()
+	}
 }
 
 // ConfigureCreateModel folds initial flags into both live configuration and restore fallback.
 func (e *AgentSessionEngine) ConfigureCreateModel(selection EngineModelSelection) {
+	before := e.daybreakIdentity()
 	e.modelSelection.ConfigureCreate(selection)
+	if before != e.daybreakIdentity() {
+		e.invalidateDaybreak()
+	}
 }
 
 // ConfigureServiceTier updates the live service-tier setting.
@@ -883,8 +892,12 @@ func (e *AgentSessionEngine) ServiceTier() *types.ServiceTier {
 // SetModelRegistry installs available models used to validate live switches.
 func (e *AgentSessionEngine) SetModelRegistry(registry *core.ModelRegistry) {
 	e.modelRegistryMu.Lock()
+	e.daybreakEpoch.Add(1)
 	e.modelRegistry = registry
 	e.modelRegistryMu.Unlock()
+	if e.daybreakRequested.Load() {
+		e.refreshDaybreakAsync()
+	}
 }
 
 // SetModelApply installs the provider/session swap performed by a live model switch.
@@ -901,6 +914,7 @@ func (e *AgentSessionEngine) SwitchModel(selection EngineModelSelection) (succes
 	defer func() {
 		if !success {
 			e.modelSelection.restoreSelection(previous, thinking, cached)
+			e.invalidateDaybreak()
 			e.syncChildModelPolicy()
 		}
 	}()
@@ -926,6 +940,7 @@ func (e *AgentSessionEngine) switchResolvedModel(model types.Model) (success boo
 	defer func() {
 		if !success {
 			e.modelSelection.restoreSelection(previous, thinking, cached)
+			e.invalidateDaybreak()
 			e.syncChildModelPolicy()
 		}
 	}()

@@ -438,6 +438,13 @@ func servingModelWire(model types.Model) (json.RawMessage, []string) {
 	return data, levels
 }
 
+func sameDaybreakModel(a, b *types.Model) bool {
+	if a == nil || b == nil {
+		return a == b
+	}
+	return a.Provider == b.Provider && a.ID == b.ID && a.Api == b.Api && a.BaseURL == b.BaseURL
+}
+
 // SetProviderTargetModel records the model currently serving provider calls.
 func (e *AgentSessionEngine) SetProviderTargetModel(model *types.Model) {
 	e.liveModelMu.Lock()
@@ -446,10 +453,17 @@ func (e *AgentSessionEngine) SetProviderTargetModel(model *types.Model) {
 		value := *model
 		copy = &value
 	}
+	changed := !sameDaybreakModel(e.providerTargetModel, copy)
+	if changed {
+		e.daybreakEpoch.Add(1)
+	}
 	e.providerTargetModel = copy
 	e.publishServingModelLocked()
 	slot := e.providerTargetSlot
 	e.liveModelMu.Unlock()
+	if changed && e.daybreakRequested.Load() {
+		e.refreshDaybreakAsync()
+	}
 	if slot == nil {
 		return
 	}
@@ -484,15 +498,21 @@ func (e *AgentSessionEngine) setProviderTargetSlot(slot *core.ProviderTargetSlot
 // SetPluginLastTarget records the model most recently selected by a router plugin.
 func (e *AgentSessionEngine) SetPluginLastTarget(model *types.Model) {
 	e.liveModelMu.Lock()
-	defer e.liveModelMu.Unlock()
-	if model == nil {
-		e.pluginLastTarget = nil
-		e.publishServingModelLocked()
-		return
+	changed := !sameDaybreakModel(e.pluginLastTarget, model)
+	if changed {
+		e.daybreakEpoch.Add(1)
 	}
-	copy := *model
-	e.pluginLastTarget = &copy
+	var target *types.Model
+	if model != nil {
+		copy := *model
+		target = &copy
+	}
+	e.pluginLastTarget = target
 	e.publishServingModelLocked()
+	e.liveModelMu.Unlock()
+	if changed && e.daybreakRequested.Load() {
+		e.refreshDaybreakAsync()
+	}
 }
 
 // SessionModel returns the live serving model, falling back to startup resolution before the first build.
@@ -735,6 +755,7 @@ func (e *AgentSessionEngine) ResolveRequestTarget(model types.Model) (types.Mode
 // RebuildRequestAuthRegistry refreshes the retained credential store after a model change.
 func (e *AgentSessionEngine) RebuildRequestAuthRegistry() {
 	e.requestAuthStore().Reload()
+	e.invalidateDaybreak()
 }
 
 // SwitchThinkingLevel configures the requested level and applies its clamped value to the live agent.

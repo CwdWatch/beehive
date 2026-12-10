@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 )
 
@@ -73,6 +74,11 @@ type codexCatalogCache struct {
 	err      error
 }
 
+var codexCatalogRevision atomic.Uint64
+
+// CodexCatalogRevision changes whenever the process refreshes the Codex catalog.
+func CodexCatalogRevision() uint64 { return codexCatalogRevision.Load() }
+
 var codexCatalog struct {
 	sync.Mutex
 	entry *codexCatalogCache
@@ -123,6 +129,7 @@ func CodexModels(ctx context.Context, account, token string) ([]CatalogModel, er
 		ttl = 30 * time.Second
 	}
 	codexCatalog.entry = &codexCatalogCache{identity: identity, expires: now.Add(ttl), models: models, err: err}
+	codexCatalogRevision.Add(1)
 	return append([]CatalogModel(nil), models...), err
 }
 func SearchableCodexModels(ctx context.Context, account, token string) ([]CatalogModel, error) {
