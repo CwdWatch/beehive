@@ -148,9 +148,6 @@ type AgentMessagePromptPayload struct {
 }
 
 func CreateAgentSessionMessageID() string { return AgentMessageIDPrefix + uuid.NewString() }
-func IsAgentSessionMessageID(id *string) bool {
-	return id != nil && strings.HasPrefix(*id, AgentMessageIDPrefix)
-}
 func NormalizeAgentSessionMessage(message string) (string, error) {
 	return NormalizeAgentSessionMessageLimited(message, DefaultAgentMessageMaxChars)
 }
@@ -234,28 +231,6 @@ func CreateAgentSessionMessageRow(payload AgentSessionMessageRowPayload) (map[st
 		details["target"] = target
 	}
 	return map[string]any{"role": "custom", "customType": AgentMessageCustomType, "content": payload.Prompt, "display": true, "details": details, "timestamp": payload.Timestamp}, nil
-}
-func ParseAgentSessionMessagePromptID(text string) *string {
-	lines := strings.Split(text, "\n")
-	offset := 0
-	if len(lines) > 0 && strings.HasPrefix(lines[0], "[from ") {
-		offset = 1
-	}
-	if len(lines) <= offset+2 || lines[offset] != "Agent-to-agent message received." || lines[offset+1] != "Source: "+AgentMessageSource {
-		return nil
-	}
-	to := offset + 2
-	if len(lines) > to && strings.HasPrefix(lines[to], "From: ") {
-		to++
-	}
-	if len(lines) <= to+1 || !strings.HasPrefix(lines[to], "To: ") || !strings.HasPrefix(lines[to+1], "Message id: ") {
-		return nil
-	}
-	id := strings.TrimPrefix(lines[to+1], "Message id: ")
-	if id == "" || !strings.HasPrefix(id, AgentMessageIDPrefix) {
-		return nil
-	}
-	return &id
 }
 func receiptTargetValue(receipt AgentMessageReceipt) map[string]any {
 	target := map[string]any{"activeSessionId": receipt.Target}
