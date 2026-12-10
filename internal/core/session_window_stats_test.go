@@ -72,9 +72,6 @@ func TestWindowCompactionBillingPartitionsAtHydration(t *testing.T) {
 		name       string
 		hit, evict bool
 	}{{"cold", false, false}, {"memory", true, false}, {"disk", true, true}} {
-		if phase.evict {
-			evictLiveWindowSnapshot(path)
-		}
 		window, err := openWindow(t, path)
 		if err != nil || window == nil {
 			t.Fatalf("%s: window=%v err=%v", phase.name, window, err)

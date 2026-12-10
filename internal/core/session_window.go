@@ -106,6 +106,7 @@ type backwardWalk struct {
 	leafID                *string
 	firstKept             *string
 	foundBoundary         bool
+	retainedStart         uint64
 	CompactionCount       uint64
 	nonBootstrap          bool
 	goal                  *types.GoalState
@@ -352,6 +353,7 @@ func (w *backwardWalk) visit(line []byte, reader *reverseLines) (bool, bool, err
 		}
 	}
 	if !w.windowDone {
+		w.retainedStart = reader.lineStart
 		w.retained = append(w.retained, *entry)
 		w.rawEntries = append(w.rawEntries, string(line))
 		w.windowDone = w.foundBoundary
@@ -439,7 +441,27 @@ type WindowedSessionStore struct {
 
 // OpenWindow opens the active compacted window from the transcript database.
 func OpenWindow(t *Transcripts, sessionID string) (*WindowedSessionStore, error) {
-	rows, err := t.d.QueryContext(context.Background(), `SELECT seq, line FROM (
+	var result *WindowedSessionStore
+	err := t.d.Tx(context.Background(), func(tx *sql.Tx) error {
+		var err error
+		result, err = openWindowTx(t, tx, sessionID)
+		return err
+	})
+	return result, err
+}
+
+// PrecomputeWindow prepares a transcript's window summary during import.
+func PrecomputeWindow(t *Transcripts, sessionID string) error {
+	_, err := OpenWindow(t, sessionID)
+	return err
+}
+
+func openWindowTx(t *Transcripts, tx *sql.Tx, sessionID string) (*WindowedSessionStore, error) {
+	cached, ok, err := readWindowStats(t, tx, sessionID)
+	if err != nil || ok {
+		return cached, err
+	}
+	rows, err := tx.QueryContext(context.Background(), `SELECT seq, line FROM (
  SELECT 0 AS seq, header AS line FROM sessions WHERE id = ?
  UNION ALL SELECT seq, line FROM session_entries WHERE session_id = ?
  ) ORDER BY seq DESC`, sessionID, sessionID)
@@ -467,6 +489,9 @@ func OpenWindow(t *Transcripts, sessionID string) (*WindowedSessionStore, error)
 		if header {
 			break
 		}
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
 	}
 	var headerVersion uint32
 	if walk.header != nil {
@@ -498,7 +523,14 @@ func OpenWindow(t *Transcripts, sessionID string) (*WindowedSessionStore, error)
 	if walk.tierSeen {
 		tier = walk.tier
 	}
-	snapshot := windowSnapshot{Thinking: thinking, ThinkingPresent: thinkingPresent, Tier: tier, TierPresent: walk.tierSeen, Model: walk.model, BoundaryModel: walk.boundaryModel, MessageCount: walk.messageCount, CompactionCount: walk.CompactionCount, Goal: walk.goal, AnthropicWarningShown: walk.AnthropicWarningShown, NonBootstrap: walk.nonBootstrap}
+	snapshot := windowSnapshot{Version: windowSnapshotVersion, Header: serializeSessionEntry(header), Start: walk.retainedStart, Leaf: *walk.leafID, Thinking: thinking, ThinkingPresent: thinkingPresent, Tier: tier, TierPresent: walk.tierSeen, Model: walk.model, BoundaryModel: walk.boundaryModel, Metadata: walk.metadataEntries, MessageCount: walk.messageCount, CompactionCount: walk.CompactionCount, Stats: walk.olderPathStats, FirstUser: firstUser, Goal: walk.goal, AnthropicWarningShown: walk.AnthropicWarningShown, NonBootstrap: walk.nonBootstrap, RetainedWholeFile: !walk.windowDone}
+	var through int64
+	if err := tx.QueryRow(`SELECT COALESCE(MAX(seq), 0) FROM session_entries WHERE session_id = ?`, sessionID).Scan(&through); err != nil {
+		return nil, err
+	}
+	if err := writeWindowStats(tx, sessionID, through, snapshot); err != nil {
+		return nil, err
+	}
 	applyWindowAttributions(walk.retained, walk.metadataEntries)
 	applyChildUsageAttributions(walk.retained)
 	return &WindowedSessionStore{path: sessionID, transcripts: t, entries: walk.retained, rawEntries: walk.rawEntries, metadataEntries: walk.metadataEntries, messageCount: walk.messageCount, olderPathStats: walk.olderPathStats, firstUserMessage: firstUser, leafID: *walk.leafID, settings: SessionContext{ThinkingLevel: thinking, ServiceTier: tier, Model: walk.model}, boundaryModel: walk.boundaryModel, retainedWholeFile: !walk.windowDone, snapshot: snapshot, reads: reader.reads}, nil

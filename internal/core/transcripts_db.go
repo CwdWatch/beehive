@@ -33,7 +33,12 @@ CREATE TABLE session_entries (
 ) WITHOUT ROWID;
 CREATE INDEX session_entries_entry ON session_entries(session_id, entry_id);
 CREATE INDEX session_entries_type ON session_entries(session_id, type, seq);
-`})
+`}, db.Migration{Area: "sessions", Version: 2, SQL: `
+CREATE TABLE session_window_stats (
+ session_id TEXT PRIMARY KEY REFERENCES sessions(id) ON DELETE CASCADE,
+ through_seq INTEGER NOT NULL,
+ stats TEXT NOT NULL
+);`})
 }
 
 // ErrNoTranscript reports a session id with no stored transcript.
@@ -88,6 +93,9 @@ func (t *Transcripts) Replace(ctx context.Context, sessionID, header string, lin
 				sessionID, meta.ParentSID, meta.CWD, meta.Timestamp, meta.Timestamp, header); err != nil {
 				return err
 			}
+		}
+		if _, err := tx.ExecContext(ctx, `DELETE FROM session_window_stats WHERE session_id = ?`, sessionID); err != nil {
+			return err
 		}
 		if _, err := tx.ExecContext(ctx, `DELETE FROM session_entries WHERE session_id = ?`, sessionID); err != nil {
 			return err

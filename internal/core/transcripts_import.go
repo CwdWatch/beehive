@@ -44,6 +44,7 @@ func importTranscripts(ctx context.Context, home string, d *db.DB) error {
 	for start := 0; start < len(paths); start += batchSize {
 		end := min(start+batchSize, len(paths))
 		batch := paths[start:end]
+		var sessionIDs []string
 		if err := d.Tx(ctx, func(tx *sql.Tx) error {
 			session, err := tx.PrepareContext(ctx, `INSERT OR IGNORE INTO sessions (id,parent_id,cwd,created_at,updated_at,header) VALUES (?,?,?,?,?,?)`)
 			if err != nil {
@@ -61,13 +62,18 @@ func importTranscripts(ctx context.Context, home string, d *db.DB) error {
 			}
 			defer update.Close()
 			for _, path := range batch {
-				if err := importTranscriptFile(ctx, path, session, entry, update); err != nil {
+				if err := importTranscriptFile(ctx, path, session, entry, update, &sessionIDs); err != nil {
 					return fmt.Errorf("import %s: %w", path, err)
 				}
 			}
 			return nil
 		}); err != nil {
 			return err
+		}
+		for _, id := range sessionIDs {
+			if err := PrecomputeWindow(OpenTranscripts(d), id); err != nil {
+				return fmt.Errorf("precompute window %s: %w", id, err)
+			}
 		}
 		for _, path := range batch {
 			rel, err := filepath.Rel(home, path)
@@ -86,7 +92,7 @@ func importTranscripts(ctx context.Context, home string, d *db.DB) error {
 	return nil
 }
 
-func importTranscriptFile(ctx context.Context, path string, session, entry, update *sql.Stmt) error {
+func importTranscriptFile(ctx context.Context, path string, session, entry, update *sql.Stmt, sessionIDs *[]string) error {
 	f, err := os.Open(path)
 	if err != nil {
 		return err
@@ -124,6 +130,7 @@ func importTranscriptFile(ctx context.Context, path string, session, entry, upda
 	if err != nil {
 		return err
 	}
+	*sessionIDs = append(*sessionIDs, id)
 	if n == 0 {
 		return nil
 	}

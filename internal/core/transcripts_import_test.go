@@ -17,7 +17,7 @@ func TestTranscriptImportIdempotent(t *testing.T) {
 			t.Fatal(err)
 		}
 		id := SessionIDFromRef(path)
-		data := `{"type":"session","id":"` + id + `","timestamp":"2020","cwd":"/"}` + "\n" + `{"type":"message","id":"one","timestamp":"2021"}` + "\n"
+		data := `{"type":"session","version":3,"id":"` + id + `","timestamp":"2020","cwd":"/"}` + "\n" + `{"type":"message","id":"one","timestamp":"2021"}` + "\n"
 		if err := os.WriteFile(full, []byte(data), 0600); err != nil {
 			t.Fatal(err)
 		}
@@ -42,8 +42,12 @@ func TestTranscriptImportIdempotent(t *testing.T) {
 	if err := d.QueryRow(`SELECT count(*) FROM session_entries`).Scan(&entries); err != nil {
 		t.Fatal(err)
 	}
-	if sessions != 2 || entries != 2 {
-		t.Fatalf("sessions=%d entries=%d", sessions, entries)
+	var summaries int
+	if err := d.QueryRow(`SELECT count(*) FROM session_window_stats`).Scan(&summaries); err != nil {
+		t.Fatal(err)
+	}
+	if sessions != 2 || entries != 2 || summaries != 2 {
+		t.Fatalf("sessions=%d entries=%d summaries=%d", sessions, entries, summaries)
 	}
 	if _, err := os.Stat(artifact); err != nil {
 		t.Fatal(err)

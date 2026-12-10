@@ -67,7 +67,7 @@ func TestWindowedContextByteIdenticalToColdParse(t *testing.T) {
 		}
 	}
 	clock := []byte(`{"type":"session_work_clock","id":"latest-clock","parentId":"leaf2","activeMsSinceCompaction":2500}` + "\n")
-	if err := AppendCached(path, clock, SessionLeaseHeld); err != nil {
+	if err := appendWindowFixture(path, clock); err != nil {
 		t.Fatal(err)
 	}
 	window, err := openWindow(t, path)
@@ -95,7 +95,7 @@ func TestWindowSnapshotRejectsDuplicateRetainedID(t *testing.T) {
 		t.Fatalf("initial window: %v, %v", window, err)
 	}
 	appendRow := `{"type":"message","id":"settings","parentId":"leaf","message":{"role":"user","content":"duplicate","timestamp":0}}` + "\n"
-	if err := AppendCached(path, []byte(appendRow), SessionLeaseHeld); err != nil {
+	if err := appendWindowFixture(path, []byte(appendRow)); err != nil {
 		t.Fatal(err)
 	}
 	window, err = openWindow(t, path)
