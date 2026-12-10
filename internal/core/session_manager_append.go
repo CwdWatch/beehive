@@ -164,12 +164,6 @@ func (m *SessionManager) AppendSessionInfo(name string) (string, error) {
 func (m *SessionManager) AppendSessionState(status types.SessionStateStatus) (string, error) {
 	return m.appendTyped("session_state", map[string]any{"state": map[string]string{"status": string(status)}})
 }
-func (m *SessionManager) setLeafIDGuard(id *string) {
-	if m.window != nil {
-		panic("hydrate full session history before this operation")
-	}
-	m.setLeafID(id)
-}
 func (m *SessionManager) applyLabelEntry(targetID string, label *string, timestamp string) {
 	if label == nil {
 		delete(m.labelsByID, targetID)

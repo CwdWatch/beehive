@@ -44,8 +44,6 @@ func (r *SessionRuntime) SetCronMutationHook(hook CronMutationHook) {
 
 func (r *SessionRuntime) GoalDriver() *GoalDriver { return r.goalDriver }
 
-func (r *SessionRuntime) CronStore() *AgentCronJobStore { return r.cronStore }
-
 func decodeRuntimePayload(raw json.RawMessage) (map[string]any, error) {
 	var data map[string]any
 	decoder := json.NewDecoder(bytes.NewReader(raw))

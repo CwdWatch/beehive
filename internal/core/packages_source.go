@@ -12,8 +12,6 @@ const (
 	Project UserOrProject = "project"
 )
 
-func (s UserOrProject) AsString() string { return string(s) }
-
 type GitSource struct {
 	Repo, Host, Path string
 	Ref              *string
