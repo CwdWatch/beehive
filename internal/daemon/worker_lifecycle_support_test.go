@@ -3,9 +3,11 @@ package daemon
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"path/filepath"
 	"sync/atomic"
 	"testing"
+	"time"
 )
 
 func TestHandleCompactionMapsSkippedOutcome(t *testing.T) {
@@ -97,5 +99,50 @@ func TestAutomaticResumeCheckpointFailureCanBeRetried(t *testing.T) {
 	_, follow, suspended, err := restoreQueueSnapshot(journal, "active")
 	if err != nil || suspended || len(follow) != 1 || follow[0].Message != "pending" {
 		t.Fatalf("replayed follow=%+v suspended=%v err=%v", follow, suspended, err)
+	}
+}
+
+func TestWaitForSettledDoesNotWaitForWorkerLock(t *testing.T) {
+	w := NewWorker(WorkerConfig{ActiveSessionID: "session"}, nil)
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	w.lockCore()
+	done := make(chan error, 1)
+	go func() { done <- w.WaitForSettled(ctx) }()
+	select {
+	case err := <-done:
+		w.unlockCore()
+		if err != nil {
+			t.Fatal(err)
+		}
+	case <-time.After(2 * time.Second):
+		w.unlockCore()
+		<-done
+		t.Fatal("WaitForSettled waited for worker lock")
+	}
+}
+
+func TestWaitForSettledObservesPublishedTransitions(t *testing.T) {
+	w := NewWorker(WorkerConfig{ActiveSessionID: "session"}, nil)
+	w.lockCore()
+	w.Core.Busy, w.Core.Compacting = true, true
+	w.unlockCore()
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	done := make(chan error, 1)
+	go func() { done <- w.WaitForSettled(ctx) }()
+	w.lockCore()
+	w.Core.Busy = false
+	w.unlockCore()
+	cancelled, stop := context.WithCancel(context.Background())
+	stop()
+	if err := w.WaitForSettled(cancelled); !errors.Is(err, context.Canceled) {
+		t.Fatalf("compacting session returned %v", err)
+	}
+	w.lockCore()
+	w.Core.Compacting = false
+	w.unlockCore()
+	if err := <-done; err != nil {
+		t.Fatal(err)
 	}
 }
