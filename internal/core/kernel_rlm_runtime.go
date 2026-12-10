@@ -182,37 +182,6 @@ func FindRlmModelMatches(query string, models []RlmModelInfo, limit int) []RlmMo
 	}
 	return out
 }
-func FindUniqueRlmShortFormModelMatch(reference string, models []RlmModelInfo, fallback *RlmModelInfo) *RlmModelInfo {
-	if strings.TrimSpace(reference) == "" {
-		return nil
-	}
-	matches := []*RlmModelInfo{}
-	for i := range models {
-		if strings.HasSuffix(strings.ToLower(models[i].Selector()), "/"+strings.ToLower(strings.TrimSpace(reference))) {
-			matches = append(matches, &models[i])
-		}
-	}
-	if len(matches) == 1 {
-		return matches[0]
-	}
-	if len(matches) == 0 && fallback != nil && strings.HasSuffix(strings.ToLower(fallback.Selector()), "/"+strings.ToLower(strings.TrimSpace(reference))) {
-		return fallback
-	}
-	return nil
-}
-func FormatRlmModelUnavailableError(reference, target string, models []RlmModelInfo) string {
-	base := fmt.Sprintf("Requested %s model %q is unavailable, unauthenticated, or expired", target, reference)
-	hint := `selectors use the form "provider/model-id" (e.g. "test-provider/z-ai/glm-5.3")`
-	matches := FindRlmModelMatches(reference, models, 3)
-	if len(matches) == 0 {
-		return base + "; " + hint
-	}
-	q := []string{}
-	for _, m := range matches {
-		q = append(q, fmt.Sprintf("%q", m.Selector))
-	}
-	return base + "; " + hint + "; close matches: " + strings.Join(q, ", ")
-}
 
 func KwargsFromPayload(payload json.RawMessage) map[string]json.RawMessage {
 	var obj map[string]json.RawMessage
