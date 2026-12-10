@@ -118,7 +118,7 @@ func TestStreamOnceAdaptsOptionsAndHooks(t *testing.T) {
 			response.Headers["X-Result"] = "mutated"
 		},
 	}
-	stream, err := StreamOnce(types.Model{ID: "model-id", Api: providerAdapterTestAPI}, nil, &serviceTier, baseHeaders, agent.LlmContext{}, options)
+	stream, err := streamOnce(options.Signal.Context(), types.Model{ID: "model-id", Api: providerAdapterTestAPI}, nil, &serviceTier, baseHeaders, agent.LlmContext{}, options)
 	if err != nil {
 		t.Fatal(err)
 	}

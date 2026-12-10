@@ -141,10 +141,6 @@ func switchableStreamFn(slot *ProviderTargetSlot, resolver LiveAuthResolver) age
 	}
 }
 
-func StreamOnce(model types.Model, key *string, tier *types.ServiceTier, headers map[string]string, c agent.LlmContext, o agent.StreamRequestOptions) (agent.ModelStream, error) {
-	return streamOnce(o.Signal.Context(), model, key, tier, headers, c, o)
-}
-
 func streamOnce(parent context.Context, model types.Model, key *string, tier *types.ServiceTier, headers map[string]string, c agent.LlmContext, o agent.StreamRequestOptions) (agent.ModelStream, error) {
 	if parent == nil {
 		parent = context.Background()
@@ -475,9 +471,4 @@ func (s *adapterModelStream) Result() (agent.AssistantMessage, error) {
 func (s *adapterModelStream) Close() {
 	s.once.Do(s.cancel)
 	s.events.Close()
-}
-
-func RealStreamFn(key *string, model types.Model) agent.StreamFn {
-	slot := &ProviderTargetSlot{Value: &ProviderTarget{APIKey: key, Model: model}}
-	return SwitchableStreamFn(slot)
 }

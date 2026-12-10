@@ -1,11 +1,9 @@
 package core
 
 import (
-	"context"
 	"math"
 	"math/rand"
 	"strings"
-	"time"
 
 	agent "github.com/csmoke66/beehive/internal/agent"
 	"github.com/csmoke66/beehive/internal/ai"
@@ -204,44 +202,4 @@ func ProviderRetryDelayFor(attempt uint32, retryAfter uint64, hasRetryAfter bool
 func WithStopReasonAborted(m agent.AssistantMessage) agent.AssistantMessage {
 	m.StopReason = agent.StopReasonAborted
 	return m
-}
-func CompleteWithProviderRetry(ctx context.Context, p ProviderRetryPolicy, attempt func() (*agent.AssistantMessage, error)) (*agent.AssistantMessage, error) {
-	retries := uint32(0)
-	max := p.MaxRetries
-	if !p.Enabled {
-		max = 0
-	}
-	for {
-		m, e := attempt()
-		if e != nil {
-			return nil, e
-		}
-		if m == nil {
-			return nil, nil
-		}
-		if m.StopReason != agent.StopReasonError {
-			return m, nil
-		}
-		if ctx.Err() != nil {
-			return new(WithStopReasonAborted(*m)), nil
-		}
-		if retries >= max || IsAgentLifecycleFailure(m) || IsUnsupportedToolFailure(m) || IsPermanentProviderFailureKind(ProviderStreamFailureKind(m), retries, ProviderStreamFailureStatus(m)) {
-			return m, nil
-		}
-		ra := ProviderStreamFailureRetryAfterMS(m)
-		has := ra > 0
-		delay := ProviderRetryDelayFor(retries+1, ra, has, p)
-		if delay.ExceedsCap {
-			return m, nil
-		}
-		wait := JitteredDelayMS(delay.DelayMS, RetryJitterRand01())
-		timer := time.NewTimer(time.Duration(wait) * time.Millisecond)
-		select {
-		case <-ctx.Done():
-			timer.Stop()
-			return new(WithStopReasonAborted(*m)), nil
-		case <-timer.C:
-		}
-		retries++
-	}
 }
