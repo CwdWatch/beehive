@@ -72,23 +72,10 @@ func NewPackageManagerWithOptions(options PackageManagerOptions) *PackageManager
 	return &PackageManager{cwd: options.CWD, agentDir: options.AgentDir, settings: options.Settings, bundledSkillsDir: bundled, extraBuiltinSkillOverrides: append([]string(nil), options.ExtraBuiltinSkillOverrides...)}
 }
 func (m *PackageManager) Settings() *SettingsManager                { return m.settings }
-func (m *PackageManager) ReloadSettings() error                     { return m.settings.Reload() }
 func (m *PackageManager) SetProgressCallback(f func(ProgressEvent)) { m.progress = f }
 func (m *PackageManager) CWD() string                               { return m.cwd }
 func (m *PackageManager) AgentDir() string                          { return m.agentDir }
-func (m *PackageManager) SettingsNpmCommand() []string {
-	return append([]string(nil), m.settings.Settings().npmCommand...)
-}
-func (m *PackageManager) BundledSkillsDir() *string {
-	if m.bundledSkillsDir == "" {
-		return nil
-	}
-	return new(m.bundledSkillsDir)
-}
-func (m *PackageManager) EnableBuiltinSkills() bool { return m.settings.GetEnableBuiltinSkills() }
-func (m *PackageManager) ExtraBuiltinSkillOverrides() []string {
-	return append([]string(nil), m.extraBuiltinSkillOverrides...)
-}
+func (m *PackageManager) EnableBuiltinSkills() bool                 { return m.settings.GetEnableBuiltinSkills() }
 func (m *PackageManager) BundledWebsearchEnabled() bool {
 	settings := m.settings.Settings()
 	if settings.bundledSkills != nil && settings.bundledSkills.Websearch != nil {
