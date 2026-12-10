@@ -1,6 +1,7 @@
 package daemon
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -15,6 +16,45 @@ import (
 
 	"github.com/csmoke66/beehive/internal/core"
 )
+
+func TestWorkflowIdleAdmissionWaitsForSessionLoop(t *testing.T) {
+	w := NewWorker(WorkerConfig{}, nil)
+	ctx, cancel := context.WithCancel(context.Background())
+	loop := newSessionLoop(ctx, w.Core)
+	w.sessionMu.Lock()
+	w.sessionLoop, w.sessionRefs = loop, 1
+	w.sessionMu.Unlock()
+	entered, unblock := make(chan struct{}), make(chan struct{})
+	barrier := make(chan error, 1)
+	go func() {
+		barrier <- loop.Do(context.Background(), func(*SessionCore) error { close(entered); <-unblock; return nil })
+	}()
+	<-entered
+	task := workflowTask{w: w, session: w.Core.Generation}
+	done := make(chan bool, 1)
+	go func() { done <- task.awaitIdleAdmission() }()
+	var early, admitted bool
+	select {
+	case admitted = <-done:
+		early = true
+	case <-time.After(200 * time.Millisecond):
+	}
+	close(unblock)
+	if err := <-barrier; err != nil {
+		t.Fatal(err)
+	}
+	if !early {
+		admitted = <-done
+	}
+	cancel()
+	<-loop.stopped
+	if early {
+		t.Fatal("workflow idle admission bypassed the session loop")
+	}
+	if !admitted {
+		t.Fatal("idle workflow was not admitted")
+	}
+}
 
 func TestWorkflowMemoryRewriteRequiresAndAppliesOutputField(t *testing.T) {
 	var applied string
@@ -254,6 +294,35 @@ func TestWorkflowContextRebuildFailureDoesNotContinue(t *testing.T) {
 	}
 }
 
+func TestWorkflowResultPersistenceFailureDoesNotContinue(t *testing.T) {
+	worker := NewWorker(WorkerConfig{ActiveSessionID: "session"}, nil)
+	worker.lockCore()
+	worker.Core.Generation = "session"
+	worker.Core.Store = NewSessionFile(t.TempDir(), nil, 0)
+	worker.Core.Store.Path = t.TempDir()
+	worker.Core.Compacting = true
+	worker.unlockCore()
+	registry := NewWorkflowRunRegistry()
+	id, _ := registry.Begin("session", "result", json.RawMessage(`{}`))
+	task := workflowTask{w: worker, runs: registry, session: "session", runID: id, name: "result", continueTurn: true, appliesState: true}
+	task.complete(map[string]any{"ok": true}, nil)
+	status, _ := registry.Status(id)
+	var result struct {
+		State string `json:"state"`
+		Error string `json:"error"`
+	}
+	if err := json.Unmarshal(status, &result); err != nil {
+		t.Fatal(err)
+	}
+	if result.State != "failed" || !strings.Contains(result.Error, "persist workflow result") {
+		t.Fatalf("status: %s", status)
+	}
+	snapshot := worker.coreSnapshot()
+	if snapshot.Compacting || snapshot.SteeringCount != 0 || snapshot.FollowUpCount != 0 {
+		t.Fatalf("failed result left work queued: %+v", snapshot)
+	}
+}
+
 func TestWorkflowContextPersistenceFailureDoesNotContinue(t *testing.T) {
 	worker := &Worker{Core: NewSessionCore("session"), Engine: &workflowFailingRebuilder{&ScriptedEngine{}}}
 	worker.Core.Generation = "session"
@@ -290,6 +359,43 @@ func (e *workflowRebuildObserver) RebuildSessionContext(_ []types.FileEntry, _ c
 	close(e.started)
 	<-e.release
 	return nil
+}
+
+func TestWorkflowRebuildLeavesSessionLoopResponsive(t *testing.T) {
+	engine := &workflowRebuildObserver{ScriptedEngine: &ScriptedEngine{}, started: make(chan struct{}), release: make(chan struct{})}
+	worker := NewWorker(WorkerConfig{ActiveSessionID: "old"}, engine)
+	worker.lockCore()
+	worker.Core.Store = NewSessionFile(t.TempDir(), nil, 0)
+	worker.Core.Generation = "old"
+	worker.unlockCore()
+	registry := NewWorkflowRunRegistry()
+	id, _ := registry.Begin("old", "rewrite", json.RawMessage(`{}`))
+	task := workflowTask{w: worker, runs: registry, session: "old", runID: id, name: "rewrite", contextField: "summary"}
+	done := make(chan struct{})
+	go func() { task.complete(map[string]any{"summary": "old context"}, nil); close(done) }()
+	<-engine.started
+	loop, release := worker.acquireSessionLoop()
+	checked := make(chan error, 1)
+	go func() { checked <- loop.Do(context.Background(), func(*SessionCore) error { return nil }) }()
+	var early bool
+	var err error
+	select {
+	case err = <-checked:
+		early = true
+	case <-time.After(2 * time.Second):
+	}
+	close(engine.release)
+	<-done
+	if !early {
+		err = <-checked
+	}
+	release()
+	if !early {
+		t.Fatal("workflow rebuild blocked the session loop")
+	}
+	if err != nil {
+		t.Fatal(err)
+	}
 }
 
 func TestWorkflowResultBlocksSessionReplacementDuringRebuild(t *testing.T) {

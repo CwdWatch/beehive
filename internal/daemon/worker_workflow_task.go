@@ -257,14 +257,24 @@ func (w *Worker) StartWorkflow(payload json.RawMessage) DaemonResponse {
 	}
 	appliesState := definition.InteractiveApplyContextField != nil || memoryApply != nil
 	runs := host.workflows
-	w.lockCore()
-	session := w.Core.Generation
-	queued := appliesState && (w.Core.Busy || w.Core.Compacting)
-	runID, deduplicated := runs.Begin(session, request.Name, request.Input)
-	if appliesState && !queued && !deduplicated {
-		w.Core.Compacting = true
+	loop, release := w.acquireSessionLoop()
+	defer release()
+	var session, runID string
+	var queued, deduplicated bool
+	if err := loop.Do(context.Background(), func(core *SessionCore) error {
+		if core == nil {
+			return errors.New("Session is still initializing")
+		}
+		session = core.Generation
+		queued = appliesState && (core.Busy || core.Compacting)
+		runID, deduplicated = runs.Begin(session, request.Name, request.Input)
+		if appliesState && !queued && !deduplicated {
+			core.Compacting = true
+		}
+		return nil
+	}); err != nil {
+		return responseFailure(nil, command, err.Error(), nil)
 	}
-	w.unlockCore()
 	receipt := struct {
 		Started      bool   `json:"started"`
 		Queued       bool   `json:"queued"`
@@ -278,9 +288,14 @@ func (w *Worker) StartWorkflow(payload json.RawMessage) DaemonResponse {
 		if err := w.requestAbort(false); err != nil {
 			runs.Fail(runID, err.Error())
 			if appliesState && !queued {
-				w.lockCore()
-				w.Core.Compacting = false
-				w.unlockCore()
+				if resetErr := loop.Do(context.Background(), func(core *SessionCore) error {
+					if core != nil && core.Generation == session {
+						core.Compacting = false
+					}
+					return nil
+				}); resetErr != nil {
+					return responseFailure(nil, command, errors.Join(err, resetErr).Error(), nil)
+				}
 			}
 			return responseFailure(nil, command, err.Error(), nil)
 		}
@@ -318,14 +333,22 @@ func (t workflowTask) complete(value any, runErr error) {
 	w := t.w
 	w.replacementGate.Lock()
 	defer w.replacementGate.Unlock()
+	loop, release := w.acquireSessionLoop()
+	defer release()
 	var output json.RawMessage
 	if runErr == nil {
 		output, runErr = json.Marshal(value)
 	}
-	w.lockCore()
-	if w.Core.Generation != t.session || w.Core.ShutdownRequested {
-		w.unlockCore()
-		t.runs.Fail(t.runID, "target session changed or closed while workflow was running")
+	valid := func(session *SessionCore) bool {
+		return session != nil && session.Generation == t.session && !session.ShutdownRequested
+	}
+	if err := loop.Do(context.Background(), func(session *SessionCore) error {
+		if !valid(session) {
+			return errors.New("target session changed or closed while workflow was running")
+		}
+		return nil
+	}); err != nil {
+		t.runs.Fail(t.runID, err.Error())
 		return
 	}
 	memoryBackup := ""
@@ -344,74 +367,91 @@ func (t workflowTask) complete(value any, runErr error) {
 		}
 	}
 	description := describeWorkflowResult(t.name, output, runErr, t.contextField, memoryBackup)
-	if runErr == nil && description.Summary != nil {
-		store := w.Core.Store
-		rebuilder, canRebuild := w.Engine.(branchContextRebuilder)
-		if store == nil {
+	var rebuilder branchContextRebuilder
+	var entries []types.FileEntry
+	if err := loop.Do(context.Background(), func(session *SessionCore) error {
+		if !valid(session) {
+			return errors.New("target session changed or closed while workflow was running")
+		}
+		if runErr != nil || description.Summary == nil {
+			return nil
+		}
+		var canRebuild bool
+		rebuilder, canRebuild = w.Engine.(branchContextRebuilder)
+		if session.Store == nil {
 			runErr = errors.New("context rewrite failed: session is not saved")
-		} else if !canRebuild {
+			return nil
+		}
+		if !canRebuild {
 			runErr = errors.New("context rewrite failed: session context cannot be rebuilt")
+			return nil
+		}
+		var compaction map[string]json.RawMessage
+		if err := json.Unmarshal(workflowContextCompaction(*description.Summary, t.name), &compaction); err != nil {
+			runErr = fmt.Errorf("context rewrite failed: %w", err)
+		} else if _, err := session.Store.PersistEntry("compaction", compaction, NowISO()); err != nil {
+			runErr = fmt.Errorf("persist context rewrite: %w", err)
 		} else {
-			var compaction map[string]json.RawMessage
-			if err := json.Unmarshal(workflowContextCompaction(*description.Summary, t.name), &compaction); err != nil {
-				runErr = fmt.Errorf("context rewrite failed: %w", err)
-			} else if _, err := store.PersistEntry("compaction", compaction, NowISO()); err != nil {
-				runErr = fmt.Errorf("persist context rewrite: %w", err)
-			} else {
-				entries := store.BranchFileEntries()
-				w.unlockCore()
-				err := rebuilder.RebuildSessionContext(entries, core.GoalBranchReloadSameTimeline)
-				w.lockCore()
-				if w.Core.Generation != t.session || w.Core.ShutdownRequested {
-					w.unlockCore()
-					t.runs.Fail(t.runID, "target session changed or closed while workflow was running")
-					return
+			entries = session.Store.BranchFileEntries()
+		}
+		return nil
+	}); err != nil {
+		t.runs.Fail(t.runID, err.Error())
+		return
+	}
+	if entries != nil {
+		if err := rebuilder.RebuildSessionContext(entries, core.GoalBranchReloadSameTimeline); err != nil {
+			runErr = fmt.Errorf("rebuild context after rewrite: %w", err)
+		}
+	}
+	queued := false
+	if err := loop.Do(context.Background(), func(session *SessionCore) error {
+		if !valid(session) {
+			return errors.New("target session changed or closed while workflow was running")
+		}
+		description = describeWorkflowResult(t.name, output, runErr, t.contextField, memoryBackup)
+		row := map[string]any{"role": "custom", "customType": types.SessionSlashCommandResultCustomType, "content": description.Text, "display": true, "timestamp": uint64(time.Now().UnixMilli()), "details": description.Details}
+		persisted := true
+		if store := session.Store; store != nil {
+			fields := make(map[string]json.RawMessage, 4)
+			for _, key := range []string{"customType", "content", "display", "details"} {
+				fields[key], _ = json.Marshal(row[key])
+			}
+			if _, err := store.PersistEntry("custom_message", fields, NowISO()); err != nil {
+				runErr = errors.Join(runErr, fmt.Errorf("persist workflow result: %w", err))
+				persisted = false
+			}
+		}
+		if persisted {
+			for _, eventType := range []string{"message_start", "message_end"} {
+				if event, err := json.Marshal(map[string]any{"type": eventType, "message": row}); err == nil {
+					if payload, err := session.SessionEventPayload(event); err == nil && w.Events != nil {
+						w.Events.Send(OutboundFrame{Payload: payload, OutboundType: "session_event"})
+					}
 				}
-				if err != nil {
-					runErr = fmt.Errorf("rebuild context after rewrite: %w", err)
-				}
 			}
 		}
-	}
-	description = describeWorkflowResult(t.name, output, runErr, t.contextField, memoryBackup)
-	row := map[string]any{"role": "custom", "customType": types.SessionSlashCommandResultCustomType, "content": description.Text, "display": true, "timestamp": uint64(time.Now().UnixMilli()), "details": description.Details}
-	if store := w.Core.Store; store != nil {
-		fields := make(map[string]json.RawMessage, 4)
-		for _, key := range []string{"customType", "content", "display", "details"} {
-			fields[key], _ = json.Marshal(row[key])
+
+		if t.appliesState {
+			session.Compacting = false
+			close(w.stateChanged)
+			w.stateChanged = make(chan struct{})
 		}
-		_, _ = store.PersistEntry("custom_message", fields, NowISO())
-	}
-	for _, eventType := range []string{"message_start", "message_end"} {
-		if event, err := json.Marshal(map[string]any{"type": eventType, "message": row}); err == nil {
-			if payload, err := w.Core.SessionEventPayload(event); err == nil && w.Events != nil {
-				w.Events.Send(OutboundFrame{Payload: payload, OutboundType: "session_event"})
-			}
-		}
-	}
-	w.unlockCore()
-	if t.appliesState {
-		w.lockCore()
-		if w.Core.Generation == t.session {
-			w.Core.Compacting = false
-		}
-		w.unlockCore()
-		w.signalStateChanged()
-	}
-	if t.continueTurn && runErr == nil {
-		w.lockCore()
-		queued := w.Core.Generation == t.session && !w.Core.ShutdownRequested
+		queued = t.continueTurn && runErr == nil
 		if queued {
-			w.Core.QueuedInputSuspended = false
-			enqueueWorkflowContinuation(w.Core, t.runID)
+			session.QueuedInputSuspended = false
+			enqueueWorkflowContinuation(session, t.runID)
 		}
-		w.unlockCore()
-		if queued {
-			w.checkpointQueueRecovery(QueueCheckpoint{Admitted: true, Operation: "workflow_continuation"})
-			select {
-			case w.Work <- struct{}{}:
-			default:
-			}
+		return nil
+	}); err != nil {
+		t.runs.Fail(t.runID, err.Error())
+		return
+	}
+	if queued {
+		w.checkpointQueueRecovery(QueueCheckpoint{Admitted: true, Operation: "workflow_continuation"})
+		select {
+		case w.Work <- struct{}{}:
+		default:
 		}
 	}
 	t.runs.Finish(t.runID, output, runErr)
@@ -421,20 +461,35 @@ func (t workflowTask) complete(value any, runErr error) {
 // when the target session changed first.
 func (t workflowTask) awaitIdleAdmission() bool {
 	w := t.w
+	loop, release := w.acquireSessionLoop()
+	defer release()
 	for {
-		w.lockCore()
-		if w.Core.Generation != t.session || w.Core.ShutdownRequested {
-			w.unlockCore()
+		var admitted, changedSession bool
+		var changed <-chan struct{}
+		err := loop.Do(context.Background(), func(core *SessionCore) error {
+			if core == nil || core.Generation != t.session || core.ShutdownRequested {
+				changedSession = true
+				return nil
+			}
+			if !core.Busy && !core.Compacting {
+				core.Compacting = true
+				admitted = true
+				return nil
+			}
+			changed = w.stateChanged
+			return nil
+		})
+		if err != nil {
+			t.runs.Fail(t.runID, err.Error())
+			return false
+		}
+		if changedSession {
 			t.runs.Fail(t.runID, "target session changed before workflow admission")
 			return false
 		}
-		if !w.Core.Busy && !w.Core.Compacting {
-			w.Core.Compacting = true
-			w.unlockCore()
+		if admitted {
 			return true
 		}
-		changed := w.stateChanged
-		w.unlockCore()
 		<-changed
 	}
 }
