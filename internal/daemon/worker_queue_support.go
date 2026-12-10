@@ -144,21 +144,31 @@ func (w *Worker) admitAutonomousFollowUp(generation uint64, text string, valid f
 	if err := w.lockEngineAdmission(generation); err != nil {
 		return err
 	}
-	if valid != nil && !valid() {
-		w.recoveryMu.Unlock()
-		return errAutonomousEpochChanged
-	}
-	w.lockCore()
-	item := QueuedItem{Message: text, Priority: PriorityBackground, QueueKey: inboxStringPtr(AutonomousQueueKey), Policy: TurnInjected}
-	if _, err := w.acceptQueueInputLocked(&item, LaneFollowUp); err != nil {
-		w.unlockCore()
-		w.recoveryMu.Unlock()
-		return fmt.Errorf("persist autonomous continuation: %w", err)
-	}
-	w.Core.setQueue(LaneFollowUp, append(w.Core.followUpItems(), item))
-	hasMailbox := w.mailbox != nil
-	w.unlockCore()
+	loop, release := w.acquireSessionLoop()
+	var hasMailbox bool
+	err := loop.Do(context.Background(), func(session *SessionCore) error {
+		if session == nil {
+			return fmt.Errorf("session core is unavailable")
+		}
+		if err := w.checkEngineAdmissionGeneration(generation); err != nil {
+			return err
+		}
+		if valid != nil && !valid() {
+			return errAutonomousEpochChanged
+		}
+		item := QueuedItem{Message: text, Priority: PriorityBackground, QueueKey: inboxStringPtr(AutonomousQueueKey), Policy: TurnInjected}
+		if _, err := w.acceptQueueInputLocked(&item, LaneFollowUp); err != nil {
+			return fmt.Errorf("persist autonomous continuation: %w", err)
+		}
+		session.setQueue(LaneFollowUp, append(session.followUpItems(), item))
+		hasMailbox = w.mailbox != nil
+		return nil
+	})
+	release()
 	w.recoveryMu.Unlock()
+	if err != nil {
+		return err
+	}
 	if !hasMailbox {
 		if err := w.checkpointQueueRecovery(QueueCheckpoint{Admitted: true, Operation: "follow_up_queued"}); err != nil {
 			return err
