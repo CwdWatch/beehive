@@ -216,7 +216,7 @@ func (i *Inner) resolveExecution(execution *activeExecution, clearActive bool) {
 			}
 			doneFields, _ = json.Marshal(fields)
 		}
-		execResult := ExecuteResult{Status: status, Stdout: stdout, Stderr: stderr, Result: resultText, Diffs: nonEmptyDiffs(buffers.diffs), Attachments: nonEmptyAttachments(buffers.attachments), SentAgentMessages: nonEmptyAgentMessages(buffers.sentAgentMessages), BashCommands: buffers.bashCommands, TranscriptReads: nonEmptyRawMessages(buffers.transcriptReads), ReleaseToolOutputs: release, ContextNote: contextNote, BackgroundOutput: nonEmptyString(background), EndedTurn: buffers.endedTurn, Error: buffers.error, DurationMS: uint64Ptr(uint64(time.Since(execution.started).Milliseconds())), TimedOutAfterMS: timedOut}
+		execResult := ExecuteResult{Status: status, Stdout: stdout, Stderr: stderr, Result: resultText, Diffs: nonEmptySlice(buffers.diffs), Attachments: nonEmptySlice(buffers.attachments), SentAgentMessages: nonEmptySlice(buffers.sentAgentMessages), BashCommands: buffers.bashCommands, TranscriptReads: nonEmptySlice(buffers.transcriptReads), ReleaseToolOutputs: release, ContextNote: contextNote, BackgroundOutput: nonEmptyString(background), EndedTurn: buffers.endedTurn, Error: buffers.error, DurationMS: uint64Ptr(uint64(time.Since(execution.started).Milliseconds())), TimedOutAfterMS: timedOut}
 		buffers.diffs = nil
 		buffers.attachments = nil
 		buffers.sentAgentMessages = nil
@@ -247,25 +247,7 @@ func (i *Inner) resolveExecution(execution *activeExecution, clearActive bool) {
 		i.notifyActiveExecutionIdle()
 	}
 }
-func nonEmptyDiffs(v []KernelDiffDisplay) []KernelDiffDisplay {
-	if len(v) == 0 {
-		return nil
-	}
-	return v
-}
-func nonEmptyAttachments(v []KernelAttachment) []KernelAttachment {
-	if len(v) == 0 {
-		return nil
-	}
-	return v
-}
-func nonEmptyAgentMessages(v []KernelSentAgentMessage) []KernelSentAgentMessage {
-	if len(v) == 0 {
-		return nil
-	}
-	return v
-}
-func nonEmptyRawMessages(v []json.RawMessage) []json.RawMessage {
+func nonEmptySlice[T any](v []T) []T {
 	if len(v) == 0 {
 		return nil
 	}
