@@ -212,21 +212,24 @@ func (w *Worker) AbortBranchSummary() {
 // HandleGetSessionTree returns all stored nodes and the current leaf.
 func (w *Worker) HandleGetSessionTree() DaemonResponse {
 	const command = "get_session_tree"
-	w.lockCore()
-	if w.Core == nil || w.Core.Store == nil {
-		w.unlockCore()
+	snapshot := w.coreSnapshot()
+	if snapshot.storeSlot == nil {
 		return responseFailure(nil, command, "Session is still initializing", nil)
 	}
-	store := w.Core.Store
-	leaf := store.ActiveLeafID()
-	if _, windowed := store.windowView(); !windowed {
-		nodes := store.FlatTree()
-		w.unlockCore()
-		return responseSuccess(nil, command, map[string]any{"flatNodes": nodes, "leafId": leaf})
+	store := snapshot.storeSlot.Load()
+	if store == nil {
+		return responseFailure(nil, command, "Session is still initializing", nil)
 	}
-	path := store.Path
-	w.unlockCore()
-	nodes, err := StreamFlatTree(path)
+	var leaf *string
+	if store.HasActiveLeaf {
+		value := store.ActiveLeafID
+		leaf = &value
+	}
+	if !store.windowed {
+		view := &SessionFile{Entries: store.entries}
+		return responseSuccess(nil, command, map[string]any{"flatNodes": view.FlatTree(), "leafId": leaf})
+	}
+	nodes, err := StreamFlatTree(store.Path)
 	if err != nil {
 		return responseFailure(nil, command, err.Error(), nil)
 	}
@@ -236,20 +239,19 @@ func (w *Worker) HandleGetSessionTree() DaemonResponse {
 // HandleGetUserMessagesForForking returns user messages with textual content.
 func (w *Worker) HandleGetUserMessagesForForking() DaemonResponse {
 	const command = "get_user_messages_for_forking"
-	w.lockCore()
-	if w.Core == nil || w.Core.Store == nil {
-		w.unlockCore()
+	snapshot := w.coreSnapshot()
+	if snapshot.storeSlot == nil {
 		return responseFailure(nil, command, "Session is still initializing", nil)
 	}
-	store := w.Core.Store
-	if _, windowed := store.windowView(); !windowed {
-		messages := store.UserMessagesForForking()
-		w.unlockCore()
-		return responseSuccess(nil, command, map[string]any{"messages": messages})
+	store := snapshot.storeSlot.Load()
+	if store == nil {
+		return responseFailure(nil, command, "Session is still initializing", nil)
 	}
-	path := store.Path
-	w.unlockCore()
-	messages, err := StreamUserMessages(path)
+	if !store.windowed {
+		view := &SessionFile{Entries: store.entries}
+		return responseSuccess(nil, command, map[string]any{"messages": view.UserMessagesForForking()})
+	}
+	messages, err := StreamUserMessages(store.Path)
 	if err != nil {
 		return responseFailure(nil, command, err.Error(), nil)
 	}
@@ -258,35 +260,35 @@ func (w *Worker) HandleGetUserMessagesForForking() DaemonResponse {
 
 // hydrateBranchHistory makes older entry IDs addressable without changing the selected branch.
 func (w *Worker) hydrateBranchHistory() error {
-	w.lockCore()
-	if w.Core == nil || w.Core.Store == nil {
-		w.unlockCore()
+	snapshot := w.coreSnapshot()
+	if snapshot.storeSlot == nil {
 		return nil
 	}
-	store := w.Core.Store
-	path := store.Path
-	_, windowed := store.windowView()
-	w.unlockCore()
-	if !windowed {
+	view := snapshot.storeSlot.Load()
+	if view == nil || !view.windowed {
 		return nil
 	}
+	path := view.Path
 	full, err := OpenSessionFile(path)
 	if err != nil {
 		return err
 	}
-	w.lockCore()
-	defer w.unlockCore()
-	if w.Core.Store != store || store.Path != path {
-		return fmt.Errorf("Session changed while reading history")
-	}
-	window, windowed := store.windowView()
-	if !windowed {
+	loop, release := w.acquireSessionLoop()
+	defer release()
+	return loop.Do(context.Background(), func(session *SessionCore) error {
+		if session == nil || session.Store == nil || &session.Store.published != snapshot.storeSlot || session.Store.Path != path {
+			return fmt.Errorf("Session changed while reading history")
+		}
+		store := session.Store
+		window, windowed := store.windowView()
+		if !windowed {
+			return nil
+		}
+		full.mergeWindowTail(store.Entries[window.LoadedEntries:])
+		store.Entries, store.byID, store.chain = full.Entries, full.byID, full.chain
+		store.ClearWindowView()
 		return nil
-	}
-	full.mergeWindowTail(store.Entries[window.LoadedEntries:])
-	store.Entries, store.byID, store.chain = full.Entries, full.byID, full.chain
-	store.ClearWindowView()
-	return nil
+	})
 }
 
 // HandleSetSessionEntryLabel persists a label update on an existing transcript entry.
@@ -301,12 +303,16 @@ func (w *Worker) HandleSetSessionEntryLabel(payload json.RawMessage) DaemonRespo
 	if err := w.hydrateBranchHistory(); err != nil {
 		return responseFailure(nil, "set_session_entry_label", err.Error(), nil)
 	}
-	w.lockCore()
-	defer w.unlockCore()
-	if w.Core == nil || w.Core.Store == nil {
-		return responseFailure(nil, "set_session_entry_label", "Session is still initializing", nil)
-	}
-	if _, err := w.Core.Store.AppendLabelChange(request.EntryID, request.Label); err != nil {
+	loop, release := w.acquireSessionLoop()
+	defer release()
+	err := loop.Do(context.Background(), func(session *SessionCore) error {
+		if session == nil || session.Store == nil {
+			return fmt.Errorf("Session is still initializing")
+		}
+		_, err := session.Store.AppendLabelChange(request.EntryID, request.Label)
+		return err
+	})
+	if err != nil {
 		return responseFailure(nil, "set_session_entry_label", err.Error(), nil)
 	}
 	return responseSuccess(nil, "set_session_entry_label", nil)
@@ -320,7 +326,7 @@ type branchContextRebuilder interface {
 }
 
 // HandleNavigateTree moves the durable leaf, optionally summarizing the abandoned branch.
-func (w *Worker) HandleNavigateTree(ctx context.Context, payload json.RawMessage) DaemonResponse {
+func (w *Worker) HandleNavigateTree(ctx context.Context, payload json.RawMessage) (response DaemonResponse) {
 	var request struct {
 		TargetID            string  `json:"targetId"`
 		Summarize           bool    `json:"summarize"`
@@ -334,50 +340,67 @@ func (w *Worker) HandleNavigateTree(ctx context.Context, payload json.RawMessage
 	if err := w.hydrateBranchHistory(); err != nil {
 		return responseFailure(nil, "navigate_tree", err.Error(), nil)
 	}
-	w.lockCore()
-	if w.Core == nil || w.Core.Store == nil {
-		w.unlockCore()
-		return responseFailure(nil, "navigate_tree", "Session is still initializing", nil)
+	loop, release := w.acquireSessionLoop()
+	defer release()
+	var store *SessionFile
+	var target SessionStoreEntry
+	var oldLeaf, sessionID string
+	var wasSuspended, busy, unchanged bool
+	err := loop.Do(ctx, func(session *SessionCore) error {
+		if session == nil || session.Store == nil {
+			return fmt.Errorf("Session is still initializing")
+		}
+		store = session.Store
+		var ok bool
+		target, ok = store.Entry(request.TargetID)
+		if !ok {
+			return fmt.Errorf("Entry %s not found", request.TargetID)
+		}
+		oldLeaf, sessionID = store.LeafID, store.Header.ID
+		if leaf := store.ActiveLeafID(); leaf != nil && *leaf == request.TargetID {
+			unchanged = true
+			return nil
+		}
+		wasSuspended = session.QueuedInputSuspended
+		session.QueuedInputSuspended = true
+		busy = session.Busy
+		if busy {
+			session.AbortRequested, session.TurnCancelled, session.SuppressAbortedRow = true, true, true
+		}
+		return nil
+	})
+	if err != nil {
+		return responseFailure(nil, "navigate_tree", err.Error(), nil)
 	}
-	store := w.Core.Store
-	target, ok := store.Entry(request.TargetID)
-	if !ok {
-		w.unlockCore()
-		return responseFailure(nil, "navigate_tree", fmt.Sprintf("Entry %s not found", request.TargetID), nil)
-	}
-	oldLeaf := store.LeafID
-	sessionID := store.Header.ID
-	if leaf := store.ActiveLeafID(); leaf != nil && *leaf == request.TargetID {
-		w.unlockCore()
+	if unchanged {
 		return responseSuccess(nil, "navigate_tree", map[string]any{"cancelled": false})
 	}
-	wasSuspended := w.Core.QueuedInputSuspended
-	w.Core.QueuedInputSuspended = true
-	w.unlockCore()
 	defer func() {
-		w.lockCore()
-		w.Core.QueuedInputSuspended = wasSuspended
-		w.unlockCore()
+		if err := loop.Do(context.Background(), func(session *SessionCore) error {
+			if session != nil && session.Store == store {
+				session.QueuedInputSuspended = wasSuspended
+			}
+			return nil
+		}); err != nil {
+			response = responseFailure(nil, "navigate_tree", fmt.Sprintf("Could not restore queued input: %v", err), nil)
+		}
 		w.signalStateChanged()
 	}()
-	// Interrupt and settle the current turn before changing the branch.
-	w.lockCore()
-	busy := w.Core.Busy
-	if busy {
-		w.Core.AbortRequested = true
-		w.Core.TurnCancelled = true
-		w.Core.SuppressAbortedRow = true
-	}
-	w.unlockCore()
 	if busy {
 		w.Engine.AbortInFlightTurn()
 	}
 	if err := w.WaitForIdle(ctx); err != nil {
 		return responseFailure(nil, "navigate_tree", err.Error(), nil)
 	}
-	w.lockCore()
-	w.Core.SuppressAbortedRow = false
-	w.unlockCore()
+	if err := loop.Do(context.Background(), func(session *SessionCore) error {
+		if session == nil || session.Store != store {
+			return fmt.Errorf("Session changed during navigation")
+		}
+		session.SuppressAbortedRow = false
+		return nil
+	}); err != nil {
+		return responseFailure(nil, "navigate_tree", err.Error(), nil)
+	}
 
 	newLeaf, editorText := SessionNavigationPoint(target)
 	var pending *BranchSummaryResult
@@ -432,45 +455,48 @@ func (w *Worker) HandleNavigateTree(ctx context.Context, payload json.RawMessage
 			}
 		}
 	}
-	w.lockCore()
-	store = w.Core.Store
-	if store == nil {
-		w.unlockCore()
-		return responseFailure(nil, "navigate_tree", "Session is still initializing", nil)
-	}
 	var summaryEntry *json.RawMessage
-	if pending != nil {
-		id, err := store.AppendBranchSummary(newLeaf, pending.Summary, pending.Details, pending.FromHook, pending.Usage, pending.Provider, pending.ModelID)
-		if err != nil {
-			w.unlockCore()
-			return responseFailure(nil, "navigate_tree", err.Error(), nil)
+	var branch []types.FileEntry
+	err = loop.Do(context.Background(), func(session *SessionCore) error {
+		if session == nil || session.Store == nil {
+			return fmt.Errorf("Session is still initializing")
 		}
-		if request.Label != nil {
-			if _, err := store.AppendLabelChange(id, request.Label); err != nil {
-				w.unlockCore()
-				return responseFailure(nil, "navigate_tree", err.Error(), nil)
+		if session.Store != store {
+			return fmt.Errorf("Session changed during navigation")
+		}
+		if pending != nil {
+			id, err := store.AppendBranchSummary(newLeaf, pending.Summary, pending.Details, pending.FromHook, pending.Usage, pending.Provider, pending.ModelID)
+			if err != nil {
+				return err
+			}
+			if request.Label != nil {
+				if _, err := store.AppendLabelChange(id, request.Label); err != nil {
+					return err
+				}
+			}
+			if entry, exists := store.Entry(id); exists {
+				raw := EntryJSON(entry)
+				summaryEntry = &raw
+			}
+		} else {
+			if err := store.BranchTo(newLeaf); err != nil {
+				return err
+			}
+			if request.Label != nil {
+				if _, err := store.AppendLabelChange(request.TargetID, request.Label); err != nil {
+					return err
+				}
 			}
 		}
-		if entry, exists := store.Entry(id); exists {
-			raw := EntryJSON(entry)
-			summaryEntry = &raw
-		}
-	} else {
-		if err := store.BranchTo(newLeaf); err != nil {
-			w.unlockCore()
-			return responseFailure(nil, "navigate_tree", err.Error(), nil)
-		}
-		if request.Label != nil {
-			if _, err := store.AppendLabelChange(request.TargetID, request.Label); err != nil {
-				w.unlockCore()
-				return responseFailure(nil, "navigate_tree", err.Error(), nil)
-			}
-		}
+		branch = store.BranchFileEntries()
+		activeMS, epoch := store.CompactionClockState()
+		session.RestoreCompactionClock(activeMS, epoch)
+		return nil
+	})
+	if err != nil {
+		return responseFailure(nil, "navigate_tree", err.Error(), nil)
 	}
-	branch := store.BranchFileEntries()
-	activeMS, epoch := store.CompactionClockState()
-	w.Core.RestoreCompactionClock(activeMS, epoch)
-	w.unlockCore()
+
 	if rebuilder, ok := w.Engine.(branchContextRebuilder); ok {
 		reload := core.GoalBranchReloadFaithfulBranch
 		if pending != nil {

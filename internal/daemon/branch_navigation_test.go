@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
 	"time"
@@ -12,6 +13,145 @@ import (
 	"github.com/csmoke66/beehive/internal/core"
 	"github.com/csmoke66/beehive/internal/types"
 )
+
+func TestBranchReadPathsDoNotWaitForWorkerCoreLock(t *testing.T) {
+	store := NewSessionFile(t.TempDir(), nil, 0)
+	store.AppendMessage(json.RawMessage(`{"role":"user","content":"hello"}`), "2026-01-01T00:00:00.000Z")
+	w := NewWorker(WorkerConfig{}, nil)
+	w.lockCore()
+	w.Core.Store = store
+	w.unlockCore()
+	type results struct{ tree, users DaemonResponse }
+	want := results{w.HandleGetSessionTree(), w.HandleGetUserMessagesForForking()}
+	if !want.tree.Success || !want.users.Success {
+		t.Fatalf("baseline read: %+v", want)
+	}
+	done := make(chan results, 1)
+	w.Mu.Lock()
+	go func() { done <- results{w.HandleGetSessionTree(), w.HandleGetUserMessagesForForking()} }()
+	var got results
+	var ready bool
+	select {
+	case got = <-done:
+		ready = true
+	case <-time.After(2 * time.Second):
+	}
+	w.Mu.Unlock()
+	if !ready {
+		<-done
+		t.Fatal("branch readers waited for the worker core lock")
+	}
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("branch reads = %+v, want %+v", got, want)
+	}
+	leaf := got.tree.Data.(map[string]any)["leafId"].(*string)
+	original := *leaf
+	*leaf = "changed"
+	nextLeaf := w.HandleGetSessionTree().Data.(map[string]any)["leafId"].(*string)
+	if *nextLeaf != original {
+		t.Fatal("branch response aliases the published leaf")
+	}
+}
+
+func TestNavigateTreeWaitsForSessionLoop(t *testing.T) {
+	store := NewSessionFile(t.TempDir(), nil, 0)
+	target := store.AppendMessage(json.RawMessage(`{"role":"user","content":"first"}`), "2026-01-01T00:00:00.000Z")
+	store.AppendMessage(json.RawMessage(`{"role":"user","content":"second"}`), "2026-01-01T00:00:01.000Z")
+	w := NewWorker(WorkerConfig{}, nil)
+	w.lockCore()
+	w.Core.Store = store
+	w.unlockCore()
+	ctx, cancel := context.WithCancel(context.Background())
+	loop := newSessionLoop(ctx, w.Core)
+	w.sessionMu.Lock()
+	w.sessionLoop, w.sessionRefs = loop, 1
+	w.sessionMu.Unlock()
+	entered, unblock := make(chan struct{}), make(chan struct{})
+	barrier := make(chan error, 1)
+	go func() {
+		barrier <- loop.Do(context.Background(), func(*SessionCore) error { close(entered); <-unblock; return nil })
+	}()
+	<-entered
+	payload, _ := json.Marshal(map[string]string{"targetId": target})
+	done := make(chan DaemonResponse, 1)
+	go func() { done <- w.HandleNavigateTree(context.Background(), payload) }()
+	var early bool
+	var response DaemonResponse
+	select {
+	case response = <-done:
+		early = true
+	case <-time.After(200 * time.Millisecond):
+	}
+	close(unblock)
+	if err := <-barrier; err != nil {
+		t.Fatal(err)
+	}
+	if !early {
+		response = <-done
+	}
+	cancel()
+	<-loop.stopped
+	if early {
+		t.Fatal("navigation bypassed the session loop")
+	}
+	if !response.Success {
+		t.Fatalf("navigation failed: %v", responseError(response))
+	}
+}
+
+type blockedBranchSummaryEngine struct {
+	SessionEngine
+	entered chan struct{}
+}
+
+func (e *blockedBranchSummaryEngine) RunBranchSummary(ctx context.Context, _ BranchSummaryRequest) BranchSummaryOutcome {
+	close(e.entered)
+	<-ctx.Done()
+	return BranchSummaryOutcome{Kind: "aborted"}
+}
+
+func TestBranchSummaryDoesNotBlockSessionLoop(t *testing.T) {
+	store := NewSessionFile(t.TempDir(), nil, 0)
+	target := store.AppendMessage(json.RawMessage(`{"role":"user","content":"first"}`), "2026-01-01T00:00:00.000Z")
+	store.AppendMessage(json.RawMessage(`{"role":"user","content":"second"}`), "2026-01-01T00:00:01.000Z")
+	engine := &blockedBranchSummaryEngine{entered: make(chan struct{})}
+	w := NewWorker(WorkerConfig{}, engine)
+	w.lockCore()
+	w.Core.Store = store
+	w.unlockCore()
+	payload, _ := json.Marshal(map[string]any{"targetId": target, "summarize": true})
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	done := make(chan DaemonResponse, 1)
+	go func() { done <- w.HandleNavigateTree(ctx, payload) }()
+	select {
+	case <-engine.entered:
+	case <-time.After(2 * time.Second):
+		t.Fatal("branch summary did not start")
+	}
+	loop, release := w.acquireSessionLoop()
+	checked := make(chan error, 1)
+	go func() { checked <- loop.Do(context.Background(), func(*SessionCore) error { return nil }) }()
+	var early bool
+	var err error
+	select {
+	case err = <-checked:
+		early = true
+	case <-time.After(2 * time.Second):
+	}
+	cancel()
+	response := <-done
+	if !early {
+		err = <-checked
+	}
+	release()
+	if !early {
+		t.Fatal("branch summary blocked the session loop")
+	}
+	if err != nil || !response.Success {
+		t.Fatalf("summary: loop=%v, response=%v", err, responseError(response))
+	}
+}
 
 func TestNavigateEmptyAnchorAfterClearingLeaf(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "history.jsonl")
@@ -235,7 +375,9 @@ func TestBranchSelectorsStreamEarlierWindowedEntries(t *testing.T) {
 	store.SetWindowView(SessionWindowView{LoadedEntries: 1, RetainedIDs: map[string]bool{latest: true}})
 	t.Cleanup(store.ClearWindowView)
 	worker := NewWorker(WorkerConfig{}, nil)
+	worker.lockCore()
 	worker.Core.Store = store
+	worker.unlockCore()
 	for key, response := range map[string]DaemonResponse{
 		"flatNodes": worker.HandleGetSessionTree(),
 		"messages":  worker.HandleGetUserMessagesForForking(),
@@ -271,7 +413,9 @@ func TestBranchCommandsAddressEarlierWindowedEntries(t *testing.T) {
 			window.SetWindowView(SessionWindowView{LoadedEntries: 1, RetainedIDs: map[string]bool{later: true}})
 			t.Cleanup(window.ClearWindowView)
 			worker := NewWorker(WorkerConfig{}, nil)
+			worker.lockCore()
 			worker.Core.Store = window
+			worker.unlockCore()
 			var response DaemonResponse
 			switch command {
 			case "navigate":
