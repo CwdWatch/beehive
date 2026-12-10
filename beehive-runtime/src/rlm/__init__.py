@@ -60,7 +60,7 @@ class RLMSubagentActivity:
 class RLMSubagent:
     """One direct child row: `status` is `running` | `completed` | `error` |
     `cancelled` (a cancelled child keeps its status verbatim in the
-    registry row, the TS-era semantics)."""
+    registry row)."""
 
     rlm_child_id: str
     active_session_id: str | None
@@ -252,7 +252,7 @@ async def host_request(request_type: str, payload: dict[str, Any] | None = None)
     """Send a typed request to the Beehive host and await its reply.
 
     This is the kernel side of the generic host bridge: Python skills call
-    ``await host_request("<type>", {...})`` and the TypeScript host dispatches
+    ``await host_request("<type>", {...})`` and the Beehive host dispatches
     on the type. Raises RuntimeError when the host reports an error or when no
     handler for the type is registered in this session.
     """

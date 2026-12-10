@@ -1,6 +1,6 @@
 """Beehive goal skill: manage the persistent thread goal from the kernel.
 
-All goal state lives in the TypeScript host; these functions are thin typed
+All goal state lives in the Beehive host; these functions are thin typed
 wrappers over the generic host bridge (`rlm.host_request`). They only work
 inside the Beehive Python kernel.
 """

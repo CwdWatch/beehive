@@ -1,6 +1,6 @@
 """Beehive RLM heartbeat skill: internal recurring session checks.
 
-All heartbeat state lives in the TypeScript host; these functions are thin
+All heartbeat state lives in the Beehive host; these functions are thin
 typed wrappers over the generic host bridge (`rlm.host_request`). They only
 work inside the Beehive Python kernel.
 """

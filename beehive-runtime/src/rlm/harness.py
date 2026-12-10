@@ -4,7 +4,7 @@ The state model is intentionally small: it records prompt notes, memory,
 skills, subagent specs, and refinement events in the session-local harness
 store by default; pass ``group_=True`` for the store shared by every session in the
 session's group, or ``global_=True`` for the cross-session global store.
-Execution still belongs to Beehive's TypeScript host and the existing
+Execution belongs to the Beehive host and the existing
 ``rlm.spawn`` recursion bridge.
 """
 
