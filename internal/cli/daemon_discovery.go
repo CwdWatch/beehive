@@ -249,9 +249,6 @@ func DiscoverDaemons(root DaemonStateRoot) []DaemonInfo {
 	return discoverDaemonsWithApp(root, runtime.GOOS == "windows", AppName)
 }
 func discoverDaemons(root DaemonStateRoot) []DaemonInfo { return DiscoverDaemons(root) }
-func discoverDaemonsWith(root DaemonStateRoot, namedPipes bool) []DaemonInfo {
-	return discoverDaemonsWithApp(root, namedPipes, AppName)
-}
 func discoverDaemonsWithApp(root DaemonStateRoot, namedPipes bool, app string) []DaemonInfo {
 	processBySocket := make(map[string]DiscoveredDaemonProcess)
 	for _, p := range scanListeningDaemonsApp(root, app) {

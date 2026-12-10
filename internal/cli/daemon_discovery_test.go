@@ -63,7 +63,7 @@ func TestDiscoveryReportsOrphanSocketInFixtureRoot(t *testing.T) {
 }
 func TestNamedPipeDiscoveryDoesNotReportAbsentEndpoint(t *testing.T) {
 	root := fixtureDaemonRoot(t.TempDir())
-	if got := discoverDaemonsWith(root, true); len(got) != 0 {
+	if got := discoverDaemonsWithApp(root, true, AppName); len(got) != 0 {
 		t.Fatalf("unexpected endpoint: %#v", got)
 	}
 }
