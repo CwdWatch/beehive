@@ -2203,6 +2203,13 @@ print("PYGOAL" + "SUCCESS")
 			t.Fatal("cancelled bash result was not saved in the old session")
 		}
 	})
+	run("goals-restart", "ACP server settings through worker commands", func(t *testing.T) {
+		f.t = t
+		session := create("acp-settings", nil)
+		active := id(session)
+		f.command(map[string]any{"type": "replace_acp_mcp_servers", "activeSessionId": active, "ownerId": "owner", "servers": []any{map[string]any{"type": "stdio", "name": "fixture", "command": "cat"}}})
+		f.command(map[string]any{"type": "replace_acp_mcp_servers", "activeSessionId": active, "ownerId": "owner", "servers": []any{}})
+	})
 	run("goals-restart", "goal waits for child", func(t *testing.T) {
 		f.t = t
 		defer releaseGoal.Do(func() { close(releaseGoalChild) })

@@ -4,9 +4,78 @@ import (
 	"context"
 	"encoding/json"
 	"testing"
+	"time"
 
 	"github.com/csmoke66/beehive/internal/core"
 )
+
+func TestACPBusyCheckDoesNotWaitForWorkerLock(t *testing.T) {
+	worker := NewWorker(WorkerConfig{}, nil)
+	worker.lockCore()
+	worker.Core.Busy = true
+	worker.unlockCore()
+	worker.lockCore()
+	done := make(chan DaemonResponse, 1)
+	go func() {
+		done <- worker.HandleReplaceAcpMcpServers(json.RawMessage(`{"ownerId":"owner","servers":[{"type":"stdio","name":"x","command":"cat"}]}`))
+	}()
+	var early bool
+	var response DaemonResponse
+	select {
+	case response = <-done:
+		early = true
+	case <-time.After(200 * time.Millisecond):
+	}
+	worker.unlockCore()
+	if !early {
+		response = <-done
+	}
+	if !early {
+		t.Fatal("ACP busy check waited for worker lock")
+	}
+	if response.Success {
+		t.Fatal("busy server replacement succeeded")
+	}
+}
+
+func TestACPFallbackManagerWaitsForSessionLoop(t *testing.T) {
+	worker := NewWorker(WorkerConfig{}, nil)
+	ctx, cancel := context.WithCancel(context.Background())
+	loop := newSessionLoop(ctx, worker.Core)
+	worker.sessionMu.Lock()
+	worker.sessionLoop, worker.sessionRefs = loop, 1
+	worker.sessionMu.Unlock()
+	entered, unblock := make(chan struct{}), make(chan struct{})
+	barrier := make(chan error, 1)
+	go func() {
+		barrier <- loop.Do(context.Background(), func(*SessionCore) error { close(entered); <-unblock; return nil })
+	}()
+	<-entered
+	done := make(chan *core.MCPManager, 1)
+	go func() { manager, _ := worker.replaceAcpMCPManager(); done <- manager }()
+	var early bool
+	var manager *core.MCPManager
+	select {
+	case manager = <-done:
+		early = true
+	case <-time.After(200 * time.Millisecond):
+	}
+	close(unblock)
+	if err := <-barrier; err != nil {
+		t.Fatal(err)
+	}
+	if !early {
+		manager = <-done
+	}
+	cancel()
+	<-loop.stopped
+	if early {
+		t.Fatal("fallback manager bypassed session loop")
+	}
+	if manager == nil {
+		t.Fatal("fallback manager unavailable")
+	}
+}
 
 type workerKernelBashEngineFake struct {
 	SessionEngine

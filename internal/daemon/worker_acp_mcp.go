@@ -1,23 +1,38 @@
 package daemon
 
 import (
+	"context"
 	"encoding/json"
 
 	"github.com/csmoke66/beehive/internal/core"
 )
 
-func (w *Worker) replaceAcpMCPManager() *core.MCPManager {
+func (w *Worker) replaceAcpMCPManager() (*core.MCPManager, error) {
 	if provider, ok := w.Engine.(mcpManagerProvider); ok {
 		if manager := provider.ACPMCPManager(); manager != nil {
-			return manager
+			return manager, nil
 		}
 	}
-	w.lockCore()
-	defer w.unlockCore()
-	if w.acpMCP == nil {
-		w.acpMCP = core.NewMCPManager(core.MCPManagerOptions{})
+	loop, release := w.acquireSessionLoop()
+	defer release()
+	var manager *core.MCPManager
+	if err := loop.Do(context.Background(), func(*SessionCore) error { manager = w.acpMCP; return nil }); err != nil {
+		return nil, err
 	}
-	return w.acpMCP
+	if manager != nil {
+		return manager, nil
+	}
+	candidate := core.NewMCPManager(core.MCPManagerOptions{})
+	if err := loop.Do(context.Background(), func(*SessionCore) error {
+		if w.acpMCP == nil {
+			w.acpMCP = candidate
+		}
+		manager = w.acpMCP
+		return nil
+	}); err != nil {
+		return nil, err
+	}
+	return manager, nil
 }
 
 // HandleReplaceAcpMcpServers replaces the worker's owner-fenced ACP MCP server set.
@@ -37,14 +52,14 @@ func (w *Worker) HandleReplaceAcpMcpServers(payload json.RawMessage) DaemonRespo
 		}
 	}
 	if len(servers) > 0 {
-		w.lockCore()
-		busy := w.Core != nil && w.Core.Busy
-		w.unlockCore()
-		if busy {
+		if w.coreSnapshot().Busy {
 			return responseFailure(nil, command, "Cannot replace ACP MCP servers while the agent is running", nil)
 		}
 	}
-	manager := w.replaceAcpMCPManager()
+	manager, err := w.replaceAcpMCPManager()
+	if err != nil {
+		return responseFailure(nil, command, err.Error(), nil)
+	}
 	if _, err := manager.ReplaceAcpServers(servers, ownerID); err != nil {
 		if manager.CanReleaseAcpServers(ownerID) {
 			_, _ = manager.ReplaceAcpServers(nil, ownerID)
