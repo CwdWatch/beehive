@@ -24,7 +24,7 @@ func TestWrapSemanticStreamFnAddsHeadersAndFinishesOnResult(t *testing.T) {
 		}
 		return stream, nil
 	})
-	wrappedStream, err := wrapped(context.Background(), agent.Model{ID: "model", Provider: "provider"}, agent.NewLlmContext(), agent.DefaultStreamRequestOptions())
+	wrappedStream, err := wrapped(context.Background(), agent.Model{ID: "model", Provider: "provider"}, agent.LlmContext{Messages: []agent.AgentMessage{}, Tools: []agent.ToolDefinition{}}, agent.StreamRequestOptions{Reasoning: agent.ThinkingOff, Signal: agent.Never()})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -52,7 +52,7 @@ func TestSemanticStreamTerminalEventThenCloseFailsUnresolvedRequest(t *testing.T
 	wrapped := WrapSemanticStreamFn(recorder, func(context.Context, agent.Model, agent.LlmContext, agent.StreamRequestOptions) (agent.ModelStream, error) {
 		return inner, nil
 	})
-	stream, err := wrapped(context.Background(), agent.Model{ID: "model", Provider: "provider"}, agent.NewLlmContext(), agent.DefaultStreamRequestOptions())
+	stream, err := wrapped(context.Background(), agent.Model{ID: "model", Provider: "provider"}, agent.LlmContext{Messages: []agent.AgentMessage{}, Tools: []agent.ToolDefinition{}}, agent.StreamRequestOptions{Reasoning: agent.ThinkingOff, Signal: agent.Never()})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -80,7 +80,7 @@ func TestWrapSemanticStreamFnFailsWhenProviderCallErrors(t *testing.T) {
 	wrapped := WrapSemanticStreamFn(recorder, func(context.Context, agent.Model, agent.LlmContext, agent.StreamRequestOptions) (agent.ModelStream, error) {
 		return nil, wantErr
 	})
-	if _, err := wrapped(context.Background(), agent.Model{ID: "model", Provider: "provider"}, agent.NewLlmContext(), agent.DefaultStreamRequestOptions()); !errors.Is(err, wantErr) {
+	if _, err := wrapped(context.Background(), agent.Model{ID: "model", Provider: "provider"}, agent.LlmContext{Messages: []agent.AgentMessage{}, Tools: []agent.ToolDefinition{}}, agent.StreamRequestOptions{Reasoning: agent.ThinkingOff, Signal: agent.Never()}); !errors.Is(err, wantErr) {
 		t.Fatalf("wrapped error = %v, want %v", err, wantErr)
 	}
 	rows, _, err := ReadSemanticEdgeLedger(path)
@@ -100,9 +100,9 @@ func TestWrapSemanticStreamFnFailsWhenProviderCallErrors(t *testing.T) {
 }
 
 func TestSemanticTurnFingerprintIncludesLastMessageAndTools(t *testing.T) {
-	context := agent.NewLlmContext()
+	context := agent.LlmContext{Messages: []agent.AgentMessage{}, Tools: []agent.ToolDefinition{}}
 	model := agent.Model{ID: "model", Provider: "provider"}
-	options := agent.DefaultStreamRequestOptions()
+	options := agent.StreamRequestOptions{Reasoning: agent.ThinkingOff, Signal: agent.Never()}
 	initial := semanticTurnFingerprint(model, context, options)
 	context.Messages = append(context.Messages, agent.AgentMessage{Role: "user", Content: []byte(`"one"`)})
 	if got := semanticTurnFingerprint(model, context, options); got == initial {

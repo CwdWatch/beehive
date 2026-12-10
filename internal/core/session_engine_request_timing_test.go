@@ -58,7 +58,7 @@ func TestRequestTimingWiresPayloadAndCorrelatesStream(t *testing.T) {
 			{Kind: "start"}, {Kind: "textStart"}, {Kind: "done", Reason: agent.StopReasonStop, Message: &message},
 		}}, nil
 	})
-	stream, err := streamFn(context.Background(), model, llmContext, agent.DefaultStreamRequestOptions())
+	stream, err := streamFn(context.Background(), model, llmContext, agent.StreamRequestOptions{Reasoning: agent.ThinkingOff, Signal: agent.Never()})
 	if err != nil {
 		t.Fatal(err)
 	}

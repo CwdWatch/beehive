@@ -159,7 +159,7 @@ func TestStreamOnceAdaptsOptionsAndHooks(t *testing.T) {
 
 func TestSwitchableStreamFnWithLiveAuthHandlesResolverOutcomes(t *testing.T) {
 	slot := &ProviderTargetSlot{Value: &ProviderTarget{Model: types.Model{Api: "unused"}}}
-	options := agent.DefaultStreamRequestOptions()
+	options := agent.StreamRequestOptions{Reasoning: agent.ThinkingOff, Signal: agent.Never()}
 	_, err := SwitchableStreamFnWithLiveAuth(slot, func(*types.Model) ResolvedRequestAuth {
 		panic("auth resolver failed")
 	})(context.Background(), agent.Model{}, agent.LlmContext{}, options)
@@ -179,7 +179,7 @@ func TestSwitchableStreamFnWithLiveAuthHandlesResolverOutcomes(t *testing.T) {
 
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
-	options = agent.DefaultStreamRequestOptions()
+	options = agent.StreamRequestOptions{Reasoning: agent.ThinkingOff, Signal: agent.Never()}
 	_, err = SwitchableStreamFnWithLiveAuth(slot, func(*types.Model) ResolvedRequestAuth {
 		cancel()
 		return ResolvedRequestAuth{OK: true}
