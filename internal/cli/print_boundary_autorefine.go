@@ -69,7 +69,7 @@ func (b *TurnBoundary) countSettledTurns(engine *core.SessionEngine) {
 	}
 	entries := engine.Session.Entries()
 	if *b.entryBaseline > len(entries) {
-		b.entryBaseline = intPointer(len(entries))
+		b.entryBaseline = new(len(entries))
 		return
 	}
 	for _, entry := range entries[*b.entryBaseline:] {
@@ -87,9 +87,8 @@ func (b *TurnBoundary) countSettledTurns(engine *core.SessionEngine) {
 		}
 		engine.Session.NoteSettledTurnSinceAutoRefineReview()
 	}
-	b.entryBaseline = intPointer(len(entries))
+	b.entryBaseline = new(len(entries))
 }
-func intPointer(v int) *int { return &v }
 func (b *TurnBoundary) consumeCompactAutoRefine(ctx context.Context, engine *core.SessionEngine, model types.Model, apiKey *string, surface refineSurface) {
 	if !engine.Session.CompactAutoRefinePending() {
 		return
