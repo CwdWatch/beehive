@@ -27,7 +27,7 @@ func TestResolveChildCWDAbsolutePath(t *testing.T) {
 
 func TestChildModelInheritanceAfterSetModel(t *testing.T) {
 	children := NewSupervisorChildSessions(nil, "", "", "")
-	children.SetIdentity(ParentIdentityWithDefaultDepth())
+	children.SetIdentity(ParentIdentity{RLMMaxDepth: DefaultRLMMaxDepth})
 	children.SetModel("provider/first")
 	children.SetModel("provider/second")
 	got, err := ResolveChildModelUnchecked(nil, nil, children.Identity().Model, "subagent")

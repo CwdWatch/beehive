@@ -6,9 +6,9 @@ import (
 )
 
 func TestMessageTextJoinsTextBlocks(t *testing.T) {
-	got := MessageText(json.RawMessage(`{"role":"user","content":[{"type":"text","text":"hello "},{"type":"image"},{"type":"text","text":"world"}]}`))
+	got := ContentToText(json.RawMessage(`[{"type":"text","text":"hello "},{"type":"image"},{"type":"text","text":"world"}]`))
 	if got != "hello  world" {
-		t.Fatalf("MessageText()=%q", got)
+		t.Fatalf("ContentToText()=%q", got)
 	}
 }
 

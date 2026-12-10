@@ -49,10 +49,6 @@ type ParentIdentity struct {
 
 const DefaultRLMMaxDepth uint32 = 3
 
-func ParentIdentityWithDefaultDepth() ParentIdentity {
-	return ParentIdentity{RLMMaxDepth: DefaultRLMMaxDepth}
-}
-
 // RLMChildIdentity is the family-addressing snapshot for one child.
 type RLMChildIdentity struct {
 	RLMChildID      string

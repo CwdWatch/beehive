@@ -7,9 +7,6 @@ import (
 
 type AgentMessage = json.RawMessage
 
-func MessageText(message json.RawMessage) string {
-	return ContentToText(rawObject(message)["content"])
-}
 func ContentToText(content json.RawMessage) string {
 	var s string
 	if json.Unmarshal(content, &s) == nil {

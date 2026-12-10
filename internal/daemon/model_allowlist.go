@@ -127,43 +127,6 @@ func LoadModelAllowlist(cwd, agentDir string) DaemonAllowlist {
 	return LoadGlobalModelAllowlist([]byte(*document), nil)
 }
 
-// IntersectModelPolicy applies a closer workflow restriction without widening its parent's policy.
-func IntersectModelPolicy(parent DaemonAllowlist, models []string, exact bool) DaemonAllowlist {
-	if parent.Kind == AllowlistUnreadable {
-		return parent
-	}
-	if models == nil {
-		return parent
-	}
-	if len(models) == 0 {
-		return DaemonAllowlist{Kind: AllowlistSelected, Values: []string{}}
-	}
-	selected := make([]string, 0, len(models))
-	for _, model := range models {
-		model = strings.TrimSpace(model)
-		if model == "" {
-			continue
-		}
-		if parent.Allows(model) {
-			selected = append(selected, model)
-			continue
-		}
-		if !exact && parent.Kind == AllowlistPatterns {
-			// Preserve narrower patterns only when their full selector is still admitted.
-			for _, allowed := range parent.Values {
-				if modelPatternMatches(model, allowed) {
-					selected = append(selected, model)
-					break
-				}
-			}
-		}
-	}
-	if !exact && parent.Kind == AllowlistUnrestricted {
-		return DaemonAllowlist{Kind: AllowlistPatterns, Values: models}
-	}
-	return DaemonAllowlist{Kind: AllowlistSelected, Values: selected}
-}
-
 // AssertModelAllowed returns a typed refusal for selectors outside a readable policy.
 func AssertModelAllowed(allowlist DaemonAllowlist, selector string) error {
 	if allowlist.Kind == AllowlistUnreadable {
