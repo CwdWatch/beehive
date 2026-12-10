@@ -3,7 +3,6 @@ package cli
 import (
 	"fmt"
 	"os"
-	"strings"
 )
 
 func RunShutdown(args []string) int {
@@ -54,4 +53,3 @@ func RunShutdown(args []string) int {
 	}
 	return 0
 }
-func ShutdownReason(reasons []string) string { return strings.Join(reasons, "; ") }
