@@ -1,6 +1,7 @@
 package daemon
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"strconv"
@@ -69,122 +70,142 @@ func (w *Worker) HandleMutateQueuedMessage(payload map[string]any) map[string]an
 }
 
 func (w *Worker) mutateQueueLane(lane Lane, index int, expected string, mutation map[string]any, kind string) (string, bool, error) {
+	generation := w.replacementGeneration.Load()
 	w.recoveryMu.Lock()
-	defer w.recoveryMu.Unlock()
-	w.lockCore()
-	defer w.unlockCore()
-	steering := append([]QueuedItem(nil), w.Core.steeringItems()...)
-	followUp := append([]QueuedItem(nil), w.Core.followUpItems()...)
-	queue := &steering
-	if lane == LaneFollowUp {
-		queue = &followUp
+	if err := w.checkEngineAdmissionGeneration(generation); err != nil {
+		w.recoveryMu.Unlock()
+		return "", false, err
 	}
+	loop, release := w.acquireSessionLoop()
+	var status string
+	var changed bool
 	var done chan TurnSettle
-	if kind == "delete" && index >= 0 && index < len(*queue) {
-		done = (*queue)[index].Done
-		(*queue)[index].Done = nil
-	}
-	status := mutateQueuedLane(queue, index, expected, mutation, kind, QueuedPromptDeleted)
-	if status != "applied" {
-		return status, false, nil
-	}
-	if kind == "replace" {
-		if target, ok := queueWireLane(mutation["lane"]); ok && target != lane {
-			item := (*queue)[index]
-			*queue = append((*queue)[:index], (*queue)[index+1:]...)
-			dest := &steering
-			if target == LaneFollowUp {
-				dest = &followUp
-			}
-			*dest = EnqueuePriority(*dest, item)
+	err := loop.Do(context.Background(), func(session *SessionCore) error {
+		if session == nil {
+			return fmt.Errorf("session is unavailable")
 		}
-	}
-	if journal := w.recoveryJournal; journal != nil {
-		var sessionID string
-		var sessionFile *string
-		if w.Core.Store != nil {
-			sessionID, sessionFile = w.Core.Store.Header.ID, &w.Core.Store.Path
+		if err := w.checkEngineAdmissionGeneration(generation); err != nil {
+			return err
 		}
-		busy := w.Core.Busy || len(steering) != 0 || len(followUp) != 0
-		if err := journal.RecordQueueState(w.Core.ActiveSessionID, sessionID, sessionFile, busy, "queue_mutated", false); err != nil {
-			return "", false, err
-		}
-	}
-	if kind == "move" && w.mailbox != nil {
-		items := steering
+		steering := append([]QueuedItem(nil), session.steeringItems()...)
+		followUp := append([]QueuedItem(nil), session.followUpItems()...)
+		queue := &steering
 		if lane == LaneFollowUp {
-			items = followUp
+			queue = &followUp
 		}
-		var laneIDs []string
-		for _, item := range items {
-			if item.InputID != "" {
-				laneIDs = append(laneIDs, item.InputID)
+		if kind == "delete" && index >= 0 && index < len(*queue) {
+			done = (*queue)[index].Done
+			(*queue)[index].Done = nil
+		}
+		status = mutateQueuedLane(queue, index, expected, mutation, kind, QueuedPromptDeleted)
+		if status != "applied" {
+			return nil
+		}
+		if kind == "replace" {
+			if target, ok := queueWireLane(mutation["lane"]); ok && target != lane {
+				item := (*queue)[index]
+				*queue = append((*queue)[:index], (*queue)[index+1:]...)
+				dest := &steering
+				if target == LaneFollowUp {
+					dest = &followUp
+				}
+				*dest = EnqueuePriority(*dest, item)
 			}
 		}
-		queued := make(map[string]bool, len(laneIDs))
-		for _, id := range laneIDs {
-			queued[id] = true
-		}
-		pending := w.mailbox.Pending()
-		ids := make([]string, 0, len(pending))
-		next := 0
-		for _, input := range pending {
-			if queued[input.ID] && next < len(laneIDs) {
-				ids = append(ids, laneIDs[next])
-				next++
-			} else {
-				ids = append(ids, input.ID)
+		if journal := w.recoveryJournal; journal != nil {
+			var sessionID string
+			var sessionFile *string
+			if session.Store != nil {
+				sessionID, sessionFile = session.Store.Header.ID, &session.Store.Path
+			}
+			busy := session.Busy || len(steering) != 0 || len(followUp) != 0
+			if err := journal.RecordQueueState(session.ActiveSessionID, sessionID, sessionFile, busy, "queue_mutated", false); err != nil {
+				return err
 			}
 		}
-		if next != len(laneIDs) {
-			return "", false, fmt.Errorf("mailbox queue order is inconsistent")
+		if kind == "move" && w.mailbox != nil {
+			items := steering
+			if lane == LaneFollowUp {
+				items = followUp
+			}
+			var laneIDs []string
+			for _, item := range items {
+				if item.InputID != "" {
+					laneIDs = append(laneIDs, item.InputID)
+				}
+			}
+			queued := make(map[string]bool, len(laneIDs))
+			for _, id := range laneIDs {
+				queued[id] = true
+			}
+			pending := w.mailbox.Pending()
+			ids := make([]string, 0, len(pending))
+			next := 0
+			for _, input := range pending {
+				if queued[input.ID] && next < len(laneIDs) {
+					ids = append(ids, laneIDs[next])
+					next++
+				} else {
+					ids = append(ids, input.ID)
+				}
+			}
+			if next != len(laneIDs) {
+				return fmt.Errorf("mailbox queue order is inconsistent")
+			}
+			if err := w.mailbox.Reorder(ids); err != nil {
+				return err
+			}
 		}
-		if err := w.mailbox.Reorder(ids); err != nil {
-			return "", false, err
-		}
-	}
-	if kind == "replace" && w.mailbox != nil {
-		original := w.Core.steeringItems()
-		if lane == LaneFollowUp {
-			original = w.Core.followUpItems()
-		}
-		id := original[index].InputID
-		if id != "" {
-			for laneIndex, items := range [][]QueuedItem{steering, followUp} {
-				for _, item := range items {
-					if item.InputID != id {
-						continue
-					}
-					data, err := json.Marshal(queueLaneRecords([]QueuedItem{item})[0])
-					if err != nil {
-						return "", false, err
-					}
-					updated := core.Input{ID: id, Kind: "queue", Lane: Lane(laneIndex).String(), Message: data}
-					if err := w.mailbox.Update(updated); err != nil {
-						return "", false, err
+		if kind == "replace" && w.mailbox != nil {
+			original := session.steeringItems()
+			if lane == LaneFollowUp {
+				original = session.followUpItems()
+			}
+			id := original[index].InputID
+			if id != "" {
+				for laneIndex, items := range [][]QueuedItem{steering, followUp} {
+					for _, item := range items {
+						if item.InputID != id {
+							continue
+						}
+						data, err := json.Marshal(queueLaneRecords([]QueuedItem{item})[0])
+						if err != nil {
+							return err
+						}
+						updated := core.Input{ID: id, Kind: "queue", Lane: Lane(laneIndex).String(), Message: data}
+						if err := w.mailbox.Update(updated); err != nil {
+							return err
+						}
 					}
 				}
 			}
 		}
-	}
-	if kind == "delete" && w.mailbox != nil {
-		original := w.Core.steeringItems()
-		if lane == LaneFollowUp {
-			original = w.Core.followUpItems()
-		}
-		if id := original[index].InputID; id != "" {
-			if err := w.mailbox.Withdraw(id); err != nil {
-				return "", false, err
+		if kind == "delete" && w.mailbox != nil {
+			original := session.steeringItems()
+			if lane == LaneFollowUp {
+				original = session.followUpItems()
+			}
+			if id := original[index].InputID; id != "" {
+				if err := w.mailbox.Withdraw(id); err != nil {
+					return err
+				}
 			}
 		}
+		session.setQueues(steering, followUp)
+		session.QueuedInputSuspended = false
+		w.clearWithdrawnProgressNoteLocked()
+		changed = true
+		return nil
+	})
+	release()
+	w.recoveryMu.Unlock()
+	if err != nil {
+		return "", false, err
 	}
-	w.Core.setQueues(steering, followUp)
-	w.Core.QueuedInputSuspended = false
-	w.clearWithdrawnProgressNoteLocked()
-	if done != nil {
+	if changed && done != nil {
 		done <- TurnSettle{Kind: TurnWithdrawn, Text: QueuedPromptDeleted}
 	}
-	return status, true, nil
+	return status, changed, nil
 }
 
 // mutateQueuedLane validates the exact preview observed by the client before applying a mutation.

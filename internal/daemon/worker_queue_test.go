@@ -3,9 +3,11 @@ package daemon
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/csmoke66/beehive/internal/core"
 )
@@ -154,6 +156,61 @@ func TestWithdrawBashCompletionClearsNoteOnlyWhenIdleQueueEmpties(t *testing.T) 
 	}
 }
 
+func TestQueueMutationDoesNotWaitForWorkerLock(t *testing.T) {
+	worker := NewWorker(WorkerConfig{ActiveSessionID: "session"}, nil)
+	mailbox, err := core.OpenMailbox(filepath.Join(t.TempDir(), "mailbox"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer mailbox.Close()
+	worker.mailbox = mailbox
+	item := QueuedItem{Message: "original", QueueVisible: true}
+	if _, err := worker.acceptQueueInputLocked(&item, LaneSteering); err != nil {
+		t.Fatal(err)
+	}
+	worker.Core.setQueue(LaneSteering, []QueuedItem{item})
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	defer cancel()
+	loopCtx, stopLoop := context.WithCancel(context.Background())
+	loop := newSessionLoop(loopCtx, worker.Core)
+	worker.sessionMu.Lock()
+	worker.sessionLoop, worker.sessionRefs = loop, 1
+	worker.sessionMu.Unlock()
+	defer func() { stopLoop(); <-loop.stopped }()
+	worker.Mu.Lock()
+	locked := true
+	defer func() {
+		if locked {
+			worker.Mu.Unlock()
+		}
+	}()
+	result := make(chan error, 1)
+	go func() {
+		status, changed, err := worker.mutateQueueLane(LaneSteering, 0, "original", map[string]any{"text": "updated"}, "replace")
+		if err == nil && (status != "applied" || !changed) {
+			err = fmt.Errorf("mutation status %q changed=%t", status, changed)
+		}
+		result <- err
+	}()
+	select {
+	case err := <-result:
+		if err != nil {
+			t.Fatal(err)
+		}
+	case <-ctx.Done():
+		t.Fatal("queue mutation waited for worker lock")
+	}
+	if got := loop.Snapshot().sessionActions().Steering; len(got) != 1 || got[0] != "updated" {
+		t.Fatalf("queue = %v", got)
+	}
+	pending := mailbox.Pending()
+	if len(pending) != 1 || !strings.Contains(string(pending[0].Message), "updated") {
+		t.Fatalf("mailbox = %+v", pending)
+	}
+	worker.Mu.Unlock()
+	locked = false
+}
+
 func TestQueueMoveRequiresAnIntegerDirection(t *testing.T) {
 	for _, tc := range []struct{ direction, want string }{{"1.9", "first"}, {"1.0", "first"}, {"1e0", "first"}, {"1", "second"}} {
 		t.Run(tc.direction, func(t *testing.T) {
@@ -285,6 +342,40 @@ func TestInboxNoticeWithoutWakePersistsWithoutQueueRow(t *testing.T) {
 	if len(inbox.WaitingMessages()) != 1 || len(worker.Core.steeringItems()) != 0 || len(worker.Core.followUpItems()) != 0 {
 		t.Fatalf("no-wake admission changed wrong state: inbox=%d steering=%d follow-up=%d", len(inbox.WaitingMessages()), len(worker.Core.steeringItems()), len(worker.Core.followUpItems()))
 	}
+}
+
+func TestInboxReminderAdmissionDoesNotWaitForWorkerLock(t *testing.T) {
+	worker := NewWorker(WorkerConfig{ActiveSessionID: "session"}, nil)
+	inbox := core.NewMemorySessionInbox()
+	inbox.Push(core.InboxNotice{Class: core.InboxClassAgentMessage, Text: "urgent", Meta: map[string]any{"priority": "high"}}, 1)
+	engine := &AgentSessionEngine{inbox: inbox}
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	defer cancel()
+	loopCtx, stopLoop := context.WithCancel(context.Background())
+	loop := newSessionLoop(loopCtx, worker.Core)
+	worker.sessionMu.Lock()
+	worker.sessionLoop, worker.sessionRefs = loop, 1
+	worker.sessionMu.Unlock()
+	defer func() { stopLoop(); <-loop.stopped }()
+	worker.Mu.Lock()
+	locked := true
+	defer func() {
+		if locked {
+			worker.Mu.Unlock()
+		}
+	}()
+	done := make(chan struct{})
+	go func() { worker.AdmitInboxReminder(inbox, engine); close(done) }()
+	select {
+	case <-done:
+	case <-ctx.Done():
+		t.Fatal("reminder admission waited for worker lock")
+	}
+	if got := loop.Snapshot().SteeringCount; got != 1 {
+		t.Fatalf("reminder queue count = %d", got)
+	}
+	worker.Mu.Unlock()
+	locked = false
 }
 
 func TestInboxReminderAdmissionCoalescesAndPreservesUnreadMail(t *testing.T) {
