@@ -1,10 +1,46 @@
 package daemon
 
 import (
+	"path/filepath"
 	"testing"
 
 	"github.com/csmoke66/beehive/internal/core"
 )
+
+func TestHeartbeatPauseKeepsJobWhenWithdrawalFails(t *testing.T) {
+	dir := t.TempDir()
+	inbox := core.NewMemorySessionInbox()
+	engine := &AgentSessionEngine{inbox: inbox}
+	w := NewWorker(WorkerConfig{ActiveSessionID: "live"}, engine)
+	setCreatedForTest(w)
+	store := &workerCronJobStore{AgentCronJobStore: core.NewAgentCronJobStore(filepath.Join(dir, "jobs.json"))}
+	hooks := NewQueueHooks(w)
+	hooks.SetHeartbeatInboxRoute(w)
+	w.scheduled = &workerScheduledJobs{store: store, hooks: hooks, jobs: NewScheduledJobs(store, hooks)}
+	job, err := store.CreateHeartbeat(core.CreateAgentCronJobInput{ActiveSessionID: "live", SessionID: "s", SessionFile: "/s", Cwd: "/", Prompt: "check", ScheduleText: "every 5m"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	mailbox, err := core.OpenMailbox(filepath.Join(dir, "mailbox"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	w.mailbox = mailbox
+	if _, err := w.AdmitInboxNotice(inbox, engine, core.InboxNotice{Class: core.InboxClassHeartbeat, Sender: &job.ID, Text: "pending"}, LaneSteering, nil); err != nil {
+		t.Fatal(err)
+	}
+	if err := mailbox.Close(); err != nil {
+		t.Fatal(err)
+	}
+	response := w.handleHeartbeatManage(map[string]any{"activeSessionId": "live", "jobId": job.ID, "action": "pause"})
+	if response["success"] != false {
+		t.Fatalf("pause accepted: %+v", response)
+	}
+	jobs, err := store.List()
+	if err != nil || len(jobs) != 1 || jobs[0].Status != core.JobStatusActive {
+		t.Fatalf("job changed after failed withdrawal: %+v, %v", jobs, err)
+	}
+}
 
 func TestInvalidHeartbeatUpdateDoesNotCancel(t *testing.T) {
 	w := NewWorker(WorkerConfig{ActiveSessionID: "live"}, nil)

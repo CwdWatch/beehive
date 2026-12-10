@@ -36,3 +36,5 @@
 - Agent messages use durable IDs across worker restarts, including inbox delivery, reads, and withdrawals.
 - Stopped an unused background catalog refresh from writing auth files after a worker closes.
 - Agent messages are now saved to the recipient's mailbox before they are acknowledged, so a message survives a worker crash and a retried message is delivered only once.
+- Heartbeat inbox fires and withdrawals survive worker restarts, and persistence errors reach the caller.
+- Heartbeat wakes and their withdrawals are now saved before they take effect; pausing or editing a heartbeat no longer changes the job when the withdrawal cannot be saved.

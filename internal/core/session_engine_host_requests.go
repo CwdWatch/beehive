@@ -3,6 +3,8 @@ package core
 import (
 	"encoding/json"
 	"fmt"
+	"strings"
+
 	"github.com/csmoke66/beehive/internal/types"
 	"time"
 )
@@ -82,6 +84,10 @@ func HandleGoalHostRequest(requestType string, payload map[string]any, driver *G
 
 // HandleRlmHeartbeatHostRequest dispatches session-scoped internal heartbeat requests.
 func HandleRlmHeartbeatHostRequest(requestType string, payload map[string]any, store *AgentCronJobStore, activeSessionID string, binding SessionBinding) (RlmHeartbeatHostOutcome, error) {
+	return handleRlmHeartbeatHostRequest(requestType, payload, store, activeSessionID, binding, nil)
+}
+
+func handleRlmHeartbeatHostRequest(requestType string, payload map[string]any, store *AgentCronJobStore, activeSessionID string, binding SessionBinding, before CronMutationHook) (RlmHeartbeatHostOutcome, error) {
 	now := uint64(time.Now().UnixMilli())
 	str := func(k string) (*string, error) {
 		v, ok := payload[k]
@@ -140,6 +146,9 @@ func HandleRlmHeartbeatHostRequest(requestType string, payload map[string]any, s
 			return RlmHeartbeatHostOutcome{}, fmt.Errorf("%s id must be a string", requestType)
 		}
 		if requestType == "rlm_heartbeat.delete" {
+			if err := beforeRlmHeartbeatWithdrawal(store, activeSessionID, id, before); err != nil {
+				return RlmHeartbeatHostOutcome{}, err
+			}
 			job, e := store.DeleteRlmHeartbeat(activeSessionID, id, now)
 			if e != nil {
 				return RlmHeartbeatHostOutcome{}, e
@@ -178,13 +187,27 @@ func HandleRlmHeartbeatHostRequest(requestType string, payload map[string]any, s
 		if instruction == nil && interval == nil && label == nil && mode == nil && status == nil {
 			return RlmHeartbeatHostOutcome{}, fmt.Errorf("rlm_heartbeat.update requires at least one field to update")
 		}
+		drop := instruction != nil || interval != nil || mode != nil || (status != nil && *status == RlmHeartbeatPause)
+		if drop {
+			if instruction != nil && strings.TrimSpace(*instruction) == "" {
+				return RlmHeartbeatHostOutcome{}, fmt.Errorf("RLM heartbeat update rejected (empty instruction or non-recurring schedule)")
+			}
+			if interval != nil {
+				schedule, _, err := ParseAgentCronSchedule(*interval, now)
+				if err != nil || schedule.Kind == ScheduleKindOnce {
+					return RlmHeartbeatHostOutcome{}, fmt.Errorf("RLM heartbeat update rejected (empty instruction or non-recurring schedule)")
+				}
+			}
+			if err := beforeRlmHeartbeatWithdrawal(store, activeSessionID, id, before); err != nil {
+				return RlmHeartbeatHostOutcome{}, err
+			}
+		}
 		job, e := store.UpdateRlmHeartbeat(activeSessionID, id, RlmHeartbeatUpdate{Prompt: instruction, ScheduleText: interval, Label: label, Status: status, DeliveryMode: mode, Now: &now})
 		if e != nil {
 			return RlmHeartbeatHostOutcome{}, e
 		}
 		var m *RlmHeartbeatMutation
 		if job != nil {
-			drop := instruction != nil || interval != nil || mode != nil || (status != nil && *status == RlmHeartbeatPause)
 			m = &RlmHeartbeatMutation{Job: *job, DropQueued: drop}
 		}
 		return RlmHeartbeatHostOutcome{Response: map[string]any{"heartbeat": heartbeatOrNil(job)}, Mutation: m}, nil
@@ -192,6 +215,22 @@ func HandleRlmHeartbeatHostRequest(requestType string, payload map[string]any, s
 		return RlmHeartbeatHostOutcome{}, fmt.Errorf("unknown RLM heartbeat request type %q", requestType)
 	}
 }
+func beforeRlmHeartbeatWithdrawal(store *AgentCronJobStore, activeSessionID, id string, before CronMutationHook) error {
+	if before == nil {
+		return nil
+	}
+	jobs, err := store.ListRlmHeartbeats(activeSessionID, true)
+	if err != nil {
+		return err
+	}
+	for _, job := range jobs {
+		if job.ID == id && job.Status != JobStatusCancelled && job.Status != JobStatusCompleted {
+			return before(RlmHeartbeatMutation{Job: job, DropQueued: true})
+		}
+	}
+	return nil
+}
+
 func heartbeatMode(req string, p map[string]any) (*DeliveryMode, error) {
 	v, ok := p["delivery_mode"]
 	if !ok || v == nil {

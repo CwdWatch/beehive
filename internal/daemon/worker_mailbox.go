@@ -6,6 +6,7 @@ import (
 
 	"github.com/csmoke66/beehive/internal/core"
 	"github.com/csmoke66/beehive/internal/types"
+	"github.com/google/uuid"
 )
 
 // openInputMailbox recovers the mailbox before publishing the created session.
@@ -139,11 +140,14 @@ func restoreInboxMailbox(mailbox *core.Mailbox, engine *AgentSessionEngine, stor
 	for _, message := range inbox.WaitingMessages() {
 		meta, _ := message.Meta.(map[string]any)
 		id, _ := meta["id"].(string)
+		if message.Class == core.InboxClassHeartbeat {
+			id, _ = meta["mailboxInputId"].(string)
+		}
 		if mailbox.Withdrawn(id) {
 			readIDs[id] = true
 		}
 	}
-	if err := inbox.DiscardAgentMessageIDs(readIDs); err != nil {
+	if err := inbox.DiscardMailboxInputIDs(readIDs); err != nil {
 		return nil, nil, err
 	}
 	if len(inputs) == 0 {
@@ -153,6 +157,9 @@ func restoreInboxMailbox(mailbox *core.Mailbox, engine *AgentSessionEngine, stor
 	for _, message := range inbox.WaitingMessages() {
 		meta, _ := message.Meta.(map[string]any)
 		id, _ := meta["id"].(string)
+		if message.Class == core.InboxClassHeartbeat {
+			id, _ = meta["mailboxInputId"].(string)
+		}
 		if id != "" {
 			waiting[id] = true
 		}
@@ -209,19 +216,30 @@ func restoreInboxMailbox(mailbox *core.Mailbox, engine *AgentSessionEngine, stor
 }
 
 // acceptInboxInputLocked requires recoveryMu and the core lock.
-func (w *Worker) acceptInboxInputLocked(notice core.InboxNotice, lane Lane, withoutWake bool) (string, bool, error) {
-	if w.mailbox == nil || notice.Class != core.InboxClassAgentMessage {
+func (w *Worker) acceptInboxInputLocked(notice *core.InboxNotice, lane Lane, withoutWake bool) (string, bool, error) {
+	if w.mailbox == nil || (notice.Class != core.InboxClassAgentMessage && notice.Class != core.InboxClassHeartbeat) {
 		return "", false, nil
 	}
 	meta, _ := notice.Meta.(map[string]any)
-	id, _ := meta["id"].(string)
-	if id == "" {
-		return "", false, fmt.Errorf("agent message missing input id")
+	id := ""
+	if notice.Class == core.InboxClassAgentMessage {
+		id, _ = meta["id"].(string)
+		if id == "" {
+			return "", false, fmt.Errorf("agent message missing input id")
+		}
+	} else {
+		id = "heartbeat:" + uuid.NewString()
+		copyMeta := make(map[string]any, len(meta)+1)
+		for key, value := range meta {
+			copyMeta[key] = value
+		}
+		copyMeta["mailboxInputId"] = id
+		notice.Meta = copyMeta
 	}
 	if w.mailbox.Has(id) {
 		return id, true, nil
 	}
-	data, err := json.Marshal(mailboxInboxNotice{Notice: notice, WithoutWake: withoutWake})
+	data, err := json.Marshal(mailboxInboxNotice{Notice: *notice, WithoutWake: withoutWake})
 	if err != nil {
 		return "", false, err
 	}

@@ -1,5 +1,12 @@
 package daemon
 
+import (
+	"encoding/json"
+	"fmt"
+
+	"github.com/csmoke66/beehive/internal/core"
+)
+
 type heartbeatWithdrawal int
 
 const (
@@ -8,27 +15,51 @@ const (
 )
 
 // WithdrawHeartbeat removes waiting fires for one job and refreshes their wake rows.
-func (w *Worker) WithdrawHeartbeat(jobID string) bool {
+func (w *Worker) WithdrawHeartbeat(jobID string) (bool, error) {
 	return w.withdrawHeartbeat(jobID, withdrawInboxHeartbeat)
 }
 
 // withdrawHeartbeat updates the inbox and, when requested, direct queue rows in
 // one worker transition so the serial runner cannot pick up a stale row between them.
-func (w *Worker) withdrawHeartbeat(jobID string, scope heartbeatWithdrawal) bool {
+func (w *Worker) withdrawHeartbeat(jobID string, scope heartbeatWithdrawal) (bool, error) {
 	if w == nil {
-		return false
+		return false, nil
 	}
 	engine, _ := w.Engine.(*AgentSessionEngine)
 	w.recoveryMu.Lock()
 	defer w.recoveryMu.Unlock()
 	journal := w.recoveryJournal
 	if w.recoveryJournalReady {
-		journal, _ = w.recoveryJournalLocked()
+		var err error
+		journal, err = w.recoveryJournalLocked()
+		if err != nil {
+			return false, fmt.Errorf("open recovery journal: %w", err)
+		}
 	}
 	w.lockCore()
 	if w.Core == nil {
 		w.unlockCore()
-		return false
+		return false, nil
+	}
+	if w.mailbox != nil {
+		var ids []string
+		for _, input := range w.mailbox.Pending() {
+			if input.Kind != "inbox" {
+				continue
+			}
+			var saved mailboxInboxNotice
+			if err := json.Unmarshal(input.Message, &saved); err != nil {
+				w.unlockCore()
+				return false, fmt.Errorf("decode inbox input: %w", err)
+			}
+			if saved.Notice.Class == core.InboxClassHeartbeat && saved.Notice.Sender != nil && *saved.Notice.Sender == jobID {
+				ids = append(ids, input.ID)
+			}
+		}
+		if err := w.mailbox.WithdrawMany(ids); err != nil {
+			w.unlockCore()
+			return false, fmt.Errorf("persist heartbeat withdrawal: %w", err)
+		}
 	}
 	removed, changed := false, false
 	if engine != nil {
@@ -61,11 +92,12 @@ func (w *Worker) withdrawHeartbeat(jobID string, scope heartbeatWithdrawal) bool
 		w.Core.setQueue(LaneSteering, remove(w.Core.steeringItems()))
 		w.Core.setQueue(LaneFollowUp, remove(w.Core.followUpItems()))
 	}
+	var checkpointErr error
 	if removed {
 		w.clearWithdrawnProgressNoteLocked()
 		if journal != nil {
 			busy := w.Core.Busy || len(w.Core.steeringItems()) != 0 || len(w.Core.followUpItems()) != 0
-			_ = w.recordInboxQueue(journal, "queue_purged", busy, w.Core.steeringItems(), w.Core.followUpItems())
+			checkpointErr = w.recordInboxQueue(journal, "queue_purged", busy, w.Core.steeringItems(), w.Core.followUpItems())
 		}
 	}
 	w.unlockCore()
@@ -75,5 +107,8 @@ func (w *Worker) withdrawHeartbeat(jobID string, scope heartbeatWithdrawal) bool
 	if changed || removed {
 		w.signalStateChanged()
 	}
-	return removed
+	if checkpointErr != nil {
+		return removed, fmt.Errorf("persist heartbeat queue withdrawal: %w", checkpointErr)
+	}
+	return removed, nil
 }

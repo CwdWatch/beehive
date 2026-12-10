@@ -447,6 +447,120 @@ print("PYGOAL" + "SUCCESS")
 		return row["data"].(map[string]any)
 	}
 	f.t = t
+	run("mailbox", "heartbeat mailbox withdrawal survives worker kill", func(t *testing.T) {
+		f.t = t
+		session := create("heartbeat-mailbox", nil)
+		active := id(session)
+		path := session["sessionFile"].(string)
+		f.command(map[string]any{"type": "acquire_session_input_pause", "activeSessionId": active, "leaseKey": "heartbeat-test"})
+		eventConn, err := net.Dial("unix", socket)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer eventConn.Close()
+		events := make(chan struct{}, 16)
+		go func() {
+			decoder := json.NewDecoder(eventConn)
+			for {
+				var frame map[string]any
+				if decoder.Decode(&frame) != nil {
+					return
+				}
+				if frame["type"] == "heartbeats_changed" {
+					select {
+					case events <- struct{}{}:
+					default:
+					}
+				}
+			}
+		}()
+		set := f.command(map[string]any{"type": "heartbeat_set", "activeSessionId": active, "schedule": "every 10s", "prompt": "heartbeat mailbox test"})
+		job := set["data"].(map[string]any)["heartbeat"].(map[string]any)
+		jobID := job["id"].(string)
+		deadline := time.NewTimer(35 * time.Second)
+		defer deadline.Stop()
+		for {
+			select {
+			case <-events:
+			case <-deadline.C:
+				t.Fatal("heartbeat did not fire")
+			}
+			response := f.command(map[string]any{"type": "heartbeats_list"})
+			rows := response["data"].(map[string]any)["heartbeats"].([]any)
+			fired := false
+			for _, raw := range rows {
+				row := raw.(map[string]any)["job"].(map[string]any)
+				if row["id"] == jobID {
+					if n, ok := row["runCount"].(float64); ok && n > 0 {
+						fired = true
+					}
+				}
+			}
+			if fired {
+				break
+			}
+		}
+		mailbox, err := core.OpenMailbox(path + ".mailbox")
+		if err != nil {
+			t.Fatal(err)
+		}
+		pending := mailbox.Pending()
+		if len(pending) != 1 || pending[0].Kind != "inbox" {
+			t.Fatalf("heartbeat not in mailbox: %+v", pending)
+		}
+		inputID := pending[0].ID
+		if err := mailbox.Close(); err != nil {
+			t.Fatal(err)
+		}
+		worker, err := supervisor.registry.Resolve(active)
+		if err != nil {
+			t.Fatal(err)
+		}
+		descriptor := worker.DescriptorSnapshot()
+		if err := syscall.Kill(int(descriptor.PID), syscall.SIGKILL); err != nil {
+			t.Fatal(err)
+		}
+		restartAfterPrepared(t, stop, func(*Supervisor) {
+			if err := os.Remove(descriptor.RecoveryJournalPath); err != nil && !os.IsNotExist(err) {
+				t.Fatal(err)
+			}
+			artifact := core.SessionArtifactDirForLog(path)
+			if artifact == nil {
+				t.Fatal("session artifact directory unavailable")
+			}
+			if err := os.Remove(filepath.Join(*artifact, core.InboxJournalFile)); err != nil && !os.IsNotExist(err) {
+				t.Fatal(err)
+			}
+		})
+		session = reopen(path)
+		active = id(session)
+		if nextRequestWith(t, requests, "(heartbeat)") == "" {
+			queue := f.command(map[string]any{"type": "get_queue", "activeSessionId": active})
+			state := f.command(map[string]any{"type": "get_state", "activeSessionId": active})
+			raw, _ := os.ReadFile(path)
+			mailboxRaw, _ := os.ReadFile(path + ".mailbox")
+			t.Fatalf("heartbeat wake was not delivered after restart; queue=%+v state=%+v transcript=%s mailbox=%s", queue, state, raw, mailboxRaw)
+		}
+		f.command(map[string]any{"type": "heartbeat_manage", "activeSessionId": active, "jobId": jobID, "action": "pause"})
+		worker, err = supervisor.registry.Resolve(active)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := syscall.Kill(int(worker.DescriptorSnapshot().PID), syscall.SIGKILL); err != nil {
+			t.Fatal(err)
+		}
+		restart(t)
+		reopen(path)
+		mailbox, err = core.OpenMailbox(path + ".mailbox")
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer mailbox.Close()
+		if !mailbox.Withdrawn(inputID) || len(mailbox.Pending()) != 0 {
+			t.Fatalf("heartbeat withdrawal was not recovered: %+v", mailbox.Pending())
+		}
+	})
+	f.t = t
 	run("mailbox", "low agent message retry after piggyback", func(t *testing.T) {
 		f.t = t
 		sender := create("low-agent-sender", nil)

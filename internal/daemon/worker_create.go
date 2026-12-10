@@ -583,7 +583,7 @@ func optionalString(value string) *string {
 	return &value
 }
 
-func rebindCreateScheduledJobs(store ScheduledJobStore, binding SessionJobBinding, mutationHook func(core.RlmHeartbeatMutation)) error {
+func rebindCreateScheduledJobs(store ScheduledJobStore, binding SessionJobBinding, mutationHook func(core.RlmHeartbeatMutation) error) error {
 	identity, ok := BindSessionJobArtifact(store, binding)
 	if !ok {
 		return nil
@@ -594,7 +594,9 @@ func rebindCreateScheduledJobs(store ScheduledJobStore, binding SessionJobBindin
 	}
 	if mutationHook != nil {
 		for _, job := range jobs {
-			mutationHook(core.RlmHeartbeatMutation{Job: job})
+			if err := mutationHook(core.RlmHeartbeatMutation{Job: job}); err != nil {
+				return err
+			}
 		}
 	}
 	return nil

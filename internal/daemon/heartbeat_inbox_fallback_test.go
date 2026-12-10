@@ -23,21 +23,38 @@ func (q *fallbackTestQueue) QueueScheduledFire(_ context.Context, job core.Agent
 	q.calls = append(q.calls, job)
 	return ScheduledJobSkipped, q.err
 }
-func (*fallbackTestQueue) BeginDispatch(core.AgentCronDispatch) func()                  { return func() {} }
-func (*fallbackTestQueue) RemoveQueuedHeartbeat(core.AgentCronJob, HeartbeatInboxRoute) {}
-func (*fallbackTestQueue) OnScheduledJobError(core.AgentCronJob, error)                 {}
-func (*fallbackTestQueue) NowMillis() uint64                                            { return 0 }
+func (*fallbackTestQueue) BeginDispatch(core.AgentCronDispatch) func() { return func() {} }
+func (*fallbackTestQueue) RemoveQueuedHeartbeat(core.AgentCronJob, HeartbeatInboxRoute) error {
+	return nil
+}
+func (*fallbackTestQueue) OnScheduledJobError(core.AgentCronJob, error) {}
+func (*fallbackTestQueue) NowMillis() uint64                            { return 0 }
 
 type fallbackTestRoute struct {
 	calls []core.AgentCronJob
 	admit bool
+	err   error
 }
 
-func (r *fallbackTestRoute) RouteHeartbeatFire(job core.AgentCronJob) bool {
+func (r *fallbackTestRoute) RouteHeartbeatFire(job core.AgentCronJob) (bool, error) {
 	r.calls = append(r.calls, job)
-	return r.admit
+	return r.admit, r.err
 }
-func (*fallbackTestRoute) WithdrawHeartbeat(string) bool { return false }
+func (*fallbackTestRoute) WithdrawHeartbeat(string) (bool, error) { return false, nil }
+
+func TestHeartbeatInboxAdmissionErrorDoesNotFallback(t *testing.T) {
+	source := "heartbeat"
+	job := core.AgentCronJob{ID: "heartbeat", Source: &source}
+	failure := errors.New("mailbox failure")
+	route := &fallbackTestRoute{err: failure}
+	queue := &fallbackTestQueue{}
+	hooks := NewQueueHooks(queue)
+	hooks.SetHeartbeatInboxRoute(route)
+	_, err := hooks.QueueScheduledFire(context.Background(), job)
+	if !errors.Is(err, failure) || len(queue.calls) != 0 {
+		t.Fatalf("error=%v direct queue=%v", err, queue.calls)
+	}
+}
 
 func TestHeartbeatInboxWorkerFallback(t *testing.T) {
 	for _, tc := range []struct {

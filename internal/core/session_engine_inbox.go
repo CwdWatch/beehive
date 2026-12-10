@@ -358,8 +358,8 @@ func (s *SessionInbox) DrainMatching(f InboxReadFilter) []InboxMessage {
 	return out
 }
 
-// DiscardAgentMessageIDs removes legacy inbox copies of already-read or withdrawn mailbox inputs.
-func (s *SessionInbox) DiscardAgentMessageIDs(ids map[string]bool) error {
+// DiscardMailboxInputIDs removes legacy inbox copies of already-read or withdrawn mailbox inputs.
+func (s *SessionInbox) DiscardMailboxInputIDs(ids map[string]bool) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	var removed []string
@@ -367,7 +367,10 @@ func (s *SessionInbox) DiscardAgentMessageIDs(ids map[string]bool) error {
 	for _, message := range s.state.Messages {
 		meta, _ := message.Meta.(map[string]any)
 		id, _ := meta["id"].(string)
-		if message.Class == InboxClassAgentMessage && ids[id] {
+		if message.Class == InboxClassHeartbeat {
+			id, _ = meta["mailboxInputId"].(string)
+		}
+		if (message.Class == InboxClassAgentMessage || message.Class == InboxClassHeartbeat) && ids[id] {
 			removed = append(removed, message.ID)
 		} else {
 			keep = append(keep, message)

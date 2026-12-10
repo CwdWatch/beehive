@@ -23,8 +23,8 @@ func TestHeartbeatWithdrawalPersistsWithUnrelatedNoticeAcrossRestart(t *testing.
 			t.Fatal(err)
 		}
 	}
-	if !worker.WithdrawHeartbeat(heartbeat) {
-		t.Fatal("heartbeat was not withdrawn")
+	if removed, err := worker.WithdrawHeartbeat(heartbeat); err != nil || !removed {
+		t.Fatalf("heartbeat was not withdrawn: %v", err)
 	}
 	want := inbox.WaitingMessages()
 	if len(want) != 1 || want[0].Class != core.InboxClassAgentMessage || want[0].Text != "keep" {

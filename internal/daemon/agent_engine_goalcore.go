@@ -100,7 +100,9 @@ func (e *AgentSessionEngine) armOneShotWakeJob(atMS uint64, source, label, marke
 		return "", false
 	}
 	if hook := e.config.CronStore.MutationHook; hook != nil {
-		hook(core.RlmHeartbeatMutation{Job: job})
+		if err := hook(core.RlmHeartbeatMutation{Job: job}); err != nil {
+			return "", false
+		}
 	}
 	return job.ID, true
 }
