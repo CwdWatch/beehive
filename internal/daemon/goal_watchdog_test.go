@@ -2,6 +2,7 @@ package daemon
 
 import (
 	"context"
+	"errors"
 	"os"
 	"strings"
 	"testing"
@@ -9,6 +10,55 @@ import (
 
 	"github.com/csmoke66/beehive/internal/core"
 )
+
+func TestGoalWatchdogDoesNotEmitAfterSessionReplacement(t *testing.T) {
+	dir := t.TempDir()
+	manager := core.Persisted(dir, dir)
+	session := &core.SessionEngine{Session: &core.AgentSession{Session: manager}, GoalDriver: core.NewGoalDriver()}
+	if _, err := session.SeedInitialGoal("finish the task", nil); err != nil {
+		t.Fatal(err)
+	}
+	engine := &AgentSessionEngine{goalContinuation: &GoalContinuationGate{}}
+	engine.AdoptHandles(session)
+	entered, release, returned := make(chan struct{}), make(chan struct{}), make(chan struct{})
+	engine.SetWorkerCallbacks(EngineCallbacks{GoalAdmission: func(any) error {
+		close(entered)
+		<-release
+		defer close(returned)
+		return errors.New("old watchdog failure")
+	}})
+	worker := NewWorker(WorkerConfig{}, nil)
+	worker.Core.Store = NewSessionFile(t.TempDir(), nil, 0)
+	worker.Core.Generation = "old"
+	setCreatedForTest(worker)
+	oldTick, oldRetry := goalWatchdogTick, goalIdleRetryAfter
+	goalWatchdogTick, goalIdleRetryAfter = time.Millisecond, time.Millisecond
+	defer func() { goalWatchdogTick, goalIdleRetryAfter = oldTick, oldRetry }()
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan struct{})
+	go func() { defer close(done); worker.runGoalWatchdog(ctx, engine) }()
+	defer func() { cancel(); <-done }()
+	select {
+	case <-entered:
+	case <-time.After(2 * time.Second):
+		t.Fatal("watchdog did not start admission")
+	}
+	replacement := NewSessionFile(t.TempDir(), nil, 0)
+	worker.lockCore()
+	worker.Core.Store, worker.Core.Generation = replacement, "new"
+	worker.unlockCore()
+	close(release)
+	<-returned
+	cancel()
+	select {
+	case <-done:
+	case <-time.After(2 * time.Second):
+		t.Fatal("watchdog did not finish")
+	}
+	if len(replacement.Entries) != 0 {
+		t.Fatalf("old watchdog wrote replacement session: %+v", replacement.Entries)
+	}
+}
 
 func TestGoalWatchdogReportsPersistenceFailure(t *testing.T) {
 	dir := t.TempDir()
