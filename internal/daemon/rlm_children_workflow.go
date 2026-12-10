@@ -455,7 +455,7 @@ func (s *SupervisorChildSessions) RunWorkflow(ctx context.Context, name string, 
 				return nil, err
 			}
 			result, runErr := func() (any, error) {
-				if child.sessionFile == nil || *child.sessionFile != admission.SessionFile {
+				if child.sessionFile == nil || core.SessionIDFromRef(*child.sessionFile) != core.SessionIDFromRef(admission.SessionFile) {
 					return nil, fmt.Errorf("workflow worker did not open the policy-bound session file")
 				}
 				payload, err := json.Marshal(map[string]any{"activeSessionId": child.activeSessionID, "message": admission.Prompt, "expandPromptTemplates": false})
