@@ -1114,6 +1114,19 @@ func (e *AgentSessionEngine) OnTurnDone() {
 func (e *AgentSessionEngine) RebuildSessionContext(entries []types.FileEntry, reload core.GoalBranchReload) error {
 	e.buildMu.Lock()
 	defer e.buildMu.Unlock()
+	return e.rebuildSessionContextLocked(entries, reload)
+}
+
+func (e *AgentSessionEngine) rebuildSessionContextIfCurrent(entries []types.FileEntry, reload core.GoalBranchReload, current func() bool) error {
+	e.buildMu.Lock()
+	defer e.buildMu.Unlock()
+	if !current() {
+		return errEngineSessionReplaced
+	}
+	return e.rebuildSessionContextLocked(entries, reload)
+}
+
+func (e *AgentSessionEngine) rebuildSessionContextLocked(entries []types.FileEntry, reload core.GoalBranchReload) error {
 	if e.session == nil {
 		e.pendingBranch = &sessionBranchRebuild{entries: append([]types.FileEntry(nil), entries...), reload: reload}
 		return nil

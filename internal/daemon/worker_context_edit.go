@@ -44,19 +44,25 @@ func (w *Worker) HandleSetSessionContext(payload json.RawMessage) DaemonResponse
 		return responseFailure(nil, command, err.Error(), nil)
 	}
 
+	replacementGeneration := w.replacementGeneration.Load()
 	loop, release := w.acquireSessionLoop()
 	defer release()
 	var store *SessionFile
+	var generation string
 	var entries []types.FileEntry
 	changed := false
 	err = loop.Do(context.Background(), func(session *SessionCore) error {
 		if session == nil {
 			return fmt.Errorf("Session is still initializing")
 		}
+		if w.replacement.Load() != nil || w.replacementGeneration.Load() != replacementGeneration {
+			return errEngineSessionReplaced
+		}
 		if err := ContextEditUnavailableError(session.Busy, session.Compacting); err != nil {
 			return err
 		}
 		store = session.Store
+		generation = session.Generation
 		if store == nil {
 			return fmt.Errorf("Session is still initializing")
 		}
@@ -87,20 +93,27 @@ func (w *Worker) HandleSetSessionContext(payload json.RawMessage) DaemonResponse
 		return responseSuccess(nil, command, map[string]any{"changed": false})
 	}
 	engine, ok := w.Engine.(interface {
-		RebuildSessionContext([]types.FileEntry, core.GoalBranchReload) error
+		rebuildSessionContextIfCurrent([]types.FileEntry, core.GoalBranchReload, func() bool) error
 	})
 	if !ok {
 		err = fmt.Errorf("session engine cannot rebuild context")
 	} else {
-		err = engine.RebuildSessionContext(entries, core.GoalBranchReloadSameTimeline)
+		current := func() bool {
+			snapshot := w.coreSnapshot()
+			return w.replacement.Load() == nil && w.replacementGeneration.Load() == replacementGeneration && snapshot.Generation == generation && snapshot.storeSlot == &store.published
+		}
+		err = engine.rebuildSessionContextIfCurrent(entries, core.GoalBranchReloadSameTimeline, current)
 	}
 	if clearErr := loop.Do(context.Background(), func(session *SessionCore) error {
-		if session == nil || session.Store != store {
+		sameSession := session != nil && session.Store == store && session.Generation == generation
+		if sameSession {
+			session.Compacting = false
+			close(w.stateChanged)
+			w.stateChanged = make(chan struct{})
+		}
+		if !sameSession || w.replacementGeneration.Load() != replacementGeneration {
 			return fmt.Errorf("Session changed while rebuilding context")
 		}
-		session.Compacting = false
-		close(w.stateChanged)
-		w.stateChanged = make(chan struct{})
 		return nil
 	}); clearErr != nil {
 		if err != nil {

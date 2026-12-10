@@ -415,6 +415,13 @@ func (e *ScriptedEngine) RebuildSessionContext([]types.FileEntry, core.GoalBranc
 	return nil
 }
 
+func (e *ScriptedEngine) rebuildSessionContextIfCurrent(entries []types.FileEntry, reload core.GoalBranchReload, current func() bool) error {
+	if !current() {
+		return errEngineSessionReplaced
+	}
+	return e.RebuildSessionContext(entries, reload)
+}
+
 // AbortInFlightTurn is a no-op; the context controls scripted execution.
 func (e *ScriptedEngine) AbortInFlightTurn() {}
 
