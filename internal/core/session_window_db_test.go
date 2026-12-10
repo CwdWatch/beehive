@@ -119,6 +119,34 @@ func TestWindowSummaryTracksAppendAndReplace(t *testing.T) {
 	}
 }
 
+func TestWindowCacheAcceptsAppendedWorkClock(t *testing.T) {
+	d, err := db.OpenHome(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	store := OpenTranscripts(d)
+	ctx := context.Background()
+	header := `{"type":"session","id":"s","version":3,"cwd":"/tmp","timestamp":"2026-01-01T00:00:00Z"}`
+	first := `{"type":"custom","id":"one","parentId":null,"customType":"test","timestamp":"2026-01-01T00:00:00Z"}`
+	clock := `{"type":"session_work_clock","id":"two","parentId":"one","activeMsSinceCompaction":10,"timestamp":"2026-01-01T00:00:01Z"}`
+	if err := store.Create(ctx, "s", header); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.Append(ctx, "s", first); err != nil {
+		t.Fatal(err)
+	}
+	if err := PrecomputeWindow(store, "s"); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.Append(ctx, "s", clock); err != nil {
+		t.Fatal(err)
+	}
+	w, err := OpenWindow(store, "s")
+	if err != nil || w == nil || !w.ReadStats().CacheHit || w.LeafID() != "two" {
+		t.Fatalf("work clock append: %v, %v", w, err)
+	}
+}
+
 func appendWindowFixture(path string, data []byte) error {
 	f, err := os.OpenFile(path, os.O_WRONLY|os.O_APPEND, 0)
 	if err != nil {

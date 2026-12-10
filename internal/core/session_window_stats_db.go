@@ -1,6 +1,7 @@
 package core
 
 import (
+	"bytes"
 	"context"
 	"database/sql"
 	"encoding/json"
@@ -52,7 +53,10 @@ func readWindowStats(t *Transcripts, tx *sql.Tx, sessionID string) (*WindowedSes
 			return nil, false, nil
 		}
 		if seq > through {
-			if e.Unknown || e.ID == "" || e.ParentID == nil || *e.ParentID != snapshot.Leaf || e.Type == "compaction" || e.Type == "child_usage_attributed" {
+			// Work clocks are opaque to FileEntry but do not change window summaries.
+			// A null timestamp is rejected by the cold window reader as well.
+			workClock := e.Type == "session_work_clock" && !bytes.Equal(bytes.TrimSpace(e.Fields.Values["timestamp"]), []byte("null"))
+			if (e.Unknown && !workClock) || e.ID == "" || e.ParentID == nil || *e.ParentID != snapshot.Leaf || e.Type == "compaction" || e.Type == "child_usage_attributed" {
 				return nil, false, nil
 			}
 			snapshot.Leaf = e.ID
