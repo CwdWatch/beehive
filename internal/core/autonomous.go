@@ -6,7 +6,6 @@ import (
 	"time"
 
 	"github.com/csmoke66/beehive/internal/agent"
-	"github.com/csmoke66/beehive/internal/types"
 )
 
 const (
@@ -194,35 +193,9 @@ func AutonomousStatus(s *AutonomousRuntimeState) AgentAutonomousStatus {
 	return status
 }
 
-// AddAutonomousUsage accounts input, output, and cache-write tokens; cache reads are repeated context.
-func AddAutonomousUsage(s *AutonomousRuntimeState, usage *types.Usage) {
-	if !s.Enabled {
-		return
-	}
-	s.TurnsUsed++
-	s.TokensUsed += AutonomousTokenDelta(usage)
-}
-
-func AddAutonomousContinuation(s *AutonomousRuntimeState) {
-	if s.Enabled {
-		s.ContinuationsUsed++
-	}
-}
-
-func AutonomousTokenDelta(usage *types.Usage) uint64 {
-	if usage == nil {
-		return 0
-	}
-	return usage.Input + usage.Output + usage.CacheWrite
-}
-
 func DisabledAutonomousStatus() AgentAutonomousStatus {
 	state := CreateAutonomousRuntimeState(nil, nil)
 	return AutonomousStatus(&state)
-}
-
-func AutonomousLimitReasonOfStatus(status AgentAutonomousStatus, now uint64) (AutonomousLimitReason, bool) {
-	return autonomousLimitReasonFor(status.ContinuationsUsed, status.TurnsUsed, status.TokensUsed, status.StartedAt, status.Limits, now)
 }
 
 func AutonomousLimitReasonForState(state *AutonomousRuntimeState, now uint64) (AutonomousLimitReason, bool) {
@@ -261,38 +234,6 @@ func AutonomousContinuationLoopRow(text string, timestamp uint64) agent.AgentMes
 	row.Timestamp = int64(timestamp)
 	row.User.Timestamp = int64(timestamp)
 	return row
-}
-
-func LatestAutonomousGateAttempt(status AgentAutonomousStatus) uint64 {
-	latest := uint64(0)
-	if status.LastGateFailure != nil {
-		latest = status.LastGateFailure.Attempt
-	}
-	for _, attempt := range status.GateAttempts {
-		if attempt > latest {
-			latest = attempt
-		}
-	}
-	return latest
-}
-
-func DescribeAutonomousLimit(status AgentAutonomousStatus, reason AutonomousLimitReason, now uint64) string {
-	switch reason {
-	case AutonomousMaxContinuations:
-		return fmt.Sprintf("maxContinuations reached (%d/%d)", status.ContinuationsUsed, status.Limits.MaxContinuations)
-	case AutonomousMaxTurns:
-		return fmt.Sprintf("maxTurns reached (%d/%d)", status.TurnsUsed, status.Limits.MaxTurns)
-	case AutonomousMaxTokens:
-		return fmt.Sprintf("maxTokens reached (%d/%d)", status.TokensUsed, status.Limits.MaxTokens)
-	case AutonomousTimeout:
-		elapsed := uint64(0)
-		if status.StartedAt != nil && now >= *status.StartedAt {
-			elapsed = now - *status.StartedAt
-		}
-		return fmt.Sprintf("timeoutMs reached (%d/%d)", elapsed, status.Limits.TimeoutMS)
-	default:
-		return ""
-	}
 }
 
 type AutonomousGateResult string
