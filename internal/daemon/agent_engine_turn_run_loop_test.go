@@ -5,6 +5,8 @@ import (
 	"testing"
 )
 
+type settledTurnExecutor struct{ called bool }
+
 func (e *settledTurnExecutor) ExecuteTurn(TurnAdmission, PromptRequest, func(EngineEvent) bool) TurnResult {
 	e.called = true
 	return TurnResult{Kind: AgentTurnSettled}
