@@ -55,3 +55,4 @@
 - Late turn events from a replaced session can no longer write to or consume the replacement session's mailbox.
 - Changing the model or thinking level now reports an error when the change cannot be saved to the session, instead of reporting success.
 - Fixed a running `!` command from the previous session continuing after /new and writing its result into the new session; /new now stops it and keeps its result in the old session.
+- Fixed messages restored for the next turn never reaching the model; they are now saved and delivered once on the next model turn, even across restarts, and restoring queued actions is all-or-nothing.
