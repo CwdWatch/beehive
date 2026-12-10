@@ -2,7 +2,6 @@ package ai
 
 import (
 	"encoding/json"
-	"fmt"
 	"regexp"
 	"strconv"
 	"strings"
@@ -114,25 +113,6 @@ func (e *ProviderError) Error() string {
 const AWS_DESERIALIZATION_HINT = "\n  Deserialization error: to see the raw response, inspect the hidden field {error}.$response on this object."
 const RUNTIME_CONNECT_REFUSED_MESSAGE = "Unable to connect. Is the computer able to access the url?"
 
-func H2FailureText(f *StreamFailureH2Failure) string {
-	switch f.Kind {
-	case "stream_reset":
-		return "Stream closed with error code " + f.Nghttp2Code
-	case "session_closed":
-		return fmt.Sprintf("Session closed with error code %d", f.Code)
-	case "canceled":
-		return "The pending stream has been canceled"
-	default:
-		return "Protocol error"
-	}
-}
-func H2FailureMessage(f *StreamFailureH2Failure, midStream bool) string {
-	s := H2FailureText(f)
-	if midStream {
-		s += AWS_DESERIALIZATION_HINT
-	}
-	return s
-}
 func classifyContains(s string, patterns ...string) bool {
 	for _, p := range patterns {
 		if strings.Contains(s, p) {

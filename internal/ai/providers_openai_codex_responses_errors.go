@@ -196,22 +196,6 @@ func GetCodexServiceTierCostMultiplier(modelID string, tier *string) float64 {
 	}
 	return 1
 }
-func ResolveCodexServiceTier(response, request *string) *string {
-	if response != nil && *response == "default" && request != nil && (*request == "flex" || *request == "priority") {
-		return request
-	}
-	if response != nil {
-		return response
-	}
-	return request
-}
-func ParseCodexErrorEvent(raw json.RawMessage) (MappedCodexEvent, *CodexStreamError) {
-	var event map[string]any
-	if json.Unmarshal(raw, &event) != nil {
-		return MappedCodexEvent{Event: map[string]any{}}, nil
-	}
-	return MapCodexEvent(event)
-}
 
 // CodexApiError keeps the Rust provider's plain-name spelling for shared callers.
 type CodexApiError = CodexAPIError
@@ -322,29 +306,6 @@ func ApplyCodexServiceTierPricing(usage *Usage, serviceTier *string, modelID str
 	usage.Cost.CacheRead *= shared.JsNumber(multiplier)
 	usage.Cost.CacheWrite *= shared.JsNumber(multiplier)
 	usage.Cost.Total = usage.Cost.Input + usage.Cost.Output + usage.Cost.CacheRead + usage.Cost.CacheWrite
-}
-func CodexTransportFailureDetails(configured string, eventsEmitted bool, requestBytes int) map[string]any {
-	details := map[string]any{"configuredTransport": configured, "eventsEmitted": eventsEmitted, "phase": "before_message_stream_start", "requestBytes": requestBytes}
-	if eventsEmitted {
-		details["phase"] = "after_message_stream_start"
-	} else {
-		details["fallbackTransport"] = "sse"
-	}
-	return details
-}
-func AppendCodexTransportFailureDiagnostic(output *AssistantMessage, err WebSocketTransportError, configured string, eventsEmitted bool, requestBytes int) {
-	name := err.ErrorName()
-	errorInfo := shared.DiagnosticErrorInfo{Name: &name, Message: err.Message}
-	if err.Code != nil {
-		code := shared.JsNumber(*err.Code)
-		errorInfo.Code = &shared.DiagnosticCode{Number: &code}
-	}
-	diagnostic := shared.AssistantMessageDiagnostic{Type: "provider_transport_failure", Timestamp: uint64(time.Now().UnixMilli()), Error: &errorInfo, Details: shared.NewOrderedObject()}
-	for key, value := range CodexTransportFailureDetails(configured, eventsEmitted, requestBytes) {
-		raw, _ := json.Marshal(value)
-		diagnostic.Details.Set(key, raw)
-	}
-	output.Diagnostics = append(output.Diagnostics, diagnostic)
 }
 
 func ParseRetryAfterMilliseconds(value string, nowMS int64) *uint64 {

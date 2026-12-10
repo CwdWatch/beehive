@@ -44,31 +44,6 @@ func OpenAICompletionReasoningParams(format, effort string, enabled *bool, suppo
 	}
 	return p
 }
-func ApplyCompletionServiceTier(params map[string]any, provider, tier string) {
-	if tier == "" {
-		return
-	}
-	if provider == "openai" || provider == "openrouter" {
-		params["service_tier"] = tier
-	}
-}
-func EnsureUniqueHeaderNames(headers []Header) []Header {
-	out := make([]Header, 0, len(headers))
-	for _, h := range headers {
-		found := -1
-		for i, v := range out {
-			if strings.EqualFold(v[0], h[0]) {
-				found = i
-				break
-			}
-		}
-		if found >= 0 {
-			out = append(out[:found], out[found+1:]...)
-		}
-		out = append(out, h)
-	}
-	return out
-}
 
 type OpenAICompletionOptions struct {
 	Base             StreamOptions

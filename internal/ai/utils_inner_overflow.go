@@ -73,6 +73,3 @@ func streamFailureStatus(message *types.AssistantMessage) uint16 {
 	}
 	return 0
 }
-func IsContextOverflowWithWindow(message *types.AssistantMessage, contextWindow uint64) bool {
-	return IsContextOverflow(message, &contextWindow)
-}

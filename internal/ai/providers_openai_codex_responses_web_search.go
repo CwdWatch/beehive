@@ -119,9 +119,6 @@ func RenderCodexSearch(items []any, numResults uint64) (string, error) {
 	}
 	return text.String(), nil
 }
-func MarshalSearchBody(model, query string, numResults uint64) ([]byte, error) {
-	return json.Marshal(SearchBody(model, query, numResults))
-}
 
 const maxChatGPTSearchResponseBytes = 2 * 1024 * 1024
 

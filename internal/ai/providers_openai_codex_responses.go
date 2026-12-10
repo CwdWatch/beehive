@@ -45,20 +45,6 @@ const (
 	CodexTransportAuto
 )
 
-func CodexTransportDebugName(t CodexTransport) string {
-	switch t {
-	case CodexTransportSSE:
-		return "sse"
-	case CodexTransportWebsocket:
-		return "websocket"
-	case CodexTransportWebsocketCached:
-		return "websocket-cached"
-	case CodexTransportAuto:
-		return "auto"
-	default:
-		return "auto"
-	}
-}
 func BuildCodexRequestBody(modelID, systemPrompt string, input []any, options map[string]any) map[string]any {
 	if systemPrompt == "" {
 		systemPrompt = "You are a helpful assistant."
@@ -149,10 +135,6 @@ type OpenAICodexResponsesOptions struct {
 	ReasoningSummary *ReasoningSummary
 	ServiceTier      *ServiceTier
 	TextVerbosity    *CodexTextVerbosity
-}
-
-func OpenAICodexResponsesOptionsFromBase(base StreamOptions) OpenAICodexResponsesOptions {
-	return OpenAICodexResponsesOptions{Base: base}
 }
 
 type OpenAICodexResponsesProvider struct{}
