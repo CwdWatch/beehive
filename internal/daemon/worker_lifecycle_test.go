@@ -9,7 +9,6 @@ import (
 	"sync/atomic"
 	"testing"
 	"time"
-
 )
 
 func TestWaitForIdleDoesNotWaitForBusySessionLoop(t *testing.T) {

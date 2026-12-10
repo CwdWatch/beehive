@@ -299,3 +299,20 @@ func (j *WorkerRecoveryJournal) update(id string, change func(WorkerRecoveryReco
 	}
 	return err
 }
+
+// DeleteWorkerRecoveryJournal forgets a retired worker's recovery journal so
+// a later supervisor does not replay it.
+func DeleteWorkerRecoveryJournal(home, path string) error {
+	d, key, err := openJournalDB(home, path)
+	if err != nil {
+		return err
+	}
+	return d.Tx(context.Background(), func(tx *sql.Tx) error {
+		for _, table := range []string{"journals_recovery", "journals_snapshots", "journals_compaction"} {
+			if _, err := tx.Exec(`DELETE FROM `+table+` WHERE journal = ?`, key); err != nil {
+				return err
+			}
+		}
+		return nil
+	})
+}

@@ -791,7 +791,9 @@ func (s *Supervisor) retireWorkerAfterStopWithProof(ctx context.Context, w *Resi
 		alive, err := IsProcessAlive(pid)
 		current := GetProcessStartID(pid)
 		if err == nil && RecoveryJournalOwnerIsGone(&alive, d.ProcessStartID, current) {
-			_ = os.Remove(d.RecoveryJournalPath)
+			if err := DeleteWorkerRecoveryJournal(s.options.AgentDir, d.RecoveryJournalPath); err != nil {
+				s.logLine(fmt.Sprintf("failed to delete the recovery journal of session worker %s: %v", w.WorkerID, err))
+			}
 		}
 	}
 	if err := workerdescriptors.Delete(w.DescriptorPath); err != nil && !os.IsNotExist(err) {
