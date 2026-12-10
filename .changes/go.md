@@ -31,3 +31,4 @@
 - Queue edits, restored actions, and scheduled runs now fail without changing the queue when their saved state cannot be written, instead of continuing with unsaved changes.
 - Fixed saved worker records and other daemon files occasionally being written as corrupt JSON when two saves of the same file overlapped.
 - Prompts, steering, and follow-ups are saved before acknowledgement and recover without replaying inputs already recorded in the transcript after a worker restart. Input pause leases now hold the turn runner as intended.
+- Agent and inbox messages remain in model context when a session is reopened after a worker restart.

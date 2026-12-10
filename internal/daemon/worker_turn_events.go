@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/csmoke66/beehive/internal/core"
+	"github.com/csmoke66/beehive/internal/types"
 )
 
 type WorkerTurnEventSink struct {
@@ -506,7 +507,7 @@ func persistProjectedEvent(c *SessionCore, e engineEventProjection, agentDir str
 				fields["inputId"] = id
 			}
 			switch rawStringValue(fields["customType"]) {
-			case core.IPYTHON_STATE_CUSTOM_TYPE, core.GoalContextCustomType:
+			case core.IPYTHON_STATE_CUSTOM_TYPE, core.GoalContextCustomType, core.AgentMessageCustomType, types.InboxNoticeCustomType:
 				delete(fields, "timestamp")
 				delete(fields, "role")
 				if _, ok := fields["details"]; !ok {
