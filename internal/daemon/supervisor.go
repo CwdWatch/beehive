@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/csmoke66/beehive/internal/core"
+	"github.com/csmoke66/beehive/internal/db"
 	"github.com/csmoke66/beehive/internal/types"
 )
 
@@ -58,6 +59,13 @@ type Supervisor struct {
 // NewSupervisor prepares the descriptor and agent directories and persists
 // enough configuration for a successor daemon to recover this supervisor.
 func NewSupervisor(options SupervisorOptions) (*Supervisor, error) {
+	database, err := db.OpenHome(options.AgentDir)
+	if err != nil {
+		return nil, fmt.Errorf("open database: %w", err)
+	}
+	if err := database.ImportLegacy(context.Background(), options.AgentDir); err != nil {
+		return nil, fmt.Errorf("import legacy database state: %w", err)
+	}
 	descriptorDir := filepath.Join(options.AgentDir, "daemon-workers", HashKey(options.SocketPath, 12))
 	if err := EnsureDir(descriptorDir); err != nil {
 		return nil, fmt.Errorf("create supervisor descriptor directory: %w", err)
@@ -65,43 +73,16 @@ func NewSupervisor(options SupervisorOptions) (*Supervisor, error) {
 	if err := EnsureDir(options.AgentDir); err != nil {
 		return nil, fmt.Errorf("create agent directory: %w", err)
 	}
-	config := PersistedSupervisorConfig{Version: 1, SocketPath: options.SocketPath}
-	configPath := filepath.Join(descriptorDir, SupervisorConfigFileName)
-	if previous := LoadSupervisorConfig(configPath, options.SocketPath); previous != nil {
-		config.Bindings = previous.Bindings
-	} else if _, err := os.Stat(configPath); err == nil {
-		return nil, fmt.Errorf("invalid supervisor config %s", configPath)
-	} else if !errors.Is(err, os.ErrNotExist) {
-		return nil, fmt.Errorf("read supervisor config: %w", err)
-	}
 	sessionsDir, err := SessionsDir(options.AgentDir)
 	if err != nil {
 		return nil, fmt.Errorf("resolve sessions directory: %w", err)
 	}
-	config.DefaultSessionDir = &sessionsDir
-	encoded, err := json.MarshalIndent(config, "", "  ")
-	if err != nil {
-		return nil, fmt.Errorf("encode supervisor config: %w", err)
-	}
-	temporary, err := os.CreateTemp(descriptorDir, ".supervisor-config-*")
-	if err != nil {
-		return nil, fmt.Errorf("create supervisor config temporary file: %w", err)
-	}
-	temporaryPath := temporary.Name()
-	defer os.Remove(temporaryPath)
-	if err := temporary.Chmod(0o600); err != nil {
-		temporary.Close()
-		return nil, fmt.Errorf("restrict supervisor config: %w", err)
-	}
-	if _, err := temporary.Write(encoded); err != nil {
-		temporary.Close()
-		return nil, fmt.Errorf("write supervisor config: %w", err)
-	}
-	if err := temporary.Close(); err != nil {
-		return nil, fmt.Errorf("close supervisor config: %w", err)
-	}
-	if err := os.Rename(temporaryPath, filepath.Join(descriptorDir, "supervisor-config")); err != nil {
+	if _, err := database.Exec(`INSERT INTO supervisor_configs(socket_path, default_session_dir) VALUES (?, ?) ON CONFLICT(socket_path) DO UPDATE SET default_session_dir = excluded.default_session_dir`, options.SocketPath, sessionsDir); err != nil {
 		return nil, fmt.Errorf("persist supervisor config: %w", err)
+	}
+	bindings, err := loadSupervisorBindings(database, options.SocketPath)
+	if err != nil {
+		return nil, fmt.Errorf("load supervisor bindings: %w", err)
 	}
 	s := &Supervisor{
 		options: options, descriptorDir: descriptorDir,
@@ -114,8 +95,9 @@ func NewSupervisor(options SupervisorOptions) (*Supervisor, error) {
 		lastPublishedRoster: make(map[string]json.RawMessage),
 		roster:              NewAgentRoster(),
 	}
-	s.sessionBindings.configPath = configPath
-	for active, binding := range config.Bindings {
+	s.sessionBindings.database = database
+	s.sessionBindings.socketPath = options.SocketPath
+	for active, binding := range bindings {
 		copy := binding
 		s.sessionBindings.byActiveID[active] = &copy
 		if copy.SessionFile != nil {
@@ -166,11 +148,11 @@ func (s *Supervisor) Run(ctx context.Context) error {
 		s.mu.Unlock()
 		return fmt.Errorf("restrict supervisor socket: %w", err)
 	}
-	s.adoptionDone = make(chan struct{})
 	s.listener = listener
 	identity, _ := os.Stat(s.options.SocketPath)
 	s.boundSocketIdentity = identity
 	s.mu.Unlock()
+	s.adoptionDone = make(chan struct{})
 	journal, err := OpenTerminalCompactionJournal(filepath.Join(s.descriptorDir, "compaction-supervision.jsonl"))
 	if err != nil {
 		_ = listener.Close()
