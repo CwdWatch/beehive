@@ -39,13 +39,6 @@ type SessionAgentMessage struct {
 	Custom   CustomMessage
 }
 
-func standardMessage(message *AgentMessage) *AgentMessage {
-	if message == nil || message.RoleName() == "custom" {
-		return nil
-	}
-	return message
-}
-
 // UserPromptMessage constructs the loop row with text first and images afterward.
 func UserPromptMessage(text string, images []ImageContent) AgentMessage {
 	parts := make([]any, 0, len(images)+1)
@@ -151,33 +144,6 @@ func CreateFactoryProgressMessage(runID, kind string, node *string, detail strin
 		Node   *string `json:"node,omitempty"`
 	}{RunID: runID, Kind: kind, Detail: detail, Node: node})
 	return CustomMessage{CustomType: FACTORY_PROGRESS_NOTICE_CUSTOM_TYPE, Content: types.UserContent{Text: content}, Display: true, Details: details, Timestamp: timestamp, Rest: types.NewOrderedObject()}
-}
-
-// ProviderRetryRecoveredText formats the visible success row after a retry recovers.
-func ProviderRetryRecoveredText(attempts uint32, lastError string) string {
-	return fmt.Sprintf("Recovered after %d retries: %s", attempts, lastError)
-}
-
-// ProviderRetryExhaustedText formats the visible failure row after retries are exhausted.
-func ProviderRetryExhaustedText(attempts uint32, finalError string) string {
-	if attempts == 0 {
-		return fmt.Sprintf("⚠ Error: %s", finalError)
-	}
-	return fmt.Sprintf("⚠ Error: Retry failed after %d attempts: %s", attempts, finalError)
-}
-
-// CreateProviderRetryOutcomeMessage builds the display-only provider retry outcome row.
-func CreateProviderRetryOutcomeMessage(success bool, attempts uint32, errorMessage string) CustomMessage {
-	content := ProviderRetryExhaustedText(attempts, errorMessage)
-	if success {
-		content = ProviderRetryRecoveredText(attempts, errorMessage)
-	}
-	details, _ := json.Marshal(struct {
-		Success    bool   `json:"success"`
-		Attempts   uint32 `json:"attempts"`
-		FinalError string `json:"finalError"`
-	}{Success: success, Attempts: attempts, FinalError: errorMessage})
-	return CustomMessage{CustomType: PROVIDER_RETRY_OUTCOME_CUSTOM_TYPE, Content: types.UserContent{Text: content}, Display: true, Details: details, Timestamp: NowMillis(), Rest: types.NewOrderedObject()}
 }
 
 // CreateCompactionOutcomeMessage builds a display-only compaction outcome row.

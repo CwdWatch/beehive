@@ -11,17 +11,7 @@ import (
 )
 
 func TestProviderRetryOutcomeIsDisplayOnlyAndFilteredFromContext(t *testing.T) {
-	row := CreateProviderRetryOutcomeMessage(false, 2, "timeout")
-	if got, want := row.Content.Text, "⚠ Error: Retry failed after 2 attempts: timeout"; got != want {
-		t.Fatalf("content = %q, want %q", got, want)
-	}
-	var details map[string]any
-	if err := json.Unmarshal(row.Details, &details); err != nil {
-		t.Fatal(err)
-	}
-	if details["success"] != false || details["attempts"] != float64(2) || details["finalError"] != "timeout" {
-		t.Fatalf("details = %#v", details)
-	}
+	row := CustomMessage{CustomType: PROVIDER_RETRY_OUTCOME_CUSTOM_TYPE, Content: types.UserContent{Text: "retry failed"}, Display: true}
 	message, ok := SessionMessageToLoop(SessionAgentMessage{Custom: row})
 	if !ok {
 		t.Fatal("retry row did not convert to loop message")
