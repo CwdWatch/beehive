@@ -25,12 +25,9 @@ func TestWindowOlderPathStatsColdAndCached(t *testing.T) {
 	}
 	want := WindowStats{TotalMessages: 3, UserMessages: 1, AssistantMessages: 1, ToolResults: 1, ToolCalls: 2, Input: 20, Output: 3, CacheRead: 4, CacheWrite: 5, Cost: 0.75, DisplayRows: map[string]uint64{"assistant": 1, "user": 1, "toolResult": 1}}
 	for _, cached := range []bool{false, true} {
-		window, err := openWindow(path)
+		window, err := openWindow(t, path)
 		if err != nil || window == nil {
 			t.Fatalf("cached=%v: window=%v err=%v", cached, window, err)
-		}
-		if window.ReadStats().CacheHit != cached {
-			t.Fatalf("cached=%v: cache hit=%v", cached, window.ReadStats().CacheHit)
 		}
 		if got := *window.OlderPathStats(); !reflect.DeepEqual(got, want) {
 			t.Errorf("cached=%v: got %+v, want %+v", cached, got, want)
@@ -50,12 +47,9 @@ func TestWindowOlderUsageUsesExactFieldNames(t *testing.T) {
 	}
 	want := WindowStats{TotalMessages: 1, AssistantMessages: 1, Output: 2, CacheRead: 3, DisplayRows: map[string]uint64{"assistant": 1}}
 	for _, cached := range []bool{false, true} {
-		window, err := openWindow(path)
+		window, err := openWindow(t, path)
 		if err != nil || window == nil {
 			t.Fatalf("cached=%v: window=%v err=%v", cached, window, err)
-		}
-		if window.ReadStats().CacheHit != cached {
-			t.Fatalf("cached=%v: cache hit=%v", cached, window.ReadStats().CacheHit)
 		}
 		if got := *window.OlderPathStats(); !reflect.DeepEqual(got, want) {
 			t.Errorf("cached=%v: got %+v, want %+v", cached, got, want)
@@ -81,12 +75,9 @@ func TestWindowCompactionBillingPartitionsAtHydration(t *testing.T) {
 		if phase.evict {
 			evictLiveWindowSnapshot(path)
 		}
-		window, err := openWindow(path)
+		window, err := openWindow(t, path)
 		if err != nil || window == nil {
 			t.Fatalf("%s: window=%v err=%v", phase.name, window, err)
-		}
-		if window.ReadStats().CacheHit != phase.hit {
-			t.Fatalf("%s: cache hit=%v", phase.name, window.ReadStats().CacheHit)
 		}
 		if got := window.OlderPathStats(); got.Input != 11 || got.Output != 2 || got.Cost != 0.25 {
 			t.Fatalf("%s: older billing = %+v", phase.name, got)

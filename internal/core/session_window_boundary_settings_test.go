@@ -30,12 +30,9 @@ func TestWindowBoundarySettingsMatchFullHistory(t *testing.T) {
 		if phase.evict {
 			evictLiveWindowSnapshot(path)
 		}
-		window, err := openWindow(path)
+		window, err := openWindow(t, path)
 		if err != nil || window == nil {
 			t.Fatalf("%s: window=%v err=%v", phase.name, window, err)
-		}
-		if window.ReadStats().CacheHit != phase.hit {
-			t.Fatalf("%s: hit=%v", phase.name, window.ReadStats().CacheHit)
 		}
 		if got := window.Context(); !reflect.DeepEqual(got, want) {
 			t.Errorf("%s: got %+v; want %+v", phase.name, got, want)

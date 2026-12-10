@@ -230,9 +230,21 @@ type SessionFile struct {
 	childUsageRecovery ChildUsageRecovery
 }
 
+func openSessionWindow(ref string) (*core.WindowedSessionStore, error) {
+	home, err := AgentDir()
+	if err != nil {
+		return nil, err
+	}
+	store, err := core.TranscriptsForHome(home)
+	if err != nil {
+		return nil, err
+	}
+	return core.OpenWindow(store, core.SessionIDFromRef(ref))
+}
+
 // OpenSessionFileWindowed loads the retained transcript and summary for stopped sessions.
 func OpenSessionFileWindowed(path string) (*SessionFile, error) {
-	window, err := core.OpenWindow(path)
+	window, err := openSessionWindow(path)
 	if err != nil {
 		return nil, err
 	}

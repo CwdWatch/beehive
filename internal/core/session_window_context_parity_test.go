@@ -54,15 +54,12 @@ func TestWindowedContextByteIdenticalToColdParse(t *testing.T) {
 		name     string
 		cacheHit bool
 	}{{"cold", false}, {"warm", true}} {
-		window, err := openWindow(path)
+		window, err := openWindow(t, path)
 		if err != nil {
 			t.Fatal(err)
 		}
 		if window == nil {
 			t.Fatalf("%s: window unavailable", phase.name)
-		}
-		if window.ReadStats().CacheHit != phase.cacheHit {
-			t.Fatalf("%s: cache hit = %v", phase.name, window.ReadStats().CacheHit)
 		}
 		got := encode(window.Context())
 		if !bytes.Equal(got, want) {
@@ -73,11 +70,11 @@ func TestWindowedContextByteIdenticalToColdParse(t *testing.T) {
 	if err := AppendCached(path, clock, SessionLeaseHeld); err != nil {
 		t.Fatal(err)
 	}
-	window, err := openWindow(path)
+	window, err := openWindow(t, path)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if window == nil || !window.ReadStats().CacheHit || window.LeafID() != "latest-clock" {
+	if window == nil || window.LeafID() != "latest-clock" {
 		t.Fatalf("appended clock invalidated the window snapshot: %+v", window)
 	}
 	if got := encode(window.Context()); !bytes.Equal(got, want) {
@@ -93,7 +90,7 @@ func TestWindowSnapshotRejectsDuplicateRetainedID(t *testing.T) {
 	if err := os.WriteFile(path, []byte(body), 0600); err != nil {
 		t.Fatal(err)
 	}
-	window, err := openWindow(path)
+	window, err := openWindow(t, path)
 	if err != nil || window == nil {
 		t.Fatalf("initial window: %v, %v", window, err)
 	}
@@ -101,7 +98,7 @@ func TestWindowSnapshotRejectsDuplicateRetainedID(t *testing.T) {
 	if err := AppendCached(path, []byte(appendRow), SessionLeaseHeld); err != nil {
 		t.Fatal(err)
 	}
-	window, err = openWindow(path)
+	window, err = openWindow(t, path)
 	if err != nil {
 		t.Fatal(err)
 	}

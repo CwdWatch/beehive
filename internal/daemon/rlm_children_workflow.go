@@ -519,7 +519,7 @@ func (s *SupervisorChildSessions) RunWorkflow(ctx context.Context, name string, 
 // messages that fit in maxCharacters of serialized JSON.
 func workflowParentContext(path string, maxCharacters int) (map[string]any, error) {
 	var context core.SessionContext
-	window, err := core.OpenWindow(path)
+	window, err := openSessionWindow(path)
 	if err != nil {
 		return nil, fmt.Errorf("read parent session context %s: %w", path, err)
 	}

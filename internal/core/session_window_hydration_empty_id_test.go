@@ -17,7 +17,7 @@ func TestWindowHydrationRetainsPendingEmptyID(t *testing.T) {
 	if err := os.WriteFile(path, []byte(data), 0600); err != nil {
 		t.Fatal(err)
 	}
-	window, err := openWindow(path)
+	window, err := openWindow(t, path)
 	if err != nil || window == nil {
 		t.Fatalf("open window: %v", err)
 	}
