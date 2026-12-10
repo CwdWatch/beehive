@@ -21,6 +21,9 @@ type SessionSnapshot struct {
 	QueuedInputSuspended       bool
 	ShutdownRequested          bool
 	SessionFilePath            string
+	SessionID, RuntimeKind     string
+	Retrying, HasPendingWork   bool
+	userBash                   *UserBash
 	ActiveServiceTier          *string
 	SteeringMode, FollowUpMode string
 	AutoCompactionEnabled      bool
@@ -93,6 +96,7 @@ func snapshotSessionCore(core *SessionCore) *SessionSnapshot {
 		return &SessionSnapshot{}
 	}
 	s := &SessionSnapshot{ActiveSessionID: core.ActiveSessionID, Generation: core.Generation, LastEventSequence: core.LastEventSequence, CWD: core.CWD, Busy: core.Busy, Created: core.Created, Compacting: core.Compacting, SteeringCount: len(core.steeringItems()), FollowUpCount: len(core.followUpItems()), QueuedInputSuspended: core.QueuedInputSuspended, ShutdownRequested: core.ShutdownRequested, ActiveServiceTier: cloneString(core.ActiveServiceTier), SteeringMode: core.SteeringMode, FollowUpMode: core.FollowUpMode, AutoCompactionEnabled: core.AutoCompactionEnabled}
+	s.RuntimeKind, s.Retrying, s.HasPendingWork = core.RuntimeKind, core.RetryAbortRequested, len(core.PendingNextTurn) != 0
 	s.summary = snapshotSummaryCore(core)
 	if core.ScopedModels != nil {
 		s.ScopedModels = make([]json.RawMessage, len(core.ScopedModels))
@@ -104,7 +108,7 @@ func snapshotSessionCore(core *SessionCore) *SessionSnapshot {
 		_ = json.Unmarshal(core.ActiveAction, &s.activeAction)
 	}
 	if core.Store != nil {
-		s.SessionFilePath = core.Store.Path
+		s.SessionFilePath, s.SessionID = core.Store.Path, core.Store.Header.ID
 		// The core snapshot holds only the store's independent atomic publisher.
 		s.storeSlot = &core.Store.published
 		s.attachStore = core.Store.publishedSnapshot()

@@ -48,66 +48,32 @@ func (s *workerScheduledJobs) RemoveQueuedHeartbeatFollowUp(job core.AgentCronJo
 }
 
 func (w *Worker) sessionJobBinding() SessionJobBinding {
-	w.lockCore()
-	defer w.unlockCore()
-	if w.Core == nil {
-		return SessionJobBinding{}
-	}
-	return sessionJobBindingFromCore(w.Core)
-}
-
-func sessionJobBindingFromCore(session *SessionCore) SessionJobBinding {
-	binding := SessionJobBinding{ActiveSessionID: session.ActiveSessionID, Cwd: session.CWD}
-	if session.Store != nil {
-		binding.SessionID = session.Store.Header.ID
-		binding.SessionFile = session.Store.Path
-	}
-	return binding
+	snapshot := w.coreSnapshot()
+	return SessionJobBinding{ActiveSessionID: snapshot.ActiveSessionID, Cwd: snapshot.CWD, SessionID: snapshot.SessionID, SessionFile: snapshot.SessionFilePath}
 }
 
 func (w *Worker) bindCurrentStoreArtifact() bool {
-	return w.bindStoreArtifact(*w.sessionSnapshot())
-}
-
-func (w *Worker) bindStoreArtifact(session SessionCore) bool {
-	if w.scheduled == nil || session.Store == nil {
+	if w.scheduled == nil {
 		return false
 	}
-	return RegisterSessionJobArtifact(w.scheduled.Store(), session.Store.Path, session.Store.Header.ID)
+	snapshot := w.coreSnapshot()
+	if snapshot.storeSlot == nil {
+		return false
+	}
+	return RegisterSessionJobArtifact(w.scheduled.Store(), snapshot.SessionFilePath, snapshot.SessionID)
 }
 
-func (w *Worker) sessionSnapshot() *SessionCore {
-	w.lockCore()
-	defer w.unlockCore()
-	if w.Core == nil {
-		return &SessionCore{}
-	}
-	return &SessionCore{ActiveSessionID: w.Core.ActiveSessionID, Store: w.Core.Store, CWD: w.Core.CWD, RuntimeKind: w.Core.RuntimeKind}
-}
-
-func (w *Worker) runtimeKind() string {
-	w.lockCore()
-	defer w.unlockCore()
-	if w.Core == nil {
-		return ""
-	}
-	return w.Core.RuntimeKind
-}
+func (w *Worker) runtimeKind() string { return w.coreSnapshot().RuntimeKind }
 
 func (w *Worker) Activity() core.HeartbeatSessionActivity {
-	w.lockCore()
-	defer w.unlockCore()
-	if w.Core == nil {
-		return core.HeartbeatSessionActivity{}
-	}
-	coreState := w.Core
+	snapshot := w.coreSnapshot()
 	return core.HeartbeatSessionActivity{
-		IsStreaming:           coreState.Busy,
-		IsCompacting:          coreState.Compacting,
-		IsRetrying:            coreState.RetryAbortRequested,
-		IsBashRunning:         w.userBash != nil && w.userBash.IsRunning(),
-		HasPendingSessionWork: len(coreState.PendingNextTurn) != 0,
-		UnfinishedActionCount: len(coreState.steeringItems()) + len(coreState.followUpItems()),
+		IsStreaming:           snapshot.Busy,
+		IsCompacting:          snapshot.Compacting,
+		IsRetrying:            snapshot.Retrying,
+		IsBashRunning:         snapshot.userBash != nil && snapshot.userBash.IsRunning(),
+		HasPendingSessionWork: snapshot.HasPendingWork,
+		UnfinishedActionCount: snapshot.SteeringCount + snapshot.FollowUpCount,
 	}
 }
 

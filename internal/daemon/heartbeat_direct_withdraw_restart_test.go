@@ -28,9 +28,9 @@ func TestScheduledFireRetrySameDispatchAfterReopen(t *testing.T) {
 		t.Fatal(err)
 	}
 	w := NewWorker(WorkerConfig{ActiveSessionID: "active"}, nil)
-	setCreatedForTest(w)
 	w.Core.Store, w.mailbox = store, mailbox
 	w.Core.setQueues(steering, followUp)
+	setCreatedForTest(w)
 	job := core.AgentCronJob{ID: "job", Status: core.JobStatusActive, SessionID: store.Header.ID, SessionFile: session, Prompt: "scheduled"}
 	ctx := scheduledDeadlineContext{done: make(chan struct{})}
 	close(ctx.done)
@@ -46,9 +46,9 @@ func TestScheduledFireRetrySameDispatchAfterReopen(t *testing.T) {
 	}
 	defer mailbox.Close()
 	w = NewWorker(WorkerConfig{ActiveSessionID: "active"}, nil)
-	setCreatedForTest(w)
 	w.Core.Store, w.mailbox = store, mailbox
 	w.Core.setQueues(steering, followUp)
+	setCreatedForTest(w)
 	if _, err := w.QueueScheduledFire(ctx, job, "dispatch"); err != nil {
 		t.Fatal(err)
 	}
@@ -72,8 +72,8 @@ func TestScheduledFireRefusesFailedMailbox(t *testing.T) {
 		t.Fatal(err)
 	}
 	w := NewWorker(WorkerConfig{ActiveSessionID: "active"}, nil)
-	setCreatedForTest(w)
 	w.Core.Store = store
+	setCreatedForTest(w)
 	mailbox, err := core.OpenMailbox(filepath.Join(dir, "mailbox"))
 	if err != nil {
 		t.Fatal(err)
@@ -123,8 +123,8 @@ func TestScheduledFireRefusesFailedCheckpoint(t *testing.T) {
 		t.Fatal(err)
 	}
 	w := NewWorker(WorkerConfig{ActiveSessionID: "active", RecoveryJournalPath: filepath.Join(dir, "recovery")}, nil)
-	setCreatedForTest(w)
 	w.Core.Store = store
+	setCreatedForTest(w)
 	journal, err := w.recoveryJournalLocked()
 	if err != nil {
 		t.Fatal(err)
@@ -167,8 +167,8 @@ func TestDirectHeartbeatWithdrawalAfterQueueRecovery(t *testing.T) {
 	}
 	config := WorkerConfig{AgentDir: dir, ActiveSessionID: "active", RecoveryJournalPath: filepath.Join(dir, "recovery.jsonl")}
 	first := NewWorker(config, nil)
-	setCreatedForTest(first)
 	first.Core.Store = store
+	setCreatedForTest(first)
 	if _, err := first.recoveryJournalLocked(); err != nil {
 		t.Fatal(err)
 	}

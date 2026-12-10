@@ -34,8 +34,8 @@ func (w *Worker) HandleRenameSavedSession(payload json.RawMessage) DaemonRespons
 		return fail("Session name cannot be empty")
 	}
 	sessionPath, _ := input["sessionPath"].(string)
-	session := w.sessionSnapshot()
-	if session.Store != nil && session.Store.Path != "" && CanonicalSessionPath(session.Store.Path) == CanonicalSessionPath(sessionPath) {
+	currentPath := w.coreSnapshot().SessionFilePath
+	if currentPath != "" && CanonicalSessionPath(currentPath) == CanonicalSessionPath(sessionPath) {
 		commandPayload, _ := json.Marshal(map[string]string{"name": name})
 		response := w.HandleRename(command, commandPayload)
 		response.Data = nil
@@ -62,8 +62,8 @@ func (w *Worker) HandleDeleteSavedSession(payload json.RawMessage) DaemonRespons
 		return fail("invalid delete_saved_session payload")
 	}
 	sessionPath, _ := input["sessionPath"].(string)
-	session := w.sessionSnapshot()
-	if session.Store != nil && session.Store.Path != "" && CanonicalSessionPath(session.Store.Path) == CanonicalSessionPath(sessionPath) {
+	currentPath := w.coreSnapshot().SessionFilePath
+	if currentPath != "" && CanonicalSessionPath(currentPath) == CanonicalSessionPath(sessionPath) {
 		return fail("Cannot delete the currently active session")
 	}
 	sessionsDir, err := SessionsDir(w.Config.AgentDir)

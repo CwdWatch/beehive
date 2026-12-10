@@ -192,6 +192,7 @@ func (w *Worker) lockCore() { w.Mu.Lock() }
 func (w *Worker) publishLocked() {
 	previous := w.publishedCore.Load()
 	snapshot := snapshotSessionCore(w.Core)
+	snapshot.userBash = w.userBash
 	snapshot.queueView = w.queueCache.viewFor(w.Core)
 	w.publishedCore.Store(snapshot)
 	if previous != nil && (previous.Busy != snapshot.Busy || previous.Compacting != snapshot.Compacting) {

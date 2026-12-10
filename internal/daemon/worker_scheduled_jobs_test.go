@@ -32,8 +32,8 @@ func TestScheduledFirePayload(t *testing.T) {
 		}
 		t.Run(name, func(t *testing.T) {
 			w := NewWorker(WorkerConfig{ActiveSessionID: "active"}, nil)
-			setCreatedForTest(w)
 			w.Core.Store = store
+			setCreatedForTest(w)
 			job := core.AgentCronJob{ID: "job", Status: core.JobStatusActive, SessionID: store.Header.ID, SessionFile: path, Prompt: "check now", RunCount: 3, Schedule: core.AgentCronSchedule{Expression: "0 5 * * *"}}
 			if heartbeat {
 				source := "heartbeat"
@@ -92,8 +92,8 @@ func TestScheduledFirePayload(t *testing.T) {
 	}
 	t.Run("inactive", func(t *testing.T) {
 		w := NewWorker(WorkerConfig{ActiveSessionID: "active"}, nil)
-		setCreatedForTest(w)
 		w.Core.Store = store
+		setCreatedForTest(w)
 		job := core.AgentCronJob{ID: "job", Status: core.JobStatusCancelled, SessionID: store.Header.ID, SessionFile: path, Prompt: "check now"}
 		ctx, cancel := context.WithTimeout(context.Background(), time.Second)
 		defer cancel()
@@ -104,16 +104,73 @@ func TestScheduledFirePayload(t *testing.T) {
 	})
 }
 
+func TestScheduledWorkerReadsPublishedStateWithoutCoreLock(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "sessions", "session.jsonl")
+	store := writeWorkerSavedSession(t, path, "test")
+	w := NewWorker(WorkerConfig{ActiveSessionID: "active"}, nil)
+	w.lockCore()
+	w.Core.Store = store
+	w.Core.Created = true
+	w.Core.CWD = "/work"
+	w.Core.RuntimeKind = "daemon"
+	w.Core.Busy = true
+	w.Core.RetryAbortRequested = true
+	w.Core.PendingNextTurn = []json.RawMessage{json.RawMessage(`{}`)}
+	w.Core.setQueue(LaneFollowUp, []QueuedItem{{Message: "work"}})
+	w.unlockCore()
+	type state struct {
+		binding        SessionJobBinding
+		activity       core.HeartbeatSessionActivity
+		runtime        string
+		savedProtected bool
+		workflowDir    string
+	}
+	done := make(chan state, 1)
+	w.Mu.Lock()
+	go func() {
+		binding, activity, runtime := w.sessionJobBinding(), w.Activity(), w.runtimeKind()
+		payload, _ := json.Marshal(map[string]string{"sessionPath": path})
+		protected := !w.HandleDeleteSavedSession(payload).Success
+		memory, err := w.workflowMemoryTarget(core.WorkflowHarnessMemory{ScopeInputField: "scope"}, map[string]any{"scope": "local"})
+		dir := ""
+		if err == nil && memory != nil {
+			dir = memory.dir
+		}
+		done <- state{binding, activity, runtime, protected, dir}
+	}()
+	var got state
+	var ready bool
+	select {
+	case got = <-done:
+		ready = true
+	case <-time.After(2 * time.Second):
+	}
+	w.Mu.Unlock()
+	if !ready {
+		got = <-done
+		t.Fatal("scheduled state readers waited for core lock")
+	}
+	dir := core.LocalHarnessDirForLog(path)
+	want := state{SessionJobBinding{ActiveSessionID: "active", SessionID: store.Header.ID, SessionFile: path, Cwd: "/work"}, core.HeartbeatSessionActivity{IsStreaming: true, IsRetrying: true, HasPendingSessionWork: true, UnfinishedActionCount: 1}, "daemon", true, *dir}
+	if got != want {
+		t.Fatalf("scheduled state = %+v; want %+v", got, want)
+	}
+}
+
 func TestScheduledWorkerActivityIncludesPausedQueue(t *testing.T) {
 	w := NewWorker(WorkerConfig{}, nil)
+	w.lockCore()
 	w.Core.QueuedInputSuspended = true
 	w.Core.setQueue(LaneFollowUp, []QueuedItem{{Message: "user"}})
+	w.unlockCore()
 	source := "heartbeat"
 	if !core.ShouldDeferHeartbeatCronJob(core.AgentCronJob{Source: &source}, w.Activity()) {
 		t.Fatal("heartbeat must defer for a paused user queue")
 	}
+	w.lockCore()
 	w.Core.setQueue(LaneFollowUp, nil)
 	w.Core.RunningToolCalls["tool"] = struct{}{}
+	w.unlockCore()
 	if core.ShouldDeferHeartbeatCronJob(core.AgentCronJob{Source: &source}, w.Activity()) {
 		t.Fatal("a tool alone is not queued work")
 	}
@@ -132,8 +189,8 @@ func TestScheduledWorkerFireSettleAndPolicy(t *testing.T) {
 	}
 	f.Close()
 	w := NewWorker(WorkerConfig{ActiveSessionID: "active"}, nil)
-	setCreatedForTest(w)
 	w.Core.Store = store
+	setCreatedForTest(w)
 	job := core.AgentCronJob{ID: "job", Status: core.JobStatusActive, SessionID: store.Header.ID, SessionFile: path, Prompt: "prompt"}
 	for _, tc := range []struct {
 		settle TurnSettle
@@ -202,8 +259,8 @@ func TestScheduledFireDeadlineRecordsAdmissionAndCoalescesHeartbeat(t *testing.T
 	}
 	f.Close()
 	w := NewWorker(WorkerConfig{ActiveSessionID: "active"}, nil)
-	setCreatedForTest(w)
 	w.Core.Store = store
+	setCreatedForTest(w)
 	source := "heartbeat"
 	job := core.AgentCronJob{ID: "job", Status: core.JobStatusActive, SessionID: store.Header.ID, SessionFile: path, Source: &source, Prompt: "prompt"}
 	for i := 0; i < 2; i++ {

@@ -192,13 +192,11 @@ func (w *Worker) workflowMemoryTarget(memory core.WorkflowHarnessMemory, input a
 	if scope == WorkflowMemoryGlobal {
 		return &workflowMemoryApply{memory.InteractiveApplyOutputField, core.GetGlobalHarnessStateDir(w.Config.AgentDir), core.HarnessScopeGlobal}, nil
 	}
-	w.lockCore()
-	store := w.Core.Store
-	w.unlockCore()
-	if store == nil {
+	snapshot := w.coreSnapshot()
+	if snapshot.storeSlot == nil {
 		return nil, fmt.Errorf("A saved session is required to rewrite local memory")
 	}
-	dir := core.LocalHarnessDirForLog(store.Path)
+	dir := core.LocalHarnessDirForLog(snapshot.SessionFilePath)
 	if dir == nil {
 		return nil, fmt.Errorf("Cannot resolve the local harness directory")
 	}
