@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import contextlib
 import json
 import os
 import sqlite3
@@ -33,6 +34,14 @@ def setUpModule() -> None:
     settings.write_text('{"factory": {"enabled": true}}', encoding="utf-8")
     _previous_agent_dir = os.environ.get("BEEHIVE_CODING_AGENT_DIR")
     os.environ["BEEHIVE_CODING_AGENT_DIR"] = _factory_gate_dir.name
+    _create_harness_db(Path(_factory_gate_dir.name))
+
+
+def _create_harness_db(agent: Path) -> None:
+    agent.mkdir(parents=True, exist_ok=True)
+    with contextlib.closing(sqlite3.connect(agent / "beehive.db")) as conn:
+        conn.executescript("CREATE TABLE harness_entries (\n\tscope TEXT NOT NULL,\n\tkind TEXT NOT NULL,\n\tid TEXT NOT NULL,\n\tpayload TEXT NOT NULL,\n\tupdated_at TEXT NOT NULL DEFAULT '',\n\tPRIMARY KEY (scope, kind, id)\n) WITHOUT ROWID;\nCREATE TABLE harness_refinements (\n\tscope TEXT NOT NULL,\n\tseq INTEGER NOT NULL,\n\tid TEXT NOT NULL,\n\tpayload TEXT NOT NULL,\n\tPRIMARY KEY (scope, seq)\n) WITHOUT ROWID;\nCREATE UNIQUE INDEX harness_refinements_id ON harness_refinements(scope, id);\n")
+        conn.commit()
 
 
 def tearDownModule() -> None:
@@ -71,6 +80,12 @@ FACTORY_DAG = {
 
 
 class HarnessStateTest(unittest.TestCase):
+    def setUp(self) -> None:
+        with contextlib.closing(sqlite3.connect(Path(_factory_gate_dir.name) / "beehive.db")) as conn:
+            conn.execute("DELETE FROM harness_entries")
+            conn.execute("DELETE FROM harness_refinements")
+            conn.commit()
+
     def test_crud_for_all_entry_kinds(self) -> None:
         with tempfile.TemporaryDirectory() as temp_dir:
             state = HarnessState(Path(temp_dir) / "harness_state.json")
@@ -429,295 +444,37 @@ class HarnessStateTest(unittest.TestCase):
                 {"nodes": [{"id": "collect", "subagent": "worker"}]},
             )
 
-    def test_save_failure_preserves_previous_state_on_disk(self) -> None:
-        with tempfile.TemporaryDirectory() as temp_dir:
-            state = HarnessState(Path(temp_dir) / "harness_state.json")
-            state.create_memory("Durable fact", "Written before the crash.")
 
-            crashing = HarnessState(state.file_path)
-            original_dump = json.dump
 
-            def torn_dump(data: object, fh: object, **kwargs: object) -> None:
-                fh.write('{"schema": 1, "entr')  # type: ignore[attr-defined]
-                raise OSError("disk full")
 
-            json.dump = torn_dump  # type: ignore[assignment]
-            try:
-                with self.assertRaises(OSError):
-                    crashing.create_memory("Doomed fact", "Interrupted mid-write.")
-            finally:
-                json.dump = original_dump
 
-            # The interrupted save must not have truncated the durable state.
-            reloaded = HarnessState(state.file_path)
-            titles = [entry.title for entry in reloaded.entries["memory"].values()]
-            self.assertEqual(titles, ["Durable fact"])
 
-    @unittest.skipIf(os.name == "nt", "POSIX mode bits and umask")
-    def test_save_preserves_existing_mode_despite_umask(self) -> None:
-        with tempfile.TemporaryDirectory() as temp_dir:
-            state = HarnessState(Path(temp_dir) / "harness_state.json")
-            state.create_memory("First", "Creates the file.")
-            os.chmod(state.file_path, 0o666)
-            previous_umask = os.umask(0o022)
-            try:
-                state.create_memory("Second", "Replaces the file.")
-            finally:
-                os.umask(previous_umask)
-
-            self.assertEqual(os.stat(state.file_path).st_mode & 0o777, 0o666)
-
-    @unittest.skipIf(os.name == "nt", "POSIX mode bits and umask")
-    def test_save_new_file_keeps_restrictive_umask(self) -> None:
-        with tempfile.TemporaryDirectory() as temp_dir:
-            state = HarnessState(Path(temp_dir) / "harness_state.json")
-            previous_umask = os.umask(0o777)
-            try:
-                state.create_memory("First", "Creates the file.")
-            finally:
-                os.umask(previous_umask)
-
-            self.assertEqual(os.stat(state.file_path).st_mode & 0o777, 0)
-
-    def test_save_preserves_restrictive_file_mode(self) -> None:
-        with tempfile.TemporaryDirectory() as temp_dir:
-            state = HarnessState(Path(temp_dir) / "harness_state.json")
-            state.create_memory("First", "Creates the file.")
-            os.chmod(state.file_path, 0o600)
-
-            state.create_memory("Second", "Replaces the file.")
-
-            self.assertEqual(os.stat(state.file_path).st_mode & 0o777, 0o600)
-
-    def test_save_temp_file_is_never_looser_than_the_destination(self) -> None:
-        with tempfile.TemporaryDirectory() as temp_dir:
-            state = HarnessState(Path(temp_dir) / "harness_state.json")
-            state.create_memory("First", "Creates the file.")
-            os.chmod(state.file_path, 0o600)
-
-            observed_modes: list[int] = []
-            original_open = os.open
-
-            def observing_open(path: object, flags: int, mode: int = 0o777, **kwargs: object) -> int:
-                if str(path).endswith(".tmp"):
-                    observed_modes.append(mode)
-                return original_open(path, flags, mode, **kwargs)
-
-            os.open = observing_open  # type: ignore[assignment]
-            try:
-                state.create_memory("Second", "Replaces the file.")
-            finally:
-                os.open = original_open
-
-            self.assertEqual(observed_modes, [0o600])
-            self.assertEqual(os.stat(state.file_path).st_mode & 0o777, 0o600)
-
-    def test_save_writes_through_a_symlinked_state_file(self) -> None:
-        with tempfile.TemporaryDirectory() as temp_dir:
-            real_path = Path(temp_dir) / "real_state.json"
-            alias = Path(temp_dir) / "harness_state.json"
-            HarnessState(real_path).create_memory("Seed", "Creates the real file.")
-            alias.symlink_to(real_path)
-
-            state = HarnessState(alias)
-            state.create_memory("Through alias", "Must land in the real file.")
-
-            self.assertTrue(alias.is_symlink())
-            titles = [entry.title for entry in HarnessState(real_path).entries["memory"].values()]
-            self.assertEqual(titles, ["Seed", "Through alias"])
 
     def test_concurrent_subprocess_creates_all_land(self) -> None:
         with tempfile.TemporaryDirectory() as temp_dir:
             state_path = Path(temp_dir) / "harness" / "harness_state.json"
-            start = Path(temp_dir) / "start"
             env = dict(os.environ)
             env["PYTHONPATH"] = str(Path(__file__).resolve().parents[1] / "src")
             workers = []
             for worker in range(8):
-                # Unbounded lock retries: on a loaded runner eight contending writers can outlast the
-                # production ~1s acquire budget; this test proves no update is lost, not that budget.
-                # The package rebinds `rlm.harness` to the facade, so patch the module itself.
                 code = (
-                    "import time\n"
-                    "from importlib import import_module\n"
-                    "from pathlib import Path\n"
-                    "import_module('rlm.harness')._LOCK_ATTEMPTS = 10**9\n"
                     "from rlm.harness import HarnessState\n"
-                    f"while not Path({str(start)!r}).exists():\n"
-                    "    time.sleep(0.005)\n"
                     f"state = HarnessState({str(state_path)!r})\n"
                     "for i in range(10):\n"
-                    f"    state.create('memory', f'note {worker} {{i}}', f'note {worker} {{i}}', id=f'm-{worker}-{{i}}')\n"
+                    f"    state.create('memory', f'note {worker} {{i}}', 'content', id=f'm-{worker}-{{i}}')\n"
                 )
-                workers.append(
-                    subprocess.Popen([sys.executable, "-c", code], env=env)
-                )
-            start.write_text("", encoding="utf-8")
+                workers.append(subprocess.Popen([sys.executable, "-c", code], env=env))
             for worker in workers:
                 self.assertEqual(worker.wait(), 0)
             entries = HarnessState(state_path).list("memory")
             self.assertEqual(len(entries), 80)
 
-    def test_held_lock_dir_defers_writes_and_pins_the_shared_lock_path(self) -> None:
-        with tempfile.TemporaryDirectory() as temp_dir:
-            state_path = Path(temp_dir) / "harness" / "harness_state.json"
-            state = HarnessState(state_path)
-            state.create("memory", "Seed", "Creates the file.", id="seed")
-            lock_dir = Path(f"{os.path.realpath(state_path)}.lock")
-            lock_dir.mkdir()
-            try:
-                with self.assertRaises(RuntimeError) as raised:
-                    state.create("memory", "Second", "Blocked by the lock.", id="second")
-            finally:
-                lock_dir.rmdir()
-            self.assertIn(str(lock_dir), str(raised.exception))
-            entries = HarnessState(state_path).list("memory")
-            self.assertEqual([entry.id for entry in entries], ["seed"])
 
-    def test_save_syncs_parent_after_replace(self) -> None:
-        if os.name != "posix":
-            self.skipTest("directory fsync is POSIX-only")
-        with tempfile.TemporaryDirectory() as temp_dir:
-            path = Path(temp_dir) / "harness_state.json"
-            state = HarnessState(path)
-            events: list[str] = []
-            replace, fsync = os.replace, os.fsync
 
-            def observed_replace(source: Path, destination: Path) -> None:
-                replace(source, destination)
-                events.append("replace")
 
-            def observed_fsync(fd: int) -> None:
-                fsync(fd)
-                events.append("directory sync" if stat.S_ISDIR(os.fstat(fd).st_mode) else "file sync")
 
-            with patch.object(os, "replace", side_effect=observed_replace), patch.object(
-                os, "fsync", side_effect=observed_fsync
-            ):
-                state.create_memory("Durable", "Saved")
-            self.assertEqual(events[-2:], ["replace", "directory sync"])
 
-    def test_live_stale_lock_is_not_stolen(self) -> None:
-        with tempfile.TemporaryDirectory() as temp_dir:
-            state_path = Path(temp_dir) / "harness_state.json"
-            state = HarnessState(state_path)
-            state.create_memory("Seed", "Present")
-            lock_dir = Path(f"{os.path.realpath(state_path)}.lock")
-            owner = state._acquire_lock_dir(lock_dir)
-            os.utime(lock_dir, (1, 1))
-            try:
-                with self.assertRaises(RuntimeError):
-                    state.create_memory("Second", "Blocked")
-                self.assertTrue(state._owner_matches(lock_dir, owner))
-            finally:
-                (lock_dir / "owner").unlink()
-                lock_dir.rmdir()
-            self.assertEqual(len(HarnessState(state_path).list("memory")), 1)
 
-    def test_dead_lock_is_reclaimed_without_old_owner_cleanup(self) -> None:
-        with tempfile.TemporaryDirectory() as temp_dir:
-            state_path = Path(temp_dir) / "harness_state.json"
-            state = HarnessState(state_path)
-            state.create_memory("Seed", "Present")
-            lock_dir = Path(f"{os.path.realpath(state_path)}.lock")
-            owner = state._acquire_lock_dir(lock_dir)
-            worker = subprocess.Popen([sys.executable, "-c", "pass"])
-            worker.wait()
-            (lock_dir / "owner").write_text(f"{worker.pid} dead-token\n", encoding="utf-8")
-            os.utime(lock_dir, (1, 1))
-            state.create_memory("Second", "Saved")
-            self.assertFalse(state._owner_matches(lock_dir, owner))
-            self.assertFalse(lock_dir.exists())
-            self.assertEqual(len(HarnessState(state_path).list("memory")), 2)
-
-    def test_unparseable_stale_owner_is_reclaimed(self) -> None:
-        with tempfile.TemporaryDirectory() as temp_dir:
-            state_path = Path(temp_dir) / "harness_state.json"
-            state = HarnessState(state_path)
-            state.create_memory("Seed", "Present")
-            lock_dir = Path(f"{os.path.realpath(state_path)}.lock")
-            lock_dir.mkdir()
-            (lock_dir / "owner").write_bytes(b"\xff")
-            os.utime(lock_dir, (1, 1))
-            state.create_memory("Second", "Saved")
-            self.assertFalse(lock_dir.exists())
-            self.assertEqual(len(HarnessState(state_path).list("memory")), 2)
-
-    def test_save_refuses_lost_lock(self) -> None:
-        with tempfile.TemporaryDirectory() as temp_dir:
-            state_path = Path(temp_dir) / "harness_state.json"
-            state = HarnessState(state_path)
-            state.create_memory("Seed", "Present")
-            with self.assertRaisesRegex(RuntimeError, "lock lost"):
-                with state._locked():
-                    lock_dir, _ = state._held_lock
-                    (lock_dir / "owner").write_text("999999 other-token\n", encoding="utf-8")
-                    state.save()
-            self.assertTrue(lock_dir.exists())
-            (lock_dir / "owner").unlink()
-            lock_dir.rmdir()
-            self.assertEqual(len(HarnessState(state_path).list("memory")), 1)
-
-    def test_load_ignores_unknown_json_keys(self) -> None:
-        with tempfile.TemporaryDirectory() as temp_dir:
-            state_path = Path(temp_dir) / "harness_state.json"
-            state_path.write_text(
-                json.dumps(
-                    {
-                        "schema": 1,
-                        "entries": {
-                            "memory": {
-                                "known": {
-                                    "id": "mismatched",
-                                    "kind": "skill",
-                                    "title": "Known memory",
-                                    "content": "Loaded despite extra keys.",
-                                    "path": 123,
-                                    "source": None,
-                                    "version": "2",
-                                    "metadata": "not a dict",
-                                    "unexpected": True,
-                                },
-                                "missing_content": {
-                                    "title": "Missing content",
-                                }
-                            }
-                        },
-                        "refinements": [
-                            {
-                                "id": "refine_extra",
-                                "trigger": "extra keys",
-                                "changes": [1, "loaded"],
-                                "ignored": "value",
-                            },
-                            {
-                                "id": "refine_missing_changes",
-                                "trigger": "missing changes",
-                            }
-                        ],
-                    }
-                ),
-                encoding="utf-8",
-            )
-
-            state = HarnessState(state_path)
-
-            self.assertEqual(state.get("memory", "known").content, "Loaded despite extra keys.")
-            self.assertEqual(state.get("memory", "known").id, "known")
-            self.assertEqual(state.get("memory", "known").kind, "memory")
-            self.assertEqual(state.get("memory", "known").path, "general")
-            self.assertEqual(state.get("memory", "known").source, "agent")
-            self.assertIsNone(state.get("memory", "mismatched"))
-            self.assertEqual(state.get("memory", "known").version, 2)
-            self.assertEqual(state.get("memory", "known").metadata, {})
-            self.assertIsNone(state.get("memory", "missing_content"))
-            self.assertEqual(state.refinements[0].id, "refine_extra")
-            self.assertEqual(state.refinements[0].changes, ["1", "loaded"])
-            self.assertEqual(len(state.refinements), 1)
-            self.assertIn("1, loaded", state.overview())
-
-            with self.assertRaisesRegex(RuntimeError, "unreadable records"):
-                state.update_memory("known", "Known memory", "Updated content.")
 
     def test_skill_arguments_are_first_class(self) -> None:
         with tempfile.TemporaryDirectory() as temp_dir:
@@ -794,7 +551,7 @@ class HarnessStateTest(unittest.TestCase):
             state_path = Path(temp_dir) / "harness_state.json"
             state = HarnessState(state_path)
             state.create_memory("Valid", "seed content", id="valid_entry")
-            seeded = state_path.read_text(encoding="utf-8")
+            seeded = state.snapshot()
 
             for label, kwargs, message in [
                 ("content list", dict(title="T", content=["one string"]), "content must be a non-empty string, got a list"),
@@ -823,7 +580,7 @@ class HarnessStateTest(unittest.TestCase):
             with self.subTest(case="update with list content"):
                 with self.assertRaisesRegex(ValueError, "content must be a non-empty string, got a list"):
                     state.update_memory("valid_entry", "Valid", ["one string"])
-                self.assertEqual(state_path.read_text(encoding="utf-8"), seeded)
+                self.assertEqual(state.snapshot(), seeded)
             with self.subTest(case="invalid refinement events"):
                 for label, kwargs, message in [
                     ("trigger list", dict(trigger=["t"], changes="ok"), "trigger must be a non-empty string, got a list"),
@@ -848,85 +605,13 @@ class HarnessStateTest(unittest.TestCase):
             with self.assertRaisesRegex(RuntimeError, "harness state corrupt"):
                 rlm.rlm.harness.create_memory("New", "Must not vanish")
 
-    def test_invalid_entry_is_not_discarded_by_unrelated_mutation(self) -> None:
-        with tempfile.TemporaryDirectory() as temp_dir:
-            state_path = Path(temp_dir) / "harness_state.json"
-            damaged = {"entries": {"memory": {"broken": {"title": "important"}}}}
-            state_path.write_text(json.dumps(damaged), encoding="utf-8")
-            state = HarnessState(state_path)
-            with self.assertRaisesRegex(RuntimeError, "harness state"):
-                state.create_memory("Unrelated", "do not discard broken entry")
-            self.assertEqual(json.loads(state_path.read_text(encoding="utf-8")), damaged)
 
-    def test_externally_removed_state_does_not_resurrect_old_entries(self) -> None:
-        with tempfile.TemporaryDirectory() as temp_dir:
-            state_path = Path(temp_dir) / "harness_state.json"
-            state = HarnessState(state_path)
-            state.create_memory("Old", "Deleted", id="old")
-            state_path.unlink()
-            state.create_memory("New", "Current", id="new")
-            restored = HarnessState(state_path)
-            self.assertEqual([entry.id for entry in restored.list("memory")], ["new"])
 
-    def test_invalid_known_field_is_not_discarded_by_mutation(self) -> None:
-        with tempfile.TemporaryDirectory() as temp_dir:
-            state_path = Path(temp_dir) / "harness_state.json"
-            original = {"entries": {"memory": {"known": {"title": "Title", "content": "Body", "metadata": "important"}}}}
-            state_path.write_text(json.dumps(original), encoding="utf-8")
-            state = HarnessState(state_path)
-            with self.assertRaisesRegex(RuntimeError, "harness state"):
-                state.update_memory("known", "Title", "Updated")
-            self.assertEqual(json.loads(state_path.read_text(encoding="utf-8")), original)
 
-    def test_unknown_top_level_fields_are_not_discarded_by_mutation(self) -> None:
-        with tempfile.TemporaryDirectory() as temp_dir:
-            state_path = Path(temp_dir) / "harness_state.json"
-            original = {"future_field": {"important": True}}
-            state_path.write_text(json.dumps(original), encoding="utf-8")
-            state = HarnessState(state_path)
-            with self.assertRaisesRegex(RuntimeError, "harness state"):
-                state.create_memory("New", "Do not discard unknown data")
-            self.assertEqual(json.loads(state_path.read_text(encoding="utf-8")), original)
 
-    def test_unknown_entry_fields_are_not_discarded_by_mutation(self) -> None:
-        with tempfile.TemporaryDirectory() as temp_dir:
-            state_path = Path(temp_dir) / "harness_state.json"
-            original = {"entries": {"memory": {"known": {"title": "Title", "content": "Body", "future_field": "keep"}}}}
-            state_path.write_text(json.dumps(original), encoding="utf-8")
-            state = HarnessState(state_path)
-            with self.assertRaisesRegex(RuntimeError, "harness state"):
-                state.update_memory("known", "Title", "Updated")
-            self.assertEqual(json.loads(state_path.read_text(encoding="utf-8")), original)
 
-    def test_invalid_refinement_is_not_discarded_by_unrelated_mutation(self) -> None:
-        with tempfile.TemporaryDirectory() as temp_dir:
-            state_path = Path(temp_dir) / "harness_state.json"
-            damaged = {"refinements": [{"id": "broken", "trigger": "important"}]}
-            state_path.write_text(json.dumps(damaged), encoding="utf-8")
-            state = HarnessState(state_path)
-            with self.assertRaisesRegex(RuntimeError, "harness state"):
-                state.create_memory("Unrelated", "do not discard refinement")
-            self.assertEqual(json.loads(state_path.read_text(encoding="utf-8")), damaged)
 
-    def test_corrupt_state_is_not_overwritten_by_mutation(self) -> None:
-        with tempfile.TemporaryDirectory() as temp_dir:
-            state_path = Path(temp_dir) / "harness_state.json"
-            state = HarnessState(state_path)
-            damaged = '{"entries":{"memory":{"lost":'
-            state_path.write_text(damaged, encoding="utf-8")
-            with self.assertRaisesRegex(RuntimeError, "harness state"):
-                state.create_memory("New", "Must not replace damaged data")
-            self.assertEqual(state_path.read_text(encoding="utf-8"), damaged)
 
-    def test_load_tolerates_corrupt_or_non_object_state(self) -> None:
-        for payload in ("not json at all", "null", "[]", '"a string"', "123"):
-            with tempfile.TemporaryDirectory() as temp_dir:
-                state_path = Path(temp_dir) / "harness_state.json"
-                state_path.write_text(payload, encoding="utf-8")
-
-                with self.assertRaisesRegex(RuntimeError, "harness state"):
-                    HarnessState(state_path)
-                self.assertEqual(state_path.read_text(encoding="utf-8"), payload)
 
     def test_update_skill_preserves_omitted_arguments(self) -> None:
         with tempfile.TemporaryDirectory() as temp_dir:
@@ -1034,6 +719,7 @@ class HarnessStateTest(unittest.TestCase):
         previous_global = os.environ.get("RLM_GLOBAL_HARNESS_STATE_DIR")
         with tempfile.TemporaryDirectory() as temp_dir:
             agent_dir = Path(temp_dir) / "agent"
+            _create_harness_db(agent_dir)
             os.environ["BEEHIVE_CODING_AGENT_DIR"] = str(agent_dir)
             os.environ.pop("RLM_GLOBAL_HARNESS_STATE_DIR", None)
             try:
@@ -1052,6 +738,8 @@ class HarnessStateTest(unittest.TestCase):
             self.assertIsNone(state.file_path)
             self.assertEqual(global_entry.scope, "global")
             self.assertIsNone(state.get("memory", "default_global"))
+            os.environ["BEEHIVE_CODING_AGENT_DIR"] = str(agent_dir)
+            self.addCleanup(lambda: os.environ.__setitem__("BEEHIVE_CODING_AGENT_DIR", previous_agent_dir) if previous_agent_dir else os.environ.pop("BEEHIVE_CODING_AGENT_DIR", None))
             self.assertEqual(
                 HarnessState(agent_dir / "harness" / "harness_state.json", scope="global")
                 .get("memory", "default_global")
@@ -1070,8 +758,6 @@ class HarnessStateTest(unittest.TestCase):
             host_state = HarnessState(state_path)
             host_state.create_memory("Host note", "Written by /refine.", id="host")
             # Guarantee the mtime advances even on coarse-resolution filesystems.
-            future = state_path.stat().st_mtime + 5
-            os.utime(state_path, (future, future))
 
             # A read on the long-lived kernel state must observe the host write.
             self.assertEqual(kernel_state.get("memory", "host").content, "Written by /refine.")
@@ -1092,8 +778,6 @@ class HarnessStateTest(unittest.TestCase):
             # Another process creates the same entry on disk after our last load.
             other = HarnessState(state_path)
             other.create_memory("External", "Written elsewhere.", id="dup")
-            future = state_path.stat().st_mtime + 5
-            os.utime(state_path, (future, future))
 
             # create() must observe the external entry and honor create-or-fail.
             with self.assertRaisesRegex(ValueError, "already exists"):
@@ -1317,7 +1001,8 @@ class HarnessStateTest(unittest.TestCase):
             self.assertEqual(global_entry.scope, "global")
             reloaded = HarnessState(Path(temp_dir) / "harness_state.json")
             self.assertEqual(reloaded.get("memory", "local_note").scope, "local")
-            self.assertEqual(reloaded.get("memory", "global_note").scope, "global")
+            self.assertIsNone(reloaded.get("memory", "global_note"))
+            self.assertEqual(global_state.get("memory", "global_note").scope, "global")
 
     def test_scope_prefixed_ids_route_to_the_displayed_scope(self) -> None:
         previous_local = os.environ.get("RLM_HARNESS_STATE_DIR")
@@ -1382,7 +1067,8 @@ class HarnessStateTest(unittest.TestCase):
             self.assertEqual(entry.scope, "global")
             global_store = HarnessState(global_dir / "harness_state.json", scope="global")
             self.assertIsNotNone(global_store.get("memory", "validation"))
-            self.assertIsNone(global_store.get("memory", "global:validation"))
+            with contextlib.closing(sqlite3.connect(Path(_factory_gate_dir.name) / "beehive.db")) as conn:
+                self.assertIsNone(conn.execute("SELECT id FROM harness_entries WHERE id = ?", ("global:validation",)).fetchone())
             self.assertFalse((local_dir / "harness_state.json").exists())
 
     def test_module_harness_binds_lazily_to_env_set_after_import(self) -> None:
@@ -1730,6 +1416,7 @@ class HarnessRefinementsSettingTests(unittest.TestCase):
             agent_dir = Path(tmp) / "agent"
             project_dir = Path(tmp) / "project" / ".beehive"
             agent_dir.mkdir()
+            _create_harness_db(agent_dir)
             project_dir.mkdir(parents=True)
             (agent_dir / "settings.json").write_text('{"harnessRefinements":false}')
             project_settings = project_dir / "settings.json"
@@ -1751,16 +1438,18 @@ class HarnessRefinementsSettingTests(unittest.TestCase):
 
     def test_disable_blocks_cached_reads_and_writes_without_deleting_state(self):
         with tempfile.TemporaryDirectory() as tmp, patch.dict(os.environ, {"BEEHIVE_CODING_AGENT_DIR": tmp}):
+            _create_harness_db(Path(tmp))
             settings = Path(tmp) / "settings.json"
             settings.write_text('{"harnessRefinements":true}')
             state = get_harness_state(tmp, global_=True)
             state.create_memory("Note", "Saved memory", id="note")
-            before = state.file_path.read_bytes()
+            before = state.snapshot()
             settings.write_text('{"harnessRefinements":false}')
             for action in (lambda: get_harness_state(tmp, global_=True), lambda: state.get("memory", "note"), lambda: state.create_memory("New", "New memory"), state.load, state.save):
                 with self.assertRaisesRegex(RuntimeError, "disabled in /settings"):
                     action()
-            self.assertEqual(state.file_path.read_bytes(), before)
+            settings.write_text('{"factory":{"enabled":true},"harnessRefinements":true}')
+            self.assertEqual(state.snapshot(), before)
             settings.write_text('{"harnessRefinements":true}')
             self.assertEqual(state.get("memory", "note").content, "Saved memory")
 
@@ -1771,11 +1460,12 @@ class HarnessRefinementsSettingTests(unittest.TestCase):
         factory = importlib.import_module("rlm.factory")
 
         with tempfile.TemporaryDirectory() as tmp, patch.dict(os.environ, {"BEEHIVE_CODING_AGENT_DIR": tmp}):
+            _create_harness_db(Path(tmp))
             settings = Path(tmp) / "settings.json"
             settings.write_text('{"factory":{"enabled":true},"harnessRefinements":true}')
             state = HarnessState(Path(tmp) / "harness_state.json")
             state.create_factory("Saved factory", "Saved spec", id="saved", dag=FACTORY_DAG)
-            before = state.file_path.read_bytes()
+            before = state.snapshot()
             executor = factory.FactoryExecutor(harness=state)
             settings.write_text('{"factory":{"enabled":true},"harnessRefinements":false}')
             with patch.object(factory, "_DEFAULT_EXECUTOR", executor):
@@ -1783,13 +1473,15 @@ class HarnessRefinementsSettingTests(unittest.TestCase):
                     with self.assertRaisesRegex(RuntimeError, "disabled in /settings"):
                         asyncio.run(factory.run_factory(name))
             self.assertEqual(executor._runs, {})
-            self.assertEqual(state.file_path.read_bytes(), before)
+            settings.write_text('{"factory":{"enabled":true},"harnessRefinements":true}')
+            self.assertEqual(state.snapshot(), before)
 
 
 class GroupScopeTests(unittest.TestCase):
     def _env(self, tmp: str, group: str | None, root: str = "root-1") -> dict[str, str]:
         agent = Path(tmp) / "agent"
         agent.mkdir(parents=True, exist_ok=True)
+        _create_harness_db(agent)
         with sqlite3.connect(agent / "beehive.db") as conn:
             conn.execute("CREATE TABLE IF NOT EXISTS agent_view_groups (session_id TEXT PRIMARY KEY, label TEXT NOT NULL)")
             if group is not None:
@@ -1809,13 +1501,21 @@ class GroupScopeTests(unittest.TestCase):
             group_file = Path(tmp) / "agent" / "harness" / "groups" / "Side-Projects" / "harness_state.json"
 
             self.assertEqual(entry.scope, "group")
-            self.assertEqual(json.loads(group_file.read_text())["entries"]["memory"]["fact"]["scope"], "group")
+            self.assertEqual(get_harness_state(group_=True).get("memory", "fact").scope, "group")
             self.assertIsNone(state.get("memory", "fact"))
             self.assertEqual(state.get("memory", "group:fact").content, "group fact")
             self.assertEqual([e.id for e in state.list("memory", group_=True)], ["fact"])
             self.assertIn("[group:fact]", state.overview(group_=True))
             self.assertTrue(state.delete_memory("fact", group_=True))
             self.assertEqual(state.list("memory", group_=True), [])
+
+    def test_nested_session_uses_innermost_session_id(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp, patch.dict(os.environ, self._env(tmp, "G")):
+            state = get_harness_state()
+            state.create_memory("Child", "content", id="child")
+            with contextlib.closing(sqlite3.connect(Path(tmp) / "agent" / "beehive.db")) as conn:
+                row = conn.execute("SELECT scope, kind, id FROM harness_entries").fetchone()
+            self.assertEqual(row, ("local:child-1", "memory", "child"))
 
     def test_group_and_global_are_mutually_exclusive(self) -> None:
         with tempfile.TemporaryDirectory() as tmp, patch.dict(os.environ, self._env(tmp, "G")):
