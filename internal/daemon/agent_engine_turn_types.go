@@ -58,13 +58,6 @@ type RetryEvent struct {
 }
 
 // RetryNotification produces the stable engine wire projection.
-func RetryNotification(event RetryEvent) map[string]any {
-	if event.Start {
-		return map[string]any{"type": "auto_retry_start", "attempt": event.Attempt, "maxAttempts": event.MaxAttempts, "delayMs": event.DelayMS, "errorMessage": event.ErrorMessage, "reason": event.Reason}
-	}
-	return map[string]any{"type": "auto_retry_end", "aborted": event.Aborted, "success": event.Success, "attempt": event.Attempt, "finalError": event.FinalError, "restoredModel": event.RestoredModel}
-}
-
 // TurnPromptKind selects the single representation admitted to a turn.
 type TurnPromptKind uint8
 

@@ -58,13 +58,6 @@ func (l *EngineLifecycle) QueueModes() (steering string, hasSteering bool, follo
 }
 
 // ExpandBareSkillInvocation adds the safety prompt only to a bare skill command.
-func ExpandBareSkillInvocation(input string, expanded string) string {
-	name, args, ok := types.ParseSlashCommand(input)
-	if !ok || !strings.HasPrefix(name, "skill:") || strings.TrimSpace(args) != "" || types.ParseSkillBlock(expanded) == nil {
-		return expanded
-	}
-	return expanded + "\n\n" + BareSkillInvocationInstruction
-}
 
 // SetAutonomousDriver replaces continuation policy with an injected driver.
 func (e *AgentSessionEngine) SetAutonomousDriver(driver core.AutonomousDriver) {

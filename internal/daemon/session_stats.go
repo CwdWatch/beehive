@@ -190,7 +190,6 @@ func ContextUsage(branch []SessionStoreEntry, contextWindow *uint64) map[string]
 	return map[string]any{"tokens": tokens, "contextWindow": *contextWindow, "percent": percent}
 }
 
-// KeptRegionMessages returns active-branch message payloads from the latest compaction boundary.
 // StoreContextUsage computes context usage for a whole store.
 func StoreContextUsage(store *SessionFile, contextWindow *uint64) map[string]any {
 	return ContextUsage(store.Branch(), contextWindow)
