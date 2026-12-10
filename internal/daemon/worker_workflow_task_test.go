@@ -95,30 +95,18 @@ func TestWorkflowResultTextPreservesObjectOrder(t *testing.T) {
 	}
 }
 
-func TestWorkflowResultCustomRowShape(t *testing.T) {
+func TestWorkflowResultPreservesLargeOutputNumbers(t *testing.T) {
 	description := describeWorkflowResult("review", json.RawMessage(`{"recordId":9007199254740993}`), nil, "", "")
-	row := workflowResultCustomRow("review", description, 123, "slash-command-result")
-	var got map[string]json.RawMessage
-	if err := json.Unmarshal(row, &got); err != nil {
-		t.Fatal(err)
-	}
-	var role, content string
-	var display bool
-	var timestamp uint64
-	_ = json.Unmarshal(got["role"], &role)
-	_ = json.Unmarshal(got["content"], &content)
-	_ = json.Unmarshal(got["display"], &display)
-	_ = json.Unmarshal(got["timestamp"], &timestamp)
-	if role != "custom" || !display || timestamp != 123 || !strings.HasPrefix(content, "Workflow review\n") {
-		t.Fatalf("row=%s", row)
+	if !strings.HasPrefix(description.Text, "Workflow review\n") {
+		t.Fatalf("description = %q", description.Text)
 	}
 	var details struct {
 		Output struct {
 			RecordID uint64 `json:"recordId"`
 		} `json:"output"`
 	}
-	if err := json.Unmarshal(got["details"], &details); err != nil || details.Output.RecordID != 9007199254740993 {
-		t.Fatalf("persisted workflow output changed: %s (%v)", got["details"], err)
+	if err := json.Unmarshal(description.Details, &details); err != nil || details.Output.RecordID != 9007199254740993 {
+		t.Fatalf("workflow output changed: %s (%v)", description.Details, err)
 	}
 }
 

@@ -103,20 +103,6 @@ func enqueueWorkflowContinuation(session *SessionCore, lane Lane, item QueuedIte
 	}
 }
 
-// workflowResultCustomRow creates the persisted slash-command result row.
-func workflowResultCustomRow(name string, description WorkflowDescription, timestamp uint64, customType string) json.RawMessage {
-	row := struct {
-		Role       string          `json:"role"`
-		CustomType string          `json:"customType"`
-		Content    string          `json:"content"`
-		Display    bool            `json:"display"`
-		Timestamp  uint64          `json:"timestamp"`
-		Details    json.RawMessage `json:"details"`
-	}{"custom", customType, description.Text, true, timestamp, description.Details}
-	encoded, _ := json.Marshal(row)
-	return encoded
-}
-
 // workflowRunRegistry returns the per-worker registry owned by the daemon child host.
 func (w *Worker) workflowRunRegistry() (*WorkflowRunRegistry, error) {
 	engine, ok := w.Engine.(*AgentSessionEngine)
