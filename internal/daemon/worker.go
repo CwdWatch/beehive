@@ -116,6 +116,8 @@ type Worker struct {
 	createMu                sync.Mutex
 	sessionLease            *SessionLease
 	replacementGate         sync.Mutex
+	replacementGeneration   atomic.Uint64
+	replacement             atomic.Pointer[sessionReplacementState]
 	rosterPushes            *RosterPushQueue
 	rosterDeltaSequence     atomic.Uint64
 	userBash                *UserBash
@@ -593,7 +595,6 @@ func (w *Worker) CleanupConnections() {
 	}
 }
 
-// Enqueue admits a queued prompt and wakes the serial runner.
 func cloneQueuedItem(item QueuedItem) QueuedItem {
 	cloneString := func(value *string) *string {
 		if value == nil {
@@ -610,21 +611,6 @@ func cloneQueuedItem(item QueuedItem) QueuedItem {
 	item.Images = append([]PromptImage(nil), item.Images...)
 	item.InputIDs = append([]string(nil), item.InputIDs...)
 	return item
-}
-
-func (w *Worker) Enqueue(lane Lane, item QueuedItem) error {
-	if w == nil || w.Core == nil {
-		return fmt.Errorf("worker core is unavailable")
-	}
-	w.lockCore()
-	w.Core.Enqueue(lane, item)
-	w.unlockCore()
-	w.signalStateChanged()
-	select {
-	case w.Work <- struct{}{}:
-	default:
-	}
-	return nil
 }
 
 // signalStateChanged wakes observers without allowing a slow observer to block the worker.

@@ -53,10 +53,8 @@ func TestJoinedRunnerRecoveryReopensSettledTurnAndPendingQueue(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer w.Stop()
-	done := make(chan TurnSettle, 1)
-	if err := w.Enqueue(LaneFollowUp, QueuedItem{Message: "settled user", Policy: TurnDirect, Done: done}); err != nil {
-		t.Fatal(err)
-	}
+	done := make(chan DaemonResponse, 1)
+	go func() { done <- w.HandlePrompt(json.RawMessage(`{"message":"settled user"}`), true) }()
 	w.checkpointQueueRecovery(QueueCheckpoint{Admitted: true, Operation: "follow_up_queued"})
 	select {
 	case <-engine.emitted:
@@ -70,9 +68,9 @@ func TestJoinedRunnerRecoveryReopensSettledTurnAndPendingQueue(t *testing.T) {
 	w.checkpointQueueRecovery(QueueCheckpoint{Admitted: true, Operation: "follow_up_queued"})
 	close(engine.release)
 	select {
-	case turn := <-done:
-		if turn.Kind != TurnCompleted || turn.acceptedRows != 1 {
-			t.Fatalf("settle: %+v", turn)
+	case response := <-done:
+		if !response.Success {
+			t.Fatalf("prompt failed: %+v", response)
 		}
 	case <-ctx.Done():
 		t.Fatal("turn did not settle")
@@ -139,8 +137,8 @@ func TestCrashMidTurnResumesWithoutReplayingConsumedPrompt(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer w.Stop()
-	if err := w.Enqueue(LaneFollowUp, QueuedItem{Message: "consumed prompt", Policy: TurnDirect}); err != nil {
-		t.Fatal(err)
+	if response := w.HandlePrompt(json.RawMessage(`{"message":"consumed prompt"}`), false); !response.Success {
+		t.Fatal(response.Error)
 	}
 	w.checkpointQueueRecovery(QueueCheckpoint{Admitted: true, Operation: "follow_up_queued"})
 	select {

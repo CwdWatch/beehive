@@ -15,7 +15,8 @@ import (
 
 // EngineCallbacks are the worker-owned hooks installed on a session engine.
 type EngineCallbacks struct {
-	AutonomousAdmission  func(string)
+	SessionValid         func() error
+	AutonomousAdmission  func(string) error
 	AutonomousQueuePurge func()
 	GoalAdmissionProbe   func() bool
 	GoalAdmission        func(any) error
@@ -34,7 +35,8 @@ type EngineCallbacks struct {
 // EngineWiring contains the worker-owned operations captured by engine callbacks.
 // Implementations perform the corresponding queue, event, journal, or store operation.
 type EngineWiring struct {
-	AutonomousAdmission  func(string)
+	SessionValid         func() error
+	AutonomousAdmission  func(string) error
 	AutonomousQueuePurge func()
 	GoalAdmissionProbe   func() bool
 	GoalAdmission        func(any) error
@@ -61,6 +63,7 @@ type workerCallbackRegistrar interface {
 
 func WireAgentEngine(engine workerCallbackRegistrar, wiring EngineWiring) {
 	callbacks := EngineCallbacks{
+		SessionValid:         wiring.SessionValid,
 		AutonomousAdmission:  wiring.AutonomousAdmission,
 		AutonomousQueuePurge: wiring.AutonomousQueuePurge,
 		GoalAdmissionProbe:   wiring.GoalAdmissionProbe,
@@ -75,6 +78,11 @@ func WireAgentEngine(engine workerCallbackRegistrar, wiring EngineWiring) {
 		PersistModelUsage:    wiring.PersistModelUsage,
 	}
 	callbacks.KernelNotice = func(notice core.KernelNotice) error {
+		if wiring.SessionValid != nil {
+			if err := wiring.SessionValid(); err != nil {
+				return err
+			}
+		}
 		if wiring.SessionClosed != nil && wiring.SessionClosed() {
 			return nil
 		}
@@ -93,6 +101,11 @@ func WireAgentEngine(engine workerCallbackRegistrar, wiring EngineWiring) {
 		return nil
 	}
 	callbacks.BashConsumed = func(notice core.BashConsumedNotice) error {
+		if wiring.SessionValid != nil {
+			if err := wiring.SessionValid(); err != nil {
+				return err
+			}
+		}
 		if wiring.WithdrawBashNotice != nil {
 			return wiring.WithdrawBashNotice(notice)
 		}
@@ -126,7 +139,15 @@ func (w *Worker) workerEngineWiring(engine *AgentSessionEngine) EngineWiring {
 	engineRef := weak.Make(engine)
 	workerRef := weak.Make(w)
 	refineCore := &RefinementCore{}
+	generation := w.replacementGeneration.Load()
 	return EngineWiring{
+		SessionValid: func() error {
+			worker := workerRef.Value()
+			if worker == nil {
+				return errors.New("worker is unavailable")
+			}
+			return worker.checkEngineAdmissionGeneration(generation)
+		},
 		PersistModelUsage: func(sessionID string, usage core.ModelUsage) error {
 			worker := workerRef.Value()
 			if worker == nil {
@@ -165,14 +186,19 @@ func (w *Worker) workerEngineWiring(engine *AgentSessionEngine) EngineWiring {
 			}, []string{"customType", "data"}, NowISO())
 			return err
 		},
-		AutonomousAdmission: func(text string) {
+		AutonomousAdmission: func(text string) error {
 			if worker := workerRef.Value(); worker != nil {
-				worker.AdmitAutonomousFollowUp(text)
+				return worker.admitAutonomousFollowUp(generation, text)
 			}
+			return fmt.Errorf("worker is unavailable")
 		},
 		AutonomousQueuePurge: func() {
 			worker := workerRef.Value()
 			if worker == nil {
+				return
+			}
+			if err := worker.lockEngineAdmission(generation); err != nil {
+				slogDaemonError("purge autonomous continuation", err)
 				return
 			}
 			worker.lockCore()
@@ -180,6 +206,7 @@ func (w *Worker) workerEngineWiring(engine *AgentSessionEngine) EngineWiring {
 				worker.Core.setQueues(removeQueueKey(worker.Core.steeringItems(), AutonomousQueueKey), removeQueueKey(worker.Core.followUpItems(), AutonomousQueueKey))
 			}
 			worker.unlockCore()
+			worker.recoveryMu.Unlock()
 			worker.clearWithdrawnProgressNote()
 			worker.checkpointQueueRecovery(QueueCheckpoint{Operation: "queue_purged"})
 		},
@@ -201,7 +228,23 @@ func (w *Worker) workerEngineWiring(engine *AgentSessionEngine) EngineWiring {
 			if worker == nil {
 				return errors.New("worker unavailable for goal continuation")
 			}
-			err := worker.AdmitGoalFollowUp(work)
+			if err := worker.checkEngineAdmissionGeneration(generation); err != nil {
+				if work.DeferRollback != nil {
+					work.DeferRollback()
+				} else {
+					ReleaseGoalContinuationHandle(work.PendingHandle)
+				}
+				return err
+			}
+			err := worker.admitGoalFollowUp(generation, work)
+			if errors.Is(err, errEngineSessionReplaced) {
+				if work.DeferRollback != nil {
+					work.DeferRollback()
+				} else {
+					ReleaseGoalContinuationHandle(work.PendingHandle)
+				}
+				return err
+			}
 			if err != nil && work.Rollback != nil {
 				err = errors.Join(err, work.Rollback())
 			}
@@ -215,7 +258,9 @@ func (w *Worker) workerEngineWiring(engine *AgentSessionEngine) EngineWiring {
 			if worker == nil {
 				return errors.New("worker unavailable for goal withdrawal")
 			}
-			worker.recoveryMu.Lock()
+			if err := worker.lockEngineAdmission(generation); err != nil {
+				return err
+			}
 			worker.lockCore()
 			if worker.Core == nil {
 				worker.unlockCore()
@@ -337,18 +382,21 @@ func (w *Worker) workerEngineWiring(engine *AgentSessionEngine) EngineWiring {
 			if worker == nil {
 				return false, nil
 			}
-			_, err := worker.AdmitInboxNotice(inbox, live, fields, LaneSteering, live.SessionIsClosed)
+			_, err := worker.admitInboxNoticeForGeneration(live, inbox, fields, LaneSteering, live.SessionIsClosed, false, &generation)
 			return err == nil, err
 		},
 		AdmitKernelNotice: func(notice core.KernelNotice) error {
 			if live, worker := engineRef.Value(), workerRef.Value(); live != nil && worker != nil {
-				return worker.AdmitKernelNotice(notice, live.SessionIsClosed)
+				return worker.admitKernelNotice(generation, notice, live.SessionIsClosed)
 			}
 			return nil
 		},
 		WithdrawBashNotice: func(notice core.BashConsumedNotice) error {
 			if live, worker := engineRef.Value(), workerRef.Value(); live != nil && worker != nil {
-				return worker.WithdrawBashCompletion(live.Inbox(), live, notice)
+				if err := worker.checkEngineAdmissionGeneration(generation); err != nil {
+					return err
+				}
+				return worker.withdrawBashCompletion(generation, live.Inbox(), live, notice)
 			}
 			return nil
 		},

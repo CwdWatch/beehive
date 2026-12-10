@@ -379,7 +379,7 @@ func (w *Worker) handleCompaction(ctx context.Context, payload json.RawMessage, 
 					w.emitEngineWorkerEvent(map[string]any{"type": "goal_continuation_failed", "error": mintErr.Error()})
 				}
 				if continuation != nil {
-					work := GoalTurnEndWork{Request: continuation.Request, PendingHandle: continuation.PendingHandle, Rollback: continuation.Rollback}
+					work := GoalTurnEndWork{Request: continuation.Request, PendingHandle: continuation.PendingHandle, Rollback: continuation.Rollback, DeferRollback: continuation.DeferRollback}
 					if len(continuation.GoalUpdate) != 0 {
 						update := continuation.GoalUpdate
 						work.GoalUpdate = &update

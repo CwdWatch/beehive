@@ -154,7 +154,7 @@ func TestWireAgentEngineForwardsWorkerCallbacks(t *testing.T) {
 	engine := &WiredAgentEngine{}
 	calls := 0
 	wiring := EngineWiring{
-		AutonomousAdmission: func(string) { calls++ }, AutonomousQueuePurge: func() { calls++ },
+		AutonomousAdmission: func(string) error { calls++; return nil }, AutonomousQueuePurge: func() { calls++ },
 		GoalAdmissionProbe: func() bool { calls++; return true }, GoalAdmission: func(any) error { calls++; return nil }, GoalQueuePurge: func() error { calls++; return nil },
 		LateAgentMessage: func(string, string) { calls++ }, RegisteredJobsProbe: func() bool { calls++; return true },
 		SummaryDelta: func(string) { calls++ }, RefinementCompletion: func(RefinementPending) { calls++ }, ProgressNote: func(string, uint64) { calls++ },
@@ -180,7 +180,7 @@ func TestWireAgentEngineInstallsCallbacksOnAgentSessionEngine(t *testing.T) {
 	engine := &AgentSessionEngine{}
 	calls := 0
 	WireAgentEngine(engine, EngineWiring{
-		AutonomousAdmission: func(string) { calls++ }, AutonomousQueuePurge: func() { calls++ },
+		AutonomousAdmission: func(string) error { calls++; return nil }, AutonomousQueuePurge: func() { calls++ },
 		GoalAdmissionProbe: func() bool { calls++; return true }, GoalAdmission: func(any) error { calls++; return nil }, GoalQueuePurge: func() error { calls++; return nil },
 		LateAgentMessage: func(string, string) { calls++ }, RegisteredJobsProbe: func() bool { calls++; return true },
 		SummaryDelta: func(string) { calls++ }, RefinementCompletion: func(RefinementPending) { calls++ },
@@ -204,5 +204,21 @@ func TestWireAgentEngineInstallsCallbacksOnAgentSessionEngine(t *testing.T) {
 	engine.EmitWorkerProgressNote("", 0)
 	if calls != 12 {
 		t.Fatalf("callbacks invoked=%d, want 12", calls)
+	}
+}
+
+func TestKernelHostHandlerKeepsOriginatingAdmission(t *testing.T) {
+	engine := &AgentSessionEngine{}
+	engine.SetWorkerCallbacks(EngineCallbacks{KernelNotice: func(core.KernelNotice) error { return errEngineSessionReplaced }})
+	handlers := engine.ExtraHostHandlers()
+	called := false
+	engine.SetWorkerCallbacks(EngineCallbacks{KernelNotice: func(core.KernelNotice) error { called = true; return nil }})
+	handler, ok := handlers.Get(core.BASH_COMPLETED_REQUEST_TYPE)
+	if !ok {
+		t.Fatal("bash completion handler missing")
+	}
+	_, err := handler(core.HostRequestPayload{Data: json.RawMessage(`{"pid":1,"command":"old","exitCode":0}`)})
+	if !errors.Is(err, errEngineSessionReplaced) || called {
+		t.Fatalf("old handler reached replacement callback: err=%v called=%v", err, called)
 	}
 }

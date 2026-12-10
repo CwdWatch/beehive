@@ -18,7 +18,7 @@ func TestAutonomousContinuationRetriesWorkThatSettlesBeforeHold(t *testing.T) {
 	core.SetAutonomousEnabled(&engine.autonomousState, true)
 	engine.SetAutonomousDriver(core.NewShellAutonomousDriver(t.TempDir()))
 	admitted := 0
-	engine.SetWorkerCallbacks(EngineCallbacks{AutonomousAdmission: func(string) { admitted++ }})
+	engine.SetWorkerCallbacks(EngineCallbacks{AutonomousAdmission: func(string) error { admitted++; return nil }})
 	first := true
 	engine.AdoptHandles(&BuiltHandles{TurnAgent: loop, BackgroundBashProbe: func() int {
 		if first {
@@ -76,5 +76,21 @@ func TestAutonomousContinuationGateClearPurgesAndDropsHeldText(t *testing.T) {
 	}
 	if admitted != 0 || purged != 1 {
 		t.Fatalf("admitted=%d purged=%d", admitted, purged)
+	}
+}
+
+func TestHeldAutonomousContinuationKeepsOriginatingAdmission(t *testing.T) {
+	gate := &AutonomousContinuationGate{}
+	oldCalls, newCalls, background := 0, 0, 1
+	gate.SetBackgroundBashProbe(func() int { return background })
+	gate.SetHooks(func(string) { oldCalls++ }, nil)
+	if gate.Hold("old") {
+		t.Fatal("continuation was not held")
+	}
+	gate.SetHooks(func(string) { newCalls++ }, nil)
+	background = 0
+	gate.WorkSettled()
+	if oldCalls != 1 || newCalls != 0 {
+		t.Fatalf("origin calls=%d replacement calls=%d", oldCalls, newCalls)
 	}
 }

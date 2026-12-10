@@ -48,10 +48,11 @@ func (e *AgentSessionEngine) WorkerCallbacks() EngineCallbacks {
 	return callbacks
 }
 
-func (e *AgentSessionEngine) AdmitAutonomous(text string) {
+func (e *AgentSessionEngine) AdmitAutonomous(text string) error {
 	if callback := e.WorkerCallbacks().AutonomousAdmission; callback != nil {
-		callback(text)
+		return callback(text)
 	}
+	return nil
 }
 func (e *AgentSessionEngine) PurgeAutonomousQueue() {
 	if callback := e.WorkerCallbacks().AutonomousQueuePurge; callback != nil {
@@ -65,16 +66,47 @@ func (e *AgentSessionEngine) ProbeGoalAdmission() bool {
 	return false
 }
 func (e *AgentSessionEngine) AdmitGoal(work any) error {
+	return e.admitGoal(work, nil)
+}
+
+type goalAdmissionSnapshot struct {
+	valid func() error
+	admit func(GoalTurnEndWork) error
+}
+
+func (e *AgentSessionEngine) captureGoalAdmission() *goalAdmissionSnapshot {
+	callbacks := e.WorkerCallbacks()
+	snapshot := &goalAdmissionSnapshot{valid: callbacks.SessionValid}
+	if callbacks.GoalAdmission != nil {
+		snapshot.admit = func(work GoalTurnEndWork) error { return callbacks.GoalAdmission(work) }
+	}
+	return snapshot
+}
+
+func (e *AgentSessionEngine) admitGoal(work any, admission *goalAdmissionSnapshot) error {
 	goalWork, ok := work.(GoalTurnEndWork)
 	if !ok {
 		return fmt.Errorf("invalid goal work")
 	}
+	if admission != nil && admission.valid != nil {
+		if err := admission.valid(); err != nil {
+			if admission.admit != nil {
+				return admission.admit(goalWork)
+			}
+			ReleaseGoalContinuationHandle(goalWork.PendingHandle)
+			return err
+		}
+	}
 	e.refreshGoalContinuationWork()
-	if e.goalContinuation != nil {
-		_, err := e.goalContinuation.Deliver(goalWork)
+	if e.goalContinuation == nil {
+		return nil
+	}
+	if admission != nil {
+		_, err := e.goalContinuation.deliver(goalWork, admission.admit)
 		return err
 	}
-	return nil
+	_, err := e.goalContinuation.Deliver(goalWork)
+	return err
 }
 
 func (e *AgentSessionEngine) refreshGoalContinuationWork() core.GoalContinuationBlockers {
@@ -119,19 +151,29 @@ func (e *AgentSessionEngine) retryGoalWhenChildrenIdle() {
 	if e.goalContinuation == nil || !e.goalChildBusyRetry.CompareAndSwap(false, true) {
 		return
 	}
+	admission := e.captureGoalAdmission()
 	time.AfterFunc(childBusyRecheck, func() {
 		e.goalChildBusyRetry.Store(false)
-		e.RetryGoalContinuation()
+		e.retryGoalContinuationWith(admission)
 	})
 }
 
 // RetryGoalContinuation reevaluates queued-input, child, and bash gates after a lifecycle event.
 func (e *AgentSessionEngine) RetryGoalContinuation() bool {
-	if e.goalContinuation == nil || e.WorkerCallbacks().GoalAdmission == nil {
+	return e.retryGoalContinuationWith(e.captureGoalAdmission())
+}
+
+func (e *AgentSessionEngine) retryGoalContinuationWith(admission *goalAdmissionSnapshot) bool {
+	if admission.valid != nil {
+		if err := admission.valid(); err != nil {
+			return false
+		}
+	}
+	if e.goalContinuation == nil || admission.admit == nil {
 		return false
 	}
 	blockers := e.refreshGoalContinuationWork()
-	minted := e.retryOwedGoalContinuation(blockers)
+	minted := e.retryOwedGoalContinuationWith(blockers, admission)
 	held, err := e.goalContinuation.RetryHeld()
 	if err != nil {
 		log.Printf("beehive: failed to admit held goal continuation: %v", err)

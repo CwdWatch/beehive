@@ -292,11 +292,21 @@ func (e *AgentSessionEngine) mintGoalContinuation(ctx context.Context, trigger c
 		GoalUpdate:    goalUpdateForHandles(handles),
 		PendingHandle: handles.PendingGoalContinuation,
 		Rollback:      func() error { return handles.AutonomousBoundary.Session.RollbackGoalContinuation(decision) },
+		DeferRollback: func() { handles.AutonomousBoundary.Session.DeferGoalContinuationRollback(decision) },
 	}, nil
 }
 
 func (e *AgentSessionEngine) admitGoalContinuation(ctx context.Context, trigger core.ContinuationTrigger, blockers core.GoalContinuationBlockers) (bool, error) {
-	if e.goalContinuation == nil || e.WorkerCallbacks().GoalAdmission == nil {
+	return e.admitGoalContinuationWith(ctx, trigger, blockers, e.captureGoalAdmission())
+}
+
+func (e *AgentSessionEngine) admitGoalContinuationWith(ctx context.Context, trigger core.ContinuationTrigger, blockers core.GoalContinuationBlockers, admission *goalAdmissionSnapshot) (bool, error) {
+	if admission.valid != nil {
+		if err := admission.valid(); err != nil {
+			return false, err
+		}
+	}
+	if e.goalContinuation == nil || admission.admit == nil {
 		return false, nil
 	}
 	continuation, err := e.mintGoalContinuation(ctx, trigger, blockers)
@@ -307,20 +317,20 @@ func (e *AgentSessionEngine) admitGoalContinuation(ctx context.Context, trigger 
 		ReleaseGoalContinuationHandle(continuation.PendingHandle)
 		return false, nil
 	}
-	work := GoalTurnEndWork{Request: continuation.Request, PendingHandle: continuation.PendingHandle, Rollback: continuation.Rollback}
+	work := GoalTurnEndWork{Request: continuation.Request, PendingHandle: continuation.PendingHandle, Rollback: continuation.Rollback, DeferRollback: continuation.DeferRollback}
 	if len(continuation.GoalUpdate) > 0 {
 		update := continuation.GoalUpdate
 		work.GoalUpdate = &update
 	}
-	_, err = e.goalContinuation.Deliver(work)
+	_, err = e.goalContinuation.deliver(work, admission.admit)
 	if err != nil {
 		return false, err
 	}
 	return true, nil
 }
 
-func (e *AgentSessionEngine) retryOwedGoalContinuation(blockers core.GoalContinuationBlockers) bool {
-	minted, err := e.admitGoalContinuation(context.Background(), core.ContinuationTriggerOwedRetry, blockers)
+func (e *AgentSessionEngine) retryOwedGoalContinuationWith(blockers core.GoalContinuationBlockers, admission *goalAdmissionSnapshot) bool {
+	minted, err := e.admitGoalContinuationWith(context.Background(), core.ContinuationTriggerOwedRetry, blockers, admission)
 	if err != nil {
 		log.Printf("beehive: failed to mint owed goal continuation: %v", err)
 	}

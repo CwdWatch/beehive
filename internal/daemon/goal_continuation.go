@@ -13,9 +13,14 @@ type GoalContinuationGate struct {
 	outstandingChildren uint64
 	backgroundBash      uint64
 	awaitingChildReply  uint64
-	held                *GoalTurnEndWork
+	held                *heldGoalContinuation
 	admit               func(GoalTurnEndWork) error
 	purge               func() error
+}
+
+type heldGoalContinuation struct {
+	work  GoalTurnEndWork
+	admit func(GoalTurnEndWork) error
 }
 
 // GoalTurnEndWork is either a continuation or a budget-limit steering item.
@@ -26,6 +31,7 @@ type GoalTurnEndWork struct {
 	BudgetLimit   bool
 	PendingHandle *atomic.Bool
 	Rollback      func() error
+	DeferRollback func()
 }
 
 // SetCallbacks installs queue admission and purge behavior.
@@ -54,13 +60,18 @@ func (g *GoalContinuationGate) UpdateAwaitingChildReplies(children uint64) {
 // Deliver admits work immediately when all settle gates pass; otherwise retains it.
 func (g *GoalContinuationGate) Deliver(work GoalTurnEndWork) (bool, error) {
 	g.mu.Lock()
+	admit := g.admit
+	g.mu.Unlock()
+	return g.deliver(work, admit)
+}
+
+func (g *GoalContinuationGate) deliver(work GoalTurnEndWork, admit func(GoalTurnEndWork) error) (bool, error) {
+	g.mu.Lock()
 	if g.inputQueued || g.outstandingChildren > 0 || g.awaitingChildReply > 0 || g.backgroundBash > 0 {
-		copy := work
-		g.held = &copy
+		g.held = &heldGoalContinuation{work: work, admit: admit}
 		g.mu.Unlock()
 		return false, nil
 	}
-	admit := g.admit
 	g.mu.Unlock()
 	if admit == nil {
 		return false, nil
@@ -78,9 +89,9 @@ func (g *GoalContinuationGate) RetryHeld() (bool, error) {
 		g.mu.Unlock()
 		return false, nil
 	}
-	work := *g.held
+	held := *g.held
 	g.held = nil
-	admit := g.admit
+	work, admit := held.work, held.admit
 	g.mu.Unlock()
 	if admit == nil {
 		return false, nil

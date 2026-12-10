@@ -65,6 +65,8 @@ type SessionEngine struct {
 	SystemPrompt           string
 	GoalDriver             *GoalDriver
 	goalMu                 sync.Mutex
+	deferredGoalMu         sync.Mutex
+	deferredGoalRollbacks  []GoalContinuationDecision
 	QueuedGoalContextPurge QueuedGoalContextPurge
 	MCPManager             *MCPManager
 	TurnBoundary           *TurnBoundaryRequests

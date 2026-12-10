@@ -64,6 +64,7 @@ type GoalContinuation struct {
 	GoalUpdate    json.RawMessage `json:"goalUpdate,omitempty"`
 	PendingHandle *atomic.Bool    `json:"-"`
 	Rollback      func() error    `json:"-"`
+	DeferRollback func()          `json:"-"`
 }
 
 // GoalControlRequest carries one goal operation to the session engine.

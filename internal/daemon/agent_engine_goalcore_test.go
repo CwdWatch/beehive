@@ -2,6 +2,7 @@ package daemon
 
 import (
 	"context"
+	"errors"
 	"os"
 	"path/filepath"
 	"testing"
@@ -73,6 +74,78 @@ func TestGoalAdmissionFailureRollsBackMint(t *testing.T) {
 	}
 	if saved := core.LatestPersistedGoalState(core.OpenSession(dir, dir, manager.SessionFile())); saved.ContinuationsUsed != 0 {
 		t.Fatalf("rollback not persisted: %+v", saved)
+	}
+}
+
+func TestRejectedGoalMintRollsBackAtSettlementAndRetirement(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		fail bool
+		held bool
+	}{{"replacement", false, false}, {"failed replacement", true, false}, {"held at replacement", false, true}} {
+		t.Run(tc.name, func(t *testing.T) {
+			dir := t.TempDir()
+			manager := core.Persisted(dir, dir)
+			session := &core.SessionEngine{Session: &core.AgentSession{Session: manager}, GoalDriver: core.NewGoalDriver()}
+			if seeded, err := session.SeedInitialGoal("finish the task", nil); err != nil || !seeded {
+				t.Fatalf("seed goal: %v, %v", seeded, err)
+			}
+			engine := &AgentSessionEngine{goalContinuation: &GoalContinuationGate{}}
+			engine.AdoptHandles(session)
+			worker := NewWorker(WorkerConfig{ActiveSessionID: "active"}, engine)
+			WireAgentEngine(engine, worker.workerEngineWiring(engine))
+			callback := engine.WorkerCallbacks().GoalAdmission
+			continuation, err := engine.mintGoalContinuation(context.Background(), core.ContinuationTriggerTurnEnd, core.GoalContinuationBlockers{})
+			if err != nil || continuation == nil {
+				t.Fatalf("mint: %v, %v", continuation, err)
+			}
+			work := GoalTurnEndWork{Request: continuation.Request, PendingHandle: continuation.PendingHandle, Rollback: continuation.Rollback, DeferRollback: continuation.DeferRollback}
+			if tc.held {
+				engine.goalContinuation.UpdateWork(false, 1, 0)
+				if delivered, err := engine.goalContinuation.Deliver(work); err != nil || delivered {
+					t.Fatalf("hold: %v %v", delivered, err)
+				}
+			}
+			state := &sessionReplacementState{generation: worker.replacementGeneration.Add(1), done: make(chan struct{})}
+			worker.replacement.Store(state)
+			if !tc.held {
+				if err := callback(work); !errors.Is(err, errEngineSessionReplaced) {
+					t.Fatalf("admission: %v", err)
+				}
+			}
+			if got := session.GoalState().ContinuationsUsed; got != 1 {
+				t.Fatalf("rollback ran before settlement: %d", got)
+			}
+			ctx := context.Background()
+			if tc.fail {
+				worker.lockCore()
+				worker.Core.Busy = true
+				worker.unlockCore()
+				var cancel context.CancelFunc
+				ctx, cancel = context.WithCancel(ctx)
+				cancel()
+			}
+			err = worker.TeardownForReplacement(ctx)
+			if tc.fail {
+				if !errors.Is(err, context.Canceled) {
+					t.Fatalf("teardown = %v", err)
+				}
+				// The old turn's settlement flushes after a canceled replacement.
+				if err := session.FlushDeferredGoalRollbacks(); err != nil {
+					t.Fatal(err)
+				}
+			} else if err != nil {
+				t.Fatal(err)
+			}
+			if state := session.GoalState(); state.ContinuationsUsed != 0 || session.GoalDriver.PendingContinuation() {
+				t.Fatalf("rejected mint spent goal budget: %+v", state)
+			}
+			if saved := core.LatestPersistedGoalState(core.OpenSession(dir, dir, manager.SessionFile())); saved.ContinuationsUsed != 0 {
+				t.Fatalf("rollback not persisted: %+v", saved)
+			}
+			worker.replacement.Store(nil)
+			close(state.done)
+		})
 	}
 }
 
@@ -247,5 +320,21 @@ func TestGoalWakeScheduleUsesMillisecondTimestamp(t *testing.T) {
 	}
 	if want := "at " + ISOFromUnixMS(at); jobs[0].Schedule.Expression != want {
 		t.Fatalf("schedule = %q, want %q", jobs[0].Schedule.Expression, want)
+	}
+}
+
+func TestHeldGoalKeepsOriginatingAdmission(t *testing.T) {
+	gate := &GoalContinuationGate{}
+	gate.SetCallbacks(func(GoalTurnEndWork) error { return errEngineSessionReplaced }, nil)
+	gate.UpdateWork(true, 0, 0)
+	if _, err := gate.Deliver(GoalTurnEndWork{Text: "old"}); err != nil {
+		t.Fatal(err)
+	}
+	called := false
+	gate.SetCallbacks(func(GoalTurnEndWork) error { called = true; return nil }, nil)
+	gate.UpdateWork(false, 0, 0)
+	_, err := gate.RetryHeld()
+	if err != errEngineSessionReplaced || called {
+		t.Fatalf("held old goal reached replacement callback: err=%v called=%v", err, called)
 	}
 }

@@ -26,9 +26,9 @@ func TestWorkerStateFacade(t *testing.T) {
 	if w.Snapshot().ActiveSessionID != "active" {
 		t.Fatal("worker did not initialize session state")
 	}
-	item := QueuedItem{Message: "hello"}
-	if err := w.Enqueue(LaneSteering, item); err != nil {
-		t.Fatal(err)
+	setCreatedForTest(w)
+	if response := w.HandleQueue(json.RawMessage(`{"message":"hello"}`), LaneSteering); !response.Success {
+		t.Fatal(response.Error)
 	}
 	snapshot := w.Snapshot()
 	if len(snapshot.steeringItems()) != 1 || snapshot.steeringItems()[0].Message != "hello" {
