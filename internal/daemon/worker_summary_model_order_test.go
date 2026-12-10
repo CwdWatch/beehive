@@ -58,22 +58,17 @@ func TestPublishedServingModelDoesNotWaitForWriter(t *testing.T) {
 func TestAvailableModelsDoesNotWaitForWorkerLock(t *testing.T) {
 	dir := t.TempDir()
 	w := NewWorker(WorkerConfig{ActiveSessionID: "session", AgentDir: dir}, nil)
-	w.lockCore()
-	w.Core.Created = true
-	w.Core.CWD = dir
-	w.unlockCore()
-	w.lockCore()
+	w.mutateCoreForTest(t, func(c *SessionCore) { c.Created = true; c.CWD = dir })
+	release := w.holdSessionLoopForTest(t)
+	defer release()
 	done := make(chan DaemonResponse, 1)
 	go func() { done <- w.HandleGetAvailableModels() }()
 	select {
 	case response := <-done:
 		if !response.Success {
-			w.unlockCore()
 			t.Fatal(response.Error)
 		}
 	case <-time.After(5 * time.Second):
-		w.unlockCore()
-		t.Fatal("available-model reader waited for worker lock")
+		t.Fatal("available-model reader waited for session loop")
 	}
-	w.unlockCore()
 }

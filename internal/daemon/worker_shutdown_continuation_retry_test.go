@@ -19,15 +19,11 @@ func TestShutdownRetryPersistsInterruptedTurn(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	w.Core.Busy = true
+	w.mutateCoreForTest(t, func(c *SessionCore) { c.Busy = true })
 	done := make(chan struct{})
 	w.runnerDone = done
 	w.turnCancel = func() {
-		w.lockCore()
-		w.Core.Busy = false
-		close(w.stateChanged)
-		w.stateChanged = make(chan struct{})
-		w.unlockCore()
+		w.mutateCoreForTest(t, func(c *SessionCore) { c.Busy = false })
 	}
 	request := json.RawMessage(`{"daemonShutdown":true}`)
 	ctx, cancel := context.WithCancel(context.Background())

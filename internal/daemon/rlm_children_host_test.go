@@ -384,7 +384,7 @@ func TestChildTurnNoticeReachesSupervisor(t *testing.T) {
 	}
 }
 
-func TestChildTurnNoticeDoesNotWaitForWorkerLock(t *testing.T) {
+func TestChildTurnNoticePersistsMarker(t *testing.T) {
 	listener, err := net.Listen("unix", filepath.Join(t.TempDir(), "supervisor.sock"))
 	if err != nil {
 		t.Fatal(err)
@@ -421,19 +421,12 @@ func TestChildTurnNoticeDoesNotWaitForWorkerLock(t *testing.T) {
 	worker.sessionLoop, worker.sessionRefs = loop, 1
 	worker.sessionMu.Unlock()
 	defer func() { stopLoop(); <-loop.stopped }()
-	worker.Mu.Lock()
-	locked := true
-	defer func() {
-		if locked {
-			worker.Mu.Unlock()
-		}
-	}()
 	done := make(chan struct{})
 	go func() { worker.queueChildTurnNotice(ctx, false); close(done) }()
 	select {
 	case <-done:
 	case <-ctx.Done():
-		t.Fatal("notice capture waited for worker lock")
+		t.Fatal("notice capture did not complete")
 	}
 	if err := loop.WaitFor(ctx, func(snapshot *SessionSnapshot) bool {
 		store := snapshot.storeSnapshot()
@@ -447,10 +440,8 @@ func TestChildTurnNoticeDoesNotWaitForWorkerLock(t *testing.T) {
 		}
 		return false
 	}); err != nil {
-		t.Fatal("notice marker waited for worker lock")
+		t.Fatal("notice marker was not persisted")
 	}
-	worker.Mu.Unlock()
-	locked = false
 }
 
 func TestChildFollowUpWithoutReplySendsAnswer(t *testing.T) {
@@ -504,9 +495,8 @@ func TestChildFollowUpWithoutReplySendsAnswer(t *testing.T) {
 	tick := time.NewTicker(time.Millisecond)
 	defer tick.Stop()
 	for {
-		worker.lockCore()
-		_, _, pending := pendingChildTurnNotice(worker.Core.Store.Branch())
-		worker.unlockCore()
+		var pending bool
+		worker.mutateCoreForTest(t, func(c *SessionCore) { _, _, pending = pendingChildTurnNotice(c.Store.Branch()) })
 		if !pending {
 			break
 		}

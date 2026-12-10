@@ -17,9 +17,7 @@ func TestSummaryStoreReadDoesNotHoldWorkerLock(t *testing.T) {
 	store.Path = path
 	store.publishStoreState()
 	w := NewWorker(WorkerConfig{ActiveSessionID: "session"}, nil)
-	w.lockCore()
-	w.Core.Store = store
-	w.unlockCore()
+	w.mutateCoreForTest(t, func(c *SessionCore) { c.Store = store })
 	sessionInfoCache.Lock()
 	done := make(chan struct{})
 	go func() { _, _ = w.publishedSessionSummary(); close(done) }()
@@ -37,7 +35,7 @@ func TestSummaryStoreReadDoesNotHoldWorkerLock(t *testing.T) {
 		t.Fatal("summary did not open store")
 	}
 	acquired := make(chan struct{})
-	go func() { w.lockCore(); close(acquired); w.unlockCore() }()
+	go func() { w.mutateCoreForTest(t, func(*SessionCore) {}); close(acquired) }()
 	blocked := false
 	select {
 	case <-acquired:
@@ -51,6 +49,6 @@ func TestSummaryStoreReadDoesNotHoldWorkerLock(t *testing.T) {
 	<-done
 	if blocked {
 		<-acquired
-		t.Fatal("summary store read held worker lock")
+		t.Fatal("summary store read blocked session loop")
 	}
 }

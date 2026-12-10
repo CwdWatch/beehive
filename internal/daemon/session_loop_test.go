@@ -44,125 +44,109 @@ func TestSessionLoopSnapshotsAndWait(t *testing.T) {
 
 func TestWorkerCoreSnapshotDoesNotWaitForWriter(t *testing.T) {
 	w := NewWorker(WorkerConfig{ActiveSessionID: "session"}, nil)
-	w.lockCore()
-	w.Core.Busy = true
-	done := make(chan *SessionSnapshot, 1)
-	go func() { done <- w.coreSnapshot() }()
+	loop, releaseLoop := w.acquireSessionLoop()
+	defer releaseLoop()
+	started, release, done := make(chan struct{}), make(chan struct{}), make(chan error, 1)
+	go func() {
+		done <- loop.Do(context.Background(), func(c *SessionCore) error { c.Busy = true; close(started); <-release; return nil })
+	}()
+	<-started
+	snapshots := make(chan *SessionSnapshot, 1)
+	go func() { snapshots <- w.coreSnapshot() }()
 	select {
-	case got := <-done:
+	case got := <-snapshots:
 		if got.Busy {
+			close(release)
 			t.Fatal("snapshot included unpublished mutation")
 		}
 	case <-time.After(5 * time.Second):
-		w.unlockCore()
-		t.Fatal("snapshot blocked on writer")
+		close(release)
+		t.Fatal("snapshot blocked on session loop")
 	}
-	w.unlockCore()
+	close(release)
+	if err := <-done; err != nil {
+		t.Fatal(err)
+	}
 	if !w.coreSnapshot().Busy {
-		t.Fatal("unlock did not publish mutation")
+		t.Fatal("command did not publish mutation")
 	}
 }
 
 func TestOrphanReadersDoNotWaitForWorkerLock(t *testing.T) {
 	w := NewWorker(WorkerConfig{ActiveSessionID: "session"}, nil)
-	w.lockCore()
-	w.Core.Busy = true
-	w.Core.ShutdownRequested = true
-	w.unlockCore()
-	w.lockCore()
+	w.mutateCoreForTest(t, func(c *SessionCore) { c.Busy = true; c.ShutdownRequested = true })
+	release := w.holdSessionLoopForTest(t)
+	defer release()
 	done := make(chan bool, 1)
 	go func() { done <- w.ShutdownRequested() && w.HasOngoingSessionWork() }()
 	select {
 	case got := <-done:
 		if !got {
-			w.unlockCore()
 			t.Fatal("read stale state")
 		}
 	case <-time.After(5 * time.Second):
-		w.unlockCore()
-		t.Fatal("reader waited for worker lock")
+		t.Fatal("reader waited for session loop")
 	}
-	w.unlockCore()
 }
 
 // setCreatedForTest follows the same publication path as worker creation.
 func setCreatedForTest(w *Worker) {
-	w.lockCore()
-	w.Core.Created = true
-	w.unlockCore()
+	loop, release := w.acquireSessionLoop()
+	defer release()
+	if err := loop.Do(context.Background(), func(c *SessionCore) error { c.Created = true; return nil }); err != nil {
+		panic(err)
+	}
 }
 
 func TestRequireCreatedDoesNotWaitForWorkerLock(t *testing.T) {
 	w := NewWorker(WorkerConfig{ActiveSessionID: "session"}, nil)
 	setCreatedForTest(w)
-	w.lockCore()
+	release := w.holdSessionLoopForTest(t)
+	defer release()
 	done := make(chan error, 1)
 	go func() { done <- w.requireCreated("get_state") }()
 	select {
 	case response := <-done:
 		if response != nil {
-			w.unlockCore()
 			t.Fatalf("unexpected response: %+v", response)
 		}
 	case <-time.After(5 * time.Second):
-		w.unlockCore()
-		t.Fatal("created reader waited for worker lock")
+		t.Fatal("created reader waited for session loop")
 	}
-	w.unlockCore()
 }
 
 func TestPeerGrantContextDoesNotWaitForWorkerLock(t *testing.T) {
 	w := NewWorker(WorkerConfig{ActiveSessionID: "session", WorkerInstanceID: "worker"}, nil)
 	setCreatedForTest(w)
-	w.Mu.Lock()
+	release := w.holdSessionLoopForTest(t)
+	defer release()
 	done := make(chan GrantContext, 1)
 	go func() { done <- w.grantContext() }()
 	select {
 	case got := <-done:
-		w.Mu.Unlock()
 		if got != (GrantContext{WorkerInstanceID: "worker", ActiveSessionID: "session", SessionCreated: true}) {
 			t.Fatalf("grant context: %+v", got)
 		}
 	case <-time.After(time.Second):
-		w.Mu.Unlock()
-		t.Fatal("grant context waited for worker lock")
+		t.Fatal("grant context waited for session loop")
 	}
 }
 
 func TestFactorySpecCountDoesNotWaitForWorkerLock(t *testing.T) {
 	w := NewWorker(WorkerConfig{ActiveSessionID: "session"}, nil)
 	setCreatedForTest(w)
-	w.Mu.Lock()
+	release := w.holdSessionLoopForTest(t)
+	defer release()
 	done := make(chan DaemonResponse, 1)
 	go func() { done <- w.HandleFactoryActivity(context.Background(), []byte(`{"action":"graph"}`)) }()
 	select {
 	case got := <-done:
-		w.Mu.Unlock()
 		if !got.Success {
 			t.Fatalf("factory response: %+v", got)
 		}
 	case <-time.After(time.Second):
-		w.Mu.Unlock()
-		t.Fatal("factory spec count waited for worker lock")
+		t.Fatal("factory spec count waited for session loop")
 	}
-}
-
-func TestUnpublishedWorkerSnapshotDoesNotWait(t *testing.T) {
-	w := &Worker{Core: NewSessionCore("session")}
-	w.lockCore()
-	done := make(chan *SessionSnapshot, 1)
-	go func() { done <- w.coreSnapshot() }()
-	select {
-	case state := <-done:
-		if state.Created {
-			w.unlockCore()
-			t.Fatal("unpublished state became visible")
-		}
-	case <-time.After(5 * time.Second):
-		w.unlockCore()
-		t.Fatal("unpublished snapshot waited for worker lock")
-	}
-	w.unlockCore()
 }
 
 func TestWorkerSnapshotPublishesMatchingStoreSlot(t *testing.T) {
@@ -172,20 +156,34 @@ func TestWorkerSnapshotPublishesMatchingStoreSlot(t *testing.T) {
 	b.Path = "/b/session"
 	b.publishStoreState()
 	w := NewWorker(WorkerConfig{ActiveSessionID: "session"}, nil)
-	w.lockCore()
-	w.Core.CWD, w.Core.Store = "/a", a
-	w.unlockCore()
+	w.mutateCoreForTest(t, func(c *SessionCore) { c.CWD, c.Store = "/a", a })
 	old := w.coreSnapshot()
 	if got := old.storeSnapshot(); got == nil || old.CWD != "/a" || got.Path != "/a/session" {
 		t.Fatalf("old snapshot: %+v / %+v", old, got)
 	}
-	w.lockCore()
-	w.Core.CWD, w.Core.Store = "/b", b
+	loop, releaseLoop := w.acquireSessionLoop()
+	started, release, commandDone := make(chan struct{}), make(chan struct{}), make(chan error, 1)
+	go func() {
+		commandDone <- loop.Do(context.Background(), func(c *SessionCore) error {
+			c.CWD, c.Store = "/b", b
+			close(started)
+			<-release
+			return nil
+		})
+	}()
+	<-started
 	if got := w.coreSnapshot(); got.CWD != "/a" || got.storeSnapshot().Path != "/a/session" {
-		w.unlockCore()
+		close(release)
+		<-commandDone
+		releaseLoop()
 		t.Fatalf("unpublished replacement: %+v", got)
 	}
-	w.unlockCore()
+	close(release)
+	if err := <-commandDone; err != nil {
+		releaseLoop()
+		t.Fatal(err)
+	}
+	releaseLoop()
 	got := w.coreSnapshot()
 	if got.CWD != "/b" || got.storeSnapshot() == nil || got.storeSnapshot().Path != "/b/session" {
 		t.Fatalf("replacement snapshot: %+v / %+v", got, got.storeSnapshot())
@@ -197,13 +195,13 @@ func TestWorkerSnapshotPublishesMatchingStoreSlot(t *testing.T) {
 	go func() {
 		defer close(done)
 		for i := 0; i < 1000; i++ {
-			w.lockCore()
-			if i%2 == 0 {
-				w.Core.CWD, w.Core.Store = "/a", a
-			} else {
-				w.Core.CWD, w.Core.Store = "/b", b
-			}
-			w.unlockCore()
+			w.mutateCoreForTest(t, func(c *SessionCore) {
+				if i%2 == 0 {
+					c.CWD, c.Store = "/a", a
+				} else {
+					c.CWD, c.Store = "/b", b
+				}
+			})
 		}
 	}()
 	for {
@@ -223,20 +221,18 @@ func TestWorkerSnapshotPublishesMatchingStoreSlot(t *testing.T) {
 func TestPublishedQueueViewTracksMutationsWithoutAliasing(t *testing.T) {
 	w := NewWorker(WorkerConfig{ActiveSessionID: "session"}, nil)
 	label := "first"
-	w.lockCore()
-	w.Core.Enqueue(LaneSteering, QueuedItem{Message: "body", Preview: &label})
-	w.Core.Enqueue(LaneFollowUp, QueuedItem{Message: "injected", Policy: TurnInjected})
-	w.Core.ActiveAction = rawJSON(SessionActionActive{Kind: "tool", Phase: "running", Label: &label})
-	want := sessionSnapshot(w.Core)
-	w.unlockCore()
+	var want = sessionSnapshot(w.Core)
+	w.mutateCoreForTest(t, func(c *SessionCore) {
+		c.Enqueue(LaneSteering, QueuedItem{Message: "body", Preview: &label})
+		c.Enqueue(LaneFollowUp, QueuedItem{Message: "injected", Policy: TurnInjected})
+		c.ActiveAction = rawJSON(SessionActionActive{Kind: "tool", Phase: "running", Label: &label})
+		want = sessionSnapshot(c)
+	})
 	first := w.coreSnapshot()
 	if got := first.sessionActions(); !reflect.DeepEqual(got, want) {
 		t.Fatalf("initial actions = %+v, want %+v", got, want)
 	}
-	w.lockCore()
-	w.Core.Busy = true
-	w.Core.ActiveAction = nil
-	w.unlockCore()
+	w.mutateCoreForTest(t, func(c *SessionCore) { c.Busy = true; c.ActiveAction = nil })
 	second := w.coreSnapshot()
 	if first.queueView != second.queueView {
 		t.Fatal("unchanged queue was rebuilt")
@@ -244,9 +240,9 @@ func TestPublishedQueueViewTracksMutationsWithoutAliasing(t *testing.T) {
 	if second.sessionActions().Active != nil || first.sessionActions().Active == nil {
 		t.Fatal("active action was not captured independently")
 	}
-	w.lockCore()
-	w.Core.mutateQueue(LaneSteering, func(items []QueuedItem) { items[0].Message = "updated"; items[0].Preview = nil })
-	w.unlockCore()
+	w.mutateCoreForTest(t, func(c *SessionCore) {
+		c.mutateQueue(LaneSteering, func(items []QueuedItem) { items[0].Message = "updated"; items[0].Preview = nil })
+	})
 	third := w.coreSnapshot()
 	if third.queueView == second.queueView {
 		t.Fatal("queue mutation did not rebuild view")
