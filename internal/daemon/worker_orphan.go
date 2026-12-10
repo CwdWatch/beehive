@@ -23,14 +23,35 @@ func (w *Worker) DisposeKernel(ctx context.Context) error {
 	return nil
 }
 func (w *Worker) RecordShutdownRecovery() error {
-	core := w.Snapshot()
-	sessionID := ""
+	loop, releaseLoop := w.acquireSessionLoop()
+	defer releaseLoop()
+	var activeID, sessionID string
 	var sessionFile *string
-	if core.Store != nil {
-		sessionID = core.Store.SessionID()
-		if core.Store.Path != "" {
-			sessionFile = &core.Store.Path
+	var busy, suspended bool
+	var steering, followUp []QueuedItem
+	if err := loop.Do(context.Background(), func(core *SessionCore) error {
+		if core == nil {
+			return fmt.Errorf("session core is unavailable")
 		}
+		activeID = core.ActiveSessionID
+		if core.Store != nil {
+			sessionID = core.Store.SessionID()
+			if core.Store.Path != "" {
+				path := core.Store.Path
+				sessionFile = &path
+			}
+		}
+		suspended = core.QueuedInputSuspended
+		busy = !suspended && (len(core.steeringItems()) > 0 || len(core.followUpItems()) > 0)
+		for _, item := range core.steeringItems() {
+			steering = append(steering, cloneQueuedItem(item))
+		}
+		for _, item := range core.followUpItems() {
+			followUp = append(followUp, cloneQueuedItem(item))
+		}
+		return nil
+	}); err != nil {
+		return fmt.Errorf("capture shutdown recovery: %w", err)
 	}
 	w.recoveryMu.Lock()
 	defer w.recoveryMu.Unlock()
@@ -41,11 +62,10 @@ func (w *Worker) RecordShutdownRecovery() error {
 	if journal == nil {
 		return nil
 	}
-	busy := !core.QueuedInputSuspended && (len(core.steeringItems()) > 0 || len(core.followUpItems()) > 0)
-	if err := journal.RecordQueueSnapshot(core.ActiveSessionID, queueLaneRecords(core.steeringItems()), queueLaneRecords(core.followUpItems()), core.QueuedInputSuspended); err != nil {
+	if err := journal.RecordQueueSnapshot(activeID, queueLaneRecords(steering), queueLaneRecords(followUp), suspended); err != nil {
 		return fmt.Errorf("record shutdown input snapshot: %w", err)
 	}
-	if err := journal.Record(core.ActiveSessionID, sessionID, sessionFile, busy, "shutdown"); err != nil {
+	if err := journal.Record(activeID, sessionID, sessionFile, busy, "shutdown"); err != nil {
 		return fmt.Errorf("record worker shutdown recovery: %w", err)
 	}
 	if !w.recoveryJournalReady {

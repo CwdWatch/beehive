@@ -162,3 +162,50 @@ func TestCrashMidTurnResumesWithoutReplayingConsumedPrompt(t *testing.T) {
 	}
 	close(engine.release)
 }
+
+func TestShutdownRecoveryCapturesOnSessionLoop(t *testing.T) {
+	dir := t.TempDir()
+	w := NewWorker(WorkerConfig{ActiveSessionID: "active", RecoveryJournalPath: filepath.Join(dir, "recovery.jsonl")}, nil)
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	loopCtx, stopLoop := context.WithCancel(context.Background())
+	loop := newSessionLoop(loopCtx, w.Core)
+	w.sessionMu.Lock()
+	w.sessionLoop, w.sessionCancel = loop, stopLoop
+	w.sessionMu.Unlock()
+	_, releaseLoop := w.acquireSessionLoop()
+	defer releaseLoop()
+	started, release, held := make(chan struct{}), make(chan struct{}), make(chan error, 1)
+	go func() { held <- loop.Do(ctx, func(*SessionCore) error { close(started); <-release; return nil }) }()
+	select {
+	case <-started:
+	case <-ctx.Done():
+		t.Fatal("loop command did not start")
+	}
+	done := make(chan error, 1)
+	go func() { done <- w.RecordShutdownRecovery() }()
+	var early bool
+	var err error
+	select {
+	case err = <-done:
+		early = true
+	case <-time.After(2 * time.Second):
+	}
+	close(release)
+	if heldErr := <-held; heldErr != nil {
+		t.Fatal(heldErr)
+	}
+	if !early {
+		select {
+		case err = <-done:
+		case <-ctx.Done():
+			t.Fatal("recovery snapshot did not complete")
+		}
+	}
+	if err != nil {
+		t.Fatal(err)
+	}
+	if early {
+		t.Fatal("shutdown recovery captured core outside the session loop")
+	}
+}
