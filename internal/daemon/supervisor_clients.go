@@ -103,7 +103,7 @@ func ClientCommandDomain(command json.RawMessage) string {
 	switch {
 	case isDaemonCommand(kind):
 		return "daemon"
-	case isTransportCommand(kind):
+	case TransportCommand(kind):
 		return "transport"
 	case isSavedSessionCommand(kind):
 		return "saved-session"
