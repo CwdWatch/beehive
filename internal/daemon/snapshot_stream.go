@@ -16,18 +16,6 @@ type SnapshotStream struct {
 	TargetChunkBytes uint64 `json:"targetChunkBytes"`
 }
 
-type SnapshotStreamEvents struct {
-	Lines  []json.RawMessage
-	Failed json.RawMessage
-}
-
-func (e SnapshotStreamEvents) EventLines() []json.RawMessage {
-	if e.Failed != nil {
-		return []json.RawMessage{e.Failed}
-	}
-	return e.Lines
-}
-
 func AttachClientCapabilities(capabilities []string, present bool) []string {
 	if !present {
 		capabilities = []string{"attach_snapshot", "event_sequence"}
