@@ -42,6 +42,7 @@ func TestSessionFilePublishedSnapshot(t *testing.T) {
 			if p := s.ScanMessageScalars().LastTimestampMS; p != nil {
 				want.LastActivityMS, want.HasLastActivity = *p, true
 			}
+			want.OwnUsage = ownUsageSummaryOf(runtimeEntries(s.Entries))
 			if ts := s.LastUserPromptTimestamp(); ts != nil {
 				want.LastUserPromptMS = *ts
 				want.HasLastUserPrompt = true
@@ -163,4 +164,41 @@ func TestConnectionStatePublishedContextUsage(t *testing.T) {
 	if !reflect.DeepEqual(state.ContextUsage, want) {
 		t.Fatalf("got %#v, want %#v", state.ContextUsage, want)
 	}
+}
+
+func TestPublishedOwnUsageTracksReplacements(t *testing.T) {
+	s := NewSessionFile("/work", nil, 0)
+	check := func() {
+		t.Helper()
+		reference := &UsageScan{}
+		for _, e := range s.Entries {
+			reference.foldStoreEntry(e.Type, e.ID, e.Fields)
+		}
+		var total Usage
+		for _, entry := range reference.entries {
+			addSessionUsage(&total, entry.Usage)
+		}
+		addSessionUsage(&total, reference.billed)
+		subtractSessionUsage(&total, reference.attributed)
+		want := SessionUsageSummaryFrom(total)
+		if got := s.publishedSnapshot().OwnUsage; !reflect.DeepEqual(got, want) {
+			t.Fatalf("published=%+v full=%+v", got, want)
+		}
+	}
+	check()
+	id := s.AppendMessage(json.RawMessage(`{"role":"assistant","usage":{"input":10,"output":3,"cost":{"total":0.4}}}`), "")
+	check()
+	s.AppendMessage(json.RawMessage(`{"role":"assistant","usage":{"input":7,"output":2,"cost":{"total":0.2}}}`), "")
+	check()
+	entry := SessionStoreEntry{Type: "message", ID: id, Fields: map[string]json.RawMessage{"message": json.RawMessage(`{"role":"assistant","usage":{"input":14,"output":4,"cost":{"total":0.6}}}`)}}
+	s.appendIndexedEntry(entry)
+	s.LeafID = id
+	s.publishStoreAppend(entry)
+	check()
+	s.AppendEntry("child_usage_attributed", map[string]json.RawMessage{"targetId": json.RawMessage(`"` + id + `"`), "childUsage": json.RawMessage(`{"input":3,"output":1}`), "aggregateUsage": json.RawMessage(`{"input":17,"output":5,"cost":{"total":0.6}}`)}, "")
+	check()
+	if err := s.BranchTo(&id); err != nil {
+		t.Fatal(err)
+	}
+	check()
 }

@@ -92,6 +92,7 @@ func saturatingAdd(a, b uint64) uint64 {
 }
 
 type UsageScan struct {
+	messageTotal  Usage
 	entries       []usageEntry
 	index         map[string]int
 	attributed    Usage
@@ -109,10 +110,15 @@ func (s *UsageScan) Set(id string, usage Usage) {
 	}
 	if i, ok := s.index[id]; ok {
 		s.entries[i].Usage = usage
+		s.messageTotal = Usage{}
+		for _, entry := range s.entries {
+			addSessionUsage(&s.messageTotal, entry.Usage)
+		}
 		return
 	}
 	s.index[id] = len(s.entries)
 	s.entries = append(s.entries, usageEntry{ID: id, Usage: usage})
+	addSessionUsage(&s.messageTotal, usage)
 }
 func (s UsageScan) MarshalJSON() ([]byte, error) { return json.Marshal(s.entries) }
 func (s *UsageScan) UnmarshalJSON(data []byte) error {
@@ -122,6 +128,7 @@ func (s *UsageScan) UnmarshalJSON(data []byte) error {
 	}
 	s.entries = nil
 	s.index = make(map[string]int)
+	s.messageTotal = Usage{}
 	for _, e := range entries {
 		s.Set(e.ID, e.Usage)
 	}
@@ -154,11 +161,10 @@ func (s *UsageScan) foldChildAttribution(rowID string, targetID *string, child, 
 	if targetID == nil || child == nil || aggregate == nil {
 		return
 	}
-	i, ok := s.index[*targetID]
-	if !ok {
+	if _, ok := s.index[*targetID]; !ok {
 		return
 	}
-	s.entries[i].Usage = *aggregate
+	s.Set(*targetID, *aggregate)
 	if rowID == "" {
 		addSessionUsage(&s.attributed, *child)
 		return
@@ -177,10 +183,7 @@ func (s *UsageScan) foldBilledRow(row *billedRow) {
 	}
 }
 func (s UsageScan) totals() SessionUsageTotals {
-	var total Usage
-	for _, e := range s.entries {
-		addSessionUsage(&total, e.Usage)
-	}
+	total := s.messageTotal
 	addSessionUsage(&total, s.billed)
 	own := total
 	subtractSessionUsage(&own, s.attributed)
@@ -277,21 +280,24 @@ func readSessionUsage(path string) *SessionUsageTotals {
 	t := s.totals()
 	return &t
 }
-func ownUsageSummaryOf(entries []SessionEntry) *SessionUsageSummary {
-	s := &UsageScan{}
-	for _, entry := range entries {
-		raw, _ := json.Marshal(entry.Fields)
-		var e scanEntry
-		if json.Unmarshal(raw, &e) != nil {
-			continue
-		}
-		e.Type = entry.Type
-		e.ID = entry.ID
-		var billed *billedRow
-		if row := core.BilledLine(entry.Type, string(raw)); row != nil {
-			billed = &billedRow{billedCoreUsage(row)}
-		}
-		e.foldInto(s, billed)
+func (s *UsageScan) foldStoreEntry(entryType, id string, fields any) {
+	raw, _ := json.Marshal(fields)
+	var e scanEntry
+	if json.Unmarshal(raw, &e) != nil {
+		return
 	}
-	return SessionUsageSummaryFrom(s.totals().Own)
+	e.Type, e.ID = entryType, id
+	var billed *billedRow
+	if row := core.BilledLine(entryType, string(raw)); row != nil {
+		billed = &billedRow{billedCoreUsage(row)}
+	}
+	e.foldInto(s, billed)
+}
+
+func ownUsageSummaryOf(entries []SessionEntry) *SessionUsageSummary {
+	scan := &UsageScan{}
+	for _, entry := range entries {
+		scan.foldStoreEntry(entry.Type, entry.ID, entry.Fields)
+	}
+	return SessionUsageSummaryFrom(scan.totals().Own)
 }

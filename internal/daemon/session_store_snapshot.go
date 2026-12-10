@@ -19,6 +19,7 @@ type sessionFileSnapshot struct {
 	LastActivityMS                                 uint64
 	HasLastActivity                                bool
 	AnthropicWarning                               bool
+	OwnUsage                                       *SessionUsageSummary
 	contextTokens                                  uint64
 	contextHasCompaction, contextPostUsagePositive bool
 }
@@ -74,6 +75,11 @@ func (s *SessionFile) publishStoreState() {
 	for _, entry := range s.Branch() {
 		snap.foldContext(entry)
 	}
+	s.usageScan = &UsageScan{}
+	for _, entry := range s.Entries {
+		s.usageScan.foldStoreEntry(entry.Type, entry.ID, entry.Fields)
+	}
+	snap.OwnUsage = SessionUsageSummaryFrom(s.usageScan.totals().Own)
 	if ts := s.LastUserPromptTimestamp(); ts != nil {
 		snap.LastUserPromptMS = *ts
 		snap.HasLastUserPrompt = true
@@ -87,7 +93,13 @@ func (s *SessionFile) publishStoreAppend(e SessionStoreEntry) {
 		s.publishStoreState()
 		return
 	}
+	if s.usageScan == nil {
+		s.publishStoreState()
+		return
+	}
+	s.usageScan.foldStoreEntry(e.Type, e.ID, e.Fields)
 	snap := *old
+	snap.OwnUsage = SessionUsageSummaryFrom(s.usageScan.totals().Own)
 	if e.Type == "child_usage_attributed" {
 		snap.contextTokens, snap.contextHasCompaction, snap.contextPostUsagePositive = 0, false, false
 		for _, entry := range s.Branch() {

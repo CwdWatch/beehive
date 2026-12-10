@@ -383,16 +383,22 @@ func captureSessionSummaryInputs(inputs *summaryInputSnapshot, store *SessionFil
 		}
 	}
 	if store.Path == "" {
-		entries := make([]SessionEntry, 0, len(store.Entries))
-		for _, row := range store.Entries {
-			fields := make(map[string]any, len(row.Fields))
-			for key, value := range row.Fields {
-				fields[key] = value
+		if published := store.publishedSnapshot(); published != nil {
+			if published.OwnUsage != nil {
+				stored.Usage = rawJSON(published.OwnUsage)
 			}
-			entries = append(entries, SessionEntry{Type: row.Type, ID: row.ID, Fields: fields})
-		}
-		if summary := ownUsageSummaryOf(entries); summary != nil {
-			stored.Usage = rawJSON(summary)
+		} else {
+			entries := make([]SessionEntry, 0, len(store.Entries))
+			for _, row := range store.Entries {
+				fields := make(map[string]any, len(row.Fields))
+				for key, value := range row.Fields {
+					fields[key] = value
+				}
+				entries = append(entries, SessionEntry{Type: row.Type, ID: row.ID, Fields: fields})
+			}
+			if summary := ownUsageSummaryOf(entries); summary != nil {
+				stored.Usage = rawJSON(summary)
+			}
 		}
 	}
 	warning := store.AnthropicWarningShown()

@@ -215,6 +215,7 @@ func (e *SessionStoreEntry) UnmarshalJSON(data []byte) error {
 // SessionFile is an append-only session history loaded from a JSONL file.
 type SessionFile struct {
 	published          atomic.Pointer[sessionFileSnapshot]
+	usageScan          *UsageScan
 	Path               string
 	Header             SessionHeader
 	Entries            []SessionStoreEntry
