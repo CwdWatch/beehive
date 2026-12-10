@@ -12,8 +12,9 @@ func TestInFlightRecoveryDoesNotRepeatPendingOrCompletedInput(t *testing.T) {
 	for _, completed := range []bool{false, true} {
 		t.Run(map[bool]string{false: "not yet delivered", true: "already completed"}[completed], func(t *testing.T) {
 			dir := t.TempDir()
+			t.Setenv(AgentDirEnv, dir)
 			store := NewSessionFile(dir, nil, 0)
-			store.Path = filepath.Join(dir, "session.jsonl")
+			store.Path = store.Header.ID
 			if err := store.Rewrite(); err != nil {
 				t.Fatal(err)
 			}
@@ -22,7 +23,7 @@ func TestInFlightRecoveryDoesNotRepeatPendingOrCompletedInput(t *testing.T) {
 				t.Fatal(err)
 			}
 			defer journal.Close()
-			mailbox, err := openTestMailbox(store.Path + ".mailbox")
+			mailbox, err := openTestMailbox(filepath.Join(dir, "mailbox"))
 			if err != nil {
 				t.Fatal(err)
 			}

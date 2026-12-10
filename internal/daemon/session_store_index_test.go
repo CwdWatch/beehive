@@ -2,13 +2,14 @@ package daemon
 
 import (
 	"encoding/json"
-	"path/filepath"
 	"testing"
 )
 
 func TestIndexedAttributionVisibleBeforeReopen(t *testing.T) {
-	store := NewSessionFile(t.TempDir(), nil, 0)
-	store.Path = filepath.Join(t.TempDir(), "session.jsonl")
+	home := t.TempDir()
+	t.Setenv(AgentDirEnv, home)
+	store := NewSessionFile(home, nil, 0)
+	store.Path = store.Header.ID
 	target, err := store.PersistEntry("message", map[string]json.RawMessage{
 		"message": json.RawMessage(`{"role":"assist\u0061nt","content":[],"usage":{"input":1}}`),
 	}, "2026-01-01T00:00:00Z")

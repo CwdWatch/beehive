@@ -1,7 +1,11 @@
 package daemon
 
 import (
+	"context"
+
 	"encoding/json"
+	"github.com/csmoke66/beehive/internal/core"
+	"github.com/csmoke66/beehive/internal/db"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -62,15 +66,18 @@ func TestAppendDeleteUsageModelWireBytes(t *testing.T) {
 		if err := ledger.AppendDeleteWithUsage("child", filepath.Join(dir, "child.jsonl"), RlmLedgerDeleteUser, &SessionUsageSummary{InputTokens: 4, OutputTokens: 5, Cost: 1}, tc.models); err != nil {
 			t.Fatal(err)
 		}
-		data, err := os.ReadFile(ledger.path)
+		database, err := db.OpenHome(ledger.agentDir)
 		if err != nil {
 			t.Fatal(err)
 		}
-		lines := strings.Split(strings.TrimSpace(string(data)), "\n")
+		var line string
+		if err := database.QueryRow(`SELECT payload FROM rlm_ledger_events WHERE ledger_key = ? ORDER BY id DESC LIMIT 1`, filepath.Base(ledger.path)).Scan(&line); err != nil {
+			t.Fatal(err)
+		}
 		var record struct {
 			Usage json.RawMessage `json:"usage"`
 		}
-		if err := json.Unmarshal([]byte(lines[len(lines)-1]), &record); err != nil {
+		if err := json.Unmarshal([]byte(line), &record); err != nil {
 			t.Fatal(err)
 		}
 		if string(record.Usage) != tc.want {
@@ -97,7 +104,7 @@ func TestDeletedChildKnownEmptyModelUsageSurvivesCache(t *testing.T) {
 		if edges[0].DeletedUsageByModel == nil {
 			t.Errorf("read %d: empty model breakdown became unknown", read)
 		}
-		nodes := (ContextLedger{Deleted: deleted}).DeletedNodes(parent)
+		nodes := (ContextLedger{Deleted: map[string][]DeletedChildUsage{core.SessionIDFromRef(parent): deleted[CanonicalSessionPath(parent)]}}).DeletedNodes(parent)
 		if len(nodes) != 1 {
 			t.Fatalf("read %d: nodes = %v, want one", read, nodes)
 		}
@@ -148,9 +155,8 @@ func TestDeletedChildUsageAmendmentSurvivesTranscriptRemoval(t *testing.T) {
 	const transcript = `{"type":"session","version":3,"id":"child","cwd":"/","timestamp":"t"}
 {"type":"custom","id":"usage","parentId":null,"timestamp":"t","customType":"model_usage","data":{"provider":"faux","modelId":"one","usage":{"input":3,"output":4,"totalTokens":7,"cost":{"total":0.5}}}}
 `
-	if err := os.WriteFile(child, []byte(transcript), 0o600); err != nil {
-		t.Fatal(err)
-	}
+	parts := strings.SplitN(strings.TrimSpace(transcript), "\n", 2)
+	seedTranscript(t, filepath.Join(dir, "agent"), "child", parts[0], parts[1])
 	if err := ledger.Append(map[string]any{"op": "spawn", "at": "now", "childId": "child", "child": child, "parent": filepath.Join(dir, "parent.jsonl"), "depth": 1, "name": "child"}); err != nil {
 		t.Fatal(err)
 	}
@@ -160,7 +166,11 @@ func TestDeletedChildUsageAmendmentSurvivesTranscriptRemoval(t *testing.T) {
 	if captured := appendDeletedChildUsageAmendments(ledger, child, "child"); captured == nil || *captured != 1 {
 		t.Fatalf("expected one usage amendment, got %v", captured)
 	}
-	if err := os.Remove(child); err != nil {
+	transcripts, err := core.TranscriptsForHome(filepath.Join(dir, "agent"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := transcripts.Delete(context.Background(), "child"); err != nil {
 		t.Fatal(err)
 	}
 	edges, _, err := ledger.Read()
@@ -190,16 +200,9 @@ func TestDeletedDescendantUsageFoldsTombstonesAndSkipsDuplicateOrLivePaths(t *te
 	leaf := filepath.Join(artifactDir, "leaf.jsonl")
 	duplicate := filepath.Join(artifactDir, "duplicate.jsonl")
 	live := filepath.Join(artifactDir, "live.jsonl")
-	for _, file := range []string{middle, leaf, duplicate, live} {
-		if err := os.WriteFile(file, []byte(`{"type":"session","id":"x","timestamp":"t","cwd":"/"}`+"\n"), 0o600); err != nil {
-			t.Fatal(err)
-		}
-	}
-	leafTranscript := `{"type":"session","id":"leaf","timestamp":"t","cwd":"/"}` + "\n" +
-		`{"type":"message","id":"m","timestamp":"t","message":{"role":"assistant","usage":{"input":3,"output":4,"cacheRead":0,"cacheWrite":0,"totalTokens":7,"cost":{"input":0,"output":0,"cacheRead":0,"cacheWrite":0,"total":0}}}}` + "\n"
-	if err := os.WriteFile(leaf, []byte(leafTranscript), 0o600); err != nil {
-		t.Fatal(err)
-	}
+	t.Setenv(AgentDirEnv, agentDir)
+	seedTranscript(t, agentDir, "leaf", `{"type":"session","id":"leaf","timestamp":"t","cwd":"/"}`, `{"type":"message","id":"m","timestamp":"t","message":{"role":"assistant","usage":{"input":3,"output":4,"cacheRead":0,"cacheWrite":0,"totalTokens":7,"cost":{"input":0,"output":0,"cacheRead":0,"cacheWrite":0,"total":0}}}}`)
+
 	appendDeleted := func(id, parent, child string, usage *SessionUsageSummary) {
 		t.Helper()
 		if err := ledger.Append(map[string]any{"op": "spawn", "at": "now", "childId": id, "parent": parent, "child": child, "depth": 1, "name": id}); err != nil {
@@ -218,9 +221,7 @@ func TestDeletedDescendantUsageFoldsTombstonesAndSkipsDuplicateOrLivePaths(t *te
 		t.Fatal(err)
 	}
 	catalog := filepath.Join(sessionsDir, "catalog-child.jsonl")
-	if err := os.WriteFile(catalog, []byte(`{"type":"session","id":"catalog","timestamp":"t","cwd":"/"}`+"\n"), 0o600); err != nil {
-		t.Fatal(err)
-	}
+	seedTranscript(t, agentDir, "catalog-child", `{"type":"session","id":"catalog-child","timestamp":"t","cwd":"/"}`, "")
 	appendDeleted("catalog", root, catalog, &SessionUsageSummary{InputTokens: 13})
 
 	bucket, err := ledger.DeletedDescendantUsageByParent()

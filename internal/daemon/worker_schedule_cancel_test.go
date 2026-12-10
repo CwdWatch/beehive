@@ -3,7 +3,6 @@ package daemon
 import (
 	"context"
 	"errors"
-	"os"
 	"path/filepath"
 	"testing"
 	"time"
@@ -12,24 +11,17 @@ import (
 )
 
 func TestCancelOneOfTwoParkedPlainJobFires(t *testing.T) {
-	path := filepath.Join(t.TempDir(), "sessions", "session.jsonl")
-	store := writeWorkerSavedSession(t, path, "test")
-	f, err := os.OpenFile(path, os.O_APPEND|os.O_WRONLY, 0)
+	dir := t.TempDir()
+	path := seedTranscript(t, dir, "session", `{"type":"session","id":"session","timestamp":"2026-01-01T00:00:00Z","cwd":"/tmp"}`, `{"type":"session_state","id":"state1","timestamp":"2026-01-01T00:00:00Z","state":{"status":"active"}}`)
+	store, err := OpenSessionFile(path)
 	if err != nil {
-		t.Fatal(err)
-	}
-	_, err = f.WriteString(`{"type":"session_state","id":"state1","timestamp":"2026-01-01T00:00:00Z","state":{"status":"active"}}` + "\n")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := f.Close(); err != nil {
 		t.Fatal(err)
 	}
 
 	w := NewWorker(WorkerConfig{ActiveSessionID: "active"}, nil)
 	w.Core.Store = store
 	setCreatedForTest(w)
-	mailbox, err := openTestMailbox(path + ".mailbox")
+	mailbox, err := openTestMailbox(filepath.Join(dir, "mailbox"))
 	if err != nil {
 		t.Fatal(err)
 	}

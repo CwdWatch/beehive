@@ -2,20 +2,16 @@ package daemon
 
 import (
 	"encoding/json"
-	"os"
-	"path/filepath"
 	"testing"
 )
 
 func TestUsageScanDeduplicatesFirstAttribution(t *testing.T) {
-	path := filepath.Join(t.TempDir(), "session.jsonl")
+	home := t.TempDir()
 	data := `{"type":"message","id":"parent","message":{"role":"assistant","usage":{"input":10}}}
 {"type":"child_usage_attributed","id":"settlement","targetId":"parent","childUsage":{"input":2},"aggregateUsage":{"input":12}}
 {"type":"child_usage_attributed","id":"settlement","targetId":"parent","childUsage":{"input":2},"aggregateUsage":{"input":12}}
 `
-	if err := os.WriteFile(path, []byte(data), 0600); err != nil {
-		t.Fatal(err)
-	}
+	path := seedTranscript(t, home, "session", `{"type":"session","id":"session","timestamp":"t","cwd":"/tmp"}`, data)
 	scan, err := scanFile(path)
 	if err != nil {
 		t.Fatal(err)
@@ -28,13 +24,11 @@ func TestUsageScanDeduplicatesFirstAttribution(t *testing.T) {
 }
 
 func TestUsageScanRejectsMalformedAssistantUsage(t *testing.T) {
-	path := filepath.Join(t.TempDir(), "session.jsonl")
+	home := t.TempDir()
 	data := `{"type":"message","id":"parent","message":{"role":"assistant","usage":{"input":10,"cacheRead":3}}}
 {"type":"message","id":"parent","message":{"role":"assistant","usage":{"input":null}}}
 `
-	if err := os.WriteFile(path, []byte(data), 0600); err != nil {
-		t.Fatal(err)
-	}
+	path := seedTranscript(t, home, "session", `{"type":"session","id":"session","timestamp":"t","cwd":"/tmp"}`, data)
 	scan, err := scanFile(path)
 	if err != nil {
 		t.Fatal(err)

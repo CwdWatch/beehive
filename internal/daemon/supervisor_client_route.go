@@ -5,8 +5,9 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"path/filepath"
 	"strings"
+
+	"github.com/csmoke66/beehive/internal/core"
 )
 
 // ClientLines is a sequence of client wire frames and a close-after-write flag.
@@ -252,17 +253,26 @@ func (s *Supervisor) reserveRoutedSessionName(worker *ResidentWorker, requested 
 		}
 	}
 	if !conflict && descriptor.SessionFile != "" {
-		paths, _ := filepath.Glob(filepath.Join(filepath.Dir(descriptor.SessionFile), "*.jsonl"))
-		for _, path := range paths {
-			if CanonicalSessionPath(path) == CanonicalSessionPath(descriptor.SessionFile) {
+		transcripts, err := core.DefaultTranscripts()
+		if err != nil {
+			reservation.Release()
+			return nil, err
+		}
+		rows, err := transcripts.List(context.Background(), nil)
+		if err != nil {
+			reservation.Release()
+			return nil, err
+		}
+		for _, row := range rows {
+			if row.ID == core.SessionIDFromRef(descriptor.SessionFile) {
 				continue
 			}
-			info, ok := ReadSessionInfo(path)
+			info, ok := ReadSessionInfo(row.ID)
 			if !ok || info.Name == nil || *info.Name != name || info.RLMDepth != depth {
 				continue
 			}
 			sameParent := (parentPath == nil && info.ParentSessionPath == nil) ||
-				(parentPath != nil && info.ParentSessionPath != nil && CanonicalSessionPath(*parentPath) == CanonicalSessionPath(*info.ParentSessionPath))
+				(parentPath != nil && info.ParentSessionPath != nil && core.SessionIDFromRef(*parentPath) == core.SessionIDFromRef(*info.ParentSessionPath))
 			if sameParent {
 				conflict = true
 				break

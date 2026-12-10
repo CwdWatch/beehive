@@ -1,15 +1,13 @@
 package daemon
 
 import (
-	"bufio"
-	"bytes"
 	"context"
 	"encoding/json"
-	"io"
-	"os"
+	"strings"
 	"sync"
 	"time"
 
+	"github.com/csmoke66/beehive/internal/core"
 	"github.com/google/uuid"
 )
 
@@ -135,32 +133,32 @@ func primeChildUsageCursor(record *ChildRecord) {
 }
 
 func readChildUsageRows(path string) ([]SessionEntry, error) {
-	file, err := os.Open(path)
+	store, err := core.DefaultTranscripts()
 	if err != nil {
 		return nil, err
 	}
-	defer file.Close()
+	id := core.SessionIDFromRef(path)
+	if _, err := store.Header(context.Background(), id); err != nil {
+		return nil, err
+	}
+	lines, _, err := store.Lines(context.Background(), id, 0)
+	if err != nil {
+		return nil, err
+	}
 	var rows []SessionEntry
-	reader := bufio.NewReader(file)
-	for {
-		line, err := reader.ReadBytes('\n')
-		if err != nil && err != io.EOF {
-			return nil, err
-		}
+	for _, line := range lines {
 		var row map[string]any
-		decoder := json.NewDecoder(bytes.NewReader(line))
+		decoder := json.NewDecoder(strings.NewReader(line))
 		decoder.UseNumber()
-		if decoder.Decode(&row) == nil && row != nil && len(bytes.TrimSpace(line[decoder.InputOffset():])) == 0 {
+		if decoder.Decode(&row) == nil && row != nil && strings.TrimSpace(line[decoder.InputOffset():]) == "" {
 			kind, _ := row["type"].(string)
 			id, _ := row["id"].(string)
 			delete(row, "type")
 			delete(row, "id")
 			rows = append(rows, SessionEntry{Type: kind, ID: id, Fields: row})
 		}
-		if err == io.EOF {
-			return rows, nil
-		}
 	}
+	return rows, nil
 }
 
 func (s *SupervisorChildSessions) watchChildUsage(record *ChildRecord) {

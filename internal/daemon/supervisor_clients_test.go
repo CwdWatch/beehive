@@ -3,8 +3,6 @@ package daemon
 import (
 	"context"
 	"encoding/json"
-	"os"
-	"path/filepath"
 	"reflect"
 	"testing"
 )
@@ -195,17 +193,8 @@ func TestRoutedSessionNameReservationRejectsBlankNames(t *testing.T) {
 
 func TestRoutedSessionNameReservationFindsSavedSiblingOnDisk(t *testing.T) {
 	dir := t.TempDir()
-	current := filepath.Join(dir, "current.jsonl")
-	peer := filepath.Join(dir, "peer.jsonl")
-	writeSession := func(path string) {
-		t.Helper()
-		contents := "{\"type\":\"session\",\"id\":\"id\",\"timestamp\":\"now\",\"cwd\":\"/\"}\n{\"type\":\"session_info\",\"id\":\"info\",\"timestamp\":\"now\",\"name\":\"taken\"}\n"
-		if err := os.WriteFile(path, []byte(contents), 0600); err != nil {
-			t.Fatal(err)
-		}
-	}
-	writeSession(current)
-	writeSession(peer)
+	current := seedTranscript(t, dir, "current", `{"type":"session","id":"current","timestamp":"now","cwd":"/"}`, "")
+	seedTranscript(t, dir, "peer", `{"type":"session","id":"peer","timestamp":"now","cwd":"/"}`, `{"type":"session_info","id":"info","timestamp":"now","name":"taken"}`)
 	supervisor := &Supervisor{registry: NewSessionRegistry(), roster: NewAgentRoster(), pendingSessionNames: make(map[string]struct{})}
 	worker := &ResidentWorker{Descriptor: WorkerDescriptor{WorkerID: "current", SessionFile: current, CreateCommand: WorkerCreateCommand{Rest: map[string]json.RawMessage{}}}}
 	if _, err := supervisor.reserveRoutedSessionName(worker, "taken"); err == nil {

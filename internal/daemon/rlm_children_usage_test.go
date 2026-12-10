@@ -1,12 +1,14 @@
 package daemon
 
 import (
+	"context"
+
 	"bufio"
 	"encoding/json"
 	"fmt"
+	"github.com/csmoke66/beehive/internal/core"
 	"math"
 	"net"
-	"os"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -141,7 +143,9 @@ func (s *retirementUsageSink) Record(report RLMChildUsageReport) bool {
 func (s *retirementUsageSink) Forget(string) { s.forgotten = true }
 
 func TestForgetChildUsageReadsFinalJournalBeforeForgetting(t *testing.T) {
-	path := filepath.Join(t.TempDir(), "child.jsonl")
+	dir := t.TempDir()
+	t.Setenv(AgentDirEnv, dir)
+	path := "child"
 	sessions := NewSupervisorChildSessions(nil, "", "", "")
 	sink := &retirementUsageSink{fail: true}
 	sessions.SetUsageSink(sink)
@@ -150,9 +154,7 @@ func TestForgetChildUsageReadsFinalJournalBeforeForgetting(t *testing.T) {
 		t.Fatal("forgot registration after journal read failed")
 	}
 	journal := `{"type":"message","id":"final","message":{"role":"assistant","usage":{"input":7,"output":0,"cacheRead":0,"cacheWrite":0,"totalTokens":7,"cost":{"input":0,"output":0,"cacheRead":0,"cacheWrite":0,"total":0}}}}` + "\n"
-	if err := os.WriteFile(path, []byte(journal), 0600); err != nil {
-		t.Fatal(err)
-	}
+	seedTranscript(t, dir, "child", `{"type":"session","id":"child","timestamp":"t","cwd":"/"}`, journal)
 	if sessions.forgetChildUsage(record) || sink.forgotten {
 		t.Fatal("forgot registration after sink failure")
 	}
@@ -167,13 +169,10 @@ func TestForgetChildUsageReadsFinalJournalBeforeForgetting(t *testing.T) {
 
 func TestChildUsageEmissionContinuesPastLongJournalRow(t *testing.T) {
 	dir := t.TempDir()
-	path := filepath.Join(dir, "child.jsonl")
 	const old = `{"type":"message","id":"old","message":{"role":"assistant","usage":{"input":5,"output":0,"cacheRead":0,"cacheWrite":0,"totalTokens":5,"cost":{"input":0,"output":0,"cacheRead":0,"cacheWrite":0,"total":0}}}}` + "\n"
 	const fresh = `{"type":"message","id":"fresh","message":{"role":"assistant","usage":{"input":7,"output":0,"cacheRead":0,"cacheWrite":0,"totalTokens":7,"cost":{"input":0,"output":0,"cacheRead":0,"cacheWrite":0,"total":0}}}}`
 	journal := `{"type":"custom","data":"` + strings.Repeat("x", 16<<20) + `"}` + "\n" + old
-	if err := os.WriteFile(path, []byte(journal), 0600); err != nil {
-		t.Fatal(err)
-	}
+	path := seedTranscript(t, dir, "child", `{"type":"session","id":"child","timestamp":"t","cwd":"/"}`, journal)
 	sessions := NewSupervisorChildSessions(nil, dir, "parent", "")
 	sessions.Register(ChildRecord{ChildID: "child", SessionFile: &path, usage: &ChildUsageRecord{ChildID: "child", primePending: true}})
 	child := sessions.Find("child")
@@ -181,14 +180,12 @@ func TestChildUsageEmissionContinuesPastLongJournalRow(t *testing.T) {
 	if child.usage.AttributedRows != 2 {
 		t.Errorf("primed at %d rows, want 2", child.usage.AttributedRows)
 	}
-	file, err := os.OpenFile(path, os.O_APPEND|os.O_WRONLY, 0600)
+	db, err := core.TranscriptsForHome(dir)
 	if err != nil {
 		t.Fatal(err)
 	}
-	_, writeErr := file.WriteString(fresh)
-	closeErr := file.Close()
-	if writeErr != nil || closeErr != nil {
-		t.Fatalf("append usage: %v / %v", writeErr, closeErr)
+	if err := db.Append(context.Background(), path, fresh); err != nil {
+		t.Fatal(err)
 	}
 	var reports []RLMChildUsageReport
 	sessions.SetUsageSink(usageSinkFunc(func(report RLMChildUsageReport) bool {
@@ -204,11 +201,8 @@ func TestChildUsageEmissionContinuesPastLongJournalRow(t *testing.T) {
 
 func TestChildUsageReportKeepsExactJournalTokens(t *testing.T) {
 	dir := t.TempDir()
-	path := filepath.Join(dir, "child.jsonl")
 	const journal = `{"type":"message","id":"a","message":{"role":"assistant","usage":{"input":9007199254740993,"output":1,"cacheRead":0,"cacheWrite":0,"totalTokens":9007199254740994,"cost":{"input":0,"output":0,"cacheRead":0,"cacheWrite":0,"total":0}}}}`
-	if err := os.WriteFile(path, []byte(journal), 0600); err != nil {
-		t.Fatal(err)
-	}
+	path := seedTranscript(t, dir, "child", `{"type":"session","id":"child","timestamp":"t","cwd":"/"}`, journal)
 	sessions := NewSupervisorChildSessions(nil, dir, "parent", "")
 	sessions.Register(ChildRecord{ChildID: "child", SessionFile: &path})
 	var reports []RLMChildUsageReport
@@ -235,12 +229,12 @@ func TestChildUsageReportKeepsExactJournalTokens(t *testing.T) {
 
 func TestReseededChildDoesNotBillHistoryAfterFailedCursorPrime(t *testing.T) {
 	dir := t.TempDir()
-	parent, path := filepath.Join(dir, "parent.jsonl"), filepath.Join(dir, "child.jsonl")
-	const old = `{"type":"message","id":"old","message":{"role":"assistant","usage":{"input":5,"output":0,"cacheRead":0,"cacheWrite":0,"totalTokens":5,"cost":{"input":0,"output":0,"cacheRead":0,"cacheWrite":0,"total":0}}}}` + "\n"
-	for _, file := range []string{parent, path} {
-		if err := os.WriteFile(file, []byte(old), 0600); err != nil {
-			t.Fatal(err)
-		}
+	const old = `{"type":"message","id":"old","message":{"role":"assistant","usage":{"input":5,"output":0,"cacheRead":0,"cacheWrite":0,"totalTokens":5,"cost":{"input":0,"output":0,"cacheRead":0,"cacheWrite":0,"total":0}}}}`
+	parent := seedTranscript(t, dir, "parent", `{"type":"session","id":"parent","timestamp":"t","cwd":"/"}`, old)
+	path := seedTranscript(t, dir, "child", `{"type":"session","id":"child","timestamp":"t","cwd":"/"}`, old)
+	db, err := core.TranscriptsForHome(dir)
+	if err != nil {
+		t.Fatal(err)
 	}
 	ledger := NewRLMChildLedger(dir, dir)
 	if err := ledger.AppendSpawn(RlmSpawnInput{ChildID: "child", Parent: parent, Child: path, Depth: 1, Name: "worker"}); err != nil {
@@ -255,13 +249,11 @@ func TestReseededChildDoesNotBillHistoryAfterFailedCursorPrime(t *testing.T) {
 	if child == nil {
 		t.Fatal("child not restored")
 	}
-	if err := os.Remove(path); err != nil {
+	if err := db.Delete(context.Background(), path); err != nil {
 		t.Fatal(err)
 	}
 	primeChildUsageCursor(child)
-	if err := os.WriteFile(path, []byte(old), 0600); err != nil {
-		t.Fatal(err)
-	}
+	seedTranscript(t, dir, "child", `{"type":"session","id":"child","timestamp":"t","cwd":"/"}`, old)
 	var reports []RLMChildUsageReport
 	sessions.SetUsageSink(usageSinkFunc(func(report RLMChildUsageReport) bool { reports = append(reports, report); return true }))
 	sessions.emitChildUsage(child, true)
@@ -271,7 +263,7 @@ func TestReseededChildDoesNotBillHistoryAfterFailedCursorPrime(t *testing.T) {
 	reports = nil
 	primeChildUsageCursor(child)
 	fresh := strings.NewReplacer(`"old"`, `"fresh"`, `:5`, `:7`).Replace(old)
-	if err := os.WriteFile(path, []byte(old+fresh), 0600); err != nil {
+	if err := db.Append(context.Background(), path, fresh); err != nil {
 		t.Fatal(err)
 	}
 	sessions.emitChildUsage(child, true)
@@ -281,11 +273,9 @@ func TestReseededChildDoesNotBillHistoryAfterFailedCursorPrime(t *testing.T) {
 }
 
 func TestPrimeChildUsageCursorSkipsExistingJournalRows(t *testing.T) {
-	path := t.TempDir() + "/session.jsonl"
+	dir := t.TempDir()
 	journal := `{"type":"message","id":"old","message":{"role":"assistant","usage":{"input":5,"output":0,"cacheRead":0,"cacheWrite":0,"totalTokens":5,"cost":{"input":0,"output":0,"cacheRead":0,"cacheWrite":0,"total":0}}}}` + "\n"
-	if err := os.WriteFile(path, []byte(journal), 0o600); err != nil {
-		t.Fatal(err)
-	}
+	path := seedTranscript(t, dir, "session", `{"type":"session","id":"session","timestamp":"t","cwd":"/"}`, journal)
 	record := &ChildRecord{ChildID: "child", SessionFile: &path, usage: &ChildUsageRecord{ChildID: "child", primePending: true}}
 	primeChildUsageCursor(record)
 	if record.usage.AttributedRows != 1 || len(record.usage.Rows) != 1 {

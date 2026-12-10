@@ -1,13 +1,31 @@
 package daemon
 
 import (
+	"context"
 	"encoding/json"
-	"os"
-	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/csmoke66/beehive/internal/core"
 )
+
+func seedTranscript(t *testing.T, home, id, header, entries string) string {
+	t.Helper()
+	t.Setenv(AgentDirEnv, home)
+	store, err := core.TranscriptsForHome(home)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := store.Create(context.Background(), id, header); err != nil {
+		t.Fatal(err)
+	}
+	if entries != "" {
+		if err := store.Append(context.Background(), id, strings.Split(strings.TrimSpace(entries), "\n")...); err != nil {
+			t.Fatal(err)
+		}
+	}
+	return id
+}
 
 func TestContextUsageWire(t *testing.T) {
 	window := uint64(100)
@@ -23,15 +41,24 @@ func TestContextUsageWire(t *testing.T) {
 }
 
 func TestSessionStatsCountsAndContextUsage(t *testing.T) {
-	path := filepath.Join(t.TempDir(), "stats.jsonl")
+	home := t.TempDir()
 	data := `{"type":"session","id":"stats-id","timestamp":"t","cwd":"/tmp"}
 {"type":"message","id":"u","timestamp":"t","message":{"role":"user","content":"12345678"}}
 {"type":"message","id":"a","parentId":"u","timestamp":"t","message":{"role":"assistant","content":[{"type":"toolCall","name":"x","arguments":{}}],"usage":{"input":20,"output":3,"cacheRead":5,"cacheWrite":2,"totalTokens":30,"cost":{"total":0.75}}}}
 {"type":"message","id":"tr","parentId":"a","timestamp":"t","message":{"role":"toolResult","content":"ok"}}
 `
-	if err := os.WriteFile(path, []byte(data), 0600); err != nil {
+	lines := strings.SplitN(strings.TrimSpace(data), "\n", 2)
+	entries := ""
+	if len(lines) == 2 {
+		entries = lines[1]
+	}
+	var header struct {
+		ID string `json:"id"`
+	}
+	if err := json.Unmarshal([]byte(lines[0]), &header); err != nil {
 		t.Fatal(err)
 	}
+	path := seedTranscript(t, home, header.ID, lines[0], entries)
 	store, err := OpenSessionFile(path)
 	if err != nil {
 		t.Fatal(err)
@@ -52,11 +79,20 @@ func TestSessionStatsCountsAndContextUsage(t *testing.T) {
 }
 
 func TestSessionStatsIncludesWindowedOlderPath(t *testing.T) {
-	path := filepath.Join(t.TempDir(), "stats-window.jsonl")
+	home := t.TempDir()
 	data := `{"type":"session","id":"window-id","timestamp":"t","cwd":"/tmp"}` + "\n"
-	if err := os.WriteFile(path, []byte(data), 0600); err != nil {
+	lines := strings.SplitN(strings.TrimSpace(data), "\n", 2)
+	entries := ""
+	if len(lines) == 2 {
+		entries = lines[1]
+	}
+	var header struct {
+		ID string `json:"id"`
+	}
+	if err := json.Unmarshal([]byte(lines[0]), &header); err != nil {
 		t.Fatal(err)
 	}
+	path := seedTranscript(t, home, header.ID, lines[0], entries)
 	store, err := OpenSessionFile(path)
 	if err != nil {
 		t.Fatal(err)
@@ -90,10 +126,8 @@ func TestSessionStatsIncludesWindowedOlderPath(t *testing.T) {
 }
 
 func TestSessionStatsSkipsZeroPostCompactionUsage(t *testing.T) {
-	path := filepath.Join(t.TempDir(), "stats-zero-usage.jsonl")
-	if err := os.WriteFile(path, []byte(`{"type":"session","id":"zero-id","timestamp":"t","cwd":"/tmp"}`+"\n"), 0600); err != nil {
-		t.Fatal(err)
-	}
+	home := t.TempDir()
+	path := seedTranscript(t, home, "zero-id", `{"type":"session","id":"zero-id","timestamp":"t","cwd":"/tmp"}`, "")
 	store, err := OpenSessionFile(path)
 	if err != nil {
 		t.Fatal(err)
@@ -114,14 +148,23 @@ func TestSessionStatsSkipsZeroPostCompactionUsage(t *testing.T) {
 }
 
 func TestSessionStatsContextUsesStrictBranchAcrossMissingParent(t *testing.T) {
-	path := filepath.Join(t.TempDir(), "gap.jsonl")
+	home := t.TempDir()
 	data := `{"type":"session","id":"gap","timestamp":"t","cwd":"/tmp"}
 {"type":"message","id":"old","timestamp":"t","message":{"role":"assistant","content":"","usage":{"input":80,"output":0,"totalTokens":80}}}
 {"type":"message","id":"new","parentId":"missing","timestamp":"t","message":{"role":"user","content":"12345678"}}
 `
-	if err := os.WriteFile(path, []byte(data), 0600); err != nil {
+	lines := strings.SplitN(strings.TrimSpace(data), "\n", 2)
+	entries := ""
+	if len(lines) == 2 {
+		entries = lines[1]
+	}
+	var header struct {
+		ID string `json:"id"`
+	}
+	if err := json.Unmarshal([]byte(lines[0]), &header); err != nil {
 		t.Fatal(err)
 	}
+	path := seedTranscript(t, home, header.ID, lines[0], entries)
 	store, err := OpenSessionFile(path)
 	if err != nil {
 		t.Fatal(err)

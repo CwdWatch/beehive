@@ -10,7 +10,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/csmoke66/beehive/internal/core"
+	corepkg "github.com/csmoke66/beehive/internal/core"
 )
 
 type stalledStreamFixture struct {
@@ -83,6 +83,7 @@ func (e *turnEventHooks) ClearProgressNote() { e.progressClears++ }
 func (e *turnEventHooks) OnTurnDone()        { e.turnCompletions++ }
 
 func TestOldTurnEventCannotConsumeReplacementMailbox(t *testing.T) {
+	t.Setenv(AgentDirEnv, t.TempDir())
 	oldStore := NewSessionFile(t.TempDir(), nil, 0)
 	oldStore.Path = filepath.Join(t.TempDir(), "old.jsonl")
 	if err := oldStore.Rewrite(); err != nil {
@@ -103,8 +104,8 @@ func TestOldTurnEventCannotConsumeReplacementMailbox(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer newMailbox.Close()
-	for _, mailbox := range []*core.Mailbox{oldMailbox, newMailbox} {
-		item := core.Input{ID: "same-id", Kind: "queue", Text: "input"}
+	for _, mailbox := range []*corepkg.Mailbox{oldMailbox, newMailbox} {
+		item := corepkg.Input{ID: "same-id", Kind: "queue", Text: "input"}
 		if err := mailbox.Accept(&item); err != nil {
 			t.Fatal(err)
 		}
@@ -138,16 +139,16 @@ func TestOldTurnEventCannotConsumeReplacementMailbox(t *testing.T) {
 
 func TestTurnFailsWhenInputTranscriptCannotBePersisted(t *testing.T) {
 	dir := t.TempDir()
-	path := filepath.Join(dir, "session.jsonl")
-	header := `{"type":"session","version":3,"id":"session","timestamp":"2026-01-01T00:00:00Z","cwd":"/tmp"}` + "\n"
-	if err := os.WriteFile(path, []byte(header), 0600); err != nil {
-		t.Fatal(err)
-	}
+	path := seedTranscript(t, dir, "session", `{"type":"session","version":3,"id":"session","timestamp":"2026-01-01T00:00:00Z","cwd":"/tmp"}`, "")
 	store, err := OpenSessionFile(path)
 	if err != nil {
 		t.Fatal(err)
 	}
-	store.Path = dir
+	blockedHome := filepath.Join(dir, "blocked")
+	if err := os.WriteFile(blockedHome, nil, 0600); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv(AgentDirEnv, blockedHome)
 	w := NewWorker(WorkerConfig{ActiveSessionID: "active"}, nil)
 	w.Core.Store = store
 	sink := newWorkerTurnEventSink(w, []QueuedItem{{Message: "hello"}}, LaneSteering)
@@ -162,17 +163,18 @@ func TestTurnFailsWhenInputTranscriptCannotBePersisted(t *testing.T) {
 
 func TestInboxReadSettlesOnlyReadingToolCall(t *testing.T) {
 	dir := t.TempDir()
+	t.Setenv(AgentDirEnv, dir)
 	store := NewSessionFile(dir, nil, 0)
-	store.Path = filepath.Join(dir, "session.jsonl")
+	store.Path = store.Header.ID
 	if err := store.Rewrite(); err != nil {
 		t.Fatal(err)
 	}
-	mailbox, err := openTestMailbox(store.Path + ".mailbox")
+	mailbox, err := openTestMailbox(filepath.Join(dir, "mailbox"))
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer mailbox.Close()
-	input := core.Input{ID: "read-by-second", Kind: "inbox", Message: json.RawMessage(`{}`)}
+	input := corepkg.Input{ID: "read-by-second", Kind: "inbox", Message: json.RawMessage(`{}`)}
 	if err := mailbox.Accept(&input); err != nil {
 		t.Fatal(err)
 	}
@@ -199,17 +201,18 @@ func TestInboxReadSettlesOnlyReadingToolCall(t *testing.T) {
 
 func TestInboxReadIDsSettleOnlyWhenToolResultPersists(t *testing.T) {
 	dir := t.TempDir()
+	t.Setenv(AgentDirEnv, dir)
 	store := NewSessionFile(dir, nil, 0)
-	store.Path = filepath.Join(dir, "session.jsonl")
+	store.Path = store.Header.ID
 	if err := store.Rewrite(); err != nil {
 		t.Fatal(err)
 	}
-	mailbox, err := openTestMailbox(store.Path + ".mailbox")
+	mailbox, err := openTestMailbox(filepath.Join(dir, "mailbox"))
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer mailbox.Close()
-	input := core.Input{ID: "agent-read-id", Kind: "inbox", Message: json.RawMessage(`{}`)}
+	input := corepkg.Input{ID: "agent-read-id", Kind: "inbox", Message: json.RawMessage(`{}`)}
 	if err := mailbox.Accept(&input); err != nil {
 		t.Fatal(err)
 	}
@@ -455,11 +458,7 @@ func TestWorkerTurnEventSinkAbortGateAndTurnSettle(t *testing.T) {
 
 func TestPersistCompactionFallbackAndClockReset(t *testing.T) {
 	dir := t.TempDir()
-	path := filepath.Join(dir, "session.jsonl")
-	header := `{"type":"session","version":3,"id":"session","timestamp":"2026-01-01T00:00:00Z","cwd":"/tmp"}` + "\n"
-	if err := os.WriteFile(path, []byte(header), 0600); err != nil {
-		t.Fatal(err)
-	}
+	path := seedTranscript(t, dir, "session", `{"type":"session","version":3,"id":"session","timestamp":"2026-01-01T00:00:00Z","cwd":"/tmp"}`, "")
 	store, err := OpenSessionFile(path)
 	if err != nil {
 		t.Fatal(err)
@@ -490,13 +489,17 @@ func TestPersistCompactionFallbackAndClockReset(t *testing.T) {
 	if string(entry.Fields["details"]) != `{"readFiles":["a"]}` || rawStringValue(entry.Fields["customInstructions"]) != "rewrite" || len(entry.Fields["usage"]) == 0 {
 		t.Fatalf("fallback fields were not preserved: %#v", entry.Fields)
 	}
-	disk, err := os.ReadFile(path)
+	transcripts, err := corepkg.TranscriptsForHome(dir)
 	if err != nil {
 		t.Fatal(err)
 	}
-	wantSuffix := `,"summary":"short","firstKeptEntryId":"` + firstMessageID + `","tokensBefore":42,"details":{"readFiles":["a"]},"fromHook":false,"customInstructions":"rewrite","usage":{"inputTokens":8}}` + "\n"
-	if !strings.HasSuffix(string(disk), wantSuffix) {
-		t.Fatalf("compaction fields not written in Rust order:\n%s", disk)
+	lines, _, err := transcripts.Lines(context.Background(), path, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	wantSuffix := `,"summary":"short","firstKeptEntryId":"` + firstMessageID + `","tokensBefore":42,"details":{"readFiles":["a"]},"fromHook":false,"customInstructions":"rewrite","usage":{"inputTokens":8}}`
+	if !strings.HasSuffix(lines[len(lines)-1], wantSuffix) {
+		t.Fatalf("compaction fields not written in Rust order:\n%s", lines)
 	}
 	if core.CompactionEpoch == nil || *core.CompactionEpoch != entry.ID || core.CompactionActiveMS != 0 {
 		t.Fatalf("compaction clock was not reset: epoch=%v activeMS=%d", core.CompactionEpoch, core.CompactionActiveMS)
