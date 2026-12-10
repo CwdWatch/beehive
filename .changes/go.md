@@ -60,3 +60,4 @@
 - Fixed late goal-check errors and continuations from a previous session appearing in the session that replaced it.
 - fix: restore goal continuation budget when its worker is unavailable during admission
 - Beehive state now lives in one SQLite database, `~/.beehive/beehive.db`; the daemon converts existing files on first start (originals kept under `~/.beehive/legacy-files/`), and `beehive db import` runs the same conversion with the daemon stopped.
+- Resuming a session reuses its loaded model settings instead of opening its transcript twice.

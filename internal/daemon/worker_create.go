@@ -373,9 +373,8 @@ func (w *Worker) HandleCreate(ctx context.Context, payload json.RawMessage) Daem
 			path := store.Path
 			engine.SetSessionFile(&path)
 			if opened {
-				if err := engine.RestoreSessionModel(path); err != nil {
-					return responseFailure(nil, command, err.Error(), nil)
-				}
+				saved := SavedSessionContextFromParts(store.RestoredSettings(), store.HasThinkingLevel())
+				engine.RestoreSessionModelWithContext(path, saved)
 			}
 			if opened && !store.HasThinkingLevel() {
 				if _, err := store.PersistEntry("thinking_level_change", sessionEntryFields(map[string]string{"thinkingLevel": engine.EffectiveThinkingLevel()}), NowISO()); err != nil {
