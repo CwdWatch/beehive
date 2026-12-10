@@ -88,7 +88,7 @@ func TestConnectionSinkWaitFlushedHandlesGateAndClose(t *testing.T) {
 
 func TestWorkerPeerGrantIsBoundAndSingleUse(t *testing.T) {
 	worker := NewWorker(WorkerConfig{WorkerInstanceID: "w1", ActiveSessionID: "s1"}, nil)
-	worker.Core.Created = true
+	setCreatedForTest(worker)
 	expiry := time.Now().Add(10 * time.Second).UTC().Format(time.RFC3339Nano)
 	grant := PeerGrant{GrantID: "grant-1", Token: "token-1", WorkerInstanceID: "w1", ActiveSessionID: "s1", Purpose: PeerPurposeSessionClient, ExpiresAt: expiry, IssuerGeneration: "g1"}
 	if err := worker.RegisterPeerGrant(grant, "g1"); err != nil {
@@ -173,7 +173,7 @@ func TestWorkerConnectionEventStreamFollowsRoleAndAttach(t *testing.T) {
 
 func TestWorkerDisconnectReleasesAttachmentAndWakesRunner(t *testing.T) {
 	worker := NewWorker(WorkerConfig{}, nil)
-	worker.Core.Created = true
+	setCreatedForTest(worker)
 	workerSide, clientSide := net.Pipe()
 	done := make(chan error, 1)
 	go func() { done <- worker.HandleWorkerConnection(context.Background(), workerSide) }()

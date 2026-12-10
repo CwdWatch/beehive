@@ -28,7 +28,8 @@ func TestContextTreeReadsFullHistoryWithoutChangingResidentWindow(t *testing.T) 
 	store.AppendEntry("message", map[string]json.RawMessage{"message": json.RawMessage(`{"role":"assistant","content":[],"usage":{"input":7,"output":1,"totalTokens":8}}`)}, "t")
 	leaf := store.LeafID
 	worker := NewWorker(WorkerConfig{ActiveSessionID: "s"}, nil)
-	worker.Core.Store, worker.Core.Created = store, true
+	worker.Core.Store = store
+	setCreatedForTest(worker)
 	response := worker.HandleGetContextTree()
 	if !response.Success {
 		t.Fatalf("context tree failed: %#v", response)

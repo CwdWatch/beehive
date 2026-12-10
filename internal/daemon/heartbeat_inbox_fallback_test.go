@@ -66,7 +66,7 @@ func TestHeartbeatInboxWorkerFallback(t *testing.T) {
 			inbox := core.NewMemorySessionInbox()
 			engine.SetInbox(inbox)
 			worker := NewWorker(WorkerConfig{ActiveSessionID: "active", AgentDir: dir}, engine)
-			worker.Core.Created = true
+			setCreatedForTest(worker)
 			if tc.closed {
 				engine.MarkSessionClosed()
 			}

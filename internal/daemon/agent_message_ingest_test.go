@@ -43,7 +43,7 @@ func TestAgentMessagePauseGate(t *testing.T) {
 
 func TestAgentMessageCommandsDispatchAndClearOnlyAgentItems(t *testing.T) {
 	worker := NewWorker(WorkerConfig{ActiveSessionID: "s"}, nil)
-	worker.Core.Created = true
+	setCreatedForTest(worker)
 	sender := "peer"
 	worker.Core.Steering = []QueuedItem{{Message: "agent", AgentMessage: &sender}, {Message: "client"}}
 
@@ -68,7 +68,7 @@ func TestAgentMessageClearReportsCheckpointFailure(t *testing.T) {
 		t.Run(command, func(t *testing.T) {
 			dir := t.TempDir()
 			worker := NewWorker(WorkerConfig{ActiveSessionID: "s", RecoveryJournalPath: filepath.Join(dir, "recovery")}, nil)
-			worker.Core.Created = true
+			setCreatedForTest(worker)
 			journal, err := worker.recoveryJournalLocked()
 			if err != nil {
 				t.Fatal(err)
@@ -87,7 +87,7 @@ func TestAgentMessageClearPersistsQueueRemoval(t *testing.T) {
 		t.Run(command, func(t *testing.T) {
 			path := filepath.Join(t.TempDir(), "recovery.jsonl")
 			worker := NewWorker(WorkerConfig{ActiveSessionID: "s", RecoveryJournalPath: path}, nil)
-			worker.Core.Created = true
+			setCreatedForTest(worker)
 			sender := "peer"
 			row := json.RawMessage(`{"role":"custom","customType":"agent_message","details":{"message":"peer"}}`)
 			worker.Core.Steering = []QueuedItem{{Message: "peer", AgentMessage: &sender, CustomMessage: row}}
@@ -139,7 +139,7 @@ func TestAgentMessagePauseWithdrawsDurableInboxMessages(t *testing.T) {
 	engine.SetInbox(inbox)
 	engine.PushToLiveInbox(inbox, core.InboxNotice{Class: core.InboxClassAgentMessage, Sender: &sender, Text: "urgent"}, 1)
 	worker := NewWorker(WorkerConfig{ActiveSessionID: "s"}, engine)
-	worker.Core.Created = true
+	setCreatedForTest(worker)
 	arrivalKey, reminderKey := inboxArrivalQueueKey, inboxReminderQueueKey
 	worker.Core.FollowUp = []QueuedItem{{QueueKey: &arrivalKey, Message: "arrival"}}
 	worker.Core.Steering = []QueuedItem{{QueueKey: &reminderKey, Message: "reminder"}}

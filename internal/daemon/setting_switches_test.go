@@ -9,7 +9,7 @@ import (
 
 func TestSetScopedModelsRejectsNonArrays(t *testing.T) {
 	w := NewWorker(WorkerConfig{ActiveSessionID: "active"}, nil)
-	w.Core.Created = true
+	setCreatedForTest(w)
 	for _, payload := range []string{`{"scopedModels":null}`, `{"scopedModels":{}}`, `{}`} {
 		response := w.HandleSetScopedModels(json.RawMessage(payload))
 		if response.Success {
@@ -20,7 +20,7 @@ func TestSetScopedModelsRejectsNonArrays(t *testing.T) {
 
 func TestSetScopedModelsRejectsNullThinkingLevel(t *testing.T) {
 	w := NewWorker(WorkerConfig{ActiveSessionID: "active"}, nil)
-	w.Core.Created = true
+	setCreatedForTest(w)
 	response := w.HandleSetScopedModels(json.RawMessage(`{"scopedModels":[{"model":{"provider":"p","id":"m"},"thinkingLevel":null}]}`))
 	if response.Success {
 		t.Fatal("accepted null thinking level")
@@ -29,7 +29,7 @@ func TestSetScopedModelsRejectsNullThinkingLevel(t *testing.T) {
 
 func TestSetTransportAcceptsSerdeCachedWireName(t *testing.T) {
 	w := NewWorker(WorkerConfig{AgentDir: t.TempDir(), ActiveSessionID: "active"}, nil)
-	w.Core.Created = true
+	setCreatedForTest(w)
 	w.Core.CWD = t.TempDir()
 	response := w.HandleSetTransport(json.RawMessage(`{"transport":"websocket_cached"}`))
 	if !response.Success {
@@ -51,7 +51,8 @@ func TestSetModelUsesFreshCatalogForLiveSwitch(t *testing.T) {
 	}
 	defer engine.Close()
 	worker := NewWorker(WorkerConfig{AgentDir: dir}, engine)
-	worker.Core.Created, worker.Core.CWD = true, dir
+	worker.Core.CWD = dir
+	setCreatedForTest(worker)
 	if err := os.WriteFile(path, []byte(after), 0600); err != nil {
 		t.Fatal(err)
 	}
@@ -81,7 +82,8 @@ func TestCycleScopedModelDoesNotPersistItsPinnedThinkingSeparately(t *testing.T)
 	}
 	defer engine.Close()
 	worker := NewWorker(WorkerConfig{AgentDir: dir}, engine)
-	worker.Core.Created, worker.Core.CWD = true, dir
+	worker.Core.CWD = dir
+	setCreatedForTest(worker)
 	worker.Core.Store = NewSessionFile(dir, nil, 0)
 	worker.Core.ScopedModels = []json.RawMessage{
 		json.RawMessage(`{"model":{"provider":"openai","id":"first"}}`),
@@ -132,7 +134,8 @@ func TestCycleThinkingLevelReturnsJSONLevel(t *testing.T) {
 	}
 	defer engine.Close()
 	worker := NewWorker(WorkerConfig{AgentDir: dir}, engine)
-	worker.Core.Created, worker.Core.CWD = true, dir
+	worker.Core.CWD = dir
+	setCreatedForTest(worker)
 	response := worker.HandleCycleThinkingLevel()
 	if !response.Success {
 		t.Fatal(responseError(response))
@@ -148,7 +151,7 @@ func TestCycleThinkingLevelReturnsJSONLevel(t *testing.T) {
 
 func TestCycleModelOnUnsupportedEngineFails(t *testing.T) {
 	w := NewWorker(WorkerConfig{ActiveSessionID: "active"}, nil)
-	w.Core.Created = true
+	setCreatedForTest(w)
 	response := w.HandleCycleModel(json.RawMessage(`{}`))
 	if response.Success {
 		t.Fatal("expected unsupported engine to reject model cycling")
@@ -167,7 +170,8 @@ func TestCycleModelIndexUsesFirstCandidateWhenCurrentIsMissing(t *testing.T) {
 func TestSetServiceTierReportsEffectiveTier(t *testing.T) {
 	dir := t.TempDir()
 	w := NewWorker(WorkerConfig{AgentDir: dir, ActiveSessionID: "active"}, nil)
-	w.Core.Created, w.Core.CWD = true, dir
+	w.Core.CWD = dir
+	setCreatedForTest(w)
 	w.Core.Store = NewSessionFile(dir, nil, 0)
 	for _, tc := range []struct{ requested, effective string }{{"default", "default"}, {"flex", "default"}, {"priority", "default"}, {"default", "default"}} {
 		response := w.HandleSetServiceTier(json.RawMessage(`{"serviceTier":"` + tc.requested + `"}`))
@@ -186,7 +190,7 @@ func TestSetServiceTierReportsEffectiveTier(t *testing.T) {
 
 func TestSetServiceTierRejectsInvalidTier(t *testing.T) {
 	w := NewWorker(WorkerConfig{ActiveSessionID: "active"}, nil)
-	w.Core.Created = true
+	setCreatedForTest(w)
 	response := w.HandleSetServiceTier(json.RawMessage(`{"serviceTier":"bogus"}`))
 	if response.Success {
 		t.Fatal("accepted invalid service tier")

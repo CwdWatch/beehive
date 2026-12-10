@@ -32,7 +32,7 @@ func TestScheduledFirePayload(t *testing.T) {
 		}
 		t.Run(name, func(t *testing.T) {
 			w := NewWorker(WorkerConfig{ActiveSessionID: "active"}, nil)
-			w.Core.Created = true
+			setCreatedForTest(w)
 			w.Core.Store = store
 			job := core.AgentCronJob{ID: "job", Status: core.JobStatusActive, SessionID: store.Header.ID, SessionFile: path, Prompt: "check now", RunCount: 3, Schedule: core.AgentCronSchedule{Expression: "0 5 * * *"}}
 			if heartbeat {
@@ -92,7 +92,7 @@ func TestScheduledFirePayload(t *testing.T) {
 	}
 	t.Run("inactive", func(t *testing.T) {
 		w := NewWorker(WorkerConfig{ActiveSessionID: "active"}, nil)
-		w.Core.Created = true
+		setCreatedForTest(w)
 		w.Core.Store = store
 		job := core.AgentCronJob{ID: "job", Status: core.JobStatusCancelled, SessionID: store.Header.ID, SessionFile: path, Prompt: "check now"}
 		ctx, cancel := context.WithTimeout(context.Background(), time.Second)
@@ -132,7 +132,7 @@ func TestScheduledWorkerFireSettleAndPolicy(t *testing.T) {
 	}
 	f.Close()
 	w := NewWorker(WorkerConfig{ActiveSessionID: "active"}, nil)
-	w.Core.Created = true
+	setCreatedForTest(w)
 	w.Core.Store = store
 	job := core.AgentCronJob{ID: "job", Status: core.JobStatusActive, SessionID: store.Header.ID, SessionFile: path, Prompt: "prompt"}
 	for _, tc := range []struct {
@@ -202,7 +202,7 @@ func TestScheduledFireDeadlineRecordsAdmissionAndCoalescesHeartbeat(t *testing.T
 	}
 	f.Close()
 	w := NewWorker(WorkerConfig{ActiveSessionID: "active"}, nil)
-	w.Core.Created = true
+	setCreatedForTest(w)
 	w.Core.Store = store
 	source := "heartbeat"
 	job := core.AgentCronJob{ID: "job", Status: core.JobStatusActive, SessionID: store.Header.ID, SessionFile: path, Source: &source, Prompt: "prompt"}

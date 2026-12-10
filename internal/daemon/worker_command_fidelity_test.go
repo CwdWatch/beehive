@@ -50,7 +50,7 @@ func TestWorkerKernelBashCommandsMatchRustWireFields(t *testing.T) {
 		"activityId": "internal-activity",
 	}}
 	worker := NewWorker(WorkerConfig{ActiveSessionID: "active"}, listEngine)
-	worker.Core.Created = true
+	setCreatedForTest(worker)
 	list := worker.DispatchCommand(context.Background(), "list_kernel_bash", json.RawMessage(`{"activityId":null}`))
 	if !list.Success || list.Type != "list_kernel_bash" {
 		t.Fatalf("list_kernel_bash = %+v", list)
@@ -72,7 +72,7 @@ func TestWorkerKernelBashCommandsMatchRustWireFields(t *testing.T) {
 		"activityId": "internal-activity",
 	}}
 	worker = NewWorker(WorkerConfig{ActiveSessionID: "active"}, tailEngine)
-	worker.Core.Created = true
+	setCreatedForTest(worker)
 	tail := worker.DispatchCommand(context.Background(), "tail_kernel_bash", json.RawMessage(`{"activityId":"activity-7","lines":12}`))
 	if !tail.Success || tail.Type != "tail_kernel_bash" {
 		t.Fatalf("tail_kernel_bash = %+v", tail)

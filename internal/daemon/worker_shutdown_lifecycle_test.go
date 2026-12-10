@@ -15,7 +15,7 @@ import (
 func TestShutdownPersistsInterruptedTurnForRestart(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "recovery.jsonl")
 	w := NewWorker(WorkerConfig{ActiveSessionID: "active", RecoveryJournalPath: path}, nil)
-	w.Core.Created = true
+	setCreatedForTest(w)
 	w.Core.Busy = true
 	w.turnCancel = func() {
 		w.lockCore()
@@ -45,7 +45,7 @@ func TestShutdownPersistsInterruptedTurnForRestart(t *testing.T) {
 
 func TestShutdownWaitsForCompactionToSettle(t *testing.T) {
 	w := NewWorker(WorkerConfig{ActiveSessionID: "active"}, nil)
-	w.Core.Created = true
+	setCreatedForTest(w)
 	w.Core.Compacting = true
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
@@ -77,7 +77,7 @@ func TestShutdownClosesChildrenBeforeDisposingKernel(t *testing.T) {
 	}
 	engine := &shutdownOrderEngine{ScriptedEngine: base}
 	w := NewWorker(WorkerConfig{ActiveSessionID: "active"}, engine)
-	w.Core.Created = true
+	setCreatedForTest(w)
 	response := w.HandleShutdown(context.Background(), nil)
 	if !response.Success {
 		t.Fatalf("shutdown: %+v", response)
@@ -107,7 +107,7 @@ func TestConcurrentShutdownSharesTeardown(t *testing.T) {
 		}
 		engine := &blockingShutdownEngine{base, make(chan struct{}, 2), make(chan struct{})}
 		w := NewWorker(WorkerConfig{ActiveSessionID: "active"}, engine)
-		w.Core.Created = true
+		setCreatedForTest(w)
 		replies := make(chan DaemonResponse, 2)
 		go func() { replies <- w.HandleShutdown(context.Background(), nil) }()
 		<-engine.entered
@@ -133,7 +133,7 @@ func TestStopJoinsTurnCheckpoint(t *testing.T) {
 	engine := &lockingTurnEngine{ScriptedEngine: base, called: make(chan struct{})}
 	w := NewWorker(WorkerConfig{ActiveSessionID: "active", AgentDir: t.TempDir()}, engine)
 	engine.lock = &w.recoveryMu
-	w.Core.Created = true
+	setCreatedForTest(w)
 	// The turn takes the recovery lock, so its turn-end checkpoint blocks until the test releases it.
 	locked := true
 	defer func() {

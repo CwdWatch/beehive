@@ -13,7 +13,7 @@ func TestGetMCPConnectionsReturnsConnectionRoster(t *testing.T) {
 		return map[string]core.McpServerConfig{"fixture": {Type: "stdio", Command: "fixture"}}
 	}})
 	worker := NewWorker(WorkerConfig{ActiveSessionID: "active"}, &workerAcpMcpEngineFake{manager: manager})
-	worker.Core.Created = true
+	setCreatedForTest(worker)
 	response := worker.DispatchCommand(context.Background(), "get_mcp_connections", nil)
 	if !response.Success {
 		t.Fatalf("response: %+v", response)

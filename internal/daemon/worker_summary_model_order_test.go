@@ -3,6 +3,7 @@ package daemon
 import (
 	"encoding/json"
 	"testing"
+	"time"
 
 	"github.com/csmoke66/beehive/internal/core"
 	"github.com/csmoke66/beehive/internal/types"
@@ -15,7 +16,7 @@ func TestGetStateLiveModelWireOrder(t *testing.T) {
 		modelRegistry:  core.NewModelRegistry([]types.Model{model}, nil),
 	}
 	worker := NewWorker(WorkerConfig{ActiveSessionID: "active"}, engine)
-	worker.Core.Created = true
+	setCreatedForTest(worker)
 	response := worker.HandleGetState()
 	if !response.Success {
 		t.Fatalf("get_state failed: %v", response.Error)
@@ -32,4 +33,24 @@ func TestGetStateLiveModelWireOrder(t *testing.T) {
 	if got := string(data["model"]); got != want {
 		t.Fatalf("model = %s, want %s", got, want)
 	}
+}
+
+func TestPublishedServingModelDoesNotWaitForWriter(t *testing.T) {
+	model := types.Model{ID: "model", Name: "Model", Api: "openai-completions", Provider: "fixture", ContextWindow: 1000}
+	e := &AgentSessionEngine{modelSelection: NewModelSelectionState(EngineModelSelection{Provider: &model.Provider, Model: &model.ID}), modelRegistry: core.NewModelRegistry([]types.Model{model}, nil)}
+	e.SetProviderTargetModel(&model)
+	e.liveModelMu.Lock()
+	done := make(chan connectionModelDetails, 1)
+	go func() { done <- readConnectionModelDetails(e) }()
+	select {
+	case got := <-done:
+		if len(got.model) == 0 {
+			e.liveModelMu.Unlock()
+			t.Fatal("missing model")
+		}
+	case <-time.After(5 * time.Second):
+		e.liveModelMu.Unlock()
+		t.Fatal("model reader waited for serving-model writer")
+	}
+	e.liveModelMu.Unlock()
 }

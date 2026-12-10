@@ -14,7 +14,7 @@ func TestHandleCompactionMapsSkippedOutcome(t *testing.T) {
 		t.Fatal(err)
 	}
 	worker := NewWorker(WorkerConfig{ActiveSessionID: "active"}, engine)
-	worker.Core.Created = true
+	setCreatedForTest(worker)
 	response := worker.HandleCompaction(context.Background(), json.RawMessage(`{"customInstructions":7,"whenBusy":false}`))
 	if response.Success || response.Error == nil {
 		t.Fatalf("unexpected compaction response: %#v", response)
@@ -63,7 +63,7 @@ func TestWaitUntilQuiescentWaitsForChildSettleThenRechecksIdle(t *testing.T) {
 func TestAutomaticResumeCheckpointFailureCanBeRetried(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "recovery.jsonl")
 	w := NewWorker(WorkerConfig{ActiveSessionID: "active", RecoveryJournalPath: path}, nil)
-	w.Core.Created = true
+	setCreatedForTest(w)
 	w.Core.QueuedInputSuspended = true
 	w.Core.FollowUp = []QueuedItem{{Message: "pending", QueueVisible: true}}
 	journal, err := w.recoveryJournalLocked()

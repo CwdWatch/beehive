@@ -61,6 +61,7 @@ type AgentSessionEngine struct {
 	modelApply              func(types.Model, string) error
 	liveModelMu             sync.RWMutex
 	providerTargetModel     *types.Model
+	publishedServingModel   atomic.Pointer[servingModelFacts]
 	providerTargetSlot      *core.ProviderTargetSlot
 	pluginLastTarget        *types.Model
 	pluginHostMu            sync.Mutex

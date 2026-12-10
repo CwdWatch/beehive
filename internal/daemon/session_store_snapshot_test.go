@@ -6,6 +6,9 @@ import (
 	"path/filepath"
 	"reflect"
 	"testing"
+
+	"github.com/csmoke66/beehive/internal/core"
+	"github.com/csmoke66/beehive/internal/types"
 )
 
 func TestSessionFilePublishedSnapshot(t *testing.T) {
@@ -26,15 +29,33 @@ func TestSessionFilePublishedSnapshot(t *testing.T) {
 		check := func() {
 			t.Helper()
 			got := s.publishedSnapshot()
-			want := sessionFileSnapshot{Path: s.Path, SessionID: s.SessionID(), LeafID: s.LeafID, MessageCount: s.MessageCount(), CompactionCount: s.CompactionCount()}
+			want := sessionFileSnapshot{Path: s.Path, SessionID: s.SessionID(), LeafID: s.LeafID, MessageCount: s.MessageCount(), CompactionCount: s.CompactionCount(), Created: s.Header.Timestamp, AnthropicWarning: s.AnthropicWarningShown()}
+			if p := s.Header.ParentSession; p != nil {
+				want.ParentPath, want.HasParentPath = *p, true
+			}
+			if p := s.SessionName(); p != nil {
+				want.Name, want.HasName = *p, true
+			}
+			if p := s.FirstMessage(); p != nil {
+				want.FirstMessage, want.HasFirstMessage = *p, true
+			}
+			if p := s.ScanMessageScalars().LastTimestampMS; p != nil {
+				want.LastActivityMS, want.HasLastActivity = *p, true
+			}
 			if ts := s.LastUserPromptTimestamp(); ts != nil {
 				want.LastUserPromptMS = *ts
 				want.HasLastUserPrompt = true
 			}
-			if !reflect.DeepEqual(*got, want) {
-				t.Fatalf("snapshot = %+v, want %+v", *got, want)
+			actual := *got
+			actual.contextTokens, actual.contextHasCompaction, actual.contextPostUsagePositive = 0, false, false
+			if !reflect.DeepEqual(actual, want) {
+				t.Fatalf("snapshot = %+v, want %+v", actual, want)
 			}
 		}
+		check()
+		s.AppendEntry("session_info", map[string]json.RawMessage{"name": json.RawMessage(`"renamed"`)}, "")
+		check()
+		s.RecordAnthropicWarningShown()
 		check()
 		first := s.LeafID
 		s.AppendMessage(json.RawMessage(`{"role":"user","timestamp":3,"content":"new"}`), "")
@@ -65,5 +86,81 @@ func TestSessionFilePublishedSnapshotConcurrent(t *testing.T) {
 		default:
 			_ = s.publishedSnapshot().MessageCount
 		}
+	}
+}
+
+func TestSessionFilePublishedSummaryFromEmpty(t *testing.T) {
+	parent := "/work/parent"
+	s := NewSessionFile("/work", &parent, 0)
+	first := s.AppendMessage(json.RawMessage(`{"role":"user","timestamp":123,"content":"hello"}`), "")
+	s.AppendEntry("session_info", map[string]json.RawMessage{"name": json.RawMessage(`"named"`)}, "")
+	got := s.publishedSnapshot()
+	if got.FirstMessage != "hello" || !got.HasFirstMessage || got.Name != "named" || !got.HasName || got.LastActivityMS != 123 || !got.HasLastActivity || got.ParentPath != parent || !got.HasParentPath {
+		t.Fatalf("snapshot: %+v", got)
+	}
+	if err := s.BranchTo(&first); err != nil {
+		t.Fatal(err)
+	}
+	if got := s.publishedSnapshot(); got.Name != "named" || got.FirstMessage != "hello" {
+		t.Fatalf("branch snapshot: %+v", got)
+	}
+}
+
+func TestPublishedContextUsageTracksBranch(t *testing.T) {
+	s := NewSessionFile("/work", nil, 0)
+	window := uint64(1000)
+	check := func() {
+		t.Helper()
+		got, want := s.publishedSnapshot().contextUsage(&window), StoreContextUsage(s, &window)
+		if !reflect.DeepEqual(got, want) {
+			t.Fatalf("published=%#v full=%#v", got, want)
+		}
+	}
+	check()
+	first := s.AppendMessage(json.RawMessage(`{"role":"user","content":"hello"}`), "")
+	check()
+	assistant := s.AppendMessage(json.RawMessage(`{"role":"assistant","content":"done","usage":{"input":80,"output":2,"totalTokens":82}}`), "")
+	check()
+	s.AppendEntry("child_usage_attributed", map[string]json.RawMessage{"targetId": json.RawMessage(`"` + assistant + `"`), "aggregateUsage": json.RawMessage(`{"input":90,"output":2,"totalTokens":92}`)}, "")
+	check()
+	s.AppendEntry("compaction", map[string]json.RawMessage{"summary": json.RawMessage(`"summary"`)}, "")
+	check()
+	s.AppendMessage(json.RawMessage(`{"role":"user","content":"after"}`), "")
+	check()
+	s.AppendMessage(json.RawMessage(`{"role":"assistant","content":"reply","usage":{"input":7,"output":1,"totalTokens":8}}`), "")
+	check()
+	if err := s.BranchTo(&first); err != nil {
+		t.Fatal(err)
+	}
+	check()
+}
+
+func TestConnectionStatePublishedContextUsage(t *testing.T) {
+	model := types.Model{ID: "fixture", Name: "fixture", Provider: "fixture", Api: "openai-completions", ContextWindow: 1000}
+	engine := &AgentSessionEngine{modelSelection: NewModelSelectionState(EngineModelSelection{Provider: &model.Provider, Model: &model.ID}), modelRegistry: core.NewModelRegistry([]types.Model{model}, nil)}
+	store := NewSessionFile("/work", nil, 0)
+	store.AppendMessage(json.RawMessage(`{"role":"user","content":"hello"}`), "")
+	worker := NewWorker(WorkerConfig{ActiveSessionID: "active"}, engine)
+	worker.Core.Store = store
+	setCreatedForTest(worker)
+	response := worker.HandleGetConnectionState()
+	if !response.Success {
+		t.Fatal(response.Error)
+	}
+	raw, err := json.Marshal(response.Data)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var state struct {
+		ContextUsage map[string]any `json:"contextUsage"`
+	}
+	if err := json.Unmarshal(raw, &state); err != nil {
+		t.Fatal(err)
+	}
+	want := StoreContextUsage(store, &model.ContextWindow)
+	want["tokens"] = float64(want["tokens"].(uint64))
+	want["contextWindow"] = float64(model.ContextWindow)
+	if !reflect.DeepEqual(state.ContextUsage, want) {
+		t.Fatalf("got %#v, want %#v", state.ContextUsage, want)
 	}
 }

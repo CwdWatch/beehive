@@ -92,7 +92,7 @@ func TestConnectionStateCaptureKeepsQueueProjectionAtCapture(t *testing.T) {
 
 func TestHandleGetConnectionStateIncludesSessionAndNullHeartbeat(t *testing.T) {
 	worker := NewWorker(WorkerConfig{ActiveSessionID: "active-session"}, nil)
-	worker.Core.Created = true
+	setCreatedForTest(worker)
 	worker.Core.CWD = "/workspace"
 	if _, ok := worker.userBash.Claim(); !ok {
 		t.Fatal("user bash claim failed")
@@ -183,7 +183,7 @@ func TestProjectSummaryStatus(t *testing.T) {
 
 func TestSummaryInputsAndSnapshotCapturesLiveValuesWithCore(t *testing.T) {
 	worker := NewWorker(WorkerConfig{ActiveSessionID: "active"}, nil)
-	worker.Core.Created = true
+	setCreatedForTest(worker)
 	worker.Core.CWD = "/workspace"
 	if _, ok := worker.userBash.Claim(); !ok {
 		t.Fatal("user bash claim failed")

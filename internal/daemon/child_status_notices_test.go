@@ -11,7 +11,7 @@ func TestAuthorizedChildStatusRoutesToDurableInbox(t *testing.T) {
 	dir := t.TempDir()
 	engine := &AgentSessionEngine{config: AgentEngineConfig{CWD: dir, AgentDir: dir}}
 	w := NewWorker(WorkerConfig{AgentDir: dir}, engine)
-	w.Core.Created = true
+	setCreatedForTest(w)
 	w.Core.QueuedInputSuspended = true
 	inbox := core.OpenSessionInbox(dir)
 	engine.SetInbox(inbox)

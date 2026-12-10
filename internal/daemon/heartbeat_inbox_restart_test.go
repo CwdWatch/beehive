@@ -17,7 +17,7 @@ func TestHeartbeatAcceptanceSurvivesInboxAndQueueRestart(t *testing.T) {
 	engine := &AgentSessionEngine{config: AgentEngineConfig{CWD: dir, AgentDir: dir, CronStore: &KernelCronWiring{Store: core.NewSessionArtifactCronJobStore()}}, lifecycle: NewEngineLifecycle(dir)}
 	engine.SetInbox(inbox)
 	worker := NewWorker(WorkerConfig{ActiveSessionID: "active", AgentDir: dir, RecoveryJournalPath: journalPath}, engine)
-	worker.Core.Created = true
+	setCreatedForTest(worker)
 	worker.Core.Busy = true
 	marker := "pending"
 	for range core.DefaultAgentMessageMaxPendingPerSession {

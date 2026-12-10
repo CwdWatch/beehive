@@ -389,6 +389,55 @@ func (e *AgentSessionEngine) recordStartupDefaultFallback(model types.Model, pro
 	e.restoredModel = &RestoredSessionModel{SessionFile: sessionFile, FallbackMessage: &message}
 }
 
+type servingModelFacts struct {
+	identity [2]string
+	model    json.RawMessage
+	levels   []string
+}
+
+// publishServingModelLocked copies only the wire fields used by summary readers.
+func (e *AgentSessionEngine) publishServingModelLocked() {
+	model := e.providerTargetModel
+	if model != nil && model.Provider == PluginProvider {
+		model = e.pluginLastTarget
+	}
+	if model == nil {
+		e.publishedServingModel.Store(nil)
+		return
+	}
+	var identity [2]string
+	if e.modelSelection != nil {
+		selection := e.modelSelection.Current()
+		if selection.Provider != nil {
+			identity[0] = *selection.Provider
+		}
+		if selection.Model != nil {
+			identity[1] = *selection.Model
+		}
+	}
+	data, levels := servingModelWire(*model)
+	e.publishedServingModel.Store(&servingModelFacts{identity: identity, model: data, levels: levels})
+}
+
+func servingModelWire(model types.Model) (json.RawMessage, []string) {
+	data := rawJSON(struct {
+		ID            string `json:"id"`
+		Name          string `json:"name"`
+		API           string `json:"api"`
+		Provider      string `json:"provider"`
+		Reasoning     bool   `json:"reasoning"`
+		ContextWindow uint64 `json:"contextWindow"`
+	}{model.ID, model.Name, model.Api, model.Provider, model.Reasoning, model.ContextWindow})
+	levels := []string{"off"}
+	if model.Reasoning {
+		levels = make([]string, 0)
+		for _, level := range types.GetSupportedThinkingLevels(&model) {
+			levels = append(levels, level.WireName())
+		}
+	}
+	return data, levels
+}
+
 // SetProviderTargetModel records the model currently serving provider calls.
 func (e *AgentSessionEngine) SetProviderTargetModel(model *types.Model) {
 	e.liveModelMu.Lock()
@@ -398,6 +447,7 @@ func (e *AgentSessionEngine) SetProviderTargetModel(model *types.Model) {
 		copy = &value
 	}
 	e.providerTargetModel = copy
+	e.publishServingModelLocked()
 	slot := e.providerTargetSlot
 	e.liveModelMu.Unlock()
 	if slot == nil {
@@ -437,10 +487,12 @@ func (e *AgentSessionEngine) SetPluginLastTarget(model *types.Model) {
 	defer e.liveModelMu.Unlock()
 	if model == nil {
 		e.pluginLastTarget = nil
+		e.publishServingModelLocked()
 		return
 	}
 	copy := *model
 	e.pluginLastTarget = &copy
+	e.publishServingModelLocked()
 }
 
 // SessionModel returns the live serving model, falling back to startup resolution before the first build.

@@ -24,7 +24,7 @@ func TestShutdownAfterPickupBeforeTurnCancellationInstallation(t *testing.T) {
 	}
 	engine := &shutdownAdmissionEngine{ScriptedEngine: base, called: make(chan struct{})}
 	w := NewWorker(WorkerConfig{ActiveSessionID: "active"}, engine)
-	w.Core.Created = true
+	setCreatedForTest(w)
 	picked, resume := make(chan struct{}), make(chan struct{})
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()

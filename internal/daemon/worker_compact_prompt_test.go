@@ -27,7 +27,7 @@ func TestTypedCompactRunsAtQueueBoundary(t *testing.T) {
 	}
 	engine := &promptCompactEngine{ScriptedEngine: base}
 	w := NewWorker(WorkerConfig{ActiveSessionID: "active"}, engine)
-	w.Core.Created = true
+	setCreatedForTest(w)
 	w.Core.Busy = true
 	var sink *WorkerTurnEventSink
 	w.executeTurn(context.Background(), LaneFollowUp, []QueuedItem{{Message: "/compact focus"}}, &sink)
@@ -83,7 +83,7 @@ func TestTypedCompactPromptAndWaitPreservesFollowingQueue(t *testing.T) {
 	}
 	engine := &blockingCompactEngine{ScriptedEngine: base, started: make(chan *string, 1), release: make(chan struct{}), prompted: make(chan string, 1)}
 	w := NewWorker(WorkerConfig{ActiveSessionID: "session", AgentDir: dir}, engine)
-	w.Core.Created = true
+	setCreatedForTest(w)
 	w.Core.Store = store
 	if err := w.Start(context.Background()); err != nil {
 		t.Fatal(err)

@@ -18,7 +18,8 @@ func TestSwitchSessionReportsMissingStoredDirectory(t *testing.T) {
 	}
 	worker := NewWorker(WorkerConfig{AgentDir: dir}, nil)
 	current := NewSessionFile(dir, nil, 0)
-	worker.Core.Created, worker.Core.Store, worker.Core.CWD = true, current, dir
+	worker.Core.Store, worker.Core.CWD = current, dir
+	setCreatedForTest(worker)
 	payload, err := json.Marshal(map[string]string{"sessionPath": target.Path})
 	if err != nil {
 		t.Fatal(err)
@@ -64,7 +65,8 @@ func TestNavigationReportsActiveSession(t *testing.T) {
 	current := NewSessionFile(dir, nil, 0)
 	current.Path = filepath.Join(dir, "current.jsonl")
 	worker := NewWorker(WorkerConfig{AgentDir: agent}, nil)
-	worker.Core.Created, worker.Core.Store, worker.Core.CWD = true, current, dir
+	worker.Core.Store, worker.Core.CWD = current, dir
+	setCreatedForTest(worker)
 	for _, tc := range []struct{ command, key, path string }{
 		{"switch_session", "sessionPath", target},
 		{"import_jsonl", "inputPath", input},

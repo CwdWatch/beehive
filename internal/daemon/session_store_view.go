@@ -865,7 +865,14 @@ func (s *SessionFile) HydrateAnthropicWarningFlag() bool {
 }
 
 // RecordAnthropicWarningShown updates the view after the marker has been durably persisted.
-func (s *SessionFile) RecordAnthropicWarningShown() { anthropicWarningViews.Store(s, true) }
+func (s *SessionFile) RecordAnthropicWarningShown() {
+	anthropicWarningViews.Store(s, true)
+	if old := s.published.Load(); old != nil {
+		snap := *old
+		snap.AnthropicWarning = true
+		s.published.Store(&snap)
+	}
+}
 
 // SessionMessages returns the requested offset/limit slice of matching active-branch messages.
 func (s *SessionFile) SessionMessages(start int64, limit int, keepRole func(string) bool) SessionMessages {

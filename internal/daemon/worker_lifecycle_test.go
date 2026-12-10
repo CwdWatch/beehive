@@ -15,7 +15,7 @@ func TestWorkerRequireCreatedRejectsInitializationAndShutdown(t *testing.T) {
 	if err := worker.requireCreated("set_model"); err == nil || err.Error() != "Session is still initializing" {
 		t.Fatalf("requireCreated during initialization = %v", err)
 	}
-	worker.Core.Created = true
+	setCreatedForTest(worker)
 	worker.Core.ShutdownRequested = true
 	if err := worker.requireCreated("set_model"); err == nil || err.Error() != "Session is shutting down" {
 		t.Fatalf("requireCreated during shutdown = %v", err)
@@ -134,7 +134,7 @@ func TestHandleCompactionPersistsEntryBeforeIpythonState(t *testing.T) {
 	worker := NewWorker(WorkerConfig{ActiveSessionID: "session", AgentDir: dir}, engine)
 	worker.Core.Store = store
 	worker.Core.CWD = dir
-	worker.Core.Created = true
+	setCreatedForTest(worker)
 	events := worker.Events.Subscribe()
 	response := worker.HandleCompaction(context.Background(), json.RawMessage(`{"type":"compact","id":"compact-1"}`))
 	if !response.Success {

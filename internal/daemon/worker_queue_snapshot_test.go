@@ -16,7 +16,7 @@ func TestQueueAdmissionsRefuseFailedCheckpoint(t *testing.T) {
 		t.Run(fmt.Sprint(agent), func(t *testing.T) {
 			dir := t.TempDir()
 			w := NewWorker(WorkerConfig{ActiveSessionID: "active", RecoveryJournalPath: filepath.Join(dir, "recovery")}, nil)
-			w.Core.Created = true
+			setCreatedForTest(w)
 			journal, err := w.recoveryJournalLocked()
 			if err != nil {
 				t.Fatal(err)
@@ -42,7 +42,7 @@ func TestQueueAdmissionsRefuseFailedCheckpoint(t *testing.T) {
 func TestPromptRefusesFailedQueueCheckpoint(t *testing.T) {
 	dir := t.TempDir()
 	w := NewWorker(WorkerConfig{ActiveSessionID: "active", RecoveryJournalPath: filepath.Join(dir, "recovery")}, nil)
-	w.Core.Created = true
+	setCreatedForTest(w)
 	journal, err := w.recoveryJournalLocked()
 	if err != nil {
 		t.Fatal(err)
@@ -61,7 +61,7 @@ func TestPromptRefusesFailedQueueCheckpoint(t *testing.T) {
 func TestUpdateSnapshotDoesNotOverwriteNewerQueue(t *testing.T) {
 	dir := t.TempDir()
 	w := NewWorker(WorkerConfig{ActiveSessionID: "active", RecoveryJournalPath: filepath.Join(dir, "recovery")}, nil)
-	w.Core.Created = true
+	setCreatedForTest(w)
 	journal, err := w.recoveryJournalLocked()
 	if err != nil {
 		t.Fatal(err)

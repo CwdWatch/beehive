@@ -16,7 +16,7 @@ import (
 func TestWorkerAvailableModelsUsesGlobalPolicyAndWireEnvelope(t *testing.T) {
 	dir := t.TempDir()
 	worker := NewWorker(WorkerConfig{AgentDir: dir}, &ScriptedEngine{})
-	worker.Core.Created = true
+	setCreatedForTest(worker)
 	worker.Core.CWD = dir
 	files := map[string]string{
 		"settings.json": `{"allowedModels":["openai/allowed"]}`,
@@ -53,7 +53,7 @@ func TestWorkerModelCatalogReadsModelsAddedAfterStartup(t *testing.T) {
 		t.Fatal(err)
 	}
 	worker := NewWorker(WorkerConfig{AgentDir: dir}, engine)
-	worker.Core.Created = true
+	setCreatedForTest(worker)
 	worker.Core.CWD = dir
 	config := `{"providers":{"openai":{"api":"openai-completions","baseUrl":"http://127.0.0.1:9/v1","apiKey":"test-key","models":[{"id":"added","name":"Added"}]}}}`
 	if err := os.WriteFile(filepath.Join(dir, "models.json"), []byte(config), 0600); err != nil {

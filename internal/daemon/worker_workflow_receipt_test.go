@@ -20,7 +20,7 @@ func TestStartWorkflowQueuedReceiptBytes(t *testing.T) {
 	parent := filepath.Join(dir, "parent.jsonl")
 	host.SetIdentity(ParentIdentity{CWD: &dir, SessionFile: &parent, RLMMaxDepth: 3})
 	worker := NewWorker(WorkerConfig{AgentDir: dir}, &AgentSessionEngine{children: host})
-	worker.Core.Created = true
+	setCreatedForTest(worker)
 	worker.Core.CWD = dir
 	worker.Core.Busy = true
 	defer func() {

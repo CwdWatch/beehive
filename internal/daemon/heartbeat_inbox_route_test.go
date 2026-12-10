@@ -25,7 +25,7 @@ func TestQueueHooksHeartbeatDurableInboxAdmission(t *testing.T) {
 			inbox := core.OpenSessionInbox(dir + "/inbox")
 			engine.SetInbox(inbox)
 			worker := NewWorker(WorkerConfig{ActiveSessionID: "active", AgentDir: dir}, engine)
-			worker.Core.Created = true
+			setCreatedForTest(worker)
 			worker.Core.Busy = true
 			if worker.scheduled == nil {
 				t.Fatal("worker did not wire scheduled jobs")

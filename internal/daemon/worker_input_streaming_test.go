@@ -19,7 +19,7 @@ func TestSuspendedPromptRequiresStringStreamingBehavior(t *testing.T) {
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			worker := NewWorker(WorkerConfig{ActiveSessionID: "s1"}, nil)
-			worker.Core.Created = true
+			setCreatedForTest(worker)
 			worker.Core.QueuedInputSuspended = true
 			response := worker.HandlePrompt(json.RawMessage(tt.payload), false)
 			if response.Success != tt.admitted || worker.Core.QueuedInputSuspended == tt.admitted || (len(worker.Core.Steering) == 1) != tt.admitted {

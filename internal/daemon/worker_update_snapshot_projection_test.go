@@ -8,7 +8,7 @@ import (
 
 func TestUpdateSnapshotProjectsRestoredSuspendedQueue(t *testing.T) {
 	worker := NewWorker(WorkerConfig{ActiveSessionID: "active"}, nil)
-	worker.Core.Created = true
+	setCreatedForTest(worker)
 	worker.Core.QueuedInputSuspended = true
 	label := "visible preview"
 	worker.Core.Steering = []QueuedItem{{Message: "actual prompt", Preview: &label}}

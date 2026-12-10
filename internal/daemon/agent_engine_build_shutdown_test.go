@@ -80,7 +80,7 @@ func TestWorkerShutdownDoesNotPublishSessionDuringAdoption(t *testing.T) {
 	buildCtx := <-started
 	<-adopting
 	worker := NewWorker(WorkerConfig{ActiveSessionID: "active"}, engine)
-	worker.Core.Created = true
+	setCreatedForTest(worker)
 	shutdown := make(chan DaemonResponse, 1)
 	go func() { shutdown <- worker.HandleShutdown(context.Background(), nil) }()
 	select {

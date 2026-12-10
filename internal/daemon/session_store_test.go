@@ -252,7 +252,7 @@ func TestSessionMessagesReadOlderThanWindow(t *testing.T) {
 		t.Fatalf("saved result = %#v", result)
 	}
 	worker := NewWorker(WorkerConfig{ActiveSessionID: "history"}, nil)
-	worker.Core.Created = true
+	setCreatedForTest(worker)
 	worker.Core.Store = windowed
 	response := worker.HandleGetSessionMessages(json.RawMessage(`{"start":0,"limit":1,"roles":["user"]}`))
 	if !response.Success {

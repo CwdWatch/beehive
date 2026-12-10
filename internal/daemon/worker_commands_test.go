@@ -24,7 +24,7 @@ func TestWorkerPromptSegmentEditUpdatesLiveAndPersistedPrompt(t *testing.T) {
 	built := &core.SessionEngine{Session: &core.AgentSession{Agent: loop, PromptSegments: segments}}
 	engine := &AgentSessionEngine{coreState: CoreSessionState{state: coreBuilt, handles: BuiltHandlesOf(built)}}
 	worker := NewWorker(WorkerConfig{ActiveSessionID: "active"}, engine)
-	worker.Core.Created = true
+	setCreatedForTest(worker)
 
 	response := worker.DispatchCommand(context.Background(), "session_prompt_segments", json.RawMessage(`{"edit":{"op":"add","name":"fixture","body":"new prompt"}}`))
 	if !response.Success {
@@ -51,7 +51,7 @@ func TestWorkerPromptSegmentEditUpdatesLiveAndPersistedPrompt(t *testing.T) {
 
 func TestWorkerAbortBashCancelsCurrentRun(t *testing.T) {
 	worker := NewWorker(WorkerConfig{ActiveSessionID: "active"}, nil)
-	worker.Core.Created = true
+	setCreatedForTest(worker)
 	runCtx, ok := worker.userBash.Claim()
 	if !ok {
 		t.Fatal("could not claim user bash")
@@ -73,7 +73,7 @@ func TestWorkerSetAutoRetryPersistsGlobalSetting(t *testing.T) {
 	cwd := t.TempDir()
 	agentDir := t.TempDir()
 	worker := NewWorker(WorkerConfig{AgentDir: agentDir, ActiveSessionID: "active"}, nil)
-	worker.Core.Created = true
+	setCreatedForTest(worker)
 	worker.Core.CWD = cwd
 
 	response := worker.DispatchCommand(context.Background(), "set_auto_retry", json.RawMessage(`{"enabled":true}`))
@@ -112,7 +112,7 @@ func (e *workerRLMDepthEngine) SetRLMMaxDepth(depth uint64, global bool) *string
 func TestWorkerRLMMaxDepthCommands(t *testing.T) {
 	engine := &workerRLMDepthEngine{depth: 3}
 	worker := NewWorker(WorkerConfig{ActiveSessionID: "active"}, engine)
-	worker.Core.Created = true
+	setCreatedForTest(worker)
 
 	set := worker.DispatchCommand(context.Background(), "set_rlm_max_depth", json.RawMessage(`{"maxDepth":7,"global":true}`))
 	if !set.Success {
@@ -146,7 +146,7 @@ func (e *workerGoalControlEngine) ControlGoal(_ context.Context, request GoalCon
 func TestWorkerGoalControlDispatchPreservesUpdateFields(t *testing.T) {
 	engine := &workerGoalControlEngine{}
 	worker := NewWorker(WorkerConfig{ActiveSessionID: "active"}, engine)
-	worker.Core.Created = true
+	setCreatedForTest(worker)
 
 	response := worker.DispatchCommand(context.Background(), "goal_control", json.RawMessage(`{"op":"update","objective":"finish task","tokenBudget":42}`))
 	if !response.Success {
@@ -263,7 +263,7 @@ func TestWorkerGetCommandsAndResourceSnapshot(t *testing.T) {
 	}
 	engine.AdoptHandles(built)
 	worker := NewWorker(WorkerConfig{ActiveSessionID: "active"}, engine)
-	worker.Core.Created = true
+	setCreatedForTest(worker)
 
 	systemPromptResponse := worker.DispatchCommand(context.Background(), "get_system_prompt", nil)
 	systemPromptJSON, err := json.Marshal(systemPromptResponse.Data)
@@ -354,7 +354,7 @@ func (e *workerRLMChildCommandEngine) DeleteRlmSubagent(childID string) (string,
 func TestWorkerRLMChildCommands(t *testing.T) {
 	engine := &workerRLMChildCommandEngine{deleteOutcome: "running"}
 	worker := NewWorker(WorkerConfig{ActiveSessionID: "active"}, engine)
-	worker.Core.Created = true
+	setCreatedForTest(worker)
 
 	cancel := worker.DispatchCommand(context.Background(), "cancel_rlm_child", json.RawMessage(`{"childId":"child-1"}`))
 	if !cancel.Success || engine.cancelledID != "child-1" {
@@ -389,7 +389,7 @@ func TestWorkerGetCommandsReturnsEmptyCommandsObject(t *testing.T) {
 		t.Fatal(err)
 	}
 	worker := NewWorker(WorkerConfig{ActiveSessionID: "active"}, engine)
-	worker.Core.Created = true
+	setCreatedForTest(worker)
 
 	response := worker.DispatchCommand(context.Background(), "get_commands", nil)
 	if !response.Success {

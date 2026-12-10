@@ -50,7 +50,7 @@ func TestBashStreamWriterPreservesSplitUTF8(t *testing.T) {
 
 func TestBashAdmissionRejectsShutdown(t *testing.T) {
 	worker := &Worker{Core: NewSessionCore("test"), userBash: NewUserBash()}
-	worker.Core.Created = true
+	setCreatedForTest(worker)
 	worker.Core.ShutdownRequested = true
 	if _, err := worker.admitStreamedBash(); err == nil || err.Error() != "Session is shutting down" {
 		t.Fatalf("streamed admission error = %v", err)
@@ -115,7 +115,7 @@ func TestBashCaptureSpillsFullOutputAndBoundsTail(t *testing.T) {
 
 func TestExecuteBashAndWaitRejectsMissingCWD(t *testing.T) {
 	worker := &Worker{Core: NewSessionCore("bash-session")}
-	worker.Core.Created = true
+	setCreatedForTest(worker)
 	worker.Core.CWD = filepath.Join(t.TempDir(), "missing")
 	response := worker.HandleExecuteBashAndWait(json.RawMessage(`{"command":"pwd"}`))
 	wantError := "Working directory does not exist: " + worker.Core.CWD + "\nCannot execute bash commands."
@@ -126,7 +126,7 @@ func TestExecuteBashAndWaitRejectsMissingCWD(t *testing.T) {
 
 func TestExecuteBashAndWaitAcceptsEmptyCommand(t *testing.T) {
 	worker := &Worker{Core: NewSessionCore("bash-session")}
-	worker.Core.Created = true
+	setCreatedForTest(worker)
 	worker.Core.CWD = t.TempDir()
 	response := worker.HandleExecuteBashAndWait(json.RawMessage(`{"command":""}`))
 	if !response.Success || response.Error != nil {

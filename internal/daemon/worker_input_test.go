@@ -76,7 +76,7 @@ func TestWorkerInputPauseLeaseOwnershipAndCancellation(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	worker.rosterPushes = SpawnWorkerRosterPushQueue(worker, ctx.Done())
-	worker.Core.Created = true
+	setCreatedForTest(worker)
 	acquired := worker.HandleAcquireSessionInputPause(json.RawMessage(`{"leaseKey":"editor","clientId":"client"}`))
 	if !acquired.Success {
 		t.Fatalf("acquire failed: %#v", acquired)
@@ -122,7 +122,8 @@ func TestWorkerInputPauseLeaseOwnershipAndCancellation(t *testing.T) {
 func TestCancelOwnedQueuedPromptSettlesWaitingCaller(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		worker := NewWorker(WorkerConfig{ActiveSessionID: "fixture"}, nil)
-		worker.Core.Created, worker.Core.Busy = true, true
+		worker.Core.Busy = true
+		setCreatedForTest(worker)
 		result := make(chan DaemonResponse, 1)
 		go func() {
 			result <- worker.HandlePrompt(json.RawMessage(`{"message":"queued","admissionId":"queued"}`), true)
@@ -153,7 +154,7 @@ func TestWithdrawnPromptAdmissionIsCleared(t *testing.T) {
 	for _, operation := range []string{"abort", "clear_queue"} {
 		t.Run(operation, func(t *testing.T) {
 			worker := NewWorker(WorkerConfig{ActiveSessionID: "s1"}, nil)
-			worker.Core.Created = true
+			setCreatedForTest(worker)
 			if response := worker.HandlePrompt(json.RawMessage(`{"message":"pending","admissionId":"a"}`), false); !response.Success {
 				t.Fatalf("prompt rejected: %+v", response)
 			}
@@ -202,7 +203,7 @@ func TestClearQueueBouncesAgentMessageAndUpdatesActions(t *testing.T) {
 		_, _ = conn.Write(append(response, '\n'))
 	}()
 	worker := NewWorker(WorkerConfig{ActiveSessionID: "receiver", SupervisorSocketPath: socket}, nil)
-	worker.Core.Created = true
+	setCreatedForTest(worker)
 	delivery := worker.HandleWorkerDeliverMessage(json.RawMessage(`{"message":"hello","sender":{"activeSessionId":"sender"}}`))
 	if !delivery.Success {
 		t.Fatalf("delivery: %+v", delivery)
@@ -242,7 +243,7 @@ func TestClearQueueBouncesAgentMessageAndUpdatesActions(t *testing.T) {
 // A new agent message resumes delivery after the previous turn was stopped.
 func TestStoppedSessionStartsAgentMessages(t *testing.T) {
 	worker := NewWorker(WorkerConfig{ActiveSessionID: "stopped"}, nil)
-	worker.Core.Created = true
+	setCreatedForTest(worker)
 	worker.Core.QueuedInputSuspended = true
 	worker.Core.IgnoredBackgroundWakes = ignoredWakeLimit
 	response := worker.HandleWorkerDeliverMessage(json.RawMessage(`{"message":"report","sender":{"activeSessionId":"child"}}`))
@@ -265,7 +266,7 @@ func TestStoppedSessionStartsAgentMessages(t *testing.T) {
 
 func TestPromptQueuedBehindBusyTurnPublishesQueue(t *testing.T) {
 	worker := NewWorker(WorkerConfig{ActiveSessionID: "busy"}, nil)
-	worker.Core.Created = true
+	setCreatedForTest(worker)
 	worker.Core.Busy = true
 	events := worker.Events.Subscribe()
 	if response := worker.HandlePrompt(json.RawMessage(`{"message":"wait","streamingBehavior":"steer"}`), false); !response.Success {
@@ -367,7 +368,7 @@ func TestParseAgentDeliveryInputValidationAndSenderPrecedence(t *testing.T) {
 
 func TestWorkerDeliveryTreatsNonObjectPayloadAsMissingMessage(t *testing.T) {
 	worker := NewWorker(WorkerConfig{ActiveSessionID: "s1"}, nil)
-	worker.Core.Created = true
+	setCreatedForTest(worker)
 	for _, payload := range []string{`[]`, `null`, `true`, `17`, `"message"`} {
 		reply := worker.HandleWorkerDeliverMessage(json.RawMessage(payload))
 		if reply.Success || reply.Error == nil || *reply.Error != "Agent session message cannot be empty" {
@@ -390,7 +391,7 @@ func TestAgentDeliveryUsesFirstStringSenderLabel(t *testing.T) {
 				t.Errorf("sender label = %q, %v; want %q", input.SenderName, err, tc.label)
 			}
 			worker := NewWorker(WorkerConfig{ActiveSessionID: "target"}, nil)
-			worker.Core.Created = true
+			setCreatedForTest(worker)
 			if reply := worker.HandleWorkerDeliverMessage(payload); !reply.Success {
 				t.Fatalf("delivery rejected: %+v", reply)
 			}
@@ -403,7 +404,7 @@ func TestAgentDeliveryUsesFirstStringSenderLabel(t *testing.T) {
 
 func TestDirectAgentDeliveryCountsOrdinaryPromptsTowardCapacity(t *testing.T) {
 	worker := NewWorker(WorkerConfig{ActiveSessionID: "s1"}, nil)
-	worker.Core.Created = true
+	setCreatedForTest(worker)
 	for range 10 {
 		worker.Core.Steering = append(worker.Core.Steering, QueuedItem{Message: "prompt"})
 		worker.Core.FollowUp = append(worker.Core.FollowUp, QueuedItem{Message: "follow-up"})
@@ -423,7 +424,7 @@ func TestChildReplyGoalRetryObservesQueuedDelivery(t *testing.T) {
 	children.Register(ChildRecord{ChildID: "child", ActiveSessionID: "child"})
 	engine := &AgentSessionEngine{config: AgentEngineConfig{CWD: dir, AgentDir: dir}, goalContinuation: &GoalContinuationGate{}, children: children}
 	worker := NewWorker(WorkerConfig{ActiveSessionID: "parent", AgentDir: dir}, engine)
-	worker.Core.Created = true
+	setCreatedForTest(worker)
 	var probes []bool
 	engine.SetWorkerCallbacks(EngineCallbacks{
 		GoalAdmissionProbe: func() bool {
@@ -450,7 +451,7 @@ func TestReseededChildReplyMatchesDurableSenderID(t *testing.T) {
 	children.Register(ChildRecord{ChildID: "child", ActiveSessionID: "durable", State: ReseededRunState(RunVerdict{Kind: "done"}), rlmChildRecordExtra: rlmChildRecordExtra{promptAdmitted: true}})
 	engine := &AgentSessionEngine{config: AgentEngineConfig{CWD: dir, AgentDir: dir}, children: children}
 	worker := NewWorker(WorkerConfig{ActiveSessionID: "parent", AgentDir: dir}, engine)
-	worker.Core.Created = true
+	setCreatedForTest(worker)
 	response := worker.HandleWorkerDeliverMessage(json.RawMessage(`{"message":"report","sender":{"activeSessionId":"new-active","sessionId":"durable"}}`))
 	if !response.Success || children.AnyAwaitingReply() {
 		t.Fatalf("response=%+v awaiting=%v", response, children.AnyAwaitingReply())
@@ -474,7 +475,7 @@ func TestChildReplyMarkerPrecedesInboxRefusal(t *testing.T) {
 		GoalAdmission:      func(any) {},
 	})
 	worker := NewWorker(WorkerConfig{ActiveSessionID: "parent", AgentDir: dir}, engine)
-	worker.Core.Created = true
+	setCreatedForTest(worker)
 	worker.HandleWorkerDeliverMessage(json.RawMessage(`{"message":" ","sender":{"activeSessionId":"active"}}`))
 	if !children.AnyAwaitingReply() {
 		t.Fatal("invalid message marked as a reply")
@@ -494,7 +495,7 @@ func TestChildReplyMarkerPrecedesInboxRefusal(t *testing.T) {
 
 func TestWorkerDeliveryValidatesWithoutTrimmingMessage(t *testing.T) {
 	worker := NewWorker(WorkerConfig{ActiveSessionID: "s1"}, nil)
-	worker.Core.Created = true
+	setCreatedForTest(worker)
 	if reply := worker.HandleWorkerDeliverMessage(json.RawMessage(`{"message":" \n\t "}`)); reply.Success {
 		t.Fatal("accepted whitespace-only delivery")
 	}
@@ -515,7 +516,7 @@ func TestWorkerDeliveryValidatesWithoutTrimmingMessage(t *testing.T) {
 
 func TestWorkerDeliverMessageAdmitsDirectAgentRow(t *testing.T) {
 	worker := NewWorker(WorkerConfig{ActiveSessionID: "s1"}, nil)
-	worker.Core.Created = true
+	setCreatedForTest(worker)
 	payload := json.RawMessage(`{"message":"hello from child","sender":{"sessionName":"child","activeSessionId":"child-1","parentActiveSessionId":"s1"},"deliveryMode":"follow_up"}`)
 	response := worker.HandleWorkerDeliverMessage(payload)
 	if !response.Success {
@@ -531,7 +532,7 @@ func TestWorkerDeliverMessageAdmitsDirectAgentRow(t *testing.T) {
 
 func TestWorkerHandlePromptAdmitsAndRespectsSuspendedInput(t *testing.T) {
 	worker := NewWorker(WorkerConfig{ActiveSessionID: "s1"}, nil)
-	worker.Core.Created = true
+	setCreatedForTest(worker)
 	response := worker.HandlePrompt(json.RawMessage(`{"message":"hello"}`), false)
 	if !response.Success {
 		t.Fatalf("prompt rejected: %+v", response)
@@ -554,7 +555,7 @@ func TestWorkerHandlePromptAdmitsAndRespectsSuspendedInput(t *testing.T) {
 
 func TestWorkerPromptDisablesTemplateExpansionAfterQueueRecovery(t *testing.T) {
 	worker := NewWorker(WorkerConfig{ActiveSessionID: "s1"}, nil)
-	worker.Core.Created = true
+	setCreatedForTest(worker)
 	if response := worker.HandlePrompt(json.RawMessage(`{"message":"/literal","expandPromptTemplates":false}`), false); !response.Success {
 		t.Fatalf("queue response: %+v", response)
 	}
@@ -571,7 +572,7 @@ func TestWorkerPromptDisablesTemplateExpansionAfterQueueRecovery(t *testing.T) {
 
 func TestWorkerHandleQueueAdmitsVisibleItemsAndResumes(t *testing.T) {
 	worker := NewWorker(WorkerConfig{ActiveSessionID: "s1"}, nil)
-	worker.Core.Created = true
+	setCreatedForTest(worker)
 	worker.Core.QueuedInputSuspended = true
 	response := worker.HandleQueue(json.RawMessage(`{"message":"later"}`), LaneFollowUp)
 	if !response.Success || worker.Core.QueuedInputSuspended {
@@ -585,7 +586,7 @@ func TestWorkerHandleQueueAdmitsVisibleItemsAndResumes(t *testing.T) {
 
 func TestWorkerQueueRequiresSingleUseCapabilityForChildStatus(t *testing.T) {
 	worker := NewWorker(WorkerConfig{ActiveSessionID: "s1"}, nil)
-	worker.Core.Created = true
+	setCreatedForTest(worker)
 	payload := map[string]any{
 		"message":       "child finished",
 		"customMessage": json.RawMessage(`{"role":"custom","customType":"rlm_child_terminal_notice","content":"child finished"}`),
@@ -608,7 +609,7 @@ func TestWorkerQueueRequiresSingleUseCapabilityForChildStatus(t *testing.T) {
 
 func TestWorkerAbortParksQueueVisibleInputsThenResumesThem(t *testing.T) {
 	worker := NewWorker(WorkerConfig{ActiveSessionID: "s1"}, nil)
-	worker.Core.Created = true
+	setCreatedForTest(worker)
 	worker.HandleQueue(json.RawMessage(`{"message":"keep"}`), LaneSteering)
 	worker.HandleAbort()
 	if !worker.Core.QueuedInputSuspended || len(worker.Core.Steering) != 1 {
@@ -622,7 +623,7 @@ func TestWorkerAbortParksQueueVisibleInputsThenResumesThem(t *testing.T) {
 
 func TestWorkerDispatchRoutesQueueCommands(t *testing.T) {
 	worker := NewWorker(WorkerConfig{ActiveSessionID: "s1"}, nil)
-	worker.Core.Created = true
+	setCreatedForTest(worker)
 	if got := worker.DispatchCommand(context.Background(), "steer", json.RawMessage(`{"message":"one"}`)); !got.Success {
 		t.Fatalf("steer: %+v", got)
 	}
@@ -647,7 +648,7 @@ func TestWorkerDispatchRoutesQueueCommands(t *testing.T) {
 
 func TestWorkerGetQueueAndResumeQueue(t *testing.T) {
 	worker := NewWorker(WorkerConfig{ActiveSessionID: "s1"}, nil)
-	worker.Core.Created = true
+	setCreatedForTest(worker)
 	worker.Core.QueuedInputSuspended = true
 	preview := "shown"
 	worker.Core.Steering = []QueuedItem{{Message: "raw", Preview: &preview}}
@@ -669,7 +670,7 @@ func TestWorkerSetQueueModeUpdatesAndPersists(t *testing.T) {
 	agentDir := t.TempDir()
 	cwd := t.TempDir()
 	worker := NewWorker(WorkerConfig{ActiveSessionID: "s1", AgentDir: agentDir}, nil)
-	worker.Core.Created = true
+	setCreatedForTest(worker)
 	worker.Core.CWD = cwd
 	response := worker.DispatchCommand(context.Background(), "set_steering_mode", json.RawMessage(`{"mode":"one-at-a-time"}`))
 	if !response.Success {
@@ -697,7 +698,7 @@ func TestWorkerSetQueueModeUpdatesAndPersists(t *testing.T) {
 
 func TestWorkerShutdownStopsAdmissionAndPreservesQueuedInputs(t *testing.T) {
 	worker := NewWorker(WorkerConfig{ActiveSessionID: "s1"}, nil)
-	worker.Core.Created = true
+	setCreatedForTest(worker)
 	if response := worker.DispatchCommand(context.Background(), "steer", json.RawMessage(`{"message":"queued"}`)); !response.Success {
 		t.Fatalf("queue: %+v", response)
 	}
@@ -717,7 +718,7 @@ func TestShutdownRecoveryFailureCanRetryWithoutLosingQueue(t *testing.T) {
 	}
 	path := filepath.Join(dir, "recovery.jsonl")
 	w := NewWorker(WorkerConfig{ActiveSessionID: "active", RecoveryJournalPath: path}, nil)
-	w.Core.Created = true
+	setCreatedForTest(w)
 	w.Core.Busy = true
 	w.Core.Steering = []QueuedItem{{Message: "pending steering", QueueVisible: true}}
 	w.Core.FollowUp = []QueuedItem{{Message: "pending follow-up", QueueVisible: true}}
@@ -759,7 +760,7 @@ func TestShutdownRecoveryFailureCanRetryWithoutLosingQueue(t *testing.T) {
 func TestWorkerUpdateSnapshotPersistsQueueLanes(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "worker-journal.jsonl")
 	worker := NewWorker(WorkerConfig{ActiveSessionID: "active", RecoveryJournalPath: path}, nil)
-	worker.Core.Created = true
+	setCreatedForTest(worker)
 	worker.Core.CWD = "/tmp/session"
 	worker.HandleQueue(json.RawMessage(`{"message":"saved"}`), LaneSteering)
 	response := worker.DispatchCommand(context.Background(), "update_snapshot", nil)
@@ -791,7 +792,7 @@ func TestWorkerRenamePersistsAndEmitsSessionNameChanges(t *testing.T) {
 		t.Fatal(err)
 	}
 	worker := NewWorker(WorkerConfig{ActiveSessionID: "active"}, nil)
-	worker.Core.Created = true
+	setCreatedForTest(worker)
 	worker.Core.Store = store
 	events, _, unsubscribe := worker.Events.SubscribeFrom()
 	defer unsubscribe()
@@ -821,7 +822,7 @@ func TestWorkerGetLastAssistantTextSkipsNewerEmptyRows(t *testing.T) {
 		}
 	}
 	worker := NewWorker(WorkerConfig{ActiveSessionID: "s1"}, nil)
-	worker.Core.Created = true
+	setCreatedForTest(worker)
 	worker.Core.Store = store
 	response := worker.DispatchCommand(context.Background(), "get_last_assistant_text", nil)
 	if !response.Success || response.Data.(map[string]any)["text"] != "first answer" {
@@ -835,7 +836,7 @@ func TestWorkerGetSessionHeaderAndStats(t *testing.T) {
 		t.Fatal(err)
 	}
 	worker := NewWorker(WorkerConfig{ActiveSessionID: "active"}, nil)
-	worker.Core.Created = true
+	setCreatedForTest(worker)
 	worker.Core.Store = store
 	header := worker.DispatchCommand(context.Background(), "get_session_header", nil)
 	if !header.Success {
@@ -867,7 +868,7 @@ func TestWorkerSessionStatsWireOrderAndCost(t *testing.T) {
 		t.Fatal(err)
 	}
 	worker := NewWorker(WorkerConfig{ActiveSessionID: "active"}, nil)
-	worker.Core.Created = true
+	setCreatedForTest(worker)
 	worker.Core.Store = store
 	response := worker.DispatchCommand(context.Background(), "get_session_stats", nil)
 	if !response.Success {
@@ -895,7 +896,7 @@ func TestWorkerGetMessagesSupportsTranscriptPages(t *testing.T) {
 		}
 	}
 	worker := NewWorker(WorkerConfig{ActiveSessionID: "s1"}, nil)
-	worker.Core.Created = true
+	setCreatedForTest(worker)
 	worker.Core.Store = store
 	response := worker.DispatchCommand(context.Background(), "get_messages", json.RawMessage(`{"page":{"from":"start","limit":1}}`))
 	if !response.Success {
@@ -921,7 +922,8 @@ func TestWorkerGetMessagesPagesAcrossHistoryWindow(t *testing.T) {
 	store.SetWindowView(SessionWindowView{LoadedEntries: 1, RetainedIDs: map[string]bool{latest: true}})
 	t.Cleanup(store.ClearWindowView)
 	worker := NewWorker(WorkerConfig{}, nil)
-	worker.Core.Created, worker.Core.Store = true, store
+	worker.Core.Store = store
+	setCreatedForTest(worker)
 	payload, err := json.Marshal(map[string]any{
 		"page":          map[string]any{"from": "end", "before": latest, "limit": 1},
 		"historyLeafId": older,
@@ -956,7 +958,8 @@ func TestWorkerGetMessagesHydrationPreservesClearedLeaf(t *testing.T) {
 		t.Fatal(err)
 	}
 	worker := NewWorker(WorkerConfig{}, nil)
-	worker.Core.Created, worker.Core.Store = true, store
+	worker.Core.Store = store
+	setCreatedForTest(worker)
 	response := worker.HandleGetMessages(json.RawMessage(`{"page":{"from":"start","limit":10}}`))
 	if !response.Success {
 		t.Fatal(responseError(response))
@@ -970,7 +973,8 @@ func TestWorkerGetMessagesElidesImagesOnRequest(t *testing.T) {
 	store := NewSessionFile(t.TempDir(), nil, 0)
 	store.AppendMessage(json.RawMessage(`{"role":"toolResult","content":[{"type":"image","data":"abc","mimeType":"image/png"}]}`), "2026-01-01T00:00:00.000Z")
 	worker := NewWorker(WorkerConfig{}, nil)
-	worker.Core.Created, worker.Core.Store = true, store
+	worker.Core.Store = store
+	setCreatedForTest(worker)
 	response := worker.HandleGetMessages(json.RawMessage(`{"capabilities":["elide_snapshot_images"]}`))
 	if !response.Success {
 		t.Fatal(responseError(response))
@@ -983,7 +987,7 @@ func TestWorkerGetMessagesElidesImagesOnRequest(t *testing.T) {
 
 func TestWorkerTranscriptReadsDuringAppends(t *testing.T) {
 	worker := NewWorker(WorkerConfig{ActiveSessionID: "s1"}, nil)
-	worker.Core.Created = true
+	setCreatedForTest(worker)
 	store := NewSessionFile(t.TempDir(), nil, 0)
 	worker.Core.Store = store
 	message := json.RawMessage(`{"role":"user","content":"entry"}`)
@@ -1023,7 +1027,7 @@ func TestWorkerGetSessionMessagesAppliesRoleFilter(t *testing.T) {
 		}
 	}
 	worker := NewWorker(WorkerConfig{ActiveSessionID: "s1"}, nil)
-	worker.Core.Created = true
+	setCreatedForTest(worker)
 	worker.Core.Store = store
 	response := worker.DispatchCommand(context.Background(), "get_session_messages", json.RawMessage(`{"start":0,"limit":10,"roles":["user"]}`))
 	if !response.Success {
@@ -1049,7 +1053,7 @@ func TestWorkerGetStateProjectsRustSessionSummary(t *testing.T) {
 	engine := &AgentSessionEngine{modelSelection: NewModelSelectionState(EngineModelSelection{})}
 	worker := NewWorker(WorkerConfig{ActiveSessionID: "active", WorkerInstanceID: "worker-instance"}, engine)
 	worker.rosterDeltaSequence.Store(4)
-	worker.Core.Created = true
+	setCreatedForTest(worker)
 	worker.Core.Store = store
 	worker.Core.Steering = []QueuedItem{{Message: "next"}}
 	response := worker.DispatchCommand(context.Background(), "get_state", nil)
@@ -1094,7 +1098,7 @@ func TestWorkerGetStateProjectsRustSessionSummary(t *testing.T) {
 	}
 
 	empty := NewWorker(WorkerConfig{ActiveSessionID: "empty"}, nil)
-	empty.Core.Created = true
+	setCreatedForTest(empty)
 	empty.Core.Store = &SessionFile{Header: SessionHeader{ID: "empty-session"}, byID: map[string]int{}}
 	response = empty.DispatchCommand(context.Background(), "get_state", nil)
 	if !response.Success {
@@ -1114,7 +1118,7 @@ func TestWorkerGetStateProjectsRustSessionSummary(t *testing.T) {
 }
 func TestWorkerSetAutoCompactionUpdatesState(t *testing.T) {
 	worker := NewWorker(WorkerConfig{ActiveSessionID: "s1"}, nil)
-	worker.Core.Created = true
+	setCreatedForTest(worker)
 	response := worker.DispatchCommand(context.Background(), "set_auto_compaction", json.RawMessage(`{"enabled":false}`))
 	if !response.Success || worker.Core.AutoCompactionEnabled {
 		t.Fatalf("disable auto compaction: %+v", response)
@@ -1127,7 +1131,7 @@ func TestWorkerSetAutoCompactionUpdatesState(t *testing.T) {
 
 func TestWorkerAbortRetryMarksPendingCancellation(t *testing.T) {
 	worker := NewWorker(WorkerConfig{ActiveSessionID: "s1"}, nil)
-	worker.Core.Created = true
+	setCreatedForTest(worker)
 	response := worker.DispatchCommand(context.Background(), "abort_retry", nil)
 	if !response.Success || !worker.Core.RetryAbortRequested {
 		t.Fatalf("abort retry: %+v", response)
@@ -1136,7 +1140,7 @@ func TestWorkerAbortRetryMarksPendingCancellation(t *testing.T) {
 
 func TestWorkerWaitForHeadlessCompletionReturnsDisabledStatus(t *testing.T) {
 	worker := NewWorker(WorkerConfig{ActiveSessionID: "s1"}, nil)
-	worker.Core.Created = true
+	setCreatedForTest(worker)
 	response := worker.DispatchCommand(context.Background(), "wait_for_headless_completion", json.RawMessage(`{}`))
 	if !response.Success {
 		t.Fatalf("headless completion: %+v", response)
@@ -1150,7 +1154,7 @@ func TestWorkerWaitForHeadlessCompletionReturnsDisabledStatus(t *testing.T) {
 func TestWorkerMarkAnthropicWarningShownPersistsOnce(t *testing.T) {
 	store := &SessionFile{byID: map[string]int{}}
 	worker := NewWorker(WorkerConfig{ActiveSessionID: "s1"}, nil)
-	worker.Core.Created = true
+	setCreatedForTest(worker)
 	worker.Core.Store = store
 	for range 2 {
 		response := worker.DispatchCommand(context.Background(), "mark_anthropic_warning_shown", nil)
@@ -1165,7 +1169,7 @@ func TestWorkerMarkAnthropicWarningShownPersistsOnce(t *testing.T) {
 
 func TestWorkerGetSessionContextReturnsActiveBranchContext(t *testing.T) {
 	worker := NewWorker(WorkerConfig{ActiveSessionID: "s1"}, nil)
-	worker.Core.Created = true
+	setCreatedForTest(worker)
 	worker.Core.Store = &SessionFile{byID: map[string]int{}}
 	response := worker.DispatchCommand(context.Background(), "get_session_context", nil)
 	if !response.Success {
