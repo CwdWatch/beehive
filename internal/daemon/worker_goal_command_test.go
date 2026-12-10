@@ -3,6 +3,8 @@ package daemon
 import (
 	"context"
 	"encoding/json"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -13,6 +15,7 @@ import (
 
 func TestWorkerGoalPromptEndToEnd(t *testing.T) {
 	dir := t.TempDir()
+	t.Setenv("BEEHIVE_CODING_AGENT_DIR", dir)
 	engine, err := NewAgentSessionEngine(AgentEngineConfig{CWD: dir, AgentDir: dir})
 	if err != nil {
 		t.Fatal(err)
@@ -64,7 +67,7 @@ func TestAssembledWorkerGoal(t *testing.T) {
 	})
 	payload, _ := json.Marshal(map[string]any{"cwd": dir})
 	if result := worker.HandleCreate(context.Background(), payload); !result.Success {
-		t.Fatalf("create: %+v", result)
+		t.Fatalf("create: %v", responseError(result))
 	}
 	if result := worker.HandlePrompt(json.RawMessage(`{"message":"/goal --budget 1 synthetic objective"}`), true); !result.Success {
 		t.Fatalf("goal: %+v", result)
@@ -86,4 +89,29 @@ func TestAssembledWorkerGoal(t *testing.T) {
 		}
 	}
 	t.Fatal("the goal prompt is missing from the reopened transcript")
+}
+
+func TestSessionArtifactDirResolvesNestedDatabaseSessions(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("BEEHIVE_CODING_AGENT_DIR", home)
+	transcripts, err := core.TranscriptsForHome(home)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, row := range []struct{ id, header string }{
+		{"root", `{"type":"session","id":"root"}`},
+		{"child", `{"type":"session","id":"child","parentSession":"root"}`},
+		{"grandchild", `{"type":"session","id":"grandchild","parentSession":"child"}`},
+	} {
+		if err := transcripts.Create(context.Background(), row.id, row.header); err != nil {
+			t.Fatal(err)
+		}
+	}
+	want := filepath.Join(home, "session-artifacts", "root", "sub-child", "child", "sub-grandchild", "grandchild")
+	if err := os.MkdirAll(want, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if got := core.SessionArtifactDirForLog("grandchild"); got == nil || *got != want {
+		t.Fatalf("artifact directory = %v, want %s", got, want)
+	}
 }

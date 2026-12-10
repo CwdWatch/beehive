@@ -34,7 +34,11 @@ func RegisterSessionJobArtifact(store ScheduledJobStore, sessionFile, sessionID 
 	}
 	dir, ok := SessionArtifactDir(sessionFile, sessionID)
 	if !ok {
-		return false
+		artifact := core.SessionArtifactDirForLog(sessionID)
+		if artifact == nil {
+			return false
+		}
+		dir = *artifact
 	}
 	return store.RegisterSessionArtifact(sessionID, dir)
 }

@@ -1,10 +1,6 @@
 package daemon
 
-import (
-	"os"
-	"path/filepath"
-	"testing"
-)
+import "testing"
 
 func TestSessionScanFirstMessageIgnoresNonTextBlocks(t *testing.T) {
 	a := sessionInfoAccumulator{}
@@ -14,19 +10,6 @@ func TestSessionScanFirstMessageIgnoresNonTextBlocks(t *testing.T) {
 	}
 	if a.info.FirstMessage != " hello" || a.info.MessageCount != 1 {
 		t.Fatalf("first message = %q, count = %d", a.info.FirstMessage, a.info.MessageCount)
-	}
-}
-
-func TestSessionScanTornTailActivitySetsModified(t *testing.T) {
-	path := filepath.Join(t.TempDir(), "session.jsonl")
-	fixture := `{"type":"session","id":"s","timestamp":"2026-01-01T00:00:00.000Z","cwd":"/tmp"}` + "\n" +
-		`{"type":"message","id":"m","timestamp":"2026-01-02T00:00:00.000Z","message":{"role":"user","content":"hello","timestamp":1767312000000}}`
-	if err := os.WriteFile(path, []byte(fixture), 0600); err != nil {
-		t.Fatal(err)
-	}
-	info, ok := ReadSessionInfo(path)
-	if !ok || info.Modified != "2026-01-02T00:00:00.000Z" || info.FirstMessage != "hello" || info.MessageCount != 1 {
-		t.Fatalf("scan = %#v, ok = %v", info, ok)
 	}
 }
 

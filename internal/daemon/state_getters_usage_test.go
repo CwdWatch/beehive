@@ -1,23 +1,40 @@
 package daemon
 
 import (
+	"context"
 	"encoding/json"
-	"os"
-	"path/filepath"
 	"reflect"
+	"strings"
 	"testing"
+
+	"github.com/csmoke66/beehive/internal/core"
 )
 
+func seedUsageTranscript(t *testing.T, home, id, records string) {
+	t.Helper()
+	store, err := core.TranscriptsForHome(home)
+	if err != nil {
+		t.Fatal(err)
+	}
+	lines := strings.Split(strings.TrimSpace(records), "\n")
+	if err := store.Create(context.Background(), id, lines[0]); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.Append(context.Background(), id, lines[1:]...); err != nil {
+		t.Fatal(err)
+	}
+}
+
 func TestUsageReadersAgreeOnModelUsageRows(t *testing.T) {
-	path := filepath.Join(t.TempDir(), "usage.jsonl")
+	home := t.TempDir()
+	t.Setenv("BEEHIVE_CODING_AGENT_DIR", home)
+	path := "fixture"
 	const records = `{"type":"session","version":3,"id":"fixture","cwd":"/","timestamp":"t"}
 {"type":"custom","id":"recorded","parentId":null,"timestamp":"t","customType":"model_usage","data":{"provider":"","modelId":"model","usage":{"input":9007199254740993,"output":7,"totalTokens":9007199254741000,"cost":{"total":0.5}}}}
 {"type":"custom","id":"incomplete","parentId":"recorded","timestamp":"t","customType":"model_usage","data":{"usage":{"input":10,"output":5,"totalTokens":15}}}
 {"type":"custom","id":"invalid","parentId":"incomplete","timestamp":"t","customType":"model_usage","data":{"provider":"fixture","modelId":"model","usage":{"input":11,"output":null,"totalTokens":11}}}
 `
-	if err := os.WriteFile(path, []byte(records), 0600); err != nil {
-		t.Fatal(err)
-	}
+	seedUsageTranscript(t, home, path, records)
 	store, err := OpenSessionFile(path)
 	if err != nil {
 		t.Fatal(err)
@@ -38,14 +55,14 @@ func TestUsageReadersAgreeOnModelUsageRows(t *testing.T) {
 }
 
 func TestSavedModelUsageBridgesMissingParent(t *testing.T) {
-	path := filepath.Join(t.TempDir(), "usage.jsonl")
+	home := t.TempDir()
+	t.Setenv("BEEHIVE_CODING_AGENT_DIR", home)
+	path := "fixture"
 	const records = `{"type":"session","version":3,"id":"fixture","cwd":"/","timestamp":"t"}
 {"type":"custom","id":"before","parentId":null,"timestamp":"t","customType":"model_usage","data":{"provider":"faux","modelId":"one","usage":{"input":3,"output":4,"totalTokens":7,"cost":{"total":0.5}}}}
 {"type":"custom","id":"after","parentId":"missing","timestamp":"t","customType":"model_usage","data":{"provider":"faux","modelId":"one","usage":{"input":5,"output":6,"totalTokens":11,"cost":{"total":0.25}}}}
 `
-	if err := os.WriteFile(path, []byte(records), 0o600); err != nil {
-		t.Fatal(err)
-	}
+	seedUsageTranscript(t, home, path, records)
 	totals := readSessionUsage(path)
 	if totals == nil {
 		t.Fatal("could not read saved usage")
