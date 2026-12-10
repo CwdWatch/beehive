@@ -148,7 +148,6 @@ type scanEntry struct {
 	AggregateUsage json.RawMessage `json:"aggregateUsage"`
 }
 
-func (s UsageScan) len() int { return len(s.entries) }
 func (s *UsageScan) foldMessage(id string, role *string, usage *Usage) {
 	if role != nil && *role == "assistant" && usage != nil {
 		s.Set(id, *usage)
