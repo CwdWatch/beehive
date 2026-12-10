@@ -14,8 +14,6 @@ import (
 var subscriptionProviders = [][2]string{{"anthropic", "Anthropic (Claude Pro/Max)"}, {"openai-codex", "ChatGPT Plus/Pro (Codex Subscription)"}}
 var builtInProviderDisplayNames = [][2]string{{"anthropic", "Anthropic"}, {"deepseek", "DeepSeek"}, {"openai", "OpenAI"}, {"openrouter", "OpenRouter"}, {"orcarouter", "OrcaRouter"}}
 
-const anthropicSubscriptionAuthWarning = "Anthropic subscription auth is active. Usage draws from your plan limits, but Beehive identifies as Claude Code and this may violate Anthropic's terms — your account can be restricted or banned. An Anthropic API key avoids the risk. Manage usage at https://claude.ai/settings/usage."
-
 func providerDisplayName(id string) string {
 	for _, row := range builtInProviderDisplayNames {
 		if row[0] == id {
@@ -191,14 +189,4 @@ func ProviderLogout(agentDir string, row web.ProviderRow) ProviderAuthResult {
 		return ProviderAuthResult{Kind: "status", Message: "Logged out of " + row.Name}
 	}
 	return ProviderAuthResult{Kind: "status", Message: fmt.Sprintf("Removed stored API key for %s. Environment variables and models.json config are unchanged.", row.Name)}
-}
-func AnthropicSubscriptionWarning(agentDir string) *string {
-	auth := core.NewFileAuthStorage(agentDir, core.NoOAuth{})
-	if c, ok := auth.GetAll().Credential("anthropic"); ok && c.Type == "oauth" {
-		return new(anthropicSubscriptionAuthWarning)
-	}
-	if key := auth.GetAPIKey("anthropic"); key != nil && strings.HasPrefix(*key, "sk-ant-oat") {
-		return new(anthropicSubscriptionAuthWarning)
-	}
-	return nil
 }

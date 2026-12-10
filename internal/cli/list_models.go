@@ -215,9 +215,3 @@ func formatModelTokenCount(n uint64) string {
 }
 
 // tokenCount is retained for package callers that use the signed catalog representation.
-func tokenCount(n int64) string {
-	if n < 0 {
-		return fmt.Sprint(n)
-	}
-	return formatModelTokenCount(uint64(n))
-}

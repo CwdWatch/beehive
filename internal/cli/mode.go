@@ -97,18 +97,6 @@ func (UnavailableRuntime) Run(o RunOptions) (int, error) {
 	}
 	return 0, MissingSessionEngine
 }
-func ResolveCwd(raw *string) string {
-	if raw != nil {
-		return *raw
-	}
-	return "."
-}
-func SessionDirectory(path *string) string {
-	if path == nil {
-		return ""
-	}
-	return filepath.Clean(*path)
-}
 
 func clonePtr[T any](value *T) *T {
 	if value == nil {
