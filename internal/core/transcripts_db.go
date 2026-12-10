@@ -5,6 +5,8 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
+	"path/filepath"
+	"strings"
 
 	"github.com/csmoke66/beehive/internal/db"
 )
@@ -210,4 +212,24 @@ func (t *Transcripts) List(ctx context.Context, parent *string) ([]SessionRow, e
 func (t *Transcripts) Delete(ctx context.Context, sessionID string) error {
 	_, err := t.d.ExecContext(ctx, `DELETE FROM sessions WHERE id = ?`, sessionID)
 	return err
+}
+
+// TranscriptsForHome opens the transcript store in a Beehive home directory.
+func TranscriptsForHome(home string) (*Transcripts, error) {
+	d, err := db.OpenHome(home)
+	if err != nil {
+		return nil, err
+	}
+	return OpenTranscripts(d), nil
+}
+
+// SessionIDFromRef turns a session reference into a session id: a bare id is
+// returned as is; a legacy path '<dir>/<id>.jsonl' or '<time>_<id>.jsonl'
+// yields <id>.
+func SessionIDFromRef(ref string) string {
+	base := strings.TrimSuffix(filepath.Base(ref), ".jsonl")
+	if i := strings.LastIndex(base, "_"); i >= 0 {
+		base = base[i+1:]
+	}
+	return base
 }
