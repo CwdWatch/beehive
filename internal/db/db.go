@@ -12,7 +12,6 @@ import (
 	"os"
 	"path/filepath"
 	"sort"
-	"strings"
 	"sync"
 	"syscall"
 
@@ -192,9 +191,4 @@ func (d *DB) ImportLegacyAreas(ctx context.Context, home string) ([]string, erro
 // LegacyDir is where an area's imported legacy files are kept.
 func LegacyDir(home, area string) string {
 	return filepath.Join(home, "legacy-files", area)
-}
-
-// Placeholders returns "?, ?, ..." with n markers.
-func Placeholders(n int) string {
-	return strings.TrimSuffix(strings.Repeat("?, ", n), ", ")
 }
