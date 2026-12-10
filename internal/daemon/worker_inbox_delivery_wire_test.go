@@ -2,7 +2,6 @@ package daemon
 
 import (
 	"encoding/json"
-	"path/filepath"
 	"testing"
 
 	"github.com/csmoke66/beehive/internal/core"
@@ -10,8 +9,9 @@ import (
 
 func TestDurableInboxDeliveryIncludesNamedTargetAndMetadata(t *testing.T) {
 	dir := t.TempDir()
+	t.Setenv("BEEHIVE_CODING_AGENT_DIR", dir)
 	store := NewSessionFile(dir, nil, 0)
-	store.Path = filepath.Join(dir, "session.jsonl")
+	store.Path = store.Header.ID
 	store.AppendSessionInfo("receiver")
 	if err := store.Rewrite(); err != nil {
 		t.Fatal(err)
