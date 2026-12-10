@@ -3,6 +3,7 @@ package daemon
 import (
 	"context"
 	"encoding/json"
+	"github.com/csmoke66/beehive/internal/db"
 	"os"
 	"path/filepath"
 	"testing"
@@ -15,11 +16,11 @@ func TestTransportClientPersistentShellCommands(t *testing.T) {
 		t.Fatal(err)
 	}
 	shell := persistentShell{ID: "shell-1", PID: ^uint32(0), StartID: "not-running", Command: "echo hi", StartedAt: time.Now().UTC().Format(time.RFC3339Nano), SessionID: "session-1"}
-	metadata, err := json.Marshal(shell)
+	database, err := db.OpenHome(agentDir)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err = os.WriteFile(persistentShellFile(agentDir, shell.ID, "json"), metadata, 0o600); err != nil {
+	if _, err := database.Exec(`INSERT INTO persistent_shells(id,pid,start_id,command,started_at,session_id) VALUES(?,?,?,?,?,?)`, shell.ID, shell.PID, shell.StartID, shell.Command, shell.StartedAt, shell.SessionID); err != nil {
 		t.Fatal(err)
 	}
 	if err = os.WriteFile(persistentShellFile(agentDir, shell.ID, "out"), []byte("one\ntwo\nthree\n"), 0o600); err != nil {

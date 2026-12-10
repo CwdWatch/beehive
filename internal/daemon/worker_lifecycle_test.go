@@ -3,7 +3,7 @@ package daemon
 import (
 	"context"
 	"encoding/json"
-	"os"
+	"github.com/csmoke66/beehive/internal/core"
 	"path/filepath"
 	"reflect"
 	"sync/atomic"
@@ -250,9 +250,14 @@ func TestHandleCompactionPersistsEntryBeforeIpythonState(t *testing.T) {
 		t.Fatal(err)
 	}
 	dir := t.TempDir()
-	path := filepath.Join(dir, "session.jsonl")
-	header := `{"type":"session","version":3,"id":"session","timestamp":"2026-01-01T00:00:00Z","cwd":"/tmp"}` + "\n"
-	if err := os.WriteFile(path, []byte(header), 0600); err != nil {
+	t.Setenv("BEEHIVE_CODING_AGENT_DIR", dir)
+	path := "session"
+	header := `{"type":"session","version":3,"id":"session","timestamp":"2026-01-01T00:00:00Z","cwd":"/tmp"}`
+	transcripts, err := core.TranscriptsForHome(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := transcripts.Create(context.Background(), path, header); err != nil {
 		t.Fatal(err)
 	}
 	store, err := OpenSessionFile(path)

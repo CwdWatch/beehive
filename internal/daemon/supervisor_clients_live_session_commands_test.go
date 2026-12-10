@@ -3,6 +3,7 @@ package daemon
 import (
 	"context"
 	"encoding/json"
+	"github.com/csmoke66/beehive/internal/db"
 	"path/filepath"
 	"testing"
 	"testing/synctest"
@@ -34,7 +35,10 @@ func TestDisconnectedRetryRetiresPreviousMonitorBeforeRelaunch(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	worker := NewResidentWorker("worker", WorkerDescriptor{WorkerID: "worker", RootActiveSessionID: "worker"}, filepath.Join(dir, "worker.json"))
+	if _, err := db.OpenHome(dir); err != nil {
+		t.Fatal(err)
+	}
+	worker := NewResidentWorker("worker", WorkerDescriptor{WorkerID: "worker", RootActiveSessionID: "worker"}, filepath.Join(DescriptorDir(dir, s.options.SocketPath), "worker.json"))
 	s.registry.Insert(worker)
 	synctest.Test(t, func(t *testing.T) {
 		epoch := worker.monitorGeneration.Claim()

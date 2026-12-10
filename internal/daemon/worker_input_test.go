@@ -1280,10 +1280,10 @@ func TestShutdownRecoveryFailureCanRetryWithoutLosingQueue(t *testing.T) {
 }
 
 func TestWorkerRenamePersistsAndEmitsSessionNameChanges(t *testing.T) {
-	path := filepath.Join(t.TempDir(), "session.jsonl")
-	if err := os.WriteFile(path, []byte(`{"type":"session","id":"s1","timestamp":"2024-01-01T00:00:00Z","cwd":"/tmp"}`+"\n"), 0600); err != nil {
-		t.Fatal(err)
-	}
+	dir := t.TempDir()
+	t.Setenv("BEEHIVE_CODING_AGENT_DIR", dir)
+	path := "s1"
+	seedProjectionTranscript(t, dir, path, `{"type":"session","id":"s1","timestamp":"2024-01-01T00:00:00Z","cwd":"/tmp"}`)
 	store, err := OpenSessionFileWindowed(path)
 	if err != nil {
 		t.Fatal(err)
@@ -1355,15 +1355,15 @@ func TestWorkerGetSessionHeaderAndStats(t *testing.T) {
 }
 
 func TestWorkerSessionStatsWireOrderAndCost(t *testing.T) {
-	path := filepath.Join(t.TempDir(), "stats.jsonl")
+	dir := t.TempDir()
+	t.Setenv("BEEHIVE_CODING_AGENT_DIR", dir)
+	path := "stats-id"
 	data := `{"type":"session","id":"stats-id","timestamp":"t","cwd":"/tmp"}
 {"type":"message","id":"u","timestamp":"t","message":{"role":"user","content":"12345678"}}
 {"type":"message","id":"a","parentId":"u","timestamp":"t","message":{"role":"assistant","content":[{"type":"toolCall","name":"x","arguments":{}}],"usage":{"input":20,"output":3,"cacheRead":5,"cacheWrite":2,"totalTokens":30,"cost":{"total":1.0}}}}
 {"type":"message","id":"tr","parentId":"a","timestamp":"t","message":{"role":"toolResult","content":"ok"}}
 `
-	if err := os.WriteFile(path, []byte(data), 0o600); err != nil {
-		t.Fatal(err)
-	}
+	seedProjectionTranscript(t, dir, path, data)
 	store, err := OpenSessionFile(path)
 	if err != nil {
 		t.Fatal(err)
@@ -1416,7 +1416,8 @@ func TestWorkerGetMessagesSupportsTranscriptPages(t *testing.T) {
 func TestWorkerGetMessagesPagesAcrossHistoryWindow(t *testing.T) {
 	dir := t.TempDir()
 	store := NewSessionFile(dir, nil, 0)
-	store.Path = filepath.Join(dir, "history.jsonl")
+	t.Setenv("BEEHIVE_CODING_AGENT_DIR", dir)
+	store.Path = store.Header.ID
 	const stamp = "2026-01-01T00:00:00.000Z"
 	older := store.AppendMessage(json.RawMessage(`{"role":"user","content":"older"}`), stamp)
 	latest := store.AppendMessage(json.RawMessage(`{"role":"user","content":"latest"}`), stamp)
@@ -1447,12 +1448,12 @@ func TestWorkerGetMessagesPagesAcrossHistoryWindow(t *testing.T) {
 }
 
 func TestWorkerGetMessagesHydrationPreservesClearedLeaf(t *testing.T) {
-	path := filepath.Join(t.TempDir(), "history.jsonl")
+	dir := t.TempDir()
+	t.Setenv("BEEHIVE_CODING_AGENT_DIR", dir)
+	path := "history"
 	data := `{"type":"session","id":"history","timestamp":"t","cwd":"/"}` + "\n" +
 		`{"type":"message","id":"","timestamp":"t","message":{"role":"user","content":"hidden"}}` + "\n"
-	if err := os.WriteFile(path, []byte(data), 0600); err != nil {
-		t.Fatal(err)
-	}
+	seedProjectionTranscript(t, dir, path, data)
 	store, err := OpenSessionFile(path)
 	if err != nil {
 		t.Fatal(err)

@@ -1,20 +1,25 @@
 package daemon
 
 import (
-	"bytes"
+	"context"
 	"encoding/json"
-	"os"
-	"path/filepath"
+	"reflect"
 	"testing"
 	"time"
 
+	"github.com/csmoke66/beehive/internal/core"
 	"github.com/csmoke66/beehive/internal/types"
 )
 
 func TestApplyEditedContextBashExecutionNullExitCodeIsNoop(t *testing.T) {
 	dir := t.TempDir()
+	t.Setenv("BEEHIVE_CODING_AGENT_DIR", dir)
 	store := NewSessionFile(dir, nil, 0)
-	store.Path = filepath.Join(dir, "session.jsonl")
+	store.Path = store.Header.ID
+	transcripts, err := core.TranscriptsForHome(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
 	current, err := json.Marshal(struct {
 		Role string `json:"role"`
 		types.BashExecutionMessage
@@ -25,7 +30,7 @@ func TestApplyEditedContextBashExecutionNullExitCodeIsNoop(t *testing.T) {
 	if _, err := store.PersistEntry("message", map[string]json.RawMessage{"message": current}, "1970-01-01T00:00:00.042Z"); err != nil {
 		t.Fatal(err)
 	}
-	before, err := os.ReadFile(store.Path)
+	before, _, err := transcripts.Lines(context.Background(), store.Path, 0)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -35,11 +40,11 @@ func TestApplyEditedContextBashExecutionNullExitCodeIsNoop(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	after, err := os.ReadFile(store.Path)
+	after, _, err := transcripts.Lines(context.Background(), store.Path, 0)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if changed || rebuilt || !bytes.Equal(before, after) {
-		t.Fatalf("no-op changed=%v rebuilt=%v journal unchanged=%v", changed, rebuilt, bytes.Equal(before, after))
+	if changed || rebuilt || !reflect.DeepEqual(before, after) {
+		t.Fatalf("no-op changed=%v rebuilt=%v journal unchanged=%v", changed, rebuilt, reflect.DeepEqual(before, after))
 	}
 }

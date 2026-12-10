@@ -3,7 +3,6 @@ package daemon
 import (
 	"context"
 	"errors"
-	"os"
 	"strings"
 	"testing"
 	"time"
@@ -13,6 +12,7 @@ import (
 
 func TestGoalWatchdogDoesNotEmitAfterSessionReplacement(t *testing.T) {
 	dir := t.TempDir()
+	t.Setenv("BEEHIVE_CODING_AGENT_DIR", dir)
 	manager := core.Persisted(dir, dir)
 	session := &core.SessionEngine{Session: &core.AgentSession{Session: manager}, GoalDriver: core.NewGoalDriver()}
 	if _, err := session.SeedInitialGoal("finish the task", nil); err != nil {
@@ -62,19 +62,17 @@ func TestGoalWatchdogDoesNotEmitAfterSessionReplacement(t *testing.T) {
 
 func TestGoalWatchdogReportsPersistenceFailure(t *testing.T) {
 	dir := t.TempDir()
+	t.Setenv("BEEHIVE_CODING_AGENT_DIR", dir)
 	manager := core.Persisted(dir, dir)
 	session := &core.SessionEngine{Session: &core.AgentSession{Session: manager}, GoalDriver: core.NewGoalDriver()}
 	if _, err := session.SeedInitialGoal("finish the task", nil); err != nil {
 		t.Fatal(err)
 	}
-	path := manager.SessionFile()
-	if path == "" {
-		t.Fatal("missing persisted session file")
-	}
-	if err := os.Remove(path); err != nil {
+	transcripts, err := core.TranscriptsForHome(dir)
+	if err != nil {
 		t.Fatal(err)
 	}
-	if err := os.Mkdir(path, 0700); err != nil {
+	if _, err := transcripts.Database().Exec(`CREATE TRIGGER fail_goal_write BEFORE INSERT ON session_entries BEGIN SELECT RAISE(FAIL, 'test write failure'); END`); err != nil {
 		t.Fatal(err)
 	}
 	engine := &AgentSessionEngine{goalContinuation: &GoalContinuationGate{}}

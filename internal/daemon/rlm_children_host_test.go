@@ -390,15 +390,14 @@ func TestChildTurnNoticePersistsMarker(t *testing.T) {
 		_, _ = bufio.NewReader(conn).ReadString('\n')
 		fmt.Fprintln(conn, `{"id":"link-1","success":true}`)
 	}()
-	path := filepath.Join(t.TempDir(), "child.jsonl")
-	if err := os.WriteFile(path, nil, 0600); err != nil {
-		t.Fatal(err)
-	}
+	dir := t.TempDir()
+	t.Setenv("BEEHIVE_CODING_AGENT_DIR", dir)
 	engine := &AgentSessionEngine{link: NewSupervisorLink(listener.Addr().String())}
 	worker := NewWorker(WorkerConfig{ActiveSessionID: "child-active"}, engine)
 	child, parent := "child", "parent"
 	worker.Core.RLMChildID, worker.Core.ParentSessionID = &child, &parent
-	worker.Core.Store = &SessionFile{Path: path}
+	worker.Core.Store = NewSessionFile(dir, nil, 0)
+	worker.Core.Store.Path = worker.Core.Store.Header.ID
 	worker.Core.Store.AppendMessage(json.RawMessage(`{"role":"assistant","stopReason":"stop","content":[{"type":"text","text":"answer"}]}`), "")
 	if err := worker.Core.Store.Rewrite(); err != nil {
 		t.Fatal(err)

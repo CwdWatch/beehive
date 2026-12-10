@@ -10,6 +10,7 @@ import (
 
 func TestOwedGoalMintRollsBackOnSessionClose(t *testing.T) {
 	dir := t.TempDir()
+	t.Setenv("BEEHIVE_CODING_AGENT_DIR", dir)
 	manager := core.Persisted(dir, dir)
 	session := &core.SessionEngine{Session: &core.AgentSession{Session: manager}, GoalDriver: core.NewGoalDriver()}
 	if seeded, err := session.SeedInitialGoal("finish the task", nil); err != nil || !seeded {

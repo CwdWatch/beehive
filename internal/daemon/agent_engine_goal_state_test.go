@@ -13,6 +13,7 @@ import (
 // unwired hook, so a goal set with /goal never showed up.
 func TestGoalStateValueReportsTheLiveGoal(t *testing.T) {
 	dir := t.TempDir()
+	t.Setenv("BEEHIVE_CODING_AGENT_DIR", dir)
 	session := &core.SessionEngine{Session: core.NewAgentSession(agent.NewAgent(agent.AgentOptions{}), core.Persisted(dir, dir), nil), GoalDriver: core.NewGoalDriver()}
 	if seeded, err := session.SeedInitialGoal("ship it", nil); err != nil || !seeded {
 		t.Fatalf("seed goal = %v, %v", seeded, err)
@@ -27,6 +28,7 @@ func TestGoalStateValueReportsTheLiveGoal(t *testing.T) {
 
 func TestGoalStateValueDoesNotWaitForEngineLock(t *testing.T) {
 	dir := t.TempDir()
+	t.Setenv("BEEHIVE_CODING_AGENT_DIR", dir)
 	session := &core.SessionEngine{Session: core.NewAgentSession(agent.NewAgent(agent.AgentOptions{}), core.Persisted(dir, dir), nil), GoalDriver: core.NewGoalDriver()}
 	if _, err := session.GoalDriver.Start(session.Session.Session, "work", nil); err != nil {
 		t.Fatal(err)

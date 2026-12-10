@@ -1,6 +1,8 @@
 package daemon
 
 import (
+	"context"
+	"github.com/csmoke66/beehive/internal/core"
 	"os"
 	"path/filepath"
 	"strings"
@@ -9,12 +11,21 @@ import (
 
 func TestWindowedJSONLExportEmptyIDAncestry(t *testing.T) {
 	dir := t.TempDir()
-	source := filepath.Join(dir, "source.jsonl")
+	t.Setenv("BEEHIVE_CODING_AGENT_DIR", dir)
+	source := "s"
 	data := `{"type":"session","version":3,"id":"s","timestamp":"2026-01-01T00:00:00.000Z","cwd":"/"}` + "\n" +
 		`{"type":"message","id":"root","parentId":null,"timestamp":"t","message":{"role":"user","content":"root"}}` + "\n" +
 		`{"type":"message","id":"","parentId":"root","timestamp":"t","message":{"role":"assistant","content":"empty"}}` + "\n" +
 		`{"type":"message","id":"tail","parentId":"","timestamp":"t","message":{"role":"user","content":"tail"}}` + "\n"
-	if err := os.WriteFile(source, []byte(data), 0600); err != nil {
+	transcripts, err := core.TranscriptsForHome(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	rows := strings.Split(strings.TrimSpace(data), "\n")
+	if err := transcripts.Create(context.Background(), source, rows[0]); err != nil {
+		t.Fatal(err)
+	}
+	if err := transcripts.Append(context.Background(), source, rows[1:]...); err != nil {
 		t.Fatal(err)
 	}
 	store, err := OpenSessionFile(source)

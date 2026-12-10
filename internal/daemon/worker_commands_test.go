@@ -51,7 +51,9 @@ func TestWorkerSteeringProbeDoesNotWaitForSessionLoop(t *testing.T) {
 }
 
 func TestWorkerPromptSegmentEditUpdatesLiveAndPersistedPrompt(t *testing.T) {
-	artifacts := t.TempDir()
+	home := t.TempDir()
+	t.Setenv("BEEHIVE_CODING_AGENT_DIR", home)
+	artifacts := filepath.Join(home, "session-artifacts", "session")
 	base := "base prompt"
 	segments, err := core.OpenSessionPrompt(core.SystemPromptBreakdown{Assembled: base}, artifacts)
 	if err != nil {
