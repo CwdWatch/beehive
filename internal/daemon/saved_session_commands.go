@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"syscall"
 
 	"github.com/csmoke66/beehive/internal/core"
 )
@@ -68,7 +69,7 @@ func DeleteSessionFileAfterRemoved(path string, afterRemoved func(string)) Saved
 	id := core.SessionIDFromRef(path)
 	if _, err := transcripts.Header(context.Background(), id); err != nil {
 		if errors.Is(err, core.ErrNoTranscript) {
-			err = &os.PathError{Op: "remove", Path: path, Err: os.ErrNotExist}
+			err = &os.PathError{Op: "remove", Path: path, Err: syscall.ENOENT}
 		}
 		return SavedDeleteResult{Error: err.Error()}
 	}

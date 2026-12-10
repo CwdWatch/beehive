@@ -104,4 +104,8 @@ func TestWorkerDeleteSavedSessionProtectsActiveAndDeletesSavedFile(t *testing.T)
 	if _, err := transcripts.Header(context.Background(), "saved"); err != core.ErrNoTranscript {
 		t.Fatalf("saved transcript still exists: %v", err)
 	}
+	missing := DeleteSessionFile(savedPath)
+	if missing.OK || missing.Error != "remove saved: no such file or directory" {
+		t.Fatalf("delete missing session = %#v", missing)
+	}
 }
