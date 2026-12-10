@@ -1072,12 +1072,14 @@ func (s *SessionFile) SetWindowView(window SessionWindowView) {
 		}
 	}
 	sessionWindowViews.Store(s, window)
+	s.publishStoreState()
 }
 
 // ClearWindowView removes window metadata after the store is fully hydrated.
 func (s *SessionFile) ClearWindowView() {
 	sessionWindowViews.Delete(s)
 	anthropicWarningViews.Delete(s)
+	s.publishStoreState()
 }
 func (s *SessionFile) windowView() (SessionWindowView, bool) {
 	value, ok := sessionWindowViews.Load(s)

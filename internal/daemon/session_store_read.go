@@ -177,6 +177,7 @@ func OpenSessionFile(path string) (*SessionFile, error) {
 		return nil, fmt.Errorf("empty session file %s", path)
 	}
 	foldChildUsageAttributions(store.Entries)
+	store.publishStoreState()
 	return store, nil
 }
 
@@ -198,7 +199,7 @@ func NewSessionFile(cwd string, parentSession *string, rlmDepth uint32) *Session
 	now := NowISO()
 	version := uint32(3)
 	depth := uint64(rlmDepth)
-	return &SessionFile{
+	store := &SessionFile{
 		Header: SessionHeader{
 			Version:       &version,
 			ID:            newSessionID(),
@@ -209,4 +210,6 @@ func NewSessionFile(cwd string, parentSession *string, rlmDepth uint32) *Session
 		},
 		byID: make(map[string]int),
 	}
+	store.publishStoreState()
+	return store
 }

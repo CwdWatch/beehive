@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"strings"
+	"sync/atomic"
 
 	"github.com/csmoke66/beehive/internal/core"
 	"github.com/csmoke66/beehive/internal/types"
@@ -213,6 +214,7 @@ func (e *SessionStoreEntry) UnmarshalJSON(data []byte) error {
 
 // SessionFile is an append-only session history loaded from a JSONL file.
 type SessionFile struct {
+	published          atomic.Pointer[sessionFileSnapshot]
 	Path               string
 	Header             SessionHeader
 	Entries            []SessionStoreEntry

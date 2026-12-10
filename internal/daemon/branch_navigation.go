@@ -167,11 +167,11 @@ func PrepareSessionFork(source *SessionFile, entryID, position, sessionDir strin
 	}
 	if leaf != nil {
 		if store.Path == "" {
-			forked := *store
+			forked := cloneSessionFile(store)
 			if err := forked.ReplaceWithBranch(leaf); err != nil {
 				return nil, nil, err
 			}
-			return &forked, selectedText, nil
+			return forked, selectedText, nil
 		}
 		if sessionDir == "" {
 			sessionDir = filepath.Dir(store.Path)

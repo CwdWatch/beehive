@@ -292,6 +292,7 @@ func (w *Worker) HandleCreate(ctx context.Context, payload json.RawMessage) Daem
 			}
 		}
 	}
+	store.publishStoreState()
 	autoCompaction := true
 	var restoredScopedModels json.RawMessage
 	if opened {

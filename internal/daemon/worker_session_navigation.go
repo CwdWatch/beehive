@@ -340,11 +340,11 @@ func (w *Worker) HandleExportHTML(ctx context.Context, payload json.RawMessage) 
 	_ = json.Unmarshal(payload, &request)
 	w.lockCore()
 	store := w.Core.Store
-	var snapshot SessionFile
+	var snapshot *SessionFile
 	var leaf *string
 	var windowed bool
 	if store != nil {
-		snapshot = *store
+		snapshot = cloneSessionFile(store)
 		leaf = store.ActiveLeafID()
 		var window SessionWindowView
 		window, windowed = store.windowView()
@@ -383,7 +383,7 @@ func (w *Worker) HandleExportHTML(ctx context.Context, payload json.RawMessage) 
 			systemPrompt = session.TryEditedSystemPrompt()
 		}
 	}
-	path, err := exportHTMLSnapshot(&snapshot, leaf, systemPrompt, tools, rendered, request.OutputPath)
+	path, err := exportHTMLSnapshot(snapshot, leaf, systemPrompt, tools, rendered, request.OutputPath)
 	if err != nil {
 		return responseFailure(nil, command, err.Error(), nil)
 	}
@@ -459,14 +459,14 @@ func (w *Worker) HandleGetContextTree() DaemonResponse {
 	var store *SessionFile
 	var windowed bool
 	if resident := w.Core.Store; resident != nil {
-		snapshot := *resident
+		snapshot := cloneSessionFile(resident)
 		snapshot.Entries = append([]SessionStoreEntry(nil), resident.Entries...)
 		snapshot.byID = make(map[string]int, len(resident.byID))
 		for id, index := range resident.byID {
 			snapshot.byID[id] = index
 		}
 		_, windowed = resident.windowView()
-		store = &snapshot
+		store = snapshot
 	}
 	w.unlockCore()
 	if store != nil {

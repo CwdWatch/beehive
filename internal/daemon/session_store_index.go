@@ -16,6 +16,7 @@ func (s *SessionFile) AppendEntry(kind string, fields map[string]json.RawMessage
 	e := SessionStoreEntry{Type: kind, ID: id, ParentID: parent, Timestamp: timestamp, Fields: fields}
 	s.appendIndexedEntry(e)
 	s.LeafID = id
+	s.publishStoreAppend(e)
 	return id
 }
 

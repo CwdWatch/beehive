@@ -136,6 +136,7 @@ func (s *SessionFile) persistEntryOrdered(kind string, fields map[string]json.Ra
 	if s.Path == "" {
 		s.appendIndexedEntry(e)
 		s.LeafID = id
+		s.publishStoreAppend(e)
 		return id, nil
 	}
 	if err := os.MkdirAll(filepath.Dir(s.Path), 0700); err != nil {
@@ -185,12 +186,17 @@ func (s *SessionFile) persistEntryOrdered(kind string, fields map[string]json.Ra
 	}
 	s.appendIndexedEntry(e)
 	s.LeafID = id
+	s.publishStoreAppend(e)
 	return id, nil
 }
 
 // Rewrite atomically writes a complete session. A window omits older rows.
 func (s *SessionFile) Rewrite() error {
-	return s.rewriteWithEntry(nil)
+	if err := s.rewriteWithEntry(nil); err != nil {
+		return err
+	}
+	s.publishStoreState()
+	return nil
 }
 
 func (s *SessionFile) rewriteWithEntry(extra *SessionStoreEntry) error {
