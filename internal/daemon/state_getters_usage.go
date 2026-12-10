@@ -45,7 +45,6 @@ type usageModelBucket struct {
 	OwnUsage Usage  `json:"ownUsage"`
 }
 
-func emptyFoldUsage() Usage { return Usage{} }
 func addFoldUsage(a *Usage, b Usage) {
 	a.Input = saturatingAdd(a.Input, b.Input)
 	a.Output = saturatingAdd(a.Output, b.Output)

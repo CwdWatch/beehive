@@ -14,6 +14,10 @@ import (
 	"github.com/csmoke66/beehive/internal/types"
 )
 
+func (e *AgentSessionEngine) admitGoalContinuation(ctx context.Context, trigger core.ContinuationTrigger, blockers core.GoalContinuationBlockers) (bool, error) {
+	return e.admitGoalContinuationWith(ctx, trigger, blockers, e.captureGoalAdmission())
+}
+
 func TestProgressNotesDoNotWaitForSessionBuildLock(t *testing.T) {
 	t.Setenv("BEEHIVE_CODING_AGENT_DIR", t.TempDir())
 	notes := &core.RlmProgressNotes{}

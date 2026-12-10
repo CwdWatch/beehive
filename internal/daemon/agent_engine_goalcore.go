@@ -295,10 +295,6 @@ func (e *AgentSessionEngine) mintGoalContinuation(ctx context.Context, trigger c
 	}, nil
 }
 
-func (e *AgentSessionEngine) admitGoalContinuation(ctx context.Context, trigger core.ContinuationTrigger, blockers core.GoalContinuationBlockers) (bool, error) {
-	return e.admitGoalContinuationWith(ctx, trigger, blockers, e.captureGoalAdmission())
-}
-
 func (e *AgentSessionEngine) admitGoalContinuationWith(ctx context.Context, trigger core.ContinuationTrigger, blockers core.GoalContinuationBlockers, admission *goalAdmissionSnapshot) (bool, error) {
 	if admission.valid != nil {
 		if err := admission.valid(); err != nil {

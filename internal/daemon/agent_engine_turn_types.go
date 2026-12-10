@@ -1,8 +1,6 @@
 package daemon
 
 import (
-	"time"
-
 	"github.com/csmoke66/beehive/internal/agent"
 	"github.com/csmoke66/beehive/internal/core"
 )
@@ -104,16 +102,6 @@ func DropTrailingAssistant(loop *agent.Agent) {
 		return
 	}
 	loop.SetMessages(messages[:len(messages)-1])
-}
-
-// AbortedAssistantMessage synthesizes the aborted turn result used by retry classification.
-func AbortedAssistantMessage(model agent.Model) agent.AssistantMessage {
-	return agent.AssistantMessage{
-		Content: []agent.AssistantContent{{Type: "text", Text: &agent.TextContent{Text: ""}}},
-		API:     model.API, Provider: model.Provider, Model: model.ID,
-		Usage: agent.ZeroUsage(), StopReason: agent.StopReasonAborted,
-		Timestamp: time.Now().UnixMilli(),
-	}
 }
 
 // RetryEventToEngineEvent converts core retry events to the engine's wire envelope.
