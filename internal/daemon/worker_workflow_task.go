@@ -95,12 +95,11 @@ func workflowMemoryRewrite(output json.RawMessage, field string, apply func(json
 
 // enqueueWorkflowContinuation inserts the continuation into the correct lane.
 // Priority insertion preserves FIFO order among equal-priority work.
-func enqueueWorkflowContinuation(core *SessionCore, runID string) {
-	item := workflowContinuation(runID, core.Busy)
-	if core.Busy {
-		core.setQueue(LaneFollowUp, EnqueuePriority(core.followUpItems(), item))
+func enqueueWorkflowContinuation(session *SessionCore, lane Lane, item QueuedItem) {
+	if lane == LaneFollowUp {
+		session.setQueue(LaneFollowUp, EnqueuePriority(session.followUpItems(), item))
 	} else {
-		core.setQueue(LaneSteering, EnqueuePriority(core.steeringItems(), item))
+		session.setQueue(LaneSteering, EnqueuePriority(session.steeringItems(), item))
 	}
 }
 
@@ -335,6 +334,7 @@ func (t workflowTask) complete(value any, runErr error) {
 	defer w.replacementGate.Unlock()
 	loop, release := w.acquireSessionLoop()
 	defer release()
+	admissionGeneration := w.replacementGeneration.Load()
 	var output json.RawMessage
 	if runErr == nil {
 		output, runErr = json.Marshal(value)
@@ -404,9 +404,45 @@ func (t workflowTask) complete(value any, runErr error) {
 			runErr = fmt.Errorf("rebuild context after rewrite: %w", err)
 		}
 	}
+	var item QueuedItem
+	var lane Lane
+	var admittedMailbox *core.Mailbox
+	duplicate := false
+	if t.continueTurn && runErr == nil {
+		var busy bool
+		if err := loop.Do(context.Background(), func(session *SessionCore) error {
+			if !valid(session) {
+				return errors.New("target session changed or closed while workflow was running")
+			}
+			busy = session.Busy
+			return nil
+		}); err != nil {
+			t.runs.Fail(t.runID, err.Error())
+			return
+		}
+		item = workflowContinuation(t.runID, busy)
+		item.InputID = "workflow:" + t.runID
+		lane = LaneSteering
+		if busy {
+			lane = LaneFollowUp
+		}
+		w.recoveryMu.Lock()
+		if w.replacement.Load() != nil || w.replacementGeneration.Load() != admissionGeneration {
+			runErr = errEngineSessionReplaced
+		} else if w.mailbox != nil {
+			duplicate, runErr = w.acceptQueueInputLocked(&item, lane)
+			if runErr != nil {
+				runErr = fmt.Errorf("persist workflow continuation: %w", runErr)
+			}
+			if runErr == nil && !duplicate {
+				admittedMailbox = w.mailbox
+			}
+		}
+		w.recoveryMu.Unlock()
+	}
 	queued := false
-	if err := loop.Do(context.Background(), func(session *SessionCore) error {
-		if !valid(session) {
+	commitErr := loop.Do(context.Background(), func(session *SessionCore) error {
+		if !valid(session) || w.replacementGeneration.Load() != admissionGeneration {
 			return errors.New("target session changed or closed while workflow was running")
 		}
 		description = describeWorkflowResult(t.name, output, runErr, t.contextField, memoryBackup)
@@ -437,14 +473,23 @@ func (t workflowTask) complete(value any, runErr error) {
 			close(w.stateChanged)
 			w.stateChanged = make(chan struct{})
 		}
-		queued = t.continueTurn && runErr == nil
+		queued = t.continueTurn && runErr == nil && !duplicate
 		if queued {
 			session.QueuedInputSuspended = false
-			enqueueWorkflowContinuation(session, t.runID)
+			enqueueWorkflowContinuation(session, lane, item)
 		}
 		return nil
-	}); err != nil {
-		t.runs.Fail(t.runID, err.Error())
+	})
+	if admittedMailbox != nil && (commitErr != nil || !queued) {
+		w.recoveryMu.Lock()
+		withdrawErr := admittedMailbox.Withdraw(item.InputID)
+		w.recoveryMu.Unlock()
+		if withdrawErr != nil {
+			commitErr = errors.Join(commitErr, fmt.Errorf("withdraw workflow continuation: %w", withdrawErr))
+		}
+	}
+	if commitErr != nil {
+		t.runs.Fail(t.runID, commitErr.Error())
 		return
 	}
 	if queued {

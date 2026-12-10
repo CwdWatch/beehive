@@ -75,12 +75,12 @@ func TestWorkflowMemoryRewriteRequiresAndAppliesOutputField(t *testing.T) {
 func TestEnqueueWorkflowContinuationUsesBusyLane(t *testing.T) {
 	core := NewSessionCore("session")
 	core.Busy = true
-	enqueueWorkflowContinuation(core, "run")
+	enqueueWorkflowContinuation(core, LaneFollowUp, workflowContinuation("run", true))
 	if len(core.steeringItems()) != 0 || len(core.followUpItems()) != 1 || core.followUpItems()[0].Policy != TurnQueued || !core.followUpItems()[0].QueueVisible {
 		t.Fatalf("core=%+v", core)
 	}
 	core.Busy = false
-	enqueueWorkflowContinuation(core, "idle")
+	enqueueWorkflowContinuation(core, LaneSteering, workflowContinuation("idle", false))
 	if len(core.steeringItems()) != 1 || core.steeringItems()[0].Policy != TurnDirect || core.steeringItems()[0].QueueVisible {
 		t.Fatalf("core=%+v", core)
 	}
@@ -320,6 +320,57 @@ func TestWorkflowResultPersistenceFailureDoesNotContinue(t *testing.T) {
 	snapshot := worker.coreSnapshot()
 	if snapshot.Compacting || snapshot.SteeringCount != 0 || snapshot.FollowUpCount != 0 {
 		t.Fatalf("failed result left work queued: %+v", snapshot)
+	}
+}
+
+func TestWorkflowContinuationMailboxFailureAndRetry(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		fail bool
+	}{{"mailbox failure", true}, {"retry", false}} {
+		t.Run(tc.name, func(t *testing.T) {
+			dir := t.TempDir()
+			worker := NewWorker(WorkerConfig{ActiveSessionID: "session"}, nil)
+			mailbox, err := core.OpenMailbox(filepath.Join(dir, "mailbox"))
+			if err != nil {
+				t.Fatal(err)
+			}
+			if tc.fail {
+				if err := mailbox.Close(); err != nil {
+					t.Fatal(err)
+				}
+			} else {
+				defer mailbox.Close()
+			}
+			worker.lockCore()
+			worker.Core.Generation = "session"
+			worker.Core.Store = NewSessionFile(dir, nil, 0)
+			worker.unlockCore()
+			worker.mailbox = mailbox
+			registry := NewWorkflowRunRegistry()
+			id, _ := registry.Begin("session", "result", json.RawMessage(`{}`))
+			task := workflowTask{w: worker, runs: registry, session: "session", runID: id, name: "result", continueTurn: true}
+			task.complete(map[string]any{"ok": true}, nil)
+			if !tc.fail {
+				task.complete(map[string]any{"ok": true}, nil)
+			}
+			status, _ := registry.Status(id)
+			var result struct {
+				State string `json:"state"`
+				Error string `json:"error"`
+			}
+			if err := json.Unmarshal(status, &result); err != nil {
+				t.Fatal(err)
+			}
+			snapshot := worker.coreSnapshot()
+			if tc.fail {
+				if result.State != "failed" || !strings.Contains(result.Error, "persist workflow continuation") || snapshot.SteeringCount+snapshot.FollowUpCount != 0 {
+					t.Fatalf("failed admission: status=%s queue=%d/%d", status, snapshot.SteeringCount, snapshot.FollowUpCount)
+				}
+			} else if result.State != "completed" || snapshot.SteeringCount+snapshot.FollowUpCount != 1 || len(mailbox.Pending()) != 1 {
+				t.Fatalf("duplicate retry: status=%s queue=%d/%d pending=%+v", status, snapshot.SteeringCount, snapshot.FollowUpCount, mailbox.Pending())
+			}
+		})
 	}
 }
 

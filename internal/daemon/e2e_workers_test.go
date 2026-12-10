@@ -348,6 +348,9 @@ print("PYGOAL" + "SUCCESS")
 			return
 		}
 		text := "fixture reply"
+		if strings.Contains(string(body), "WORKFLOW_RECOVERY_CHILD") {
+			text = `{"ok":"yes"}`
+		}
 		if strings.Contains(string(body), "CHILD_PROMPT_FIXTURE") && !strings.Contains(string(body), "SPAWN_FIXTURE_CHILD") {
 			text = "CHILD_FINISHED_TEXT"
 		}
@@ -839,6 +842,77 @@ print("PYGOAL" + "SUCCESS")
 		}
 	})
 	f.t = t
+	run("mailbox-recovery", "workflow continuation survives worker kill", func(t *testing.T) {
+		definition := core.Workflow{Version: 1, Model: "openai/text", Prompt: "WORKFLOW_RECOVERY_CHILD", InputFields: core.Fields{}, OutputFields: core.Fields{"ok": {Kind: core.FieldString, Required: true}}}
+		if err := core.CreateWorkflow(dir, "workflow-recovery", definition); err != nil {
+			t.Fatal(err)
+		}
+		f.t = t
+		session := create("workflow-mailbox", nil)
+		active, path := id(session), session["sessionFile"].(string)
+		f.command(map[string]any{"type": "acquire_session_input_pause", "activeSessionId": active, "leaseKey": "workflow-mailbox"})
+		response := f.command(map[string]any{"type": "run_workflow", "activeSessionId": active, "name": "workflow-recovery", "input": map[string]any{}, "continueTurn": true})
+		runID := response["data"].(map[string]any)["runId"].(string)
+		deadline := time.NewTimer(30 * time.Second)
+		defer deadline.Stop()
+		for {
+			select {
+			case <-deadline.C:
+				t.Fatal("workflow did not complete")
+			default:
+			}
+			status := f.command(map[string]any{"type": "get_workflow_run", "activeSessionId": active, "runId": runID})["data"].(map[string]any)
+			if status["state"] == "failed" {
+				t.Fatalf("workflow failed: %+v", status)
+			}
+			if status["state"] == "completed" {
+				break
+			}
+		}
+		mailbox, err := core.OpenMailbox(path + ".mailbox")
+		if err != nil {
+			t.Fatal(err)
+		}
+		pending := mailbox.Pending()
+		if len(pending) != 1 || pending[0].ID != "workflow:"+runID || pending[0].Kind != "queue" {
+			t.Fatalf("workflow continuation not durable: %+v", pending)
+		}
+		if err := mailbox.Close(); err != nil {
+			t.Fatal(err)
+		}
+		worker, err := supervisor.registry.Resolve(active)
+		if err != nil {
+			t.Fatal(err)
+		}
+		descriptor := worker.DescriptorSnapshot()
+		if err := syscall.Kill(int(descriptor.PID), syscall.SIGKILL); err != nil {
+			t.Fatal(err)
+		}
+		restartAfterPrepared(t, stop, func(*Supervisor) {
+			if err := os.Remove(descriptor.RecoveryJournalPath); err != nil && !os.IsNotExist(err) {
+				t.Fatal(err)
+			}
+		})
+		session = reopen(path)
+		active = id(session)
+		if nextRequestWith(t, requests, "Continue from the updated self.session state") == "" {
+			t.Fatal("workflow continuation did not reach the model")
+		}
+		f.command(map[string]any{"type": "prompt_and_wait", "activeSessionId": active, "message": "WORKFLOW_RECOVERY_BARRIER"})
+		saved, err := OpenSessionFile(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		count := 0
+		for _, message := range saved.UserMessagesForForking() {
+			if strings.Contains(string(message), "Continue from the updated self.session state") {
+				count++
+			}
+		}
+		if count != 1 {
+			t.Fatalf("workflow continuation delivered %d times", count)
+		}
+	})
 	run("mailbox-recovery", "goal continuation survives worker kill", func(t *testing.T) {
 		f.t = t
 		defer releaseGoalMailbox.Do(func() { close(goalMailboxRelease) })
