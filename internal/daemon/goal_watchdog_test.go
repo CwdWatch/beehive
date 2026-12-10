@@ -44,9 +44,9 @@ func TestGoalWatchdogDoesNotEmitAfterSessionReplacement(t *testing.T) {
 		t.Fatal("watchdog did not start admission")
 	}
 	replacement := NewSessionFile(t.TempDir(), nil, 0)
-	worker.lockCore()
-	worker.Core.Store, worker.Core.Generation = replacement, "new"
-	worker.unlockCore()
+	worker.mutateCoreForTest(t, func(core *SessionCore) {
+		core.Store, core.Generation = replacement, "new"
+	})
 	close(release)
 	<-returned
 	cancel()

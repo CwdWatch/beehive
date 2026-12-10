@@ -232,9 +232,9 @@ func TestWorkerReplacementRetainsConfiguredChildScript(t *testing.T) {
 	if result := worker.HandleCreate(t.Context(), payload); !result.Success {
 		t.Fatal(responseError(result))
 	}
-	worker.lockCore()
-	worker.Core.Store = NewSessionFile(dir, nil, 0)
-	worker.unlockCore()
+	worker.mutateCoreForTest(t, func(core *SessionCore) {
+		core.Store = NewSessionFile(dir, nil, 0)
+	})
 	if err := worker.RefreshReplacedSessionState(t.Context()); err != nil {
 		t.Fatal(err)
 	}
@@ -468,7 +468,7 @@ func TestCreateCommitsCoreOnSessionLoop(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
 	loopCtx, stopLoop := context.WithCancel(context.Background())
-	loop := newGuardedSessionLoop(loopCtx, w.Core, func(fn func()) { fn(); w.publishLocked() })
+	loop := newSessionLoopWithPublisher(loopCtx, w.Core, w.publishCore)
 	w.sessionMu.Lock()
 	w.sessionLoop, w.sessionCancel = loop, stopLoop
 	w.sessionMu.Unlock()
@@ -519,9 +519,9 @@ func TestCreateCommitsCoreOnSessionLoop(t *testing.T) {
 func TestCreateRejectsShutdownBeforeCommit(t *testing.T) {
 	dir := t.TempDir()
 	w := NewWorker(WorkerConfig{AgentDir: dir, ActiveSessionID: "create"}, reopenFixtureEngine{})
-	w.lockCore()
-	w.Core.ShutdownRequested = true
-	w.unlockCore()
+	w.mutateCoreForTest(t, func(core *SessionCore) {
+		core.ShutdownRequested = true
+	})
 	payload, err := json.Marshal(map[string]any{"cwd": dir, "noSession": true})
 	if err != nil {
 		t.Fatal(err)

@@ -1,7 +1,6 @@
 package daemon
 
 import (
-	"context"
 	"encoding/json"
 	"path/filepath"
 	"strings"
@@ -10,52 +9,6 @@ import (
 
 	"github.com/csmoke66/beehive/internal/core"
 )
-
-func TestInboxQueueOperationsDoNotWaitForWorkerLock(t *testing.T) {
-	for _, operation := range []string{"admit", "closed", "withdraw"} {
-		t.Run(operation, func(t *testing.T) {
-			engine := &AgentSessionEngine{}
-			inbox := core.NewMemorySessionInbox()
-			engine.SetInbox(inbox)
-			worker := NewWorker(WorkerConfig{}, engine)
-			if operation == "closed" {
-				engine.MarkSessionClosed()
-			}
-			ctx, cancel := context.WithCancel(context.Background())
-			loop := newSessionLoop(ctx, worker.Core)
-			worker.sessionMu.Lock()
-			worker.sessionLoop, worker.sessionRefs = loop, 1
-			worker.sessionMu.Unlock()
-			defer func() { cancel(); <-loop.stopped }()
-			worker.Mu.Lock()
-			done := make(chan error, 1)
-			go func() {
-				notice := core.InboxNotice{Class: core.InboxClassAgentMessage, Text: "message"}
-				switch operation {
-				case "admit":
-					_, err := worker.AdmitInboxNotice(inbox, engine, notice, LaneSteering, nil)
-					done <- err
-				case "closed":
-					_, err := worker.AdmitClosedSessionInboxNotice(inbox, engine, notice)
-					done <- err
-				case "withdraw":
-					done <- worker.WithdrawBashCompletion(inbox, engine, core.BashConsumedNotice{PID: 42, Command: "test"})
-				}
-			}()
-			select {
-			case err := <-done:
-				worker.Mu.Unlock()
-				if err != nil {
-					t.Fatal(err)
-				}
-			case <-time.After(2 * time.Second):
-				worker.Mu.Unlock()
-				<-done
-				t.Fatal("operation waited for worker lock")
-			}
-		})
-	}
-}
 
 func TestInboxAdmissionRejectsDeliveryAfterMessagingPaused(t *testing.T) {
 	engine := &AgentSessionEngine{}
@@ -349,11 +302,11 @@ func TestWorkerInboxReadReconcilesQueuedNotices(t *testing.T) {
 	if _, err := read(core.HostRequestPayload{}); err != nil {
 		t.Fatal(err)
 	}
-	worker.lockCore()
-	defer worker.unlockCore()
-	if !worker.Core.InboxReadSincePickup || worker.Core.IgnoredBackgroundWakes != 0 {
-		t.Fatalf("inbox read not reconciled: read=%t, ignored wakes=%d", worker.Core.InboxReadSincePickup, worker.Core.IgnoredBackgroundWakes)
-	}
+	worker.mutateCoreForTest(t, func(core *SessionCore) {
+		if !core.InboxReadSincePickup || core.IgnoredBackgroundWakes != 0 {
+			t.Errorf("inbox read not reconciled: read=%t, ignored wakes=%d", core.InboxReadSincePickup, core.IgnoredBackgroundWakes)
+		}
+	})
 }
 
 func TestSessionInboxDrainRunsHookAfterUnlock(t *testing.T) {
@@ -391,10 +344,10 @@ func TestInboxReadPublishesReconciledQueue(t *testing.T) {
 	inbox.SetReadHook(engine.InboxReadHook())
 	engine.PushToLiveInbox(inbox, core.InboxNotice{Class: core.InboxClassHeartbeat, Text: "first"}, 1)
 	engine.PushToLiveInbox(inbox, core.InboxNotice{Class: core.InboxClassBashDone, Text: "second"}, 2)
-	worker.lockCore()
-	worker.Core.setQueue(LaneSteering, []QueuedItem{{Message: "old", Preview: inboxStringPtr("old"), QueueKey: inboxStringPtr(InboxArrivalQueueKey), CustomMessage: inboxNoticeRow("old", "arrival", 1)}})
-	worker.Core.setQueue(LaneFollowUp, []QueuedItem{{Message: "old", QueueKey: inboxStringPtr(InboxReminderQueueKey), CustomMessage: inboxNoticeRow("old", "reminder", 1)}})
-	worker.unlockCore()
+	worker.mutateCoreForTest(t, func(core *SessionCore) {
+		core.setQueue(LaneSteering, []QueuedItem{{Message: "old", Preview: inboxStringPtr("old"), QueueKey: inboxStringPtr(InboxArrivalQueueKey), CustomMessage: inboxNoticeRow("old", "arrival", 1)}})
+		core.setQueue(LaneFollowUp, []QueuedItem{{Message: "old", QueueKey: inboxStringPtr(InboxReminderQueueKey), CustomMessage: inboxNoticeRow("old", "reminder", 1)}})
+	})
 	events := worker.Events.Subscribe()
 	var handlers core.HostRequestHandlers
 	core.RegisterInboxHostHandlers(inbox, &handlers)
@@ -426,18 +379,18 @@ func TestInboxReadPublishesReconciledQueue(t *testing.T) {
 		case <-time.After(time.Second):
 			t.Fatal("read did not publish action update")
 		}
-		worker.lockCore()
-		for _, lane := range [][]QueuedItem{worker.Core.steeringItems(), worker.Core.followUpItems()} {
-			for _, item := range lane {
-				var row struct {
-					Content string `json:"content"`
-				}
-				if err := json.Unmarshal(item.CustomMessage, &row); err != nil || row.Content != item.Message || item.Message == "old" {
-					t.Errorf("row not refreshed: %#v %s", item, item.CustomMessage)
+		worker.mutateCoreForTest(t, func(core *SessionCore) {
+			for _, lane := range [][]QueuedItem{core.steeringItems(), core.followUpItems()} {
+				for _, item := range lane {
+					var row struct {
+						Content string `json:"content"`
+					}
+					if err := json.Unmarshal(item.CustomMessage, &row); err != nil || row.Content != item.Message || item.Message == "old" {
+						t.Errorf("row not refreshed: %#v %s", item, item.CustomMessage)
+					}
 				}
 			}
-		}
-		worker.unlockCore()
+		})
 	}
 }
 

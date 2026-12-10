@@ -11,14 +11,14 @@ import (
 	"github.com/csmoke66/beehive/internal/core"
 )
 
-func TestGoalAdmissionProbeDoesNotWaitForCoreLock(t *testing.T) {
+func TestGoalAdmissionProbeDoesNotWaitForSessionLoop(t *testing.T) {
 	worker := NewWorker(WorkerConfig{}, nil)
-	worker.lockCore()
-	worker.Core.setQueue(LaneSteering, []QueuedItem{{Message: "queued"}})
-	worker.unlockCore()
+	worker.mutateCoreForTest(t, func(core *SessionCore) {
+		core.setQueue(LaneSteering, []QueuedItem{{Message: "queued"}})
+	})
 	probe := worker.workerEngineWiring(nil).GoalAdmissionProbe
 	done := make(chan bool, 1)
-	worker.Mu.Lock()
+	release := worker.holdSessionLoopForTest(t)
 	go func() { done <- probe() }()
 	var early, got bool
 	select {
@@ -26,10 +26,10 @@ func TestGoalAdmissionProbeDoesNotWaitForCoreLock(t *testing.T) {
 		early = true
 	case <-time.After(2 * time.Second):
 	}
-	worker.Mu.Unlock()
+	release()
 	if !early {
 		<-done
-		t.Fatal("goal probe waited for core lock")
+		t.Fatal("goal probe waited for session loop")
 	}
 	if !got {
 		t.Fatal("goal probe missed queued work")
@@ -75,9 +75,9 @@ func TestOldModelUsageCannotWriteNoSessionReplacement(t *testing.T) {
 	worker := NewWorker(WorkerConfig{}, nil)
 	callback := worker.workerEngineWiring(nil).PersistModelUsage
 	replacement := NewSessionFile(t.TempDir(), nil, 0)
-	worker.lockCore()
-	worker.Core.Store = replacement
-	worker.unlockCore()
+	worker.mutateCoreForTest(t, func(core *SessionCore) {
+		core.Store = replacement
+	})
 	worker.replacementGeneration.Add(1)
 	err := callback("old", core.ModelUsage{})
 	if !errors.Is(err, errEngineSessionReplaced) || len(replacement.Entries) != 0 {

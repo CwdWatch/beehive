@@ -26,11 +26,11 @@ func TestShutdownPersistsInterruptedTurnForRestart(t *testing.T) {
 	}
 	w.Core.Busy = true
 	w.turnCancel = func() {
-		w.lockCore()
-		w.Core.Busy = false
-		close(w.stateChanged)
-		w.stateChanged = make(chan struct{})
-		w.unlockCore()
+		w.mutateCoreForTest(t, func(core *SessionCore) {
+			core.Busy = false
+			close(w.stateChanged)
+			w.stateChanged = make(chan struct{})
+		})
 	}
 	response := w.HandleShutdown(context.Background(), json.RawMessage(`{"daemonShutdown":true}`))
 	if !response.Success {
@@ -220,9 +220,7 @@ func TestShutdownMarksCoreOnSessionLoop(t *testing.T) {
 	_, releaseLoop := w.acquireSessionLoop()
 	defer releaseLoop()
 	canceled := make(chan struct{}, 1)
-	w.lockCore()
 	w.turnCancel = func() { canceled <- struct{}{} }
-	w.unlockCore()
 	started, release, held := make(chan struct{}), make(chan struct{}), make(chan error, 1)
 	go func() { held <- loop.Do(ctx, func(*SessionCore) error { close(started); <-release; return nil }) }()
 	select {

@@ -119,16 +119,16 @@ func TestSessionSnapshotIncludesTypedQueueMetadataAndActiveAction(t *testing.T) 
 
 func TestConnectionStateCaptureKeepsQueueProjectionAtCapture(t *testing.T) {
 	worker := NewWorker(WorkerConfig{ActiveSessionID: "active"}, nil)
-	worker.lockCore()
-	worker.Core.setQueue(LaneSteering, []QueuedItem{{Message: "first"}, {Message: "second"}})
-	worker.unlockCore()
-	_, captured := worker.connectionStateCapture()
-	worker.lockCore()
-	worker.Core.mutateQueue(LaneSteering, func(items []QueuedItem) {
-		items[0].Message = "changed"
-		items[0], items[1] = items[1], items[0]
+	worker.mutateCoreForTest(t, func(core *SessionCore) {
+		core.setQueue(LaneSteering, []QueuedItem{{Message: "first"}, {Message: "second"}})
 	})
-	worker.unlockCore()
+	_, captured := worker.connectionStateCapture()
+	worker.mutateCoreForTest(t, func(core *SessionCore) {
+		core.mutateQueue(LaneSteering, func(items []QueuedItem) {
+			items[0].Message = "changed"
+			items[0], items[1] = items[1], items[0]
+		})
+	})
 	if want := []string{"first", "second"}; !reflect.DeepEqual(captured.sessionActions.Steering, want) {
 		t.Fatalf("captured steering = %v, want %v", captured.sessionActions.Steering, want)
 	}
@@ -137,9 +137,9 @@ func TestConnectionStateCaptureKeepsQueueProjectionAtCapture(t *testing.T) {
 func TestHandleGetConnectionStateIncludesSessionAndNullHeartbeat(t *testing.T) {
 	worker := NewWorker(WorkerConfig{ActiveSessionID: "active-session"}, nil)
 	setCreatedForTest(worker)
-	worker.lockCore()
-	worker.Core.CWD = "/workspace"
-	worker.unlockCore()
+	worker.mutateCoreForTest(t, func(core *SessionCore) {
+		core.CWD = "/workspace"
+	})
 	if _, ok := worker.userBash.Claim(); !ok {
 		t.Fatal("user bash claim failed")
 	}
@@ -230,9 +230,9 @@ func TestProjectSummaryStatus(t *testing.T) {
 func TestPublishedSessionSummaryCapturesLiveValues(t *testing.T) {
 	worker := NewWorker(WorkerConfig{ActiveSessionID: "active"}, nil)
 	setCreatedForTest(worker)
-	worker.lockCore()
-	worker.Core.CWD = "/workspace"
-	worker.unlockCore()
+	worker.mutateCoreForTest(t, func(core *SessionCore) {
+		core.CWD = "/workspace"
+	})
 	if _, ok := worker.userBash.Claim(); !ok {
 		t.Fatal("user bash claim failed")
 	}
@@ -250,10 +250,10 @@ func TestPublishedSessionSummaryCapturesLiveValues(t *testing.T) {
 func TestFreshWorkerDoesNotEmitUnchangedEmptyActionSnapshot(t *testing.T) {
 	worker := NewWorker(WorkerConfig{}, nil)
 	before := worker.Events.CurrentSeq()
-	worker.lockCore()
-	snapshot := sessionSnapshot(worker.Core)
-	worker.emitActionUpdateLocked(&snapshot)
-	worker.unlockCore()
+	worker.mutateCoreForTest(t, func(core *SessionCore) {
+		snapshot := sessionSnapshot(core)
+		worker.emitActionUpdateLocked(&snapshot)
+	})
 	if after := worker.Events.CurrentSeq(); after != before {
 		t.Fatalf("unchanged empty action snapshot emitted an event: sequence %d -> %d", before, after)
 	}
@@ -262,19 +262,19 @@ func TestFreshWorkerDoesNotEmitUnchangedEmptyActionSnapshot(t *testing.T) {
 func TestSummarySnapshotDoesNotAliasMutableCore(t *testing.T) {
 	w := NewWorker(WorkerConfig{ActiveSessionID: "session"}, nil)
 	parent := "parent"
-	w.lockCore()
-	w.Core.Created = true
-	w.Core.ParentSessionID = &parent
-	w.Core.setQueue(LaneSteering, []QueuedItem{{Message: "original"}})
-	w.unlockCore()
+	w.mutateCoreForTest(t, func(core *SessionCore) {
+		core.Created = true
+		core.ParentSessionID = &parent
+		core.setQueue(LaneSteering, []QueuedItem{{Message: "original"}})
+	})
 	snapshot, ok := w.publishedSessionSummary()
 	if !ok {
 		t.Fatal("summary not available")
 	}
-	w.lockCore()
-	w.Core.mutateQueue(LaneSteering, func(items []QueuedItem) { items[0].Message = "changed" })
-	*w.Core.ParentSessionID = "changed"
-	w.unlockCore()
+	w.mutateCoreForTest(t, func(core *SessionCore) {
+		core.mutateQueue(LaneSteering, func(items []QueuedItem) { items[0].Message = "changed" })
+		*core.ParentSessionID = "changed"
+	})
 	if got := snapshot.SessionActions.Steering[0]; got != "original" {
 		t.Fatalf("queue alias: %q", got)
 	}
@@ -294,14 +294,14 @@ func (e *blockedSummaryEngine) EffectiveThinkingLevel() string {
 	return "default"
 }
 
-func TestSummaryEngineReadDoesNotHoldWorkerLock(t *testing.T) {
+func TestSummaryEngineReadDoesNotBlockSessionLoop(t *testing.T) {
 	engine := &blockedSummaryEngine{ScriptedEngine: &ScriptedEngine{}, started: make(chan struct{}), release: make(chan struct{})}
 	w := NewWorker(WorkerConfig{ActiveSessionID: "session"}, engine)
 	done := make(chan struct{})
 	go func() { _, _ = w.publishedSessionSummary(); close(done) }()
 	<-engine.started
 	acquired := make(chan struct{})
-	go func() { w.lockCore(); close(acquired); w.unlockCore() }()
+	go func() { w.mutateCoreForTest(t, func(*SessionCore) {}); close(acquired) }()
 	select {
 	case <-acquired:
 		close(engine.release)
@@ -310,25 +310,24 @@ func TestSummaryEngineReadDoesNotHoldWorkerLock(t *testing.T) {
 		close(engine.release)
 		<-done
 		<-acquired
-		t.Fatal("summary engine read held worker lock")
+		t.Fatal("summary engine read blocked session loop")
 	}
 }
 
-func TestConnectionStateDoesNotWaitForWorkerLock(t *testing.T) {
+func TestConnectionStateDoesNotWaitForSessionLoop(t *testing.T) {
 	w := NewWorker(WorkerConfig{ActiveSessionID: "session"}, nil)
 	store := NewSessionFile("/work", nil, 0)
 	store.AppendEntry("custom", map[string]json.RawMessage{"customType": rawJSON(GoalStateCustomType), "data": rawJSON(types.GoalState{Status: types.GoalStatusActive, Active: true})}, "")
-	w.lockCore()
-	w.Core.Created, w.Core.CWD, w.Core.Store = true, "/work", store
-	w.Core.Enqueue(LaneSteering, QueuedItem{Message: "queued"})
-	w.unlockCore()
-	w.lockCore()
+	w.mutateCoreForTest(t, func(core *SessionCore) {
+		core.Created, core.CWD, core.Store = true, "/work", store
+		core.Enqueue(LaneSteering, QueuedItem{Message: "queued"})
+	})
+	release := w.holdSessionLoopForTest(t)
 	done := make(chan DaemonResponse, 1)
 	go func() { done <- w.HandleGetConnectionState() }()
 	select {
 	case response := <-done:
 		if !response.Success {
-			w.unlockCore()
 			t.Fatal(response.Error)
 		}
 		var state struct {
@@ -338,40 +337,40 @@ func TestConnectionStateDoesNotWaitForWorkerLock(t *testing.T) {
 		}
 		raw, err := json.Marshal(response.Data)
 		if err != nil {
-			w.unlockCore()
+			release()
 			t.Fatal(err)
 		}
 		if err := json.Unmarshal(raw, &state); err != nil {
-			w.unlockCore()
+			release()
 			t.Fatal(err)
 		}
 		if state.CWD != "/work" || state.Goal.Status != types.GoalStatusActive || !reflect.DeepEqual(state.SessionActions.Steering, []string{"queued"}) {
-			w.unlockCore()
+			release()
 			t.Fatalf("state = %+v", state)
 		}
 	case <-time.After(5 * time.Second):
-		w.unlockCore()
+		release()
 		<-done
-		t.Fatal("connection-state reader waited for worker lock")
+		t.Fatal("connection-state reader waited for session loop")
 	}
-	w.unlockCore()
+	release()
 }
 
-func TestGetStateDoesNotWaitForWorkerLock(t *testing.T) {
+func TestGetStateDoesNotWaitForSessionLoop(t *testing.T) {
 	w := NewWorker(WorkerConfig{ActiveSessionID: "session"}, nil)
 	store := NewSessionFile("/work", nil, 0)
-	w.lockCore()
-	w.Core.Created, w.Core.CWD, w.Core.Store = true, "/work", store
-	parent, epoch := "parent", "epoch"
-	w.Core.ParentSessionID, w.Core.CompactionEpoch = &parent, &epoch
-	w.Core.Enqueue(LaneSteering, QueuedItem{Message: "queued"})
-	w.unlockCore()
-	w.lockCore()
+	w.mutateCoreForTest(t, func(core *SessionCore) {
+		core.Created, core.CWD, core.Store = true, "/work", store
+		parent, epoch := "parent", "epoch"
+		core.ParentSessionID, core.CompactionEpoch = &parent, &epoch
+		core.Enqueue(LaneSteering, QueuedItem{Message: "queued"})
+	})
+	release := w.holdSessionLoopForTest(t)
 	done := make(chan DaemonResponse, 1)
 	go func() { done <- w.HandleGetState() }()
 	select {
 	case response := <-done:
-		w.unlockCore()
+		release()
 		if !response.Success {
 			t.Fatal(response.Error)
 		}
@@ -405,8 +404,8 @@ func TestGetStateDoesNotWaitForWorkerLock(t *testing.T) {
 			t.Fatal("state response aliases published facts")
 		}
 	case <-time.After(5 * time.Second):
-		w.unlockCore()
+		release()
 		<-done
-		t.Fatal("get_state waited for worker lock")
+		t.Fatal("get_state waited for session loop")
 	}
 }
