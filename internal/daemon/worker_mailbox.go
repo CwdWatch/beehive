@@ -256,6 +256,9 @@ func restoreInboxMailbox(mailbox *core.Mailbox, engine *AgentSessionEngine, stor
 	if dir == nil {
 		return nil, nil, fmt.Errorf("missing inbox directory")
 	}
+	// The core session adopts this inbox when its first turn builds it; deliveries before then
+	// must already find it.
+	inbox := engine.sessionInboxForDir(*dir)
 
 	var inputs []core.Input
 	for _, input := range mailbox.Pending() {
@@ -266,7 +269,6 @@ func restoreInboxMailbox(mailbox *core.Mailbox, engine *AgentSessionEngine, stor
 	if len(inputs) == 0 {
 		return steering, followUp, nil
 	}
-	inbox := engine.sessionInboxForDir(*dir)
 	waiting := make(map[string]bool)
 	for _, message := range inbox.WaitingMessages() {
 		meta, _ := message.Meta.(map[string]any)
