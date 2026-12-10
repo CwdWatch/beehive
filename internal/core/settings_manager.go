@@ -1,7 +1,6 @@
 package core
 
 import (
-	"encoding/json"
 	"fmt"
 	"sort"
 	"strings"
@@ -33,16 +32,6 @@ func NewSettingsManager(storage SettingsStorage) *SettingsManager {
 
 func CreateSettingsManager(cwd, agentDir string) *SettingsManager {
 	return NewSettingsManager(NewFileSettingsStorage(cwd, agentDir))
-}
-
-func NewInMemorySettingsManager(initial Settings) *SettingsManager {
-	storage := &InMemorySettingsStorage{}
-	content := ""
-	if data, err := json.MarshalIndent(initial, "", "  "); err == nil {
-		content = string(data)
-	}
-	_ = storage.WithLock(SettingsScopeGlobal, func(*string) *string { return &content })
-	return NewSettingsManager(storage)
 }
 
 // Reopen returns a fresh view of the same store while preserving runtime overrides.

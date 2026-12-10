@@ -10,6 +10,16 @@ import (
 	"github.com/csmoke66/beehive/internal/types"
 )
 
+func NewInMemorySettingsManager(initial Settings) *SettingsManager {
+	storage := &InMemorySettingsStorage{}
+	content := ""
+	if data, err := json.MarshalIndent(initial, "", "  "); err == nil {
+		content = string(data)
+	}
+	_ = storage.WithLock(SettingsScopeGlobal, func(*string) *string { return &content })
+	return NewSettingsManager(storage)
+}
+
 func TestSettingsReloadAndReopenOverrideLifecycle(t *testing.T) {
 	disk, runtime := "disk", "runtime"
 	manager := NewInMemorySettingsManager(Settings{defaultProvider: &disk})
