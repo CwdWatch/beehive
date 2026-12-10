@@ -344,19 +344,3 @@ func printShutdownReport(stopped, failed [][2]string) {
 		fmt.Println(paintCLI("31", fmt.Sprintf("failed  %s: %s", r[0], r[1])))
 	}
 }
-func StopDiscoveredDaemon(d DaemonInfo, force bool) error {
-	if d.Status == DaemonOrphanFile {
-		if !removeSocketFile(d.SocketPath) {
-			return fmt.Errorf("could not remove socket file")
-		}
-		return nil
-	}
-	if d.Status != DaemonUnreachable || !force || d.PID == nil {
-		return fmt.Errorf("daemon is not a safe force-stop target")
-	}
-	if err := KillDaemon(*d.PID); err != nil {
-		return err
-	}
-	_ = removeSocketFile(d.SocketPath)
-	return nil
-}

@@ -68,9 +68,6 @@ func inside(directory, parent string) bool {
 	rel, e := filepath.Rel(parent, directory)
 	return e == nil && rel != ".." && !strings.HasPrefix(rel, ".."+string(os.PathSeparator))
 }
-func StateRootMatches(root DaemonStateRoot, socket string) bool {
-	return stateRootMatches(root, socket)
-}
 func isWorkerSocketPath(socket, socketDir string) bool {
 	if filepath.Clean(filepath.Dir(socket)) != filepath.Clean(socketDir) {
 		return false
@@ -98,35 +95,6 @@ func isDaemonProcessListening(pid uint32, socket string, root DaemonStateRoot) b
 		}
 	}
 	return false
-}
-func DiscoverDaemonSocketFiles(root string) []string {
-	entries, e := os.ReadDir(root)
-	if e != nil {
-		return nil
-	}
-	var sockets []string
-	for _, entry := range entries {
-		if !entry.IsDir() {
-			continue
-		}
-		nested, e := os.ReadDir(filepath.Join(root, entry.Name()))
-		if e == nil {
-			for _, child := range nested {
-				path := filepath.Join(root, entry.Name(), child.Name())
-				if isSocketFile(path) {
-					sockets = append(sockets, path)
-				}
-			}
-		}
-	}
-	for _, entry := range entries {
-		path := filepath.Join(root, entry.Name())
-		if isSocketFile(path) {
-			sockets = append(sockets, path)
-		}
-	}
-	sort.Strings(sockets)
-	return sockets
 }
 func DefaultDaemonSocketPath() string {
 	if p := os.Getenv(EnvDaemonSocket); p != "" {
@@ -360,8 +328,4 @@ func sortDaemons(infos []DaemonInfo) {
 		}
 		return a.SocketPath < b.SocketPath
 	})
-}
-func DiscoverDaemonInfos(app, root, defaultSocket string) []DaemonInfo {
-	state := DaemonStateRoot{Path: root, AgentDir: root, DefaultSocketPath: defaultSocket}
-	return discoverDaemonsWithApp(state, false, app)
 }

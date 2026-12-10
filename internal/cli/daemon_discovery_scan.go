@@ -5,7 +5,6 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"sort"
 	"strconv"
 	"strings"
 )
@@ -78,60 +77,6 @@ func ParseLsofListeners(out string) []DiscoveredDaemonProcess {
 		}
 	}
 	return ds
-}
-func ParseBeehiveProcessIDs(out, app string) []uint32 {
-	var r []uint32
-	for _, l := range strings.Split(out, "\n") {
-		f := strings.Fields(l)
-		if len(f) < 2 {
-			continue
-		}
-		p, e := strconv.ParseUint(f[0], 10, 32)
-		if e != nil {
-			continue
-		}
-		name := filepath.Base(f[1])
-		argv := ""
-		if len(f) > 2 {
-			argv = filepath.Base(f[2])
-		}
-		if processNameMatches(name, app) || processNameMatches(argv, app) {
-			r = append(r, uint32(p))
-		}
-	}
-	return r
-}
-func ParsePSEtimes(out string) map[uint32]uint64 {
-	r := map[uint32]uint64{}
-	for _, l := range strings.Split(out, "\n") {
-		f := strings.Fields(l)
-		if len(f) < 2 {
-			continue
-		}
-		p, e := strconv.ParseUint(f[0], 10, 32)
-		if e != nil {
-			continue
-		}
-		u, e := strconv.ParseUint(f[1], 10, 64)
-		if e == nil {
-			r[uint32(p)] = u
-		}
-	}
-	return r
-}
-func MergeDiscovered(groups [][]DiscoveredDaemonProcess) []DiscoveredDaemonProcess {
-	m := map[string]DiscoveredDaemonProcess{}
-	for _, g := range groups {
-		for _, d := range g {
-			m[fmt.Sprintf("%d:%s", d.PID, d.SocketPath)] = d
-		}
-	}
-	r := make([]DiscoveredDaemonProcess, 0, len(m))
-	for _, d := range m {
-		r = append(r, d)
-	}
-	sort.Slice(r, func(i, j int) bool { return r[i].PID < r[j].PID })
-	return r
 }
 func captureCLI(program string, args ...string) string {
 	b, e := exec.Command(program, args...).Output()
