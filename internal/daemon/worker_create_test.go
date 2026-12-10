@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/csmoke66/beehive/internal/core"
+	"github.com/csmoke66/beehive/internal/db"
 	"github.com/csmoke66/beehive/internal/types"
 )
 
@@ -277,10 +278,11 @@ func TestWorkerCreatePublishesChildFamilyIdentity(t *testing.T) {
 func TestReseedCreateRLMChildrenFromLiveLedger(t *testing.T) {
 	agentDir, sessionsDir := t.TempDir(), t.TempDir()
 	socket := filepath.Join(agentDir, "supervisor.sock")
-	if err := os.MkdirAll(DescriptorDir(agentDir, socket), 0o700); err != nil {
+	database, err := db.OpenHome(agentDir)
+	if err != nil {
 		t.Fatal(err)
 	}
-	if err := PersistSupervisorConfig(filepath.Join(DescriptorDir(agentDir, socket), SupervisorConfigFileName), PersistedSupervisorConfig{Version: 1, SocketPath: socket, DefaultSessionDir: &sessionsDir}); err != nil {
+	if _, err := database.Exec(`INSERT INTO supervisor_configs(socket_path, default_session_dir) VALUES (?, ?)`, socket, sessionsDir); err != nil {
 		t.Fatal(err)
 	}
 	parentFile, childFile := filepath.Join(sessionsDir, "parent.jsonl"), filepath.Join(sessionsDir, "child-a.jsonl")

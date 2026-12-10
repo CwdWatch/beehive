@@ -1,6 +1,7 @@
 package daemon
 
 import (
+	"github.com/csmoke66/beehive/internal/workerdescriptors"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -19,7 +20,7 @@ func TestRelaunchRejectsStoppedOrShuttingDownBeforeMutation(t *testing.T) {
 		{"durable stop", func(_ *Supervisor, w *ResidentWorker) { stamp := "stopped"; w.Descriptor.StopRequestedAt = &stamp }},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			dir := t.TempDir()
+			dir := testDescriptorDir(t)
 			path := filepath.Join(dir, "worker.json")
 			w := NewResidentWorker("worker", WorkerDescriptor{WorkerID: "worker", Lifecycle: "ready"}, path)
 			s := &Supervisor{descriptorDir: dir, options: SupervisorOptions{AgentDir: dir}}
@@ -32,7 +33,7 @@ func TestRelaunchRejectsStoppedOrShuttingDownBeforeMutation(t *testing.T) {
 			if !reflect.DeepEqual(w.DescriptorSnapshot(), descriptor) || w.RouteState() != route {
 				t.Fatal("rejected replacement changed worker state")
 			}
-			if _, err := os.Stat(path); !os.IsNotExist(err) {
+			if _, err := workerdescriptors.Read(path); !os.IsNotExist(err) {
 				t.Fatalf("rejected replacement wrote descriptor: %v", err)
 			}
 		})

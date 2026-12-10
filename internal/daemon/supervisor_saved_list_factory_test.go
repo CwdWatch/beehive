@@ -2,6 +2,7 @@ package daemon
 
 import (
 	"encoding/json"
+	"github.com/csmoke66/beehive/internal/workerdescriptors"
 	"os"
 	"path/filepath"
 	"testing"
@@ -18,12 +19,12 @@ func TestSavedSessionListUsesResidentCreateScope(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	descriptor := filepath.Join(agentDir, "descriptor.json")
+	descriptor := filepath.Join(agentDir, "daemon-workers", "socket", "descriptor.json")
 	data, err := json.Marshal(map[string]any{"createCommand": map[string]string{"cwd": "/project", "sessionDir": sessions}})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(descriptor, data, 0600); err != nil {
+	if err := workerdescriptors.Write(descriptor, data); err != nil {
 		t.Fatal(err)
 	}
 	registry := NewSessionRegistry()

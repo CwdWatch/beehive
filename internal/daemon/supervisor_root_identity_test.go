@@ -3,8 +3,7 @@ package daemon
 import (
 	"context"
 	"encoding/json"
-	"os"
-	"path/filepath"
+	"github.com/csmoke66/beehive/internal/workerdescriptors"
 	"testing"
 )
 
@@ -145,8 +144,8 @@ func TestRootIdentityRetryBackoffCapsAtFiveSeconds(t *testing.T) {
 }
 
 func TestSupervisorIdentityStateKeepsLiveIdentityOnPersistFailure(t *testing.T) {
-	path := filepath.Join(t.TempDir(), "worker.json")
-	if err := os.WriteFile(path, []byte(`invalid`), 0o600); err != nil {
+	path := testDescriptorPath(t)
+	if err := workerdescriptors.Write(path, []byte(`invalid`)); err != nil {
 		t.Fatal(err)
 	}
 	oldID, oldPath, noSession := "old", "old.jsonl", true
@@ -168,9 +167,9 @@ func TestSupervisorIdentityStateKeepsLiveIdentityOnPersistFailure(t *testing.T) 
 }
 
 func TestSupervisorIdentityStatePersistsOrderedDescriptorAndSideRecord(t *testing.T) {
-	path := filepath.Join(t.TempDir(), "worker.json")
+	path := testDescriptorPath(t)
 	original := `{"version":2,"workerId":"w","unknown":{"keep":true},"updatedAt":"1","rootSessionId":"old","sessionFile":"old.jsonl","createCommand":{"noSession":true,"cwd":"/work"}}`
-	if err := os.WriteFile(path, []byte(original), 0o600); err != nil {
+	if err := workerdescriptors.Write(path, []byte(original)); err != nil {
 		t.Fatal(err)
 	}
 	supervisor := &Supervisor{sessionBindings: newSessionBindingTable()}
@@ -180,7 +179,7 @@ func TestSupervisorIdentityStatePersistsOrderedDescriptorAndSideRecord(t *testin
 	if err := state.PersistRootIdentity(); err != nil {
 		t.Fatal(err)
 	}
-	data, err := os.ReadFile(path)
+	data, err := workerdescriptors.Read(path)
 	if err != nil {
 		t.Fatal(err)
 	}

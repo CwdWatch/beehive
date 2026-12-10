@@ -2,7 +2,7 @@ package daemon
 
 import (
 	"context"
-	"os"
+	"github.com/csmoke66/beehive/internal/workerdescriptors"
 	"os/exec"
 	"path/filepath"
 	"runtime"
@@ -51,7 +51,7 @@ func TestAdoptedStopWithoutStartIDRetainsLiveWorker(t *testing.T) {
 		<-done
 	})
 
-	dir := t.TempDir()
+	dir := testDescriptorDir(t)
 	path := filepath.Join(dir, "worker.json")
 	instance := "generation"
 	descriptor := WorkerDescriptor{WorkerID: "worker", PID: uint64(cmd.Process.Pid), WorkerInstanceID: &instance}
@@ -60,7 +60,7 @@ func TestAdoptedStopWithoutStartIDRetainsLiveWorker(t *testing.T) {
 	if err := supervisor.PublishSpawnedWorkerDescriptor(t.Context(), worker, workerProcessDescriptor(descriptor), WorkerSpawnUnsynced, nil); err != nil {
 		t.Fatal(err)
 	}
-	before, err := os.ReadFile(path)
+	before, err := workerdescriptors.Read(path)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -69,7 +69,7 @@ func TestAdoptedStopWithoutStartIDRetainsLiveWorker(t *testing.T) {
 	if supervisor.retireWorkerAfterStop(ctx, worker, retireGracefulStop) {
 		t.Fatal("retired adopted worker without a start ID")
 	}
-	after, err := os.ReadFile(path)
+	after, err := workerdescriptors.Read(path)
 	if err != nil || string(after) != string(before) {
 		t.Fatalf("adopted descriptor changed or disappeared: %v", err)
 	}

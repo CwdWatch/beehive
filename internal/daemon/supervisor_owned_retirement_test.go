@@ -2,6 +2,7 @@ package daemon
 
 import (
 	"context"
+	"github.com/csmoke66/beehive/internal/workerdescriptors"
 	"os"
 	"path/filepath"
 	"sync"
@@ -23,7 +24,7 @@ func (c *syntheticOwnedChild) Done() <-chan struct{} {
 func (c *syntheticOwnedChild) Wait() error { return nil }
 
 func TestOwnedRetirementWaitsForPublishedChild(t *testing.T) {
-	dir := t.TempDir()
+	dir := testDescriptorDir(t)
 	path := filepath.Join(dir, "worker.json")
 	worker := NewResidentWorker("worker", WorkerDescriptor{WorkerID: "worker"}, path)
 	supervisor := &Supervisor{log: NewRotatingLog(filepath.Join(dir, "daemon.log")), roster: NewAgentRoster()}
@@ -34,7 +35,7 @@ func TestOwnedRetirementWaitsForPublishedChild(t *testing.T) {
 	if err := supervisor.PublishSpawnedWorkerDescriptor(t.Context(), worker, descriptor, WorkerSpawnUnsynced, &SpawnedWorker{Child: child}); err != nil {
 		t.Fatal(err)
 	}
-	before, err := os.ReadFile(path)
+	before, err := workerdescriptors.Read(path)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -48,7 +49,7 @@ func TestOwnedRetirementWaitsForPublishedChild(t *testing.T) {
 	if <-result {
 		t.Fatal("retired before owned child exit was observed")
 	}
-	after, err := os.ReadFile(path)
+	after, err := workerdescriptors.Read(path)
 	if err != nil || string(after) != string(before) {
 		t.Fatalf("descriptor changed before exit: %v", err)
 	}
@@ -56,13 +57,13 @@ func TestOwnedRetirementWaitsForPublishedChild(t *testing.T) {
 	if !supervisor.retireWorkerAfterStopWithProof(t.Context(), worker, retireGracefulStop, func(context.Context, *ResidentWorker) bool { return true }) {
 		t.Fatal("retirement failed after owned child completed")
 	}
-	if _, err := os.Stat(path); !os.IsNotExist(err) {
+	if _, err := workerdescriptors.Read(path); !os.IsNotExist(err) {
 		t.Fatalf("descriptor remains after retirement: %v", err)
 	}
 }
 
 func TestOwnedRetirementDoesNotRemoveReplacement(t *testing.T) {
-	dir := t.TempDir()
+	dir := testDescriptorDir(t)
 	path := filepath.Join(dir, "worker.json")
 	worker := NewResidentWorker("worker", WorkerDescriptor{WorkerID: "worker"}, path)
 	supervisor := &Supervisor{log: NewRotatingLog(filepath.Join(dir, "daemon.log")), roster: NewAgentRoster()}
@@ -84,7 +85,7 @@ func TestOwnedRetirementDoesNotRemoveReplacement(t *testing.T) {
 	if err := supervisor.PublishSpawnedWorkerDescriptor(t.Context(), worker, descriptor, WorkerSpawnUnsynced, &SpawnedWorker{Child: replacementChild}); err != nil {
 		t.Fatal(err)
 	}
-	before, err := os.ReadFile(path)
+	before, err := workerdescriptors.Read(path)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -92,7 +93,7 @@ func TestOwnedRetirementDoesNotRemoveReplacement(t *testing.T) {
 	if <-result {
 		t.Fatal("old generation retired replacement")
 	}
-	after, err := os.ReadFile(path)
+	after, err := workerdescriptors.Read(path)
 	if err != nil || string(after) != string(before) {
 		t.Fatalf("replacement descriptor changed: %v", err)
 	}
@@ -100,7 +101,7 @@ func TestOwnedRetirementDoesNotRemoveReplacement(t *testing.T) {
 }
 
 func TestAdoptedRetirementDoesNotWaitForOwnedChild(t *testing.T) {
-	dir := t.TempDir()
+	dir := testDescriptorDir(t)
 	path := filepath.Join(dir, "worker.json")
 	descriptor := WorkerDescriptor{WorkerID: "worker", PID: 123456789}
 	worker := NewResidentWorker("worker", descriptor, path)
@@ -111,7 +112,7 @@ func TestAdoptedRetirementDoesNotWaitForOwnedChild(t *testing.T) {
 	if !supervisor.retireWorkerAfterStopWithProof(t.Context(), worker, retireGracefulStop, func(context.Context, *ResidentWorker) bool { return true }) {
 		t.Fatal("adopted worker retirement required owned child wait")
 	}
-	if _, err := os.Stat(path); !os.IsNotExist(err) {
+	if _, err := workerdescriptors.Read(path); !os.IsNotExist(err) {
 		t.Fatalf("descriptor remains after retirement: %v", err)
 	}
 }

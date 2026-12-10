@@ -4,7 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"os"
+	"github.com/csmoke66/beehive/internal/workerdescriptors"
 	"time"
 )
 
@@ -166,7 +166,7 @@ func (s *Supervisor) closeChildrenOfDeadParent(ctx context.Context, parent *Resi
 }
 
 func readResidentCreateCommand(path string) (json.RawMessage, error) {
-	data, err := os.ReadFile(path)
+	data, err := workerdescriptors.Read(path)
 	if err != nil {
 		return nil, fmt.Errorf("read resident descriptor: %w", err)
 	}
