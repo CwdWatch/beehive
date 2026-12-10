@@ -1,6 +1,7 @@
 package daemon
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"sync/atomic"
@@ -242,7 +243,7 @@ func (w *Worker) HandleAgentMessagesStatus() DaemonResponse {
 	return w.agentMessages.HandleStatus(true)
 }
 
-// withdrawAgentInputsLocked requires recoveryMu and the core lock.
+// withdrawAgentInputsLocked requires recoveryMu and the session loop.
 func (w *Worker) withdrawAgentInputsLocked() error {
 	if w.mailbox == nil {
 		return nil
@@ -272,25 +273,52 @@ func (w *Worker) withdrawAgentInputsLocked() error {
 	return w.mailbox.WithdrawMany(ids)
 }
 
+func (w *Worker) withdrawAgentMessages(pause bool) (map[string][]string, bool, error) {
+	generation := w.replacementGeneration.Load()
+	w.recoveryMu.Lock()
+	if err := w.checkEngineAdmissionGeneration(generation); err != nil {
+		w.recoveryMu.Unlock()
+		return nil, false, err
+	}
+	loop, release := w.acquireSessionLoop()
+	var data map[string][]string
+	var hasWork bool
+	err := loop.Do(context.Background(), func(session *SessionCore) error {
+		if session == nil {
+			return errors.New("session core is unavailable")
+		}
+		if err := w.checkEngineAdmissionGeneration(generation); err != nil {
+			return err
+		}
+		if err := w.withdrawAgentInputsLocked(); err != nil {
+			return err
+		}
+		inbox := w.agentMessageInbox()
+		if pause {
+			data = w.agentMessages.Pause(session, inbox, inboxArrivalQueueKey)
+		} else {
+			data = ClearQueuedAgentMessages(session, inbox, inboxArrivalQueueKey)
+		}
+		hasWork = len(session.steeringItems()) > 0 || len(session.followUpItems()) > 0
+		close(w.stateChanged)
+		w.stateChanged = make(chan struct{})
+		return nil
+	})
+	release()
+	w.recoveryMu.Unlock()
+	return data, hasWork, err
+}
+
 func (w *Worker) HandleAgentMessagesPause() DaemonResponse {
 	const command = "agent_messages_pause"
 	if err := w.requireCreated(command); err != nil {
 		return responseFailure(nil, command, err.Error(), nil)
 	}
-	inbox := w.agentMessageInbox()
-	w.recoveryMu.Lock()
-	w.lockCore()
-	if err := w.withdrawAgentInputsLocked(); err != nil {
-		w.unlockCore()
-		w.recoveryMu.Unlock()
+	_, hasWork, err := w.withdrawAgentMessages(true)
+	if err != nil {
 		return responseFailure(nil, command, "Could not persist agent-message withdrawal: "+err.Error(), nil)
 	}
-	w.agentMessages.Pause(w.Core, inbox, inboxArrivalQueueKey)
-	hasWork := len(w.Core.steeringItems()) > 0 || len(w.Core.followUpItems()) > 0
-	w.unlockCore()
-	w.recoveryMu.Unlock()
 	checkpointErr := w.checkpointQueueRecovery(QueueCheckpoint{Operation: "queue_purged"})
-	w.signalStateChanged()
 	if hasWork {
 		select {
 		case w.Work <- struct{}{}:
@@ -316,20 +344,11 @@ func (w *Worker) HandleAgentMessagesClear() DaemonResponse {
 	if err := w.requireCreated(command); err != nil {
 		return responseFailure(nil, command, err.Error(), nil)
 	}
-	inbox := w.agentMessageInbox()
-	w.recoveryMu.Lock()
-	w.lockCore()
-	if err := w.withdrawAgentInputsLocked(); err != nil {
-		w.unlockCore()
-		w.recoveryMu.Unlock()
+	data, hasWork, err := w.withdrawAgentMessages(false)
+	if err != nil {
 		return responseFailure(nil, command, "Could not persist agent-message withdrawal: "+err.Error(), nil)
 	}
-	data := ClearQueuedAgentMessages(w.Core, inbox, inboxArrivalQueueKey)
-	hasWork := len(w.Core.steeringItems()) > 0 || len(w.Core.followUpItems()) > 0
-	w.unlockCore()
-	w.recoveryMu.Unlock()
 	checkpointErr := w.checkpointQueueRecovery(QueueCheckpoint{Operation: "queue_purged"})
-	w.signalStateChanged()
 	if hasWork {
 		select {
 		case w.Work <- struct{}{}:

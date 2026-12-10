@@ -6,9 +6,66 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/csmoke66/beehive/internal/core"
 )
+
+func TestAgentMessageWithdrawalDoesNotWaitForWorkerLock(t *testing.T) {
+	for _, pause := range []bool{false, true} {
+		name := "clear"
+		if pause {
+			name = "pause"
+		}
+		t.Run(name, func(t *testing.T) {
+			worker := NewWorker(WorkerConfig{ActiveSessionID: "session", RecoveryJournalPath: filepath.Join(t.TempDir(), "journal")}, nil)
+			setCreatedForTest(worker)
+			sender := "child"
+			worker.Core.setQueue(LaneSteering, []QueuedItem{{Message: "agent", AgentMessage: &sender}})
+			worker.recoveryJournalReady = true
+			if _, err := worker.recoveryJournalLocked(); err != nil {
+				t.Fatal(err)
+			}
+			defer worker.closeRecoveryJournal()
+			ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+			defer cancel()
+			loopCtx, stopLoop := context.WithCancel(context.Background())
+			loop := newSessionLoop(loopCtx, worker.Core)
+			worker.sessionMu.Lock()
+			worker.sessionLoop, worker.sessionRefs = loop, 1
+			worker.sessionMu.Unlock()
+			defer func() { stopLoop(); <-loop.stopped }()
+			worker.Mu.Lock()
+			locked := true
+			defer func() {
+				if locked {
+					worker.Mu.Unlock()
+				}
+			}()
+			done := make(chan DaemonResponse, 1)
+			go func() {
+				if pause {
+					done <- worker.HandleAgentMessagesPause()
+				} else {
+					done <- worker.HandleAgentMessagesClear()
+				}
+			}()
+			select {
+			case response := <-done:
+				if !response.Success {
+					t.Fatalf("response: %+v", response)
+				}
+			case <-ctx.Done():
+				t.Fatal("agent-message withdrawal waited for worker lock")
+			}
+			if loop.Snapshot().SteeringCount != 0 || worker.agentMessages.Paused() != pause {
+				t.Fatal("agent messages were not withdrawn")
+			}
+			worker.Mu.Unlock()
+			locked = false
+		})
+	}
+}
 
 type testInboxWithdraw struct{ messages []string }
 
