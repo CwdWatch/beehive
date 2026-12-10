@@ -487,10 +487,6 @@ func mintSemanticEdgeID() string {
 	return strings.ReplaceAll(strings.ToLower(uuid.NewString()), "-", "")
 }
 
-func LastCommittedRequestID(ledgerPath string) *string {
-	return lastCommittedRequestID("", ledgerPath)
-}
-
 // LastCommittedRequestID reads a child ledger from the recorder's database.
 func (recorder *SemanticEdgeRecorder) LastCommittedRequestID(ledgerPath string) *string {
 	return lastCommittedRequestID(recorder.agentDir, ledgerPath)

@@ -225,17 +225,6 @@ func OpenSessionInbox(dir string) *SessionInbox {
 	return x
 }
 
-func OpenOrReuseSessionInbox(existing *SessionInbox, dir string) *SessionInbox {
-	wanted := ""
-	if dir != "" {
-		wanted = filepath.Join(dir, InboxJournalFile)
-	}
-	if existing != nil && wanted != "" && existing.JournalPath() == wanted {
-		return existing
-	}
-	return OpenSessionInbox(dir)
-}
-
 func NewMemorySessionInbox() *SessionInbox  { return &SessionInbox{} }
 func (s *SessionInbox) JournalPath() string { return s.journal }
 func (s *SessionInbox) SetReadHook(hook func(*SessionInbox, string, []InboxMessage)) {

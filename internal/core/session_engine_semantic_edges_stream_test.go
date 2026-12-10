@@ -38,7 +38,7 @@ func TestWrapSemanticStreamFnAddsHeadersAndFinishesOnResult(t *testing.T) {
 	if _, err := wrappedStream.Result(); err != nil {
 		t.Fatal(err)
 	}
-	if got := LastCommittedRequestID(path); got == nil || *got != *id {
+	if got := lastCommittedRequestID("", path); got == nil || *got != *id {
 		t.Fatalf("last committed request id = %v, want %q", got, *id)
 	}
 }

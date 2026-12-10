@@ -39,7 +39,7 @@ func TestSemanticEdgeRecorderReusesOnlyBodyIdenticalRetry(t *testing.T) {
 		t.Fatalf("identical retry id = %v, want %q", second, *first)
 	}
 	recorder.FinishRequest(*second)
-	if got := LastCommittedRequestID(path); got == nil || *got != *first {
+	if got := lastCommittedRequestID("", path); got == nil || *got != *first {
 		t.Fatalf("last committed id = %v, want %q", got, *first)
 	}
 
