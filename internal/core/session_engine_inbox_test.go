@@ -84,7 +84,7 @@ func TestInboxHostReadHandlerFiltersAndRunsHookOnlyAfterSuccess(t *testing.T) {
 	inbox.Push(InboxNotice{Class: InboxClassAgentMessage, Text: "agent"}, 1)
 	inbox.Push(InboxNotice{Class: InboxClassHeartbeat, Text: "heartbeat"}, 2)
 	hookCalls := 0
-	inbox.SetReadHook(func(*SessionInbox, []InboxMessage) { hookCalls++ })
+	inbox.SetReadHook(func(*SessionInbox, string, []InboxMessage) { hookCalls++ })
 	var handlers HostRequestHandlers
 	RegisterInboxHostHandlers(inbox, &handlers)
 	read, ok := handlers.Get(InboxReadRequestType)

@@ -76,15 +76,16 @@ func (r Request) MarshalJSON() ([]byte, error) {
 }
 
 type Event struct {
-	Kind      string
-	Protocol  int64
-	ID        *string
-	Text      string
-	Data      json.RawMessage
-	Ename     string
-	Evalue    string
-	Traceback []string
-	Fields    json.RawMessage
+	Kind       string
+	Protocol   int64
+	ID         *string
+	ToolCallID string
+	Text       string
+	Data       json.RawMessage
+	Ename      string
+	Evalue     string
+	Traceback  []string
+	Fields     json.RawMessage
 }
 
 func (e Event) EventKind() string { return e.Kind }
@@ -133,6 +134,9 @@ func ParseEvent(line string) (Event, error) {
 			return Event{}, fmt.Errorf("result frame without id: %s", clipProtocol(line))
 		}
 	case "display", "host_request":
+		if kind == "host_request" {
+			e.ToolCallID = readString("toolCallId", "")
+		}
 		if v, ok := obj["data"]; ok && len(v) > 0 {
 			var compact bytes.Buffer
 			if json.Compact(&compact, v) == nil {

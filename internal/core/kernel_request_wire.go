@@ -6,7 +6,7 @@ import (
 )
 
 // kernelRequestFrame retains the Rust request field order and serde_json string encoding.
-func kernelRequestFrame(request Request, id string) (json.RawMessage, error) {
+func kernelRequestFrame(request Request, id, toolCallID string) (json.RawMessage, error) {
 	frame, err := request.ToJSON()
 	if err != nil {
 		return nil, err
@@ -17,6 +17,14 @@ func kernelRequestFrame(request Request, id string) (json.RawMessage, error) {
 	}
 	frame = append(frame[:len(frame)-1], []byte(`,"id":`)...)
 	frame = append(frame, encodedID...)
+	if toolCallID != "" {
+		encodedCallID, err := json.Marshal(toolCallID)
+		if err != nil {
+			return nil, err
+		}
+		frame = append(frame, []byte(`,"toolCallId":`)...)
+		frame = append(frame, encodedCallID...)
+	}
 	frame = append(frame, '}')
 	return kernelSerdeJSONEscapes(frame), nil
 }

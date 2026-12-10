@@ -334,7 +334,7 @@ func TestWorkerInboxReadReconcilesQueuedNotices(t *testing.T) {
 func TestSessionInboxDrainRunsHookAfterUnlock(t *testing.T) {
 	inbox := core.NewMemorySessionInbox()
 	called := false
-	inbox.SetReadHook(func(got *core.SessionInbox, _ []core.InboxMessage) {
+	inbox.SetReadHook(func(got *core.SessionInbox, _ string, _ []core.InboxMessage) {
 		called = true
 		if count, _, _ := got.Count(); count != 0 {
 			t.Error("hook observed drained messages")

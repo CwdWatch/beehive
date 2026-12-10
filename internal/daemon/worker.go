@@ -109,7 +109,7 @@ type Worker struct {
 	recoveryMu              sync.Mutex
 	recoveryJournal         *WorkerRecoveryJournal
 	mailbox                 *core.Mailbox
-	inboxReadIDs            map[string]struct{}
+	inboxReadIDs            map[string]string
 	recoveryJournalReady    bool
 	createMu                sync.Mutex
 	sessionLease            *SessionLease
@@ -289,17 +289,17 @@ func (w *Worker) Start(ctx context.Context) error {
 		}
 	}()
 	if engine, ok := w.Engine.(*AgentSessionEngine); ok {
-		engine.SetInboxReadHook(func(inbox *core.SessionInbox, messages []core.InboxMessage) {
+		engine.SetInboxReadHook(func(inbox *core.SessionInbox, toolCallID string, messages []core.InboxMessage) {
 			w.recoveryMu.Lock()
 			ids := inboxReadMailboxIDs(w.mailbox, messages)
 			w.recoveryMu.Unlock()
 			if len(ids) > 0 {
 				w.lockCore()
 				if w.inboxReadIDs == nil {
-					w.inboxReadIDs = make(map[string]struct{})
+					w.inboxReadIDs = make(map[string]string)
 				}
 				for _, id := range ids {
-					w.inboxReadIDs[id] = struct{}{}
+					w.inboxReadIDs[id] = toolCallID
 				}
 				w.unlockCore()
 			}

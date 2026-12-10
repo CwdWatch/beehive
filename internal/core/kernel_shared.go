@@ -93,6 +93,7 @@ type KernelBashCommands struct {
 type KernelError = KernelErrorInfo
 type LateSentAgentMessageCallback func(KernelSentAgentMessage)
 type ExecuteOptions struct {
+	ToolCallID             string
 	Signal                 *AbortSignal
 	OnStream               StreamCallback
 	OnLateSentAgentMessage LateSentAgentMessageCallback
@@ -102,7 +103,8 @@ type ExecuteOptions struct {
 	CellTimeoutMS          *uint64
 }
 type HostRequestPayload struct {
-	Data json.RawMessage `json:"data"`
+	Data       json.RawMessage `json:"data"`
+	ToolCallID string          `json:"toolCallId,omitempty"`
 }
 type HostRequestHandler func(HostRequestPayload) (json.RawMessage, error)
 type hostHandlerState struct {

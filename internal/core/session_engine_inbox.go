@@ -219,7 +219,7 @@ type SessionInbox struct {
 	state      inboxState
 	persistErr string
 	readable   bool
-	readHook   func(*SessionInbox, []InboxMessage)
+	readHook   func(*SessionInbox, string, []InboxMessage)
 }
 
 // ReadLegacySessionInbox reads the last unread messages without modifying the legacy journal.
@@ -262,12 +262,12 @@ func OpenOrReuseSessionInbox(existing *SessionInbox, dir string) *SessionInbox {
 
 func NewMemorySessionInbox() *SessionInbox  { return &SessionInbox{} }
 func (s *SessionInbox) JournalPath() string { return s.journal }
-func (s *SessionInbox) SetReadHook(hook func(*SessionInbox, []InboxMessage)) {
+func (s *SessionInbox) SetReadHook(hook func(*SessionInbox, string, []InboxMessage)) {
 	s.mu.Lock()
 	s.readHook = hook
 	s.mu.Unlock()
 }
-func (s *SessionInbox) ReadHook() func(*SessionInbox, []InboxMessage) {
+func (s *SessionInbox) ReadHook() func(*SessionInbox, string, []InboxMessage) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	return s.readHook
@@ -822,7 +822,7 @@ func RegisterInboxHostHandlers(inbox *SessionInbox, handlers *HostRequestHandler
 			messages = []InboxMessage{}
 		}
 		if hook := inbox.ReadHook(); hook != nil {
-			hook(inbox, messages)
+			hook(inbox, payload.ToolCallID, messages)
 		}
 		result := map[string]any{"messages": messages, "drainedCount": len(messages)}
 		if err := inbox.PersistenceError(); err != nil {

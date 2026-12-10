@@ -1,6 +1,7 @@
 package daemon
 
 import (
+	"bufio"
 	"bytes"
 	"context"
 	"encoding/json"
@@ -100,7 +101,7 @@ func runE2EWorkers(t *testing.T, group string) {
 	requests := make(chan string, 32)
 	stopProvider := make(chan struct{})
 	var spawnOnce, blockOnce, goalOnce, slashBusyOnce, goalAPIOnce, deleteOnce, nestedOnce, nestedChildOnce, siblingSetupOnce, siblingSendOnce, siblingPromptOnce, siblingAliasOnce atomic.Bool
-	var goalMailboxSetupOnce, goalMailboxBlockOnce, legacyInboxReadOnce, shutdownBlockOnce, unreadReadOnce, directKernelOnce atomic.Bool
+	var goalMailboxSetupOnce, goalMailboxBlockOnce, legacyInboxReadOnce, shutdownBlockOnce, unreadReadOnce, directKernelOnce, correlatedReadOnce, markerReadOnce atomic.Bool
 	var directKernelFIFO atomic.Value
 	shutdownBlocked := make(chan struct{}, 1)
 	goalMailboxBlocked := make(chan struct{}, 1)
@@ -191,6 +192,22 @@ func runE2EWorkers(t *testing.T, group string) {
 		if strings.Contains(string(body), "SHUTDOWN_MAILBOX_BLOCK") && shutdownBlockOnce.CompareAndSwap(false, true) {
 			shutdownBlocked <- struct{}{}
 			<-r.Context().Done()
+			return
+		}
+		if strings.Contains(string(body), "CHILD_MARKER_READ") && markerReadOnce.CompareAndSwap(false, true) {
+			args, _ := json.Marshal(map[string]any{"code": `print(await rlm.inbox.read())`})
+			event, _ := json.Marshal(map[string]any{"id": "fixture", "choices": []any{map[string]any{"index": 0, "delta": map[string]any{"tool_calls": []any{map[string]any{"index": 0, "id": "marker_read", "type": "function", "function": map[string]any{"name": "python_repl", "arguments": string(args)}}}}, "finish_reason": "tool_calls"}}})
+			fmt.Fprintf(w, "data: %s\n\ndata: [DONE]\n\n", event)
+			return
+		}
+		if strings.Contains(string(body), "TWO_CALL_INBOX_READ") && correlatedReadOnce.CompareAndSwap(false, true) {
+			first, _ := json.Marshal(map[string]any{"code": `print("first call")`})
+			second, _ := json.Marshal(map[string]any{"code": `print(await rlm.inbox.read())`})
+			event, _ := json.Marshal(map[string]any{"id": "fixture", "choices": []any{map[string]any{"index": 0, "delta": map[string]any{"tool_calls": []any{
+				map[string]any{"index": 0, "id": "read_first", "type": "function", "function": map[string]any{"name": "python_repl", "arguments": string(first)}},
+				map[string]any{"index": 1, "id": "read_second", "type": "function", "function": map[string]any{"name": "python_repl", "arguments": string(second)}},
+			}}, "finish_reason": "tool_calls"}}})
+			fmt.Fprintf(w, "data: %s\n\ndata: [DONE]\n\n", event)
 			return
 		}
 		if strings.Contains(string(body), "DIRECT_KERNEL_SETUP") && directKernelOnce.CompareAndSwap(false, true) {
@@ -542,6 +559,47 @@ print("PYGOAL" + "SUCCESS")
 		}
 	})
 	f.t = t
+	run("mailbox", "inbox read follows the correct tool call", func(t *testing.T) {
+		f.t = t
+		sender := create("correlation-sender", nil)
+		receiver := create("correlation-receiver", nil)
+		active, path := id(receiver), receiver["sessionFile"].(string)
+		f.command(map[string]any{"type": "send_message", "fromActiveSessionId": id(sender), "targetActiveSessionId": active, "messageId": "correlated-message", "message": "CORRELATED_INBOX_BODY"})
+		if nextRequestWith(t, requests, "CORRELATED_INBOX_BODY") == "" {
+			t.Fatal("inbox wake not delivered")
+		}
+		f.command(map[string]any{"type": "prompt_and_wait", "activeSessionId": active, "message": "TWO_CALL_INBOX_READ"})
+		store, err := OpenSessionFile(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var first, second []string
+		var seenFirst, seenSecond bool
+		for _, row := range store.Entries {
+			if row.Type != "message" {
+				continue
+			}
+			var message struct {
+				Role       string `json:"role"`
+				ToolCallID string `json:"toolCallId"`
+			}
+			if json.Unmarshal(row.Fields["message"], &message) != nil || message.Role != "toolResult" {
+				continue
+			}
+			switch message.ToolCallID {
+			case "read_first":
+				seenFirst = true
+				_ = json.Unmarshal(row.Fields["inputIds"], &first)
+			case "read_second":
+				seenSecond = true
+				_ = json.Unmarshal(row.Fields["inputIds"], &second)
+			}
+		}
+		if !seenFirst || !seenSecond || len(first) != 0 || len(second) != 1 || second[0] != "correlated-message" {
+			t.Fatalf("incorrect read attribution: first=%v (%t) second=%v (%t)", first, seenFirst, second, seenSecond)
+		}
+	})
+	f.t = t
 	run("mailbox", "notified unread inbox survives worker kill", func(t *testing.T) {
 		f.t = t
 		sender := create("unread-sender", nil)
@@ -744,8 +802,48 @@ print("PYGOAL" + "SUCCESS")
 			}
 		})
 		session = reopen(path)
-		if nextRequestWith(t, requests, "GOAL_MAILBOX_OBJECTIVE") == "" {
+		if nextRequestWith(t, requests, "Continue the full goal across turns.") == "" {
 			t.Fatal("goal continuation did not reach the model after restart")
+		}
+		settleDeadline := time.NewTimer(20 * time.Second)
+		defer settleDeadline.Stop()
+		for {
+			select {
+			case <-settleDeadline.C:
+				t.Fatal("goal continuation was not marked delivered")
+			default:
+			}
+			data, err := os.ReadFile(path + ".mailbox")
+			if err != nil {
+				t.Fatal(err)
+			}
+			delivered := false
+			for _, line := range bytes.Split(data, []byte("\n")) {
+				var entry struct {
+					Record struct {
+						Action string   `json:"action"`
+						ID     string   `json:"id"`
+						IDs    []string `json:"ids"`
+						State  string   `json:"state"`
+					} `json:"record"`
+				}
+				if json.Unmarshal(line, &entry) != nil {
+					continue
+				}
+				if entry.Record.ID == inputID && (entry.Record.Action == "delivered" || entry.Record.Action == "settled" && entry.Record.State == "delivered") {
+					delivered = true
+				}
+				if entry.Record.Action == "consumed" || entry.Record.Action == "delivered_many" {
+					for _, id := range entry.Record.IDs {
+						if id == inputID {
+							delivered = true
+						}
+					}
+				}
+			}
+			if delivered {
+				break
+			}
 		}
 		mailbox, err = core.OpenMailbox(path + ".mailbox")
 		if err != nil {
@@ -1786,6 +1884,188 @@ print("PYGOAL" + "SUCCESS")
 			case <-timer.C:
 				t.Fatal("idle goal session was not revived and resumed after restart")
 			}
+		}
+	})
+	f.t = t
+	run("messaging", "child marker crash after parent receipt", func(t *testing.T) {
+		f.t = t
+		parent := create("marker-parent", nil)
+		child := create("marker-child", parent)
+		parentID, parentPath := id(parent), parent["sessionFile"].(string)
+		childID, childPath := id(child), child["sessionFile"].(string)
+		f.command(map[string]any{"type": "acquire_session_input_pause", "activeSessionId": parentID, "leaseKey": "marker-test"})
+		realSocket := filepath.Join(dir, "marker-real.sock")
+		if err := os.Rename(socket, realSocket); err != nil {
+			t.Fatal(err)
+		}
+		proxy, err := net.Listen("unix", socket)
+		if err != nil {
+			_ = os.Rename(realSocket, socket)
+			t.Fatal(err)
+		}
+		blocked := make(chan string, 1)
+		release := make(chan struct{})
+		var restoreOnce sync.Once
+		restore := func() {
+			restoreOnce.Do(func() { _ = proxy.Close(); _ = os.Remove(socket); _ = os.Rename(realSocket, socket); close(release) })
+		}
+		defer restore()
+		go func() {
+			for {
+				client, err := proxy.Accept()
+				if err != nil {
+					return
+				}
+				go func(client net.Conn) {
+					defer client.Close()
+					server, err := net.Dial("unix", realSocket)
+					if err != nil {
+						return
+					}
+					defer server.Close()
+					var mu sync.Mutex
+					blockedIDs := make(map[string]string)
+					go func() {
+						reader := bufio.NewReader(client)
+						for {
+							line, err := reader.ReadBytes('\n')
+							if err != nil {
+								_ = server.Close()
+								return
+							}
+							var frame struct {
+								ID      string `json:"id"`
+								Command struct {
+									Type      string `json:"type"`
+									From      string `json:"fromActiveSessionId"`
+									MessageID string `json:"messageId"`
+								} `json:"command"`
+							}
+							if json.Unmarshal(line, &frame) == nil && frame.Command.Type == "send_message" && frame.Command.From == childID && strings.HasPrefix(frame.Command.MessageID, "child-turn:") {
+								mu.Lock()
+								blockedIDs[frame.ID] = frame.Command.MessageID
+								mu.Unlock()
+							}
+							if _, err := server.Write(line); err != nil {
+								return
+							}
+						}
+					}()
+					reader := bufio.NewReader(server)
+					for {
+						line, err := reader.ReadBytes('\n')
+						if err != nil {
+							return
+						}
+						var frame struct {
+							ID      string `json:"id"`
+							Success bool   `json:"success"`
+						}
+						if json.Unmarshal(line, &frame) == nil && frame.Success {
+							mu.Lock()
+							noticeID := blockedIDs[frame.ID]
+							mu.Unlock()
+							if noticeID != "" {
+								select {
+								case blocked <- noticeID:
+								default:
+								}
+								<-release
+							}
+						}
+						if _, err := client.Write(line); err != nil {
+							return
+						}
+					}
+				}(client)
+			}
+		}()
+		f.command(map[string]any{"type": "prompt", "activeSessionId": childID, "message": "CHILD_MARKER_WINDOW"})
+		var noticeID string
+		select {
+		case noticeID = <-blocked:
+		case <-time.After(20 * time.Second):
+			t.Fatal("parent receipt was not observed at proxy")
+		}
+		mailbox, err := core.OpenMailbox(parentPath + ".mailbox")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !mailbox.Has(noticeID) || mailbox.Withdrawn(noticeID) {
+			t.Fatalf("parent did not durably receive %s", noticeID)
+		}
+		if err := mailbox.Close(); err != nil {
+			t.Fatal(err)
+		}
+		childStore, err := OpenSessionFile(childPath)
+		if err != nil {
+			t.Fatal(err)
+		}
+		turnID, _, pending := pendingChildTurnNotice(childStore.Branch())
+		if !pending {
+			t.Fatal("sender marker was already persisted")
+		}
+		worker, err := supervisor.registry.Resolve(childID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := syscall.Kill(int(worker.DescriptorSnapshot().PID), syscall.SIGKILL); err != nil {
+			t.Fatal(err)
+		}
+		restore()
+		restart(t)
+		parent = reopen(parentPath)
+		_ = reopen(childPath)
+		deadline := time.NewTimer(20 * time.Second)
+		defer deadline.Stop()
+		for {
+			select {
+			case <-deadline.C:
+				t.Fatal("child did not persist its recovery marker")
+			default:
+			}
+			childStore, err = OpenSessionFile(childPath)
+			if err != nil {
+				t.Fatal(err)
+			}
+			found := false
+			for _, row := range childStore.Branch() {
+				var typ string
+				var marker struct {
+					TurnID string `json:"turnId"`
+				}
+				_ = json.Unmarshal(row.Fields["customType"], &typ)
+				_ = json.Unmarshal(row.Fields["data"], &marker)
+				if row.Type == "custom" && typ == "rlm_turn_end_notice" && marker.TurnID == turnID {
+					found = true
+					break
+				}
+			}
+			if found {
+				break
+			}
+		}
+		f.command(map[string]any{"type": "prompt_and_wait", "activeSessionId": id(parent), "message": "CHILD_MARKER_READ"})
+		store, err := OpenSessionFile(parentPath)
+		if err != nil {
+			t.Fatal(err)
+		}
+		count := 0
+		for _, row := range store.Entries {
+			if row.Type != "message" {
+				continue
+			}
+			var message struct {
+				Role       string          `json:"role"`
+				ToolCallID string          `json:"toolCallId"`
+				Content    json.RawMessage `json:"content"`
+			}
+			if json.Unmarshal(row.Fields["message"], &message) == nil && message.Role == "toolResult" && message.ToolCallID == "marker_read" {
+				count += strings.Count(string(message.Content), "Automatic child turn-end notice")
+			}
+		}
+		if count != 1 {
+			t.Fatalf("parent read child notice %d times", count)
 		}
 	})
 	f.t = t

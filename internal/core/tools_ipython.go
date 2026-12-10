@@ -192,6 +192,7 @@ type IpythonKernelRuntime interface {
 
 // IpythonToolOptions supplies the session runtime and late-message delivery hook to python_repl.
 type IpythonToolOptions struct {
+	ToolCallID             string
 	Provisioner            IpythonKernelRuntime
 	OnLateSentAgentMessage LateSentAgentMessageHandler
 }
@@ -301,6 +302,7 @@ func ExecuteIpython(options *IpythonToolOptions, code string, timeoutMS *uint64,
 		}
 	}
 	result, restarted, err := executeIpythonCell(options.Provisioner, reportProgress, code, ExecuteOptions{
+		ToolCallID:             options.ToolCallID,
 		Signal:                 signal,
 		CellTimeoutMS:          timeoutMS,
 		OnStream:               stream,
@@ -440,7 +442,9 @@ func CreateIpythonToolDefinition(_ string, options IpythonToolOptions) ToolDefin
 					handler(toolCallID, message)
 				}
 			}
-			return ExecuteIpython(&options, code, TimeoutArgMS(values), signal, onUpdate, lateMessageCallback)
+			invocationOptions := options
+			invocationOptions.ToolCallID = toolCallID
+			return ExecuteIpython(&invocationOptions, code, TimeoutArgMS(values), signal, onUpdate, lateMessageCallback)
 		},
 	}
 }
