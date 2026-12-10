@@ -1,6 +1,7 @@
 package daemon
 
 import (
+	"context"
 	"encoding/json"
 	"path/filepath"
 	"strings"
@@ -9,6 +10,52 @@ import (
 
 	"github.com/csmoke66/beehive/internal/core"
 )
+
+func TestInboxQueueOperationsDoNotWaitForWorkerLock(t *testing.T) {
+	for _, operation := range []string{"admit", "closed", "withdraw"} {
+		t.Run(operation, func(t *testing.T) {
+			engine := &AgentSessionEngine{}
+			inbox := core.NewMemorySessionInbox()
+			engine.SetInbox(inbox)
+			worker := NewWorker(WorkerConfig{}, engine)
+			if operation == "closed" {
+				engine.MarkSessionClosed()
+			}
+			ctx, cancel := context.WithCancel(context.Background())
+			loop := newSessionLoop(ctx, worker.Core)
+			worker.sessionMu.Lock()
+			worker.sessionLoop, worker.sessionRefs = loop, 1
+			worker.sessionMu.Unlock()
+			defer func() { cancel(); <-loop.stopped }()
+			worker.Mu.Lock()
+			done := make(chan error, 1)
+			go func() {
+				notice := core.InboxNotice{Class: core.InboxClassAgentMessage, Text: "message"}
+				switch operation {
+				case "admit":
+					_, err := worker.AdmitInboxNotice(inbox, engine, notice, LaneSteering, nil)
+					done <- err
+				case "closed":
+					_, err := worker.AdmitClosedSessionInboxNotice(inbox, engine, notice)
+					done <- err
+				case "withdraw":
+					done <- worker.WithdrawBashCompletion(inbox, engine, core.BashConsumedNotice{PID: 42, Command: "test"})
+				}
+			}()
+			select {
+			case err := <-done:
+				worker.Mu.Unlock()
+				if err != nil {
+					t.Fatal(err)
+				}
+			case <-time.After(2 * time.Second):
+				worker.Mu.Unlock()
+				<-done
+				t.Fatal("operation waited for worker lock")
+			}
+		})
+	}
+}
 
 func TestInboxAdmissionRejectsDeliveryAfterMessagingPaused(t *testing.T) {
 	engine := &AgentSessionEngine{}
