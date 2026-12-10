@@ -12,9 +12,6 @@ const nonVideoToolVideoPlaceholder = "(tool video omitted: model does not suppor
 
 type ToolCallIDNormalizer func(string, *types.Model, *types.AssistantMessage) *string
 
-func TransformMessagesWithNormalizer(messages []types.Message, model *types.Model, normalize ToolCallIDNormalizer) []types.Message {
-	return transformMessagesWithNormalizer(messages, model, normalize)
-}
 func transformMessagesWithNormalizer(messages []types.Message, model *types.Model, normalize ToolCallIDNormalizer) []types.Message {
 	if model == nil {
 		return append([]types.Message(nil), messages...)
@@ -217,7 +214,4 @@ func pendingContains(calls []types.ToolCall, id string) bool {
 		}
 	}
 	return false
-}
-func TransformMessages(messages []types.Message, model *types.Model) []types.Message {
-	return transformMessagesWithNormalizer(messages, model, nil)
 }

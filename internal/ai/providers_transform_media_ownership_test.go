@@ -29,14 +29,14 @@ func TestMediaDowngradePreservesSourceForLaterVisionProjection(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			original := messages()
-			projected := TransformMessages(original, &types.Model{Input: tc.inputs})
+			projected := transformMessagesWithNormalizer(original, &types.Model{Input: tc.inputs}, nil)
 			if !reflect.DeepEqual(projected[0].User.Content.Blocks, tc.user) || !reflect.DeepEqual(projected[2].ToolResult.Content, tc.tool) {
 				t.Fatalf("downgraded projection = %#v / %#v", projected[0].User.Content.Blocks, projected[2].ToolResult.Content)
 			}
 			if !reflect.DeepEqual(original, messages()) {
 				t.Errorf("downgrade mutated source: %#v / %#v", original[0].User.Content.Blocks, original[2].ToolResult.Content)
 			}
-			later := TransformMessages(original, &types.Model{Input: []types.ModelInput{types.ModelInputImage, types.ModelInputVideo}})
+			later := transformMessagesWithNormalizer(original, &types.Model{Input: []types.ModelInput{types.ModelInputImage, types.ModelInputVideo}}, nil)
 			want := messages()
 			if !reflect.DeepEqual(later, want) {
 				t.Errorf("later media projection lost source: %#v / %#v", later[0].User.Content.Blocks, later[2].ToolResult.Content)
