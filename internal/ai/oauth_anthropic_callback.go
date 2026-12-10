@@ -7,7 +7,6 @@ import (
 	"net"
 	"net/http"
 	"os"
-	"strings"
 	"sync"
 )
 
@@ -65,26 +64,9 @@ func (s *AnthropicCallbackServer) accept() {
 
 func (s *AnthropicCallbackServer) serve(conn net.Conn) {
 	defer conn.Close()
-	request, err := ReadRequestHead(conn)
-	if err != nil {
-		writeOAuthCallbackResponse(conn, http.StatusBadRequest, ErrorPage("Callback route not found.", nil))
+	query, ok := oauthCallbackQuery(conn, CallbackPath)
+	if !ok {
 		return
-	}
-	line := strings.SplitN(request, "\n", 2)[0]
-	fields := strings.Fields(line)
-	if len(fields) < 2 {
-		writeOAuthCallbackResponse(conn, http.StatusBadRequest, ErrorPage("Callback route not found.", nil))
-		return
-	}
-	target := fields[1]
-	path := strings.SplitN(target, "?", 2)[0]
-	if path != CallbackPath {
-		writeOAuthCallbackResponse(conn, http.StatusNotFound, ErrorPage("Callback route not found.", nil))
-		return
-	}
-	query := ""
-	if _, raw, ok := strings.Cut(target, "?"); ok {
-		query = raw
 	}
 	if oauthError := QueryParam(query, "error"); oauthError != nil {
 		details := "Error: " + *oauthError
