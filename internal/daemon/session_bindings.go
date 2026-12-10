@@ -1,6 +1,7 @@
 package daemon
 
 import (
+	"github.com/csmoke66/beehive/internal/db"
 	"path/filepath"
 	"sort"
 	"sync"
@@ -16,8 +17,8 @@ type sessionBinding struct {
 // sessionBindingTable remembers file-backed session bindings across worker replacement.
 type sessionBindingTable struct {
 	persistMu     sync.Mutex
-	configPath    string
-	dirty         bool
+	database      *db.DB
+	socketPath    string
 	mu            sync.Mutex
 	byActiveID    map[string]*sessionBinding
 	bySessionFile map[string]*sessionBinding
