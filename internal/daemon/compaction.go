@@ -97,28 +97,3 @@ func CompactionResultValue(result, entry json.RawMessage) (json.RawMessage, erro
 	}
 	return json.Marshal(value)
 }
-
-// InterruptedCompactionDisclosure is the durable cancelled-run record declared by the supervisor.
-type InterruptedCompactionDisclosure struct {
-	Row        map[string]any
-	DeclaredAt string
-}
-
-// InterruptedCompactionDisclosureFromPayload rebuilds the supervisor-declared cancellation row.
-func InterruptedCompactionDisclosureFromPayload(payload json.RawMessage) (*InterruptedCompactionDisclosure, error) {
-	var outer any
-	if err := json.Unmarshal(payload, &outer); err != nil {
-		return nil, err
-	}
-	object, _ := outer.(map[string]any)
-	record, _ := object["interruptedCompaction"].(map[string]any)
-	reason, _ := record["reason"].(string)
-	if reason != string(CompactionThreshold) && reason != string(CompactionOverflow) && reason != string(CompactionRequested) {
-		return nil, nil
-	}
-	declared := NowISO()
-	if value, ok := record["declaredAt"].(string); ok {
-		declared = value
-	}
-	return &InterruptedCompactionDisclosure{Row: map[string]any{"customType": "compaction_outcome", "content": "Compaction cancelled", "display": true, "details": map[string]any{"reason": reason, "outcome": "cancelled"}}, DeclaredAt: declared}, nil
-}
