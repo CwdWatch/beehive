@@ -30,7 +30,7 @@ func TestShutdownAfterPickupBeforeTurnCancellationInstallation(t *testing.T) {
 	defer cancel()
 	var sink *WorkerTurnEventSink
 	loop := newGuardedSessionLoop(ctx, w.Core, func(fn func()) { w.lockCore(); defer w.unlockCore(); fn() })
-	runner := &TurnRunner{Worker: w, loop: loop, Core: w.Core, Mu: &w.Mu, Work: w.Work,
+	runner := &TurnRunner{Worker: w, loop: loop, Work: w.Work,
 		BeforeExecute: func(Lane, []QueuedItem) {
 			close(picked)
 			select {

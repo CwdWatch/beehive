@@ -17,7 +17,8 @@ func TestTurnRunnerPicksAndSettlesQueuedBatch(t *testing.T) {
 	work := make(chan struct{}, 1)
 	work <- struct{}{}
 	ctx, cancel := context.WithCancel(context.Background())
-	runner := TurnRunner{Core: core, Mu: &sync.Mutex{}, Work: work, Execute: func(context.Context, Lane, []QueuedItem) TurnSettle { return TurnSettle{Kind: TurnCompleted} }}
+	loop := newSessionLoop(ctx, core)
+	runner := TurnRunner{loop: loop, Work: work, Execute: func(context.Context, Lane, []QueuedItem) TurnSettle { return TurnSettle{Kind: TurnCompleted} }}
 	finished := make(chan struct{})
 	go func() { runner.Run(ctx); close(finished) }()
 	select {
@@ -40,7 +41,8 @@ func TestTurnRunnerDeliversGoalContinuationWhenInboxWakesPaused(t *testing.T) {
 	work := make(chan struct{}, 1)
 	work <- struct{}{}
 	ctx, cancel := context.WithCancel(context.Background())
-	runner := TurnRunner{Core: state, Mu: &sync.Mutex{}, Work: work, Execute: func(context.Context, Lane, []QueuedItem) TurnSettle { return TurnSettle{Kind: TurnCompleted} }}
+	loop := newSessionLoop(ctx, state)
+	runner := TurnRunner{loop: loop, Work: work, Execute: func(context.Context, Lane, []QueuedItem) TurnSettle { return TurnSettle{Kind: TurnCompleted} }}
 	finished := make(chan struct{})
 	go func() { runner.Run(ctx); close(finished) }()
 	select {
@@ -128,7 +130,10 @@ func TestSettleIdleRequeuesUnacceptedShutdownTail(t *testing.T) {
 		{Message: "restore"},
 		{Message: "held notice", QueueKey: &queueKey},
 	}
-	runner := TurnRunner{Core: core, Mu: &sync.Mutex{}}
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	loop := newSessionLoop(ctx, core)
+	runner := TurnRunner{loop: loop}
 	more, err := runner.settleIdle(LaneSteering, batch, TurnSettle{acceptedRows: 1})
 	if err != nil {
 		t.Fatal(err)
@@ -209,7 +214,8 @@ func TestTurnRunnerContinuesQueuedWorkAfterFailure(t *testing.T) {
 			work <- struct{}{}
 			ctx, cancel := context.WithCancel(context.Background())
 			defer cancel()
-			runner := TurnRunner{Core: state, Mu: &sync.Mutex{}, Work: work}
+			loop := newSessionLoop(ctx, state)
+			runner := TurnRunner{loop: loop, Work: work}
 			runner.Execute = func(_ context.Context, _ Lane, items []QueuedItem) TurnSettle {
 				if items[0].Message == "first" {
 					if state.RetryAbortRequested || state.InboxReadSincePickup || state.ToolUsesAtPickup != 3 || len(state.RunningToolCalls) != 0 || state.CompactionActiveSince.IsZero() {
@@ -243,7 +249,8 @@ func TestTurnRunnerParksBusyWhenQueuedInputIsSuspended(t *testing.T) {
 	mu := &sync.Mutex{}
 	work := make(chan struct{})
 	ctx, cancel := context.WithCancel(context.Background())
-	runner := TurnRunner{Core: state, Mu: mu, Work: work}
+	loop := newGuardedSessionLoop(ctx, state, func(fn func()) { mu.Lock(); defer mu.Unlock(); fn() })
+	runner := TurnRunner{loop: loop, Work: work}
 	finished := make(chan struct{})
 	go func() { runner.Run(ctx); close(finished) }()
 	work <- struct{}{}
@@ -267,7 +274,8 @@ func TestTurnRunnerWaitsForCompactionBeforePickup(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	pickedDuringCompaction := make(chan bool, 1)
-	runner := TurnRunner{Core: state, Mu: mu, Work: work, Execute: func(context.Context, Lane, []QueuedItem) TurnSettle {
+	loop := newGuardedSessionLoop(ctx, state, func(fn func()) { mu.Lock(); defer mu.Unlock(); fn() })
+	runner := TurnRunner{loop: loop, Work: work, Execute: func(context.Context, Lane, []QueuedItem) TurnSettle {
 		mu.Lock()
 		compacting := state.Compacting
 		mu.Unlock()
@@ -310,7 +318,7 @@ func TestTurnRunnerDequeuesOnSessionLoop(t *testing.T) {
 	called := make(chan struct{}, 1)
 	work := make(chan struct{}, 1)
 	work <- struct{}{}
-	runner := &TurnRunner{Core: core, Mu: &sync.Mutex{}, loop: loop, Work: work, Execute: func(context.Context, Lane, []QueuedItem) TurnSettle {
+	runner := &TurnRunner{loop: loop, Work: work, Execute: func(context.Context, Lane, []QueuedItem) TurnSettle {
 		called <- struct{}{}
 		return TurnSettle{Kind: TurnCompleted}
 	}}
@@ -351,7 +359,7 @@ func TestTurnRunnerSettlesOnSessionLoop(t *testing.T) {
 	executing, finish, settled := make(chan struct{}), make(chan struct{}), make(chan struct{}, 1)
 	work := make(chan struct{}, 1)
 	work <- struct{}{}
-	runner := &TurnRunner{Core: core, Mu: &sync.Mutex{}, loop: loop, Work: work,
+	runner := &TurnRunner{loop: loop, Work: work,
 		Execute: func(context.Context, Lane, []QueuedItem) TurnSettle {
 			close(executing)
 			<-finish

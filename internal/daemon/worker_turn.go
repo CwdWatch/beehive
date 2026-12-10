@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"errors"
 	"log"
-	"sync"
 	"time"
 
 	"github.com/csmoke66/beehive/internal/core"
@@ -43,8 +42,6 @@ func promptRequest(first QueuedItem, batched []QueuedItem, lane Lane) PromptRequ
 type TurnRunner struct {
 	Worker  *Worker
 	loop    *sessionLoop
-	Core    *SessionCore
-	Mu      *sync.Mutex
 	Work    <-chan struct{}
 	Paused  func() bool
 	Execute TurnExecution
@@ -55,16 +52,10 @@ type TurnRunner struct {
 }
 
 func (r *TurnRunner) withCore(fn func(*SessionCore)) error {
-	if r.loop != nil {
-		return r.loop.Do(context.Background(), func(core *SessionCore) error { fn(core); return nil })
+	if r.loop == nil {
+		return errors.New("turn runner requires a session loop")
 	}
-	if r.Worker != nil {
-		return errors.New("worker turn runner requires a session loop")
-	}
-	r.Mu.Lock()
-	defer r.Mu.Unlock()
-	fn(r.Core)
-	return nil
+	return r.loop.Do(context.Background(), func(core *SessionCore) error { fn(core); return nil })
 }
 
 func (r *TurnRunner) attachHeldLowNotice(batch []QueuedItem) []QueuedItem {
@@ -246,9 +237,6 @@ func (r *TurnRunner) countIgnoredWake() error {
 }
 
 func (r *TurnRunner) settleIdle(lane Lane, items []QueuedItem, settle TurnSettle) (bool, error) {
-	if r.Worker == nil && r.loop == nil && (r.Core == nil || r.Mu == nil) {
-		return false, nil
-	}
 	var moreQueued bool
 	err := r.withCore(func(core *SessionCore) {
 		if core == nil {
@@ -344,8 +332,8 @@ func nextDeliveryLane(core *SessionCore) Lane {
 
 // Run processes queued turns until cancellation or a session-loop error.
 func (r *TurnRunner) Run(ctx context.Context) error {
-	if r.loop == nil && r.Mu == nil {
-		r.Mu = &sync.Mutex{}
+	if r.loop == nil {
+		return errors.New("turn runner requires a session loop")
 	}
 	for {
 		window, armed, err := r.idlePassivationWindow()
