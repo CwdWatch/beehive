@@ -82,6 +82,60 @@ type turnEventHooks struct {
 func (e *turnEventHooks) ClearProgressNote() { e.progressClears++ }
 func (e *turnEventHooks) OnTurnDone()        { e.turnCompletions++ }
 
+func TestOldTurnEventCannotConsumeReplacementMailbox(t *testing.T) {
+	oldStore := NewSessionFile(t.TempDir(), nil, 0)
+	oldStore.Path = filepath.Join(t.TempDir(), "old.jsonl")
+	if err := oldStore.Rewrite(); err != nil {
+		t.Fatal(err)
+	}
+	newStore := NewSessionFile(t.TempDir(), nil, 0)
+	newStore.Path = filepath.Join(t.TempDir(), "new.jsonl")
+	if err := newStore.Rewrite(); err != nil {
+		t.Fatal(err)
+	}
+	oldMailbox, err := core.OpenMailbox(filepath.Join(t.TempDir(), "old-mailbox"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer oldMailbox.Close()
+	newMailbox, err := core.OpenMailbox(filepath.Join(t.TempDir(), "new-mailbox"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer newMailbox.Close()
+	for _, mailbox := range []*core.Mailbox{oldMailbox, newMailbox} {
+		item := core.Input{ID: "same-id", Kind: "queue", Text: "input"}
+		if err := mailbox.Accept(&item); err != nil {
+			t.Fatal(err)
+		}
+	}
+	worker := NewWorker(WorkerConfig{ActiveSessionID: "active"}, nil)
+	worker.Core.Store, worker.Core.Generation = oldStore, "old-generation"
+	worker.mailbox = oldMailbox
+	setCreatedForTest(worker)
+	sink := newWorkerTurnEventSink(worker, []QueuedItem{{InputID: "same-id", Message: "input"}}, LaneSteering)
+	message := json.RawMessage(`{"role":"user","content":[{"type":"text","text":"input"}],"timestamp":1}`)
+	if _, err := oldStore.PersistEntry("message", map[string]json.RawMessage{"message": message, "inputId": json.RawMessage(`"same-id"`)}, NowISO()); err != nil {
+		t.Fatal(err)
+	}
+	worker.recoveryMu.Lock()
+	worker.lockCore()
+	worker.Core.Store, worker.Core.Generation = newStore, "new-generation"
+	worker.unlockCore()
+	worker.mailbox = newMailbox
+	worker.recoveryMu.Unlock()
+	event, err := EngineEventValue("user_message", map[string]any{"message": message})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if sink.Emit(event) {
+		t.Fatal("old turn event was accepted after replacement")
+	}
+	if len(newMailbox.Pending()) != 1 || len(newStore.Entries) != 0 {
+		t.Fatalf("replacement session was changed: pending=%+v entries=%+v", newMailbox.Pending(), newStore.Entries)
+	}
+}
+
 func TestTurnFailsWhenInputTranscriptCannotBePersisted(t *testing.T) {
 	dir := t.TempDir()
 	path := filepath.Join(dir, "session.jsonl")

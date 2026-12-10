@@ -140,22 +140,25 @@ func (s *WorkerTurnEventSink) Emit(event EngineEvent) bool {
 		payload = map[string]json.RawMessage{}
 	}
 	projected := projectEngineEvent(event.Type, payload)
+	mailboxEvent := event.Type == "user_message" || event.Type == "custom_message" || event.Type == "tool_result_message"
+	if mailboxEvent {
+		w.recoveryMu.Lock()
+	}
 	loop, release := w.acquireSessionLoop()
 	defer release()
-	if event.Type == "done" || event.Type == "done_aborted" {
-		if engine, ok := w.Engine.(interface{ OnTurnDone() }); ok {
-			engine.OnTurnDone()
-		}
-	}
+	var turnDone interface{ OnTurnDone() }
 	var inputIDs []string
 	var reportKind string
 	var reportError *string
 	var reportMore, clearProgress bool
 	accepted := true
 	loopErr := loop.Do(context.Background(), func(c *SessionCore) error {
-		if c == nil || w.Events == nil {
+		if c == nil || w.Events == nil || c.Generation != s.coalescer.generation {
 			accepted = false
 			return nil
+		}
+		if event.Type == "done" || event.Type == "done_aborted" {
+			turnDone, _ = w.Engine.(interface{ OnTurnDone() })
 		}
 
 		if event.Type == "turn_end" {
@@ -237,6 +240,24 @@ func (s *WorkerTurnEventSink) Emit(event EngineEvent) bool {
 			}
 			action = true
 		}
+		if len(inputIDs) > 0 {
+			var err error
+			if w.mailbox != nil {
+				if event.Type == "tool_result_message" {
+					err = w.mailbox.DeliverMany(inputIDs)
+				} else {
+					err = w.mailbox.ConsumeMany(inputIDs)
+				}
+			}
+			if err != nil {
+				s.outcome = &TurnSettle{Kind: TurnFailed, Text: "Could not mark input delivered: " + err.Error()}
+				accepted = false
+				return nil
+			}
+			for _, id := range inputIDs {
+				delete(w.inboxReadIDs, id)
+			}
+		}
 		if event.Type == "done" || event.Type == "done_aborted" {
 			result := TurnSettle{Kind: TurnCompleted}
 			if event.Type == "done_aborted" {
@@ -312,6 +333,15 @@ func (s *WorkerTurnEventSink) Emit(event EngineEvent) bool {
 		}
 		return nil
 	})
+	if mailboxEvent {
+		w.recoveryMu.Unlock()
+	}
+	if loopErr != nil || !accepted {
+		return false
+	}
+	if turnDone != nil {
+		turnDone.OnTurnDone()
+	}
 	if clearProgress {
 		if engine, ok := w.Engine.(interface{ ClearProgressNote() }); ok {
 			engine.ClearProgressNote()
@@ -324,39 +354,6 @@ func (s *WorkerTurnEventSink) Emit(event EngineEvent) bool {
 		w.herdr.RunEnded(reportError, reportMore)
 	case "retry":
 		w.herdr.RetryStarted()
-	}
-	if loopErr != nil || !accepted {
-		return false
-	}
-
-	if len(inputIDs) > 0 {
-		w.recoveryMu.Lock()
-		var err error
-		if w.mailbox != nil {
-			if event.Type == "tool_result_message" {
-				err = w.mailbox.DeliverMany(inputIDs)
-			} else {
-				err = w.mailbox.ConsumeMany(inputIDs)
-			}
-		}
-		w.recoveryMu.Unlock()
-		if err != nil {
-			if loopErr := loop.Do(context.Background(), func(*SessionCore) error {
-				s.outcome = &TurnSettle{Kind: TurnFailed, Text: "Could not mark input delivered: " + err.Error()}
-				return nil
-			}); loopErr != nil {
-				return false
-			}
-			return false
-		}
-		if err := loop.Do(context.Background(), func(*SessionCore) error {
-			for _, id := range inputIDs {
-				delete(w.inboxReadIDs, id)
-			}
-			return nil
-		}); err != nil {
-			return false
-		}
 	}
 	return true
 }
