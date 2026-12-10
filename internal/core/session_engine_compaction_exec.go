@@ -205,42 +205,6 @@ func stringValue(value *string, fallback string) string {
 	return *value
 }
 
-func SubtractAssistantUsage(total *types.Usage, usage types.Usage) {
-	total.Input -= min(total.Input, usage.Input)
-	total.Output -= min(total.Output, usage.Output)
-	total.CacheRead -= min(total.CacheRead, usage.CacheRead)
-	total.CacheWrite -= min(total.CacheWrite, usage.CacheWrite)
-	total.TotalTokens -= min(total.TotalTokens, usage.TotalTokens)
-	total.Cost.Input = subtractCost(total.Cost.Input, usage.Cost.Input)
-	total.Cost.Output = subtractCost(total.Cost.Output, usage.Cost.Output)
-	total.Cost.CacheRead = subtractCost(total.Cost.CacheRead, usage.Cost.CacheRead)
-	total.Cost.CacheWrite = subtractCost(total.Cost.CacheWrite, usage.Cost.CacheWrite)
-	total.Cost.Total = subtractCost(total.Cost.Total, usage.Cost.Total)
-}
-func subtractCost(total, usage types.JsNumber) types.JsNumber {
-	if total <= usage {
-		return 0
-	}
-	return total - usage
-}
-func SummedUsage(slices []SummarySlice) *types.Usage {
-	var total *types.Usage
-	for _, slice := range slices {
-		if slice.Usage == nil {
-			continue
-		}
-		if total == nil {
-			total = &types.Usage{}
-		}
-		AddAssistantUsage(total, *slice.Usage)
-	}
-	return total
-}
-func CompactionEntryFor(result CompactionResult, details CompactionDetails, customInstructions, harnessDigest, fingerprint *string) types.CompactionEntry {
-	detailsJSON, _ := json.Marshal(details)
-	fromHook := false
-	return types.CompactionEntry{Summary: result.Summary, FirstKeptEntryID: result.FirstKeptEntryID, TokensBefore: result.TokensBefore, Details: detailsJSON, FromHook: &fromHook, CustomInstructions: customInstructions, Usage: result.Usage, HarnessDigest: harnessDigest, HarnessStateFingerprint: fingerprint}
-}
 func FileOpsBlock(readFiles, modifiedFiles []string) string {
 	var sections []string
 	if len(readFiles) > 0 {
@@ -253,36 +217,4 @@ func FileOpsBlock(readFiles, modifiedFiles []string) string {
 		return ""
 	}
 	return "\n\n" + strings.Join(sections, "\n\n")
-}
-
-func DetailsFor(messages []AgentMessage, entries []FileEntry, previousCompactionIndex *int) CompactionDetails {
-	ops := FileOperations{}
-	ops.ensure()
-	if previousCompactionIndex != nil && *previousCompactionIndex >= 0 && *previousCompactionIndex < len(entries) {
-		entry := entries[*previousCompactionIndex]
-		if entry.Type == "compaction" {
-			fields := entry.Fields.Values
-			var fromHook *bool
-			_ = json.Unmarshal(fields["fromHook"], &fromHook)
-			if fromHook == nil || !*fromHook {
-				var prior CompactionDetails
-				if json.Unmarshal(fields["details"], &prior) == nil {
-					for _, p := range prior.ReadFiles {
-						ops.Read[p] = struct{}{}
-					}
-					for _, p := range prior.ModifiedFiles {
-						ops.Edited[p] = struct{}{}
-					}
-				}
-			}
-		}
-	}
-	for _, message := range messages {
-		raw, err := json.Marshal(message)
-		if err == nil {
-			ExtractFileOpsFromMessage(types.AgentMessage{Raw: raw}, &ops)
-		}
-	}
-	read, modified := ComputeFileLists(ops)
-	return CompactionDetails{ReadFiles: read, ModifiedFiles: modified}
 }
