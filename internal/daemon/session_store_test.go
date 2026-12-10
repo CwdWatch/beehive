@@ -1,6 +1,7 @@
 package daemon
 
 import (
+	"context"
 	"encoding/json"
 	"os"
 	"path/filepath"
@@ -160,6 +161,22 @@ func TestSessionHeaderAndEntryPreserveUnknownFieldOrder(t *testing.T) {
 	}
 }
 
+func seedMessageTranscript(t *testing.T, id, data string) *core.Transcripts {
+	t.Helper()
+	store, err := core.TranscriptsForHome(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	lines := strings.Split(strings.TrimSpace(data), "\n")
+	if err := store.Create(context.Background(), id, lines[0]); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.Append(context.Background(), id, lines[1:]...); err != nil {
+		t.Fatal(err)
+	}
+	return store
+}
+
 func TestSessionMessagesQueryReadsRoleFilteredSavedTranscript(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "messages.jsonl")
 	data := `{"type":"session","version":3,"id":"messages","timestamp":"t","cwd":"/work"}` + "\n" +
@@ -179,7 +196,7 @@ func TestSessionMessagesQueryReadsRoleFilteredSavedTranscript(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	result, err := query.ReadFile(path)
+	result, err := query.ReadTranscript(seedMessageTranscript(t, "messages", data), path)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -244,7 +261,7 @@ func TestSessionMessagesReadOlderThanWindow(t *testing.T) {
 		view, ok := windowed.windowView()
 		t.Fatalf("fixture did not exclude the older prefix: window=%v view=%+v entries=%+v", ok, view, windowed.Entries)
 	}
-	result, err := query.ReadFile(path)
+	result, err := query.ReadTranscript(seedMessageTranscript(t, "history", data), path)
 	if err != nil {
 		t.Fatal(err)
 	}

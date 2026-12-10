@@ -2,6 +2,7 @@ package daemon
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"fmt"
 	"strings"
@@ -349,23 +350,35 @@ func (q *SessionMessagesQuery) Read(store *SessionFile, runningCalls map[string]
 	return messages
 }
 
-// ReadFile loads a stopped session read-only and returns its requested transcript slice.
-func (q *SessionMessagesQuery) ReadFile(path string) (*SessionMessages, error) {
+// ReadTranscript loads a stopped session and returns its requested transcript slice.
+func (q *SessionMessagesQuery) ReadTranscript(transcripts *core.Transcripts, ref string) (*SessionMessages, error) {
 	if q == nil {
 		return nil, fmt.Errorf("session messages query is nil")
 	}
-	store, err := OpenSessionFileWindowed(path)
+	id := core.SessionIDFromRef(ref)
+	header, err := transcripts.Header(context.Background(), id)
 	if err != nil {
 		return nil, err
 	}
-	messages := q.Read(store, nil)
-	if messages == nil {
-		store, err = OpenSessionFile(path)
-		if err != nil {
-			return nil, err
-		}
-		messages = q.Read(store, nil)
+	lines, _, err := transcripts.Lines(context.Background(), id, 0)
+	if err != nil {
+		return nil, err
 	}
+	decoded, err := decodeSessionHeader([]byte(header))
+	if err != nil {
+		return nil, err
+	}
+	store := &SessionFile{Path: id, Header: decoded, byID: make(map[string]int)}
+	for _, line := range lines {
+		var entry SessionStoreEntry
+		if json.Unmarshal([]byte(line), &entry) == nil && entry.Type != "" {
+			store.appendIndexedEntry(entry)
+			store.LeafID = entry.ID
+		}
+	}
+	foldChildUsageAttributions(store.Entries)
+	store.publishStoreState()
+	messages := q.Read(store, nil)
 	if messages == nil {
 		return nil, fmt.Errorf("session history is unavailable")
 	}
