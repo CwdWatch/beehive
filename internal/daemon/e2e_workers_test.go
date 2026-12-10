@@ -859,6 +859,60 @@ print("PYGOAL" + "SUCCESS")
 		}
 	})
 	f.t = t
+	run("mailbox-inputs", "cancelled prompt does not replay after worker kill", func(t *testing.T) {
+		f.t = t
+		session := create("cancel-prompt", nil)
+		active, path := id(session), session["sessionFile"].(string)
+		f.command(map[string]any{"type": "prompt", "activeSessionId": active, "message": "BLOCK_PARENT_TURN"})
+		nextRequestWith(t, requests, "BLOCK_PARENT_TURN")
+		worker, err := supervisor.registry.Resolve(active)
+		if err != nil {
+			t.Fatal(err)
+		}
+		route := func(command string, payload any) DaemonResponse {
+			t.Helper()
+			raw, err := json.Marshal(payload)
+			if err != nil {
+				t.Fatal(err)
+			}
+			reply, err := supervisor.RouteCommandReady(context.Background(), worker, command, raw, 10*time.Second, SupervisorInternal)
+			if err != nil {
+				t.Fatal(err)
+			}
+			response, err := reply.TypedResponse()
+			if err != nil {
+				t.Fatal(err)
+			}
+			if !response.Success {
+				t.Fatalf("%s failed: %+v", command, response)
+			}
+			return response
+		}
+		route("prompt", map[string]any{"message": "CANCELLED_PROMPT_MARKER", "admissionId": "cancelled-admission", "streamingBehavior": "followUp"})
+		queue := f.command(map[string]any{"type": "get_queue", "activeSessionId": active})["data"].(map[string]any)
+		if !strings.Contains(fmt.Sprint(queue["followUp"]), "CANCELLED_PROMPT_MARKER") {
+			t.Fatalf("prompt not queued: %+v", queue)
+		}
+		route("cancel_prompt_admission", map[string]any{"admissionId": "cancelled-admission", "cancelOwned": true})
+		queue = f.command(map[string]any{"type": "get_queue", "activeSessionId": active})["data"].(map[string]any)
+		if strings.Contains(fmt.Sprint(queue["followUp"]), "CANCELLED_PROMPT_MARKER") {
+			t.Fatalf("cancelled prompt remains queued: %+v", queue)
+		}
+		f.command(map[string]any{"type": "abort", "activeSessionId": active})
+		f.command(map[string]any{"type": "wait_for_idle", "activeSessionId": active})
+		descriptor := worker.DescriptorSnapshot()
+		if err := syscall.Kill(int(descriptor.PID), syscall.SIGKILL); err != nil {
+			t.Fatal(err)
+		}
+		restartAfterPrepared(t, stop, func(*Supervisor) {})
+		session = reopen(path)
+		active = id(session)
+		f.command(map[string]any{"type": "prompt", "activeSessionId": active, "message": "CANCELLED_PROMPT_BARRIER", "streamingBehavior": "followUp"})
+		body := nextRequestWith(t, requests, "CANCELLED_PROMPT_BARRIER")
+		if strings.Contains(body, "CANCELLED_PROMPT_MARKER") {
+			t.Fatal("cancelled prompt replayed after restart")
+		}
+	})
 	run("mailbox-inputs", "legacy inputs import once", func(t *testing.T) {
 		f.t = t
 		session := create("legacy-import", nil)

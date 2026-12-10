@@ -206,83 +206,100 @@ func (w *Worker) HandleCancelPromptAdmission(payload json.RawMessage) DaemonResp
 		return responseFailure(nil, "cancel_prompt_admission", "invalid payload", nil)
 	}
 	w.recoveryMu.Lock()
-	w.lockCore()
-	admissionID := fields.AdmissionID
-	admissionStatus, admitted := w.promptAdmissions.status(admissionID)
-	_, running := w.Core.RunningAdmissionIDs[admissionID]
-	queued := false
-	for _, items := range [][]QueuedItem{w.Core.steeringItems(), w.Core.followUpItems()} {
-		for _, item := range items {
-			if item.AdmissionID != nil && *item.AdmissionID == admissionID {
-				queued = true
-				break
-			}
+	loop, release := w.acquireSessionLoop()
+	defer release()
+	var wasQueued, abortRunning bool
+	status := "unknown"
+	var completions []chan TurnSettle
+	err := loop.Do(context.Background(), func(session *SessionCore) error {
+		if session == nil {
+			return fmt.Errorf("Session is still initializing")
 		}
-	}
-	wasQueued := admitted && ((admissionStatus == AdmissionWaiting || admissionStatus == AdmissionCancelled) || (fields.CancelOwned && admissionStatus == AdmissionOwned && queued))
-	if wasQueued && w.mailbox != nil {
-		var ids []string
-		for _, items := range [][]QueuedItem{w.Core.steeringItems(), w.Core.followUpItems()} {
-			for _, item := range items {
-				if item.AdmissionID != nil && *item.AdmissionID == admissionID && item.InputID != "" {
-					ids = append(ids, item.InputID)
-				}
-			}
-		}
-		if err := w.mailbox.WithdrawMany(ids); err != nil {
-			w.unlockCore()
-			w.recoveryMu.Unlock()
-			return responseFailure(nil, "cancel_prompt_admission", "Could not persist prompt cancellation: "+err.Error(), nil)
-		}
-	}
-	admissionStatus, admitted = w.promptAdmissions.cancel(admissionID)
-	if wasQueued {
-		remove := func(items []QueuedItem) []QueuedItem {
-			out := items[:0]
+		admissionID := fields.AdmissionID
+		admissionStatus, admitted := w.promptAdmissions.status(admissionID)
+		_, running := session.RunningAdmissionIDs[admissionID]
+		queued := false
+		for _, items := range [][]QueuedItem{session.steeringItems(), session.followUpItems()} {
 			for _, item := range items {
 				if item.AdmissionID != nil && *item.AdmissionID == admissionID {
-					if item.Done != nil {
-						select {
-						case item.Done <- TurnSettle{Kind: TurnWithdrawn, Text: "Prompt did not complete"}:
-						default:
-						}
-					}
-					continue
+					queued = true
+					break
 				}
-				out = append(out, item)
 			}
-			return out
 		}
-		w.Core.setQueue(LaneSteering, remove(w.Core.steeringItems()))
-		w.Core.setQueue(LaneFollowUp, remove(w.Core.followUpItems()))
-		w.promptAdmissions.clear(admissionID)
-	}
-	abortRunning := admitted && fields.CancelOwned && admissionStatus == AdmissionOwned && running
-	if abortRunning {
-		w.Core.AbortRequested, w.Core.TurnCancelled = true, true
-	}
-	status := "unknown"
-	if admitted {
-		switch admissionStatus {
-		case AdmissionWaiting, AdmissionCancelled:
-			status = "cancelled"
-		case AdmissionOwned:
-			status = "owned"
+		wasQueued = admitted && ((admissionStatus == AdmissionWaiting || admissionStatus == AdmissionCancelled) || (fields.CancelOwned && admissionStatus == AdmissionOwned && queued))
+		if wasQueued && w.mailbox != nil {
+			var ids []string
+			for _, items := range [][]QueuedItem{session.steeringItems(), session.followUpItems()} {
+				for _, item := range items {
+					if item.AdmissionID != nil && *item.AdmissionID == admissionID && item.InputID != "" {
+						ids = append(ids, item.InputID)
+					}
+				}
+			}
+			if err := w.mailbox.WithdrawMany(ids); err != nil {
+				return fmt.Errorf("Could not persist prompt cancellation: %w", err)
+			}
 		}
-	}
-	if wasQueued {
-		w.clearWithdrawnProgressNoteLocked()
-	}
-	w.unlockCore()
+		admissionStatus, admitted = w.promptAdmissions.cancel(admissionID)
+		if wasQueued {
+			remove := func(items []QueuedItem) []QueuedItem {
+				out := items[:0]
+				for _, item := range items {
+					if item.AdmissionID != nil && *item.AdmissionID == admissionID {
+						if item.Done != nil {
+							completions = append(completions, item.Done)
+						}
+						continue
+					}
+					out = append(out, item)
+				}
+				return out
+			}
+			session.setQueue(LaneSteering, remove(session.steeringItems()))
+			session.setQueue(LaneFollowUp, remove(session.followUpItems()))
+			w.promptAdmissions.clear(admissionID)
+		}
+		abortRunning = admitted && fields.CancelOwned && admissionStatus == AdmissionOwned && running
+		if abortRunning {
+			session.AbortRequested, session.TurnCancelled = true, true
+		}
+		if admitted {
+			switch admissionStatus {
+			case AdmissionWaiting, AdmissionCancelled:
+				status = "cancelled"
+			case AdmissionOwned:
+				status = "owned"
+			}
+		}
+		if wasQueued {
+			w.clearWithdrawnProgressNoteLocked()
+			close(w.stateChanged)
+			w.stateChanged = make(chan struct{})
+		}
+		return nil
+	})
 	w.recoveryMu.Unlock()
+	if err != nil {
+		return responseFailure(nil, "cancel_prompt_admission", err.Error(), nil)
+	}
+	for _, done := range completions {
+		select {
+		case done <- TurnSettle{Kind: TurnWithdrawn, Text: "Prompt did not complete"}:
+		default:
+		}
+	}
+	var checkpointErr error
 	if wasQueued {
-		w.checkpointQueueRecovery(QueueCheckpoint{Operation: "queue_dropped"})
+		checkpointErr = w.checkpointQueueRecovery(QueueCheckpoint{Operation: "queue_dropped"})
 		w.notifyInboxWork()
-		w.signalStateChanged()
 		w.PushRosterDelta()
 	}
 	if abortRunning && w.Engine != nil {
 		w.Engine.AbortInFlightTurn()
+	}
+	if checkpointErr != nil {
+		return responseFailure(nil, "cancel_prompt_admission", fmt.Sprintf("Prompt cancelled but recovery checkpoint failed: %v", checkpointErr), nil)
 	}
 	return responseSuccess(nil, "cancel_prompt_admission", map[string]string{"status": status})
 }
