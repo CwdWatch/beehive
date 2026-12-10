@@ -140,7 +140,7 @@ func (s *Supervisor) familyRows(extraSessionsDir string) []familyRow {
 	if extraSessionsDir == "" {
 		return rows
 	}
-	for _, info := range listSessions(extraSessionsDir) {
+	for _, info := range listSessions(s.options.AgentDir) {
 		if info.RLMDepth != 0 || info.ParentSessionPath != nil {
 			continue
 		}

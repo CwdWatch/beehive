@@ -1,13 +1,14 @@
 package core
 
 import (
+	"context"
 	"fmt"
 	"os"
 	"path/filepath"
 	"sort"
 	"strings"
-	"time"
 
+	"github.com/csmoke66/beehive/internal/db"
 	"golang.org/x/text/cases"
 	"golang.org/x/text/language"
 )
@@ -64,22 +65,18 @@ func normalizeSessionID(s string) string {
 	return cases.Lower(language.Und).String(strings.ReplaceAll(s, "-", ""))
 }
 func ScanSessionHeaders(dir string) []SessionHeaderInfo {
-	f, e := os.Open(dir)
-	if e != nil {
+	d, err := db.OpenHome(dir)
+	if err != nil {
 		return nil
 	}
-	defer f.Close()
-	// File.ReadDir preserves directory order, as Rust's read_dir does.
-	entries, _ := f.ReadDir(-1)
-	out := []SessionHeaderInfo{}
-	for _, entry := range entries {
-		p := filepath.Join(dir, entry.Name())
-		if entry.Name() == ".jsonl" || filepath.Ext(entry.Name()) != ".jsonl" {
-			continue
-		}
-		h, ok := ReadSessionHeader(p)
-		if ok && h.CWD != "" {
-			out = append(out, SessionHeaderInfo{p, h.ID, h.CWD})
+	rows, err := OpenTranscripts(d).List(context.Background(), nil)
+	if err != nil {
+		return nil
+	}
+	out := make([]SessionHeaderInfo, 0, len(rows))
+	for _, row := range rows {
+		if row.ParentID == nil && row.CWD != "" {
+			out = append(out, SessionHeaderInfo{row.ID, row.ID, row.CWD})
 		}
 	}
 	return out
@@ -111,22 +108,12 @@ func sameSessionCWD(h SessionHeaderInfo, cwd string) bool {
 	return h.CWD != "" && normalizedPath(h.CWD) == normalizedPath(cwd)
 }
 func FindMostRecentSessionForCWD(dir, cwd string) *string {
-	var selected string
-	var newest time.Time
 	for _, h := range ScanSessionHeaders(dir) {
-		if !sameSessionCWD(h, cwd) {
-			continue
-		}
-		info, e := os.Stat(h.Path)
-		if e == nil && (selected == "" || info.ModTime().After(newest)) {
-			newest = info.ModTime()
-			selected = h.Path
+		if sameSessionCWD(h, cwd) {
+			return &h.Path
 		}
 	}
-	if selected == "" {
-		return nil
-	}
-	return &selected
+	return nil
 }
 func hexID(s string) bool {
 	if s == "" {

@@ -1,9 +1,12 @@
 package core
 
 import (
+	"context"
+
 	"encoding/base64"
 	"encoding/json"
 	"fmt"
+	"github.com/csmoke66/beehive/internal/types"
 	"os"
 	"path/filepath"
 	"strings"
@@ -52,43 +55,36 @@ func WriteSessionExport(html, sessionFile string, output *string) (string, error
 	return name, nil
 }
 
-// SessionDataFromFile reads the header and ordered entries from session JSONL.
-func SessionDataFromFile(path string) (SessionExportData, error) {
-	if _, err := os.Stat(path); err != nil {
+// SessionDataFromFile reads a stored transcript for export.
+func SessionDataFromFile(home, ref string) (SessionExportData, error) {
+	store, err := TranscriptsForHome(home)
+	if err != nil {
 		return SessionExportData{}, err
 	}
-	cwd, _ := os.Getwd()
-	// Load through the same migration path as session restore, without rewriting the source.
-	manager := InMemory(cwd)
-	manager.SetSessionFile(path, nil)
-	entries := manager.GetAllEntries()
-	data := SessionExportData{Header: json.RawMessage("null"), Entries: make([]json.RawMessage, 0, len(entries))}
-	for _, entry := range entries {
-		raw, err := json.Marshal(entry)
-		if err != nil {
+	id := SessionIDFromRef(ref)
+	header, err := store.Header(context.Background(), id)
+	if err != nil {
+		return SessionExportData{}, err
+	}
+	lines, _, err := store.Lines(context.Background(), id, 0)
+	if err != nil {
+		return SessionExportData{}, err
+	}
+	data := SessionExportData{Header: json.RawMessage(header), Entries: make([]json.RawMessage, 0, len(lines))}
+	for _, line := range lines {
+		var entry types.FileEntry
+		if err := json.Unmarshal([]byte(line), &entry); err != nil {
 			return SessionExportData{}, err
 		}
-		if entry.Type == "session" && !entry.Unknown {
-			if string(data.Header) == "null" {
-				data.Header = raw
-			}
-			continue
-		}
-		data.Entries = append(data.Entries, raw)
+		data.Entries = append(data.Entries, json.RawMessage(line))
 		data.LeafID = entry.EntryID()
 	}
 	return data, nil
 }
 
 // ExportFromFile renders a JSONL session using caller-supplied bundled assets.
-func ExportFromFile(inputPath string, outputPath *string, assetsDir, themeJSON string) (string, error) {
-	if _, err := os.Stat(inputPath); err != nil {
-		if os.IsNotExist(err) {
-			return "", fmt.Errorf("File not found: %s", inputPath)
-		}
-		return "", err
-	}
-	data, err := SessionDataFromFile(inputPath)
+func ExportFromFile(home, inputPath string, outputPath *string, assetsDir, themeJSON string) (string, error) {
+	data, err := SessionDataFromFile(home, inputPath)
 	if err != nil {
 		return "", err
 	}

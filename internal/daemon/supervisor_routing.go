@@ -12,6 +12,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/csmoke66/beehive/internal/core"
 	"github.com/google/uuid"
 )
 
@@ -331,12 +332,16 @@ func (s *Supervisor) wakeRosterSession(ctx context.Context, selector string) (Wa
 
 // SavedSessionMessages reads and filters a stopped session's messages away from the async
 // runtime, then returns the same reply tree used by a resident worker.
-func savedSessionMessages(sessionFile string, start int64, limit uint64, roles []string) (any, error) {
+func savedSessionMessages(home, sessionFile string, start int64, limit uint64, roles []string) (any, error) {
 	query, err := NewSessionMessagesQuery(start, limit, roles)
 	if err != nil {
 		return nil, err
 	}
-	result, err := query.ReadFile(sessionFile)
+	transcripts, err := core.TranscriptsForHome(home)
+	if err != nil {
+		return nil, err
+	}
+	result, err := query.ReadTranscript(transcripts, sessionFile)
 	if err != nil {
 		return nil, err
 	}

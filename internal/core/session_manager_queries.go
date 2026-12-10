@@ -1,10 +1,11 @@
 package core
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
-	"os"
 	"path/filepath"
+	"strings"
 
 	"github.com/csmoke66/beehive/internal/types"
 )
@@ -27,15 +28,16 @@ func (m *SessionManager) HistorySnapshot() ([]types.FileEntry, error) {
 	if m.window.RetainedWholeFile() && m.appendOwnership == SessionLeaseHeld {
 		return retained, nil
 	}
-	path := m.window.SourcePath()
-	if path == "" {
-		return retained, nil
-	}
-	data, err := os.ReadFile(path)
+	store := m.window.transcripts
+	header, err := store.Header(context.Background(), m.window.path)
 	if err != nil {
 		return nil, err
 	}
-	entries := parseSessionEntries(string(data))
+	lines, _, err := store.Lines(context.Background(), m.window.path, 0)
+	if err != nil {
+		return nil, err
+	}
+	entries := parseSessionEntries(header + "\n" + strings.Join(lines, "\n"))
 	ids := map[string]bool{}
 	for _, entry := range entries {
 		if entry.ID != "" {

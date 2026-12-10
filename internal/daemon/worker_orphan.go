@@ -67,12 +67,6 @@ func (w *Worker) RecordShutdownRecovery() error {
 	}
 	return nil
 }
-func (w *Worker) WriteRecoverySidecars() {
-	core := w.coreSnapshot()
-	if w.sessionLease != nil && core.SessionFilePath != "" {
-		PersistInfoSidecar(core.SessionFilePath)
-	}
-}
 func (w *Worker) CloseListenerThenCleanupSocket(ctx context.Context) error {
 	return w.closeWorkerListener(ctx)
 }

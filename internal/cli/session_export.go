@@ -12,8 +12,8 @@ import (
 
 // ExportSession writes a standalone viewer of a saved session.
 func ExportSession(input string, output *string) (string, error) {
-	data, err := core.SessionDataFromFile(input)
-	if os.IsNotExist(err) {
+	data, err := core.SessionDataFromFile(GetAgentDir(), input)
+	if errors.Is(err, core.ErrNoTranscript) {
 		return "", fmt.Errorf("File not found: %s", input)
 	}
 	if err != nil {

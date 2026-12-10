@@ -132,11 +132,16 @@ func IsValidSessionFile(path string) bool { _, ok := ReadSessionHeaderBounded(pa
 
 // OpenSessionFile loads valid entry rows, skipping malformed rows like the TS loader.
 func OpenSessionFile(path string) (*SessionFile, error) {
-	id := core.SessionIDFromRef(path)
 	transcripts, err := core.DefaultTranscripts()
 	if err != nil {
 		return nil, err
 	}
+	return OpenSessionTranscript(transcripts, path)
+}
+
+// OpenSessionTranscript loads a session from the supplied transcript store.
+func OpenSessionTranscript(transcripts *core.Transcripts, ref string) (*SessionFile, error) {
+	id := core.SessionIDFromRef(ref)
 	headerLine, err := transcripts.Header(context.Background(), id)
 	if err != nil {
 		return nil, err

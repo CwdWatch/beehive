@@ -158,7 +158,7 @@ func (s *Supervisor) ResolveClientRouteTarget(ctx context.Context, command json.
 			SessionFile *string  `json:"sessionFile"`
 		}
 		if json.Unmarshal(command, &input) == nil && input.SessionFile != nil {
-			data, err := savedSessionMessages(*input.SessionFile, input.Start, input.Limit, input.Roles)
+			data, err := savedSessionMessages(s.options.AgentDir, *input.SessionFile, input.Start, input.Limit, input.Roles)
 			if err != nil {
 				return ClientRouteResolution{Frames: [][]byte{marshalClientFailure("", kind, err.Error())}, Handled: true}
 			}

@@ -361,23 +361,16 @@ func (q *SessionMessagesQuery) Read(store *SessionFile, runningCalls map[string]
 	return messages
 }
 
-// ReadFile loads a stopped session read-only and returns its requested transcript slice.
-func (q *SessionMessagesQuery) ReadFile(path string) (*SessionMessages, error) {
+// ReadTranscript loads a stopped session and returns its requested transcript slice.
+func (q *SessionMessagesQuery) ReadTranscript(transcripts *core.Transcripts, ref string) (*SessionMessages, error) {
 	if q == nil {
 		return nil, fmt.Errorf("session messages query is nil")
 	}
-	store, err := OpenSessionFileWindowed(path)
+	store, err := OpenSessionTranscript(transcripts, ref)
 	if err != nil {
 		return nil, err
 	}
 	messages := q.Read(store, nil)
-	if messages == nil {
-		store, err = OpenSessionFile(path)
-		if err != nil {
-			return nil, err
-		}
-		messages = q.Read(store, nil)
-	}
 	if messages == nil {
 		return nil, fmt.Errorf("session history is unavailable")
 	}

@@ -62,19 +62,11 @@ func continueSessionFragment(options *RunOptions) string {
 	if !core.CreateSettingsManager(cwd, options.Config.AgentDir).GetOnboardingShown() {
 		return ""
 	}
-	path := core.FindMostRecentSessionForCWD(replacementSessionDir(options), cwd)
+	path := core.FindMostRecentSessionForCWD(options.Config.AgentDir, cwd)
 	if path == nil {
 		return ""
 	}
-	file, err := filepath.Abs(*path)
-	if err != nil {
-		return ""
-	}
-	header, ok := core.ReadSessionHeader(file)
-	if !ok {
-		return ""
-	}
-	return "#/sessions?" + (url.Values{"continue": {header.ID}, "path": {file}, "cwd": {cwd}, "sessionDir": {filepath.Dir(file)}}).Encode()
+	return "#/sessions?" + (url.Values{"continue": {*path}, "path": {*path}, "cwd": {cwd}, "sessionDir": {replacementSessionDir(options)}}).Encode()
 }
 
 func startInteractiveSession(socket string, options *RunOptions) (string, error) {
@@ -86,9 +78,6 @@ func startInteractiveSession(socket string, options *RunOptions) (string, error)
 			return "", err
 		}
 		source := selected.path
-		if !filepath.IsAbs(source) {
-			source = filepath.Join(cwd, source)
-		}
 		fork, err := core.ForkFrom(source, cwd, sessionDir)
 		if err != nil {
 			return "", err
@@ -98,12 +87,9 @@ func startInteractiveSession(socket string, options *RunOptions) (string, error)
 			return "", errors.New("fork did not report a saved session path")
 		}
 		path = *file
-		if !filepath.IsAbs(path) {
-			path = filepath.Join(cwd, path)
-		}
 	} else if options.Session.Resume != nil {
 		selector := *options.Session.Resume
-		selected, err := core.ResolveSessionPath(ExpandTildePath(selector), cwd, sessionDir)
+		selected, err := core.ResolveSessionPath(ExpandTildePath(selector), cwd, options.Config.AgentDir)
 		if err != nil {
 			var selection *core.SessionSelectorError
 			if !errors.As(err, &selection) || selection.Kind != "NotFound" {
@@ -112,9 +98,6 @@ func startInteractiveSession(socket string, options *RunOptions) (string, error)
 			liveSelector = selector
 		} else {
 			path = selected.Path
-			if !filepath.IsAbs(path) {
-				path = filepath.Join(cwd, path)
-			}
 			cwd, err = storedSessionCWD(path, cwd, options.Session.CwdFromFlag)
 			if err != nil {
 				return "", err

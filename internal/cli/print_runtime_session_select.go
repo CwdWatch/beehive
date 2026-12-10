@@ -36,7 +36,7 @@ func replacementSessionDir(options *RunOptions) string {
 
 func selectHeadlessSession(options *RunOptions) (headlessSession, error) {
 	cwd := options.Config.Cwd
-	dir := replacementSessionDir(options)
+	dir := options.Config.AgentDir
 	if options.Session.Fork != nil {
 		selector := ExpandTildePath(*options.Session.Fork)
 		resolved, err := core.ResolveSessionPath(selector, cwd, dir)
@@ -54,19 +54,11 @@ func selectHeadlessSession(options *RunOptions) (headlessSession, error) {
 		if resolved.Kind == "Global" {
 			return headlessSession{}, fmt.Errorf("session %s belongs to a different project (%s). Pass --fork %s to use it here, or run from that project's directory.", selector, resolved.CWD, selector)
 		}
-		path, err := filepath.Abs(resolved.Path)
-		if err != nil {
-			return headlessSession{}, err
-		}
-		return headlessSession{kind: headlessSessionOpen, path: path}, nil
+		return headlessSession{kind: headlessSessionOpen, path: resolved.Path}, nil
 	}
 	if options.Session.ContinueRecent || options.Session.ResumeBare {
 		if path := core.FindMostRecentSessionForCWD(dir, cwd); path != nil {
-			absolute, err := filepath.Abs(*path)
-			if err != nil {
-				return headlessSession{}, err
-			}
-			return headlessSession{kind: headlessSessionOpen, path: absolute}, nil
+			return headlessSession{kind: headlessSessionOpen, path: *path}, nil
 		}
 	}
 	return headlessSession{kind: headlessSessionFresh}, nil
