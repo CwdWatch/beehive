@@ -215,10 +215,10 @@ func (w *Worker) workerEngineWiring(engine *AgentSessionEngine) EngineWiring {
 			if err := worker.lockEngineAdmission(generation); err != nil {
 				return err
 			}
+			defer worker.recoveryMu.Unlock()
 			loop, release := worker.acquireSessionLoop()
 			defer release()
-			var clearProgress bool
-			err := loop.Do(context.Background(), func(session *SessionCore) error {
+			return loop.Do(context.Background(), func(session *SessionCore) error {
 				if session == nil {
 					return errors.New("session unavailable for autonomous withdrawal")
 				}
@@ -244,14 +244,9 @@ func (w *Worker) workerEngineWiring(engine *AgentSessionEngine) EngineWiring {
 					}
 				}
 				session.setQueues(steering, followUp)
-				clearProgress = shouldClearWithdrawnProgressNote(session)
+				worker.clearWithdrawnProgressNoteLocked()
 				return nil
 			})
-			worker.recoveryMu.Unlock()
-			if clearProgress {
-				worker.clearWithdrawnProgressNoteAfterTransition()
-			}
-			return err
 		},
 		GoalAdmissionProbe: func() bool {
 			worker := workerRef.Value()
@@ -303,10 +298,10 @@ func (w *Worker) workerEngineWiring(engine *AgentSessionEngine) EngineWiring {
 			if err := worker.lockEngineAdmission(generation); err != nil {
 				return err
 			}
+			defer worker.recoveryMu.Unlock()
 			loop, release := worker.acquireSessionLoop()
 			defer release()
-			var clearProgress bool
-			err := loop.Do(context.Background(), func(session *SessionCore) error {
+			return loop.Do(context.Background(), func(session *SessionCore) error {
 				if session == nil {
 					return errors.New("session unavailable for goal withdrawal")
 				}
@@ -332,15 +327,10 @@ func (w *Worker) workerEngineWiring(engine *AgentSessionEngine) EngineWiring {
 				}
 				if checkpointErr == nil || worker.mailbox != nil {
 					session.setQueues(steering, followUp)
-					clearProgress = shouldClearWithdrawnProgressNote(session)
+					worker.clearWithdrawnProgressNoteLocked()
 				}
 				return checkpointErr
 			})
-			worker.recoveryMu.Unlock()
-			if clearProgress {
-				worker.clearWithdrawnProgressNoteAfterTransition()
-			}
-			return err
 		},
 		LateAgentMessage: func(toolCallID, message string) {
 			var payload any
