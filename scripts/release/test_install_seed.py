@@ -1,4 +1,4 @@
-"""install-rust.sh seeds ~/.beehive/{workflows,plugins} from the payload without touching edits."""
+"""The installer preserves packaged workflows and seeds plugins without touching edits."""
 
 import os
 import platform
@@ -88,7 +88,7 @@ class InstallSeed(unittest.TestCase):
             first = make_archive(Path(tmp), {"plugins/a.py": "A=1\n", "plugins/b.py": "B=1\n", "workflows/w.json": "{}\n"})
             self.install(home, first)
             self.assertEqual((plugins / "a.py").read_text(), "A=1\n")
-            self.assertEqual((home / ".beehive" / "workflows" / "w.json").read_text(), "{}\n")
+            self.assertEqual((home / "prefix" / "share" / "beehive" / "workflows" / "w.json").read_text(), "{}\n")
 
             (plugins / "b.py").write_text("B=edited\n")
             (Path(tmp) / "payload").rename(Path(tmp) / "payload-1")

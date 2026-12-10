@@ -49,3 +49,36 @@ func TestWorkflowImportAndGroup(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+func TestPackagedWorkflowsPreserveEdits(t *testing.T) {
+	dir := t.TempDir()
+	d, err := db.OpenHome(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(dir, "example.json")
+	for i, value := range []string{"original", "updated", "new release"} {
+		if err := os.WriteFile(path, []byte(value), 0600); err != nil {
+			t.Fatal(err)
+		}
+		if i == 2 {
+			if _, err := d.Exec(`UPDATE workflows SET definition='user edit' WHERE name='example'`); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if err := seedPackagedWorkflows(context.Background(), d, dir); err != nil {
+			t.Fatal(err)
+		}
+		var got string
+		if err := d.QueryRow(`SELECT definition FROM workflows WHERE name='example'`).Scan(&got); err != nil {
+			t.Fatal(err)
+		}
+		want := value
+		if i == 2 {
+			want = "user edit"
+		}
+		if got != want {
+			t.Fatalf("got %q, want %q", got, want)
+		}
+	}
+}

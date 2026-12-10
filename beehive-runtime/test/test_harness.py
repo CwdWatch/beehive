@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import json
 import os
+import sqlite3
 import stat
 import subprocess
 import sys
@@ -1788,9 +1789,11 @@ class HarnessRefinementsSettingTests(unittest.TestCase):
 class GroupScopeTests(unittest.TestCase):
     def _env(self, tmp: str, group: str | None, root: str = "root-1") -> dict[str, str]:
         agent = Path(tmp) / "agent"
-        (agent / "agents-view-groups").mkdir(parents=True)
-        if group is not None:
-            (agent / "agents-view-groups" / root).write_text(group, encoding="utf-8")
+        agent.mkdir(parents=True, exist_ok=True)
+        with sqlite3.connect(agent / "beehive.db") as conn:
+            conn.execute("CREATE TABLE IF NOT EXISTS agent_view_groups (session_id TEXT PRIMARY KEY, label TEXT NOT NULL)")
+            if group is not None:
+                conn.execute("INSERT INTO agent_view_groups(session_id, label) VALUES (?, ?)", (root, group))
         # A subagent's artifacts nest under its root session's entry.
         session = agent / "session-artifacts" / root / "session-artifacts" / "child-1"
         return {

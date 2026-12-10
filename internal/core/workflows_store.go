@@ -88,15 +88,14 @@ func importWorkflowFiles(ctx context.Context, home string, d *db.DB) error {
 			return err
 		}
 	}
-	return seedPackagedWorkflows(ctx, d)
-}
-
-func seedPackagedWorkflows(ctx context.Context, d *db.DB) error {
 	executable, err := os.Executable()
 	if err != nil {
 		return err
 	}
-	dir := filepath.Join(filepath.Dir(executable), "workflows")
+	return seedPackagedWorkflows(ctx, d, filepath.Join(filepath.Dir(executable), "workflows"))
+}
+
+func seedPackagedWorkflows(ctx context.Context, d *db.DB, dir string) error {
 	entries, err := os.ReadDir(dir)
 	if os.IsNotExist(err) {
 		return nil
