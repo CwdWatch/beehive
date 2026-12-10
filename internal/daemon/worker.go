@@ -83,6 +83,8 @@ type Worker struct {
 	shutdownComplete        bool
 	branchSummaryCancel     context.CancelFunc
 	stateChanged            chan struct{}
+	settledMu               sync.Mutex
+	settledChanged          chan struct{}
 	registration            *RegistrationHandle
 	supervisorClaims        atomic.Int64
 	connectionLifecycleMu   sync.Mutex
@@ -179,9 +181,18 @@ func NewWorker(config WorkerConfig, engine SessionEngine) *Worker {
 func (w *Worker) lockCore() { w.Mu.Lock() }
 
 func (w *Worker) publishLocked() {
+	previous := w.publishedCore.Load()
 	snapshot := snapshotSessionCore(w.Core)
 	snapshot.queueView = w.queueCache.viewFor(w.Core)
 	w.publishedCore.Store(snapshot)
+	if previous != nil && (previous.Busy != snapshot.Busy || previous.Compacting != snapshot.Compacting) {
+		w.settledMu.Lock()
+		if w.settledChanged != nil {
+			close(w.settledChanged)
+		}
+		w.settledChanged = make(chan struct{})
+		w.settledMu.Unlock()
+	}
 }
 
 func (w *Worker) unlockCore() {

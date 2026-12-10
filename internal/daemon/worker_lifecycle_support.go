@@ -13,22 +13,24 @@ import (
 
 // WaitForSettled parks until both a turn and compaction have ended.
 func (w *Worker) WaitForSettled(ctx context.Context) error {
+	if w == nil {
+		return errors.New("worker is unavailable")
+	}
 	for {
-		w.lockCore()
-		settled := !w.Core.Busy && !w.Core.Compacting
-		changed := w.stateChanged
-		w.unlockCore()
-		if settled {
+		w.settledMu.Lock()
+		if w.settledChanged == nil {
+			w.settledChanged = make(chan struct{})
+		}
+		changed := w.settledChanged
+		snapshot := w.coreSnapshot()
+		w.settledMu.Unlock()
+		if !snapshot.Busy && !snapshot.Compacting {
 			return nil
 		}
-		timer := time.NewTimer(50 * time.Millisecond)
 		select {
 		case <-ctx.Done():
-			timer.Stop()
 			return ctx.Err()
 		case <-changed:
-			timer.Stop()
-		case <-timer.C:
 		}
 	}
 }
