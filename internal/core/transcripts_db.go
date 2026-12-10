@@ -12,7 +12,7 @@ import (
 )
 
 func init() {
-	db.Register(db.Migration{Area: "sessions", Version: 3, SQL: `CREATE TABLE IF NOT EXISTS session_info_stats (session_id TEXT PRIMARY KEY REFERENCES sessions(id) ON DELETE CASCADE, through_seq INTEGER NOT NULL, info TEXT NOT NULL)`})
+	db.Register(db.Migration{Area: "sessions", Version: 3, SQL: `CREATE TABLE session_info_stats (session_id TEXT PRIMARY KEY REFERENCES sessions(id) ON DELETE CASCADE, through_seq INTEGER NOT NULL, info TEXT NOT NULL)`})
 	db.Register(db.Migration{Area: "sessions", Version: 1, SQL: `
 CREATE TABLE sessions (
 	id TEXT PRIMARY KEY,
