@@ -28,15 +28,12 @@ func (m *SessionManager) HistorySnapshot() ([]types.FileEntry, error) {
 	if m.window.RetainedWholeFile() && m.appendOwnership == SessionLeaseHeld {
 		return retained, nil
 	}
-	store, err := DefaultTranscripts()
+	store := m.window.transcripts
+	header, err := store.Header(context.Background(), m.window.path)
 	if err != nil {
 		return nil, err
 	}
-	header, err := store.Header(context.Background(), m.sessionID)
-	if err != nil {
-		return nil, err
-	}
-	lines, _, err := store.Lines(context.Background(), m.sessionID, 0)
+	lines, _, err := store.Lines(context.Background(), m.window.path, 0)
 	if err != nil {
 		return nil, err
 	}

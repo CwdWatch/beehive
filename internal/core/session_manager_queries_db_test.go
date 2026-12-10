@@ -19,7 +19,7 @@ func TestHistorySnapshotReadsTranscriptDatabase(t *testing.T) {
 	if err := store.Append(ctx, "history", `{"type":"message","id":"one","timestamp":"2026-01-01T00:00:01Z","message":{"role":"user","content":"hello"}}`); err != nil {
 		t.Fatal(err)
 	}
-	manager := &SessionManager{sessionID: "history", window: &WindowedSessionStore{}}
+	manager := &SessionManager{sessionID: "history", window: &WindowedSessionStore{transcripts: store, path: "history"}}
 	entries, err := manager.HistorySnapshot()
 	if err != nil {
 		t.Fatal(err)
