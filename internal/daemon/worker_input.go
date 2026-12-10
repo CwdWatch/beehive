@@ -840,66 +840,73 @@ func (w *Worker) HandleClearQueue() DaemonResponse {
 		return fail("Session is still initializing")
 	}
 	w.recoveryMu.Lock()
-	w.lockCore()
-	if !w.Core.Created {
-		w.unlockCore()
-		w.recoveryMu.Unlock()
-		return fail("Session is still initializing")
-	}
-	if w.mailbox != nil {
-		var ids []string
-		for _, lane := range [][]QueuedItem{w.Core.steeringItems(), w.Core.followUpItems()} {
-			for _, item := range lane {
-				if item.InputID != "" {
-					ids = append(ids, item.InputID)
-				}
-			}
-		}
-		if err := w.mailbox.WithdrawMany(ids); err != nil {
-			w.unlockCore()
-			w.recoveryMu.Unlock()
-			return fail("Could not persist queue clear: " + err.Error())
-		}
-	}
+	loop, release := w.acquireSessionLoop()
+	defer release()
 	var dropped []json.RawMessage
-	drain := func(lane []QueuedItem) ([]QueuedItem, []string) {
-		messages := make([]string, 0, len(lane))
-		for _, item := range lane {
-			messages = append(messages, item.Message)
-			if item.AgentMessage != nil {
-				dropped = append(dropped, item.CustomMessage)
-			}
-			if item.AdmissionID != nil {
-				w.promptAdmissions.clear(*item.AdmissionID)
-			}
-			if item.Done != nil {
-				select {
-				case item.Done <- TurnSettle{Kind: TurnWithdrawn, Text: QueuedPromptDeleted}:
-				default:
+	var completions []chan TurnSettle
+	var steeringText, followText []string
+	var receiver string
+	var eventErr error
+	err := loop.Do(context.Background(), func(session *SessionCore) error {
+		if session == nil || !session.Created {
+			return fmt.Errorf("Session is still initializing")
+		}
+		if w.mailbox != nil {
+			var ids []string
+			for _, lane := range [][]QueuedItem{session.steeringItems(), session.followUpItems()} {
+				for _, item := range lane {
+					if item.InputID != "" {
+						ids = append(ids, item.InputID)
+					}
 				}
 			}
+			if err := w.mailbox.WithdrawMany(ids); err != nil {
+				return fmt.Errorf("Could not persist queue clear: %w", err)
+			}
 		}
-		return nil, messages
-	}
-	steering, steeringText := drain(w.Core.steeringItems())
-	follow, followText := drain(w.Core.followUpItems())
-	w.Core.setQueue(LaneSteering, steering)
-	w.Core.setQueue(LaneFollowUp, follow)
-	w.Core.ForcedAllSteering = false
-	receiver := w.Config.ActiveSessionID
-	if store := w.Core.Store; store != nil {
-		if name := store.SessionName(); name != nil && *name != "" {
-			receiver = *name
+		drain := func(lane []QueuedItem) []string {
+			messages := make([]string, 0, len(lane))
+			for _, item := range lane {
+				messages = append(messages, item.Message)
+				if item.AgentMessage != nil {
+					dropped = append(dropped, item.CustomMessage)
+				}
+				if item.AdmissionID != nil {
+					w.promptAdmissions.clear(*item.AdmissionID)
+				}
+				if item.Done != nil {
+					completions = append(completions, item.Done)
+				}
+			}
+			return messages
 		}
-	}
-	snapshot := sessionSnapshot(w.Core)
-	w.emitActionUpdateLocked(&snapshot)
-	close(w.stateChanged)
-	w.stateChanged = make(chan struct{})
-	w.unlockCore()
+		steeringText, followText = drain(session.steeringItems()), drain(session.followUpItems())
+		session.setQueues(nil, nil)
+		session.ForcedAllSteering = false
+		receiver = w.Config.ActiveSessionID
+		if store := session.Store; store != nil {
+			if name := store.SessionName(); name != nil && *name != "" {
+				receiver = *name
+			}
+		}
+		snapshot := sessionSnapshot(session)
+		eventErr = w.prepareActionUpdateLocked(session, &snapshot)
+		w.clearWithdrawnProgressNoteLocked()
+		close(w.stateChanged)
+		w.stateChanged = make(chan struct{})
+		return nil
+	})
 	w.recoveryMu.Unlock()
-	w.clearWithdrawnProgressNote()
-	w.checkpointQueueRecovery(QueueCheckpoint{Operation: "queue_purged"})
+	if err != nil {
+		return fail(err.Error())
+	}
+	for _, done := range completions {
+		select {
+		case done <- TurnSettle{Kind: TurnWithdrawn, Text: QueuedPromptDeleted}:
+		default:
+		}
+	}
+	checkpointErr := w.checkpointQueueRecovery(QueueCheckpoint{Operation: "queue_purged"})
 	w.notifyInboxWork()
 	for _, row := range dropped {
 		var message struct {
@@ -933,6 +940,9 @@ func (w *Worker) HandleClearQueue() DaemonResponse {
 				log.Printf("cleared agent-message bounce to %s failed: %v", target, err)
 			}
 		}()
+	}
+	if err := errors.Join(eventErr, checkpointErr); err != nil {
+		return fail(fmt.Sprintf("Queue cleared but could not fully persist or publish it: %v", err))
 	}
 	data := map[string]any{"steering": steeringText, "followUp": followText}
 	return responseSuccess(nil, command, data)
