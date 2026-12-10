@@ -4,7 +4,13 @@ import (
 	"encoding/json"
 	"reflect"
 	"testing"
+
+	"github.com/csmoke66/beehive/internal/types"
 )
+
+func anthropicModelForParams(id string) Model {
+	return Model{ID: id, Name: id, Api: APIAnthropicMessages, Provider: "anthropic", Reasoning: true, Input: []types.ModelInput{types.ModelInputText}, ContextWindow: 200000, MaxTokens: 64000}
+}
 
 func TestAnthropicMetadataUserIDMustBeString(t *testing.T) {
 	for _, tc := range []struct {

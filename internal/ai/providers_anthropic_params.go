@@ -2,7 +2,6 @@ package ai
 
 import (
 	"encoding/json"
-	"github.com/csmoke66/beehive/internal/types"
 )
 
 // buildParams assembles the Anthropic Messages request body.
@@ -82,8 +81,4 @@ func buildParams(model Model, context Context, isOAuth bool, options *AnthropicO
 		params["tool_choice"] = options.ToolChoice
 	}
 	return params
-}
-
-func anthropicModelForParams(id string) Model {
-	return Model{ID: id, Name: id, Api: APIAnthropicMessages, Provider: "anthropic", Reasoning: true, Input: []types.ModelInput{types.ModelInputText}, ContextWindow: 200000, MaxTokens: 64000}
 }
