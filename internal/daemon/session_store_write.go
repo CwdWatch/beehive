@@ -132,9 +132,6 @@ func (s *SessionFile) persistEntryOrdered(kind string, fields map[string]json.Ra
 	if s.pendingRewrite {
 		return "", fmt.Errorf("session branch replacement requires rewrite")
 	}
-	if err := s.confirmChildUsageWrite(); err != nil {
-		return "", err
-	}
 	id := s.nextEntryID()
 	parent := s.ActiveLeafID()
 	e := SessionStoreEntry{Type: kind, ID: id, ParentID: parent, Timestamp: timestamp, Fields: fields, fieldOrder: order}
@@ -183,9 +180,6 @@ func (s *SessionFile) Rewrite() error {
 }
 
 func (s *SessionFile) rewriteWithEntry(extra *SessionStoreEntry) error {
-	if err := s.confirmChildUsageWrite(); err != nil {
-		return err
-	}
 	if _, windowed := s.windowView(); windowed {
 		return fmt.Errorf("full history required before rewriting session")
 	}
@@ -223,9 +217,6 @@ func (s *SessionFile) rewriteWithEntry(extra *SessionStoreEntry) error {
 func (s *SessionFile) PersistAppended(start int) error {
 	if s.pendingRewrite {
 		return fmt.Errorf("session branch replacement requires rewrite")
-	}
-	if err := s.confirmChildUsageWrite(); err != nil {
-		return err
 	}
 	if start < 0 || start > len(s.Entries) {
 		return fmt.Errorf("invalid session append start %d for %d entries", start, len(s.Entries))
