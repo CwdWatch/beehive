@@ -4,9 +4,7 @@ package core
 
 import (
 	"context"
-	"os"
 	"path/filepath"
-	"syscall"
 	"testing"
 	"testing/synctest"
 
@@ -16,12 +14,12 @@ import (
 func TestFailedSessionAssemblyDisposesPrewarmingKernel(t *testing.T) {
 	dir := t.TempDir()
 	log := filepath.Join(dir, "sessions", "session.jsonl")
-	artifact := *SessionArtifactDirForLog(log)
-	if err := os.MkdirAll(artifact, 0700); err != nil {
+	t.Setenv("BEEHIVE_CODING_AGENT_DIR", dir)
+	store, err := TranscriptsForHome(dir)
+	if err != nil {
 		t.Fatal(err)
 	}
-	prompt := filepath.Join(artifact, "prompt-segments.json")
-	if err := syscall.Mkfifo(prompt, 0600); err != nil {
+	if _, err := store.Database().Exec(`INSERT INTO session_prompt_segments (session_id, edits) VALUES (?, ?)`, "session", "invalid json"); err != nil {
 		t.Fatal(err)
 	}
 	t.Setenv("DO_NOT_TRACK", "1")
@@ -41,16 +39,6 @@ func TestFailedSessionAssemblyDisposesPrewarmingKernel(t *testing.T) {
 			result <- err
 		}()
 		<-entered
-		f, err := os.OpenFile(prompt, os.O_WRONLY, 0)
-		if err != nil {
-			t.Fatal(err)
-		}
-		if _, err := f.WriteString("invalid json"); err != nil {
-			t.Fatal(err)
-		}
-		if err := f.Close(); err != nil {
-			t.Fatal(err)
-		}
 		synctest.Wait()
 		var assemblyErr error
 		select {
