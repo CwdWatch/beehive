@@ -101,13 +101,41 @@ func openInputMailbox(store *SessionFile, loadLegacy func() ([]QueuedItem, []Que
 	}
 	var consumed, read []string
 	var settled []SessionStoreEntry
-	// Only pending inputs can be settled, so the transcript scan is skipped when none are.
+	// Only entries carrying input IDs can settle pending mailbox inputs.
 	if len(mailbox.Pending()) > 0 {
-		full, err := OpenSessionFile(store.Path)
+		transcripts, err := core.DefaultTranscripts()
 		if err != nil {
 			return fail(err)
 		}
-		settled = full.Entries
+		header, err := transcripts.Header(context.Background(), core.SessionIDFromRef(store.Path))
+		if err != nil {
+			return fail(err)
+		}
+		if _, err := decodeSessionHeader([]byte(header)); err != nil {
+			return fail(err)
+		}
+		rows, err := transcripts.Database().Query(`SELECT line FROM session_entries WHERE session_id=? AND CASE WHEN json_valid(line) THEN EXISTS (SELECT 1 FROM json_each(line) WHERE key IN ('inputId', 'inputIds')) ELSE 0 END ORDER BY seq`, core.SessionIDFromRef(store.Path))
+		if err != nil {
+			return fail(err)
+		}
+		for rows.Next() {
+			var line string
+			if err := rows.Scan(&line); err != nil {
+				rows.Close()
+				return fail(err)
+			}
+			var entry SessionStoreEntry
+			if json.Unmarshal([]byte(line), &entry) == nil && entry.Type != "" {
+				settled = append(settled, entry)
+			}
+		}
+		if err := rows.Err(); err != nil {
+			rows.Close()
+			return fail(err)
+		}
+		if err := rows.Close(); err != nil {
+			return fail(err)
+		}
 	}
 	for _, row := range settled {
 		var id string
