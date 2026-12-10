@@ -669,6 +669,3 @@ func (w *WindowedSessionStore) EnsureFullHistory() error {
 	w.detached = false
 	return nil
 }
-func parseSessionJSONL(data []byte) ([]types.FileEntry, error) {
-	return parseSessionEntries(string(data)), nil
-}

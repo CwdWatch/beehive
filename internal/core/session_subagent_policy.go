@@ -210,14 +210,6 @@ func updateSubagentPolicy(log string, change func(*SessionSubagentPolicy)) (Sess
 	return policy, err
 }
 
-// SetSubagentModels changes the legacy pattern-based model allowlist.
-func SetSubagentModels(log string, models []string) (SessionSubagentPolicy, error) {
-	if err := validatePolicyModels(models, false); err != nil {
-		return SessionSubagentPolicy{}, err
-	}
-	return updateSubagentPolicy(log, func(policy *SessionSubagentPolicy) { policy.AllowedModels = models; policy.ExactModelSelectors = false })
-}
-
 // SetSubagentModelSelectors changes the exact qualified model selectors.
 func SetSubagentModelSelectors(log string, models []string) (SessionSubagentPolicy, error) {
 	if err := validatePolicyModels(models, true); err != nil {

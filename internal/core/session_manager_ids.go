@@ -26,9 +26,6 @@ func GenerateID(existing map[string]int) string {
 	return formatUUID(b)
 }
 
-// GetSessionFilePath returns the durable session identifier.
-func GetSessionFilePath(dir, id string) string { return SessionIDFromRef(id) }
-
 // FormatISONow formats UTC time with millisecond precision.
 func FormatISONow() string { return FormatISO(time.Now().UnixMilli()) }
 

@@ -110,7 +110,6 @@ func serializeSessionEntry(entry types.FileEntry) string {
 	}
 	return string(data)
 }
-func entryType(entry types.FileEntry) string { return entry.Type }
 func (m *SessionManager) currentEntries() []types.FileEntry {
 	if m.window != nil && !m.window.RetainedDetached() {
 		return m.window.entries

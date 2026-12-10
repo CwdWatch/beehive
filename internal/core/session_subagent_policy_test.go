@@ -69,7 +69,11 @@ func TestSubagentPolicyConcurrentUpdates(t *testing.T) {
 	var wg sync.WaitGroup
 	errs := make(chan error, 2)
 	wg.Add(2)
-	go func() { defer wg.Done(); _, err := SetSubagentModels(log, []string{"model"}); errs <- err }()
+	go func() {
+		defer wg.Done()
+		_, err := SetSubagentModelSelectors(log, []string{"provider/model"})
+		errs <- err
+	}()
 	go func() { defer wg.Done(); _, err := SetSubagentEffort(log, &effort); errs <- err }()
 	wg.Wait()
 	close(errs)
@@ -82,7 +86,7 @@ func TestSubagentPolicyConcurrentUpdates(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(got.AllowedModels) != 1 || got.AllowedModels[0] != "model" || got.Effort == nil || *got.Effort != effort {
+	if len(got.AllowedModels) != 1 || got.AllowedModels[0] != "provider/model" || got.Effort == nil || *got.Effort != effort {
 		t.Fatalf("lost update: %#v", got)
 	}
 }

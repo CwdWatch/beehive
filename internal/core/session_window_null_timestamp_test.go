@@ -23,10 +23,7 @@ func TestWindowRejectsNullMessageTimestampOutsideRetainedHistory(t *testing.T) {
 	if window != nil {
 		t.Fatal("malformed older message must fall back to full history")
 	}
-	entries, err := parseSessionJSONL([]byte(fixture))
-	if err != nil {
-		t.Fatal(err)
-	}
+	entries := parseSessionEntries(fixture)
 	if len(entries) != 4 || !entries[1].Unknown || entries[2].Unknown || entries[2].ID != "keep" || entries[3].Unknown {
 		t.Fatalf("full history lost valid rows or accepted malformed message: %+v", entries)
 	}
