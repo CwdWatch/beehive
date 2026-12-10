@@ -1271,6 +1271,9 @@ class ReplTest(unittest.TestCase):
         # runs on to its [bash-done] notice.
         temp = tempfile.TemporaryDirectory()
         self.addCleanup(temp.cleanup)
+        from db_fixture import init_db
+        from pathlib import Path
+        init_db(Path(temp.name), "internal/daemon/persistent_shells_db.go")
         repl = ReplProcess(
             env={"BEEHIVE_CODING_AGENT_DIR": temp.name, "RLM_SESSION_ID": "own-session"}
         )

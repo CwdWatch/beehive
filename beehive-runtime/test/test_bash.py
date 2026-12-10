@@ -778,15 +778,9 @@ class PersistentBashTest(unittest.IsolatedAsyncioTestCase):
         )
         env.start()
         self.addCleanup(env.stop)
-        from rlm import db
-        conn = db.connect()
-        try:
-            conn.execute("""CREATE TABLE persistent_shells (
-                id TEXT PRIMARY KEY, pid INTEGER NOT NULL, start_id TEXT NOT NULL,
-                command TEXT NOT NULL, started_at TEXT NOT NULL, session_id TEXT NOT NULL,
-                exit_code INTEGER, ended_at INTEGER)""")
-        finally:
-            conn.close()
+        from db_fixture import init_db
+        from pathlib import Path
+        init_db(Path(agent_dir), "internal/daemon/persistent_shells_db.go", "internal/core/journals_db.go")
 
     def tearDown(self):
         # Persistent shells survive by design: never leak one out of a test.
@@ -957,8 +951,9 @@ class PersistentBashTest(unittest.IsolatedAsyncioTestCase):
         done_pid, held_pid = (int(pid) for pid in out.split())
         self.pgids += [done_pid, held_pid]
         # The kernel exited (atexit ran): only the one-shot bash() was journaled.
-        with open(journal) as f:
-            journaled = {json.loads(line)["pid"] for line in f}
+        from rlm import db
+        with db.connect() as conn:
+            journaled = {row[0] for row in conn.execute("SELECT pid FROM journals_orphans")}
         self.assertEqual(len(journaled), 1)
         self.assertNotIn(done_pid, journaled)
         self.assertNotIn(held_pid, journaled)

@@ -101,6 +101,23 @@ from rlm.factory import (
     validate_factory_spec,
 )
 from rlm.harness import HarnessState
+from db_fixture import init_harness_db
+
+
+def corrupt_factory(harness: HarnessState, spec_id: str, arguments: dict[str, Any]) -> None:
+    from rlm import db
+
+    with db.write() as conn:
+        row = conn.execute(
+            "SELECT payload FROM harness_entries WHERE scope = ? AND kind = 'factory' AND id = ?",
+            (harness._db_scope, spec_id),
+        ).fetchone()
+        payload = json.loads(row[0])
+        payload["arguments"] = arguments
+        conn.execute(
+            "UPDATE harness_entries SET payload = ? WHERE scope = ? AND kind = 'factory' AND id = ?",
+            (json.dumps(payload), harness._db_scope, spec_id),
+        )
 
 factory_module = importlib.import_module("rlm.factory")
 
@@ -3052,6 +3069,8 @@ class _ExecutorTestCase(unittest.TestCase):
     def setUp(self) -> None:
         temp = TemporaryDirectory()
         self.addCleanup(temp.cleanup)
+        self._isolate_agent_dir(temp.name)
+        init_harness_db(Path(temp.name))
         self.harness = HarnessState(Path(temp.name) / "harness_state.json")
         self.harness.create_subagent("Worker", "Do the work carefully.", id="worker")
         self.clock = FakeClock()
@@ -3066,11 +3085,8 @@ class _ExecutorTestCase(unittest.TestCase):
         patcher = patch.object(rlm_module, "host_request", self.host)
         patcher.start()
         self.addCleanup(patcher.stop)
-        agent_temp = TemporaryDirectory()
-        self.addCleanup(agent_temp.cleanup)
-        self.settings_path = Path(agent_temp.name) / "settings.json"
+        self.settings_path = Path(temp.name) / "settings.json"
         self.write_settings({"factory": {"enabled": True}})
-        self._isolate_agent_dir(agent_temp.name)
 
     def write_settings(self, document: Any) -> None:
         """Write the agent-dir settings document (the real file shape)."""
@@ -3267,10 +3283,8 @@ class FactoryExecutorTest(_ExecutorTestCase):
     # -- helpers -------------------------------------------------------------
 
     def corrupt_stored_spec(self, spec_id: str, spec: Any, *, key: str = "dag") -> None:
-        """Bypass write-time validation the way a hand-edited or foreign
-        store would: mutate the stored entry's spec in memory."""
-        entry = self.harness.get("factory", spec_id)
-        entry.arguments = {key: spec}
+        """Bypass write-time validation as a hand-edited or foreign store would."""
+        corrupt_factory(self.harness, spec_id, {key: spec})
 
     def state_report(self, status: dict[str, Any], state_id: str) -> dict[str, Any]:
         return next(entry for entry in status["nodes"] if entry["id"] == state_id)
@@ -3307,7 +3321,7 @@ class FactoryExecutorTest(_ExecutorTestCase):
     @async_test
     async def test_run_rejects_invalid_dag_and_starts_nothing(self) -> None:
         # Write-time validation blocks create_factory, so corrupt the stored
-        # spec in memory (a hand-edited or foreign store) to prove run()
+        # spec in the database (a hand-edited or foreign store) to prove run()
         # re-validates on its own and starts nothing on any failure.
         self.store_factory({"nodes": [{"id": "a", "subagent": "worker"}]}, spec_id="empty")
         self.corrupt_stored_spec("empty", {"nodes": []})
@@ -7730,12 +7744,11 @@ class FactoryGraphWatchTest(_ExecutorTestCase):
         self.harness.create_factory(
             "Good", "content", id="big-spec", machine=valid_machine()
         )
-        entry = self.harness.get("factory", "big-spec")
-        entry.arguments["machine"] = {
+        corrupt_factory(self.harness, "big-spec", {"machine": {
             "run": {"failure_policy": "continue"},
             "states": [{"id": "a", "entry": True, "subagent": "worker"}],
             "transitions": [{"from": "a", "to": f"missing{i}"} for i in range(6_000)],
-        }
+        }})
         sent: list[dict[str, Any]] = []
         patcher = patch("rlm.repl._send", sent.append)
         patcher.start()
@@ -7910,8 +7923,7 @@ class FactoryGraphWatchTest(_ExecutorTestCase):
                 await factory_module.default_factory_executor().activity(bad)
 
     def corrupt_spec(self, spec_id: str, spec: Any) -> None:
-        entry = self.harness.get("factory", spec_id)
-        entry.arguments = {"dag": spec}
+        corrupt_factory(self.harness, spec_id, {"dag": spec})
 
 
 # ---------------------------------------------------------------------------
@@ -8353,6 +8365,10 @@ class MachineFileRoundTripTest(unittest.TestCase):
         temp = TemporaryDirectory()
         self.addCleanup(temp.cleanup)
         root = Path(temp.name).resolve()
+        init_harness_db(root)
+        env = patch.dict(os.environ, {"BEEHIVE_CODING_AGENT_DIR": str(root)})
+        env.start()
+        self.addCleanup(env.stop)
         self.library = root / "machines"
         self.out_dir = root / "out"
 
@@ -8897,7 +8913,7 @@ class MachineCliDispatchTest(unittest.TestCase):
         # A fresh CLI process has no session state, so the dispatch resolves
         # library machines only: a stored factory entry never intercepts
         # the CLI's export, even when one exists.
-        self.agent_home.mkdir(parents=True, exist_ok=True)
+        init_harness_db(self.agent_home)
         (self.agent_home / "settings.json").write_text(
             json.dumps({"factory": {"enabled": True}}), encoding="utf-8"
         )
@@ -8955,6 +8971,8 @@ class ExportMachineTest(unittest.TestCase):
         self.library = root / "machines"
         self.out_dir = root / "out"
         self.out_dir.mkdir(parents=True)
+        self._isolate_agent_dir(str(root))
+        init_harness_db(root)
         self.harness = HarnessState(root / "harness_state.json")
         self.previous_executor = factory_module._DEFAULT_EXECUTOR
         self.executor = FactoryExecutor(harness=self.harness)
@@ -8964,9 +8982,6 @@ class ExportMachineTest(unittest.TestCase):
         # `factory.enabled` setting is off, so the agent dir points at an
         # isolated temp dir whose settings file writes the real document
         # shape the daemon writes -- the core's enabled-fixture pattern.
-        agent_temp = TemporaryDirectory()
-        self.addCleanup(agent_temp.cleanup)
-        self._isolate_agent_dir(agent_temp.name)
         self.write_settings({"factory": {"enabled": True}})
 
     def write_settings(self, document: Any) -> None:
@@ -9142,6 +9157,11 @@ class FactoryRunFromLibraryTest(unittest.TestCase):
         self.addCleanup(temp.cleanup)
         root = Path(temp.name).resolve()
         self.library = root / "machines"
+        agent_home = root / "agent-home"
+        init_harness_db(agent_home)
+        env = patch.dict(os.environ, {"BEEHIVE_CODING_AGENT_DIR": str(agent_home)})
+        env.start()
+        self.addCleanup(env.stop)
         self.harness = HarnessState(root / "harness_state.json")
         self.harness.create_subagent("Worker", "Do the work carefully.", id="worker")
         self.clock = FakeClock()
@@ -9557,7 +9577,7 @@ class InstalledRuntimeLibraryTest(unittest.TestCase):
         staged = self.stage_runtime()
         venv = self.root / "kernel-venv"
         agent_home = self.root / "agent-home"
-        agent_home.mkdir(parents=True)
+        init_harness_db(agent_home)
         (agent_home / "settings.json").write_text(
             json.dumps({"factory": {"enabled": True}}), encoding="utf-8"
         )
