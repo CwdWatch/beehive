@@ -655,45 +655,48 @@ func (w *Worker) HandleQueue(payload json.RawMessage, lane Lane) DaemonResponse 
 	w.replacementGate.Lock()
 	defer w.replacementGate.Unlock()
 	w.recoveryMu.Lock()
-	w.lockCore()
-	if !w.Core.Created {
-		w.unlockCore()
-		w.recoveryMu.Unlock()
-		return failure("Session is still initializing")
-	}
-	wasSuspended := w.Core.QueuedInputSuspended
-	oldSteering, oldFollowUp := append([]QueuedItem(nil), w.Core.steeringItems()...), append([]QueuedItem(nil), w.Core.followUpItems()...)
-	w.Core.QueuedInputSuspended = false
-	item := QueuedItem{InputID: inputID, Message: message, Priority: PriorityHuman, CustomMessage: custom, Images: images, QueueVisible: true, Policy: TurnQueued}
-	if custom != nil {
-		item.Priority = PriorityBackground
-	}
-	duplicate, err := w.acceptQueueInputLocked(&item, lane)
+	loop, release := w.acquireSessionLoop()
+	defer release()
+	var duplicate bool
+	err = loop.Do(context.Background(), func(session *SessionCore) error {
+		if session == nil || !session.Created {
+			return fmt.Errorf("Session is still initializing")
+		}
+		wasSuspended := session.QueuedInputSuspended
+		oldSteering, oldFollowUp := append([]QueuedItem(nil), session.steeringItems()...), append([]QueuedItem(nil), session.followUpItems()...)
+		session.QueuedInputSuspended = false
+		item := QueuedItem{InputID: inputID, Message: message, Priority: PriorityHuman, CustomMessage: custom, Images: images, QueueVisible: true, Policy: TurnQueued}
+		if custom != nil {
+			item.Priority = PriorityBackground
+		}
+		var err error
+		duplicate, err = w.acceptQueueInputLocked(&item, lane)
+		if err != nil {
+			session.QueuedInputSuspended = wasSuspended
+			return fmt.Errorf("Could not persist queued input: %w", err)
+		}
+		if duplicate {
+			return nil
+		}
+		session.Enqueue(lane, item)
+		if journal := w.recoveryJournal; journal != nil && w.mailbox == nil {
+			if err := w.recordInboxQueue(journal, command+"_queued", true, session.steeringItems(), session.followUpItems()); err != nil {
+				session.setQueues(oldSteering, oldFollowUp)
+				session.QueuedInputSuspended = wasSuspended
+				return fmt.Errorf("Could not persist queued input: %w", err)
+			}
+		}
+		close(w.stateChanged)
+		w.stateChanged = make(chan struct{})
+		return nil
+	})
+	w.recoveryMu.Unlock()
 	if err != nil {
-		w.Core.QueuedInputSuspended = wasSuspended
-		w.unlockCore()
-		w.recoveryMu.Unlock()
-		return failure(fmt.Sprintf("Could not persist queued input: %v", err))
+		return failure(err.Error())
 	}
 	if duplicate {
-		w.unlockCore()
-		w.recoveryMu.Unlock()
 		return responseSuccess(nil, command, map[string]any{"queued": true})
 	}
-	w.Core.Enqueue(lane, item)
-	if journal := w.recoveryJournal; journal != nil && w.mailbox == nil {
-		if err := w.recordInboxQueue(journal, command+"_queued", true, w.Core.steeringItems(), w.Core.followUpItems()); err != nil {
-			w.Core.setQueues(oldSteering, oldFollowUp)
-			w.Core.QueuedInputSuspended = wasSuspended
-			w.unlockCore()
-			w.recoveryMu.Unlock()
-			return failure(fmt.Sprintf("Could not persist queued input: %v", err))
-		}
-	}
-	close(w.stateChanged)
-	w.stateChanged = make(chan struct{})
-	w.unlockCore()
-	w.recoveryMu.Unlock()
 	select {
 	case w.Work <- struct{}{}:
 	default:

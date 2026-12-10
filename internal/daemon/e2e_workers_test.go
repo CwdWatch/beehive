@@ -913,6 +913,43 @@ print("PYGOAL" + "SUCCESS")
 			t.Fatal("cancelled prompt replayed after restart")
 		}
 	})
+	run("mailbox-inputs", "steer and follow up survive worker kill", func(t *testing.T) {
+		f.t = t
+		session := create("queue-lanes", nil)
+		active, path := id(session), session["sessionFile"].(string)
+		f.command(map[string]any{"type": "prompt", "activeSessionId": active, "message": "BLOCK_PARENT_TURN"})
+		nextRequestWith(t, requests, "BLOCK_PARENT_TURN")
+		f.command(map[string]any{"type": "steer", "activeSessionId": active, "message": "STEER_RESTART_MARKER", "admissionId": "steer-restart"})
+		f.command(map[string]any{"type": "follow_up", "activeSessionId": active, "message": "FOLLOW_RESTART_MARKER", "admissionId": "follow-restart"})
+		f.command(map[string]any{"type": "abort", "activeSessionId": active})
+		f.command(map[string]any{"type": "wait_for_idle", "activeSessionId": active})
+		worker, err := supervisor.registry.Resolve(active)
+		if err != nil {
+			t.Fatal(err)
+		}
+		descriptor := worker.DescriptorSnapshot()
+		if err := syscall.Kill(int(descriptor.PID), syscall.SIGKILL); err != nil {
+			t.Fatal(err)
+		}
+		restartAfterPrepared(t, stop, func(*Supervisor) {})
+		session = reopen(path)
+		active = id(session)
+		queue := f.command(map[string]any{"type": "get_queue", "activeSessionId": active})["data"].(map[string]any)
+		if !strings.Contains(fmt.Sprint(queue["steering"]), "STEER_RESTART_MARKER") || !strings.Contains(fmt.Sprint(queue["followUp"]), "FOLLOW_RESTART_MARKER") {
+			t.Fatalf("queue lanes after restart: %+v", queue)
+		}
+		f.command(map[string]any{"type": "resume_queue", "activeSessionId": active})
+		body := nextRequestWith(t, requests, "STEER_RESTART_MARKER")
+		if strings.Count(body, "STEER_RESTART_MARKER") != 1 {
+			t.Fatalf("steering delivery: %s", body)
+		}
+		if !strings.Contains(body, "FOLLOW_RESTART_MARKER") {
+			body = nextRequestWith(t, requests, "FOLLOW_RESTART_MARKER")
+		}
+		if strings.Count(body, "FOLLOW_RESTART_MARKER") != 1 {
+			t.Fatalf("follow-up delivery: %s", body)
+		}
+	})
 	run("mailbox-inputs", "legacy inputs import once", func(t *testing.T) {
 		f.t = t
 		session := create("legacy-import", nil)
