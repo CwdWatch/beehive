@@ -24,7 +24,7 @@ func TestStoppedWorkerDoesNotPublishCreateReplay(t *testing.T) {
 }
 
 func TestRelaunchCompactionDisclosureConsumesOnlyAfterPersistence(t *testing.T) {
-	journal, err := OpenTerminalCompactionJournal(filepath.Join(t.TempDir(), "compactions.jsonl"))
+	journal, err := OpenTerminalCompactionJournal(testJournalHome(t), filepath.Join(t.TempDir(), "compactions.jsonl"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -52,7 +52,7 @@ func TestRelaunchCompactionDisclosureConsumesOnlyAfterPersistence(t *testing.T) 
 
 func TestGiveUpSettlesRecoveryEvidenceOnlyAfterOwnerDeathProof(t *testing.T) {
 	journalPath := filepath.Join(t.TempDir(), "recovery.jsonl")
-	journal, err := OpenWorkerRecoveryJournal(journalPath)
+	journal, err := OpenWorkerRecoveryJournal(testJournalHome(t), journalPath)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -68,10 +68,10 @@ func TestGiveUpSettlesRecoveryEvidenceOnlyAfterOwnerDeathProof(t *testing.T) {
 	if RecoveryJournalOwnerIsGone(&alive, nil, nil) {
 		t.Fatal("live owner without identity mismatch was considered gone")
 	}
-	if err := settleGiveUpRecoveryJournal(journalPath, false); err != nil {
+	if err := settleGiveUpRecoveryJournal(testJournalHome(t), journalPath, false); err != nil {
 		t.Fatal(err)
 	}
-	journal, err = OpenWorkerRecoveryJournal(journalPath)
+	journal, err = OpenWorkerRecoveryJournal(testJournalHome(t), journalPath)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -86,10 +86,10 @@ func TestGiveUpSettlesRecoveryEvidenceOnlyAfterOwnerDeathProof(t *testing.T) {
 	if !RecoveryJournalOwnerIsGone(&alive, nil, nil) {
 		t.Fatal("dead owner was not proven gone")
 	}
-	if err := settleGiveUpRecoveryJournal(journalPath, true); err != nil {
+	if err := settleGiveUpRecoveryJournal(testJournalHome(t), journalPath, true); err != nil {
 		t.Fatal(err)
 	}
-	journal, err = OpenWorkerRecoveryJournal(journalPath)
+	journal, err = OpenWorkerRecoveryJournal(testJournalHome(t), journalPath)
 	if err != nil {
 		t.Fatal(err)
 	}

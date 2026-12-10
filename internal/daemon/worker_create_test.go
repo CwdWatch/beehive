@@ -22,12 +22,14 @@ func TestWorkerCreateRecordsBusyOnceWithoutRequiringJournal(t *testing.T) {
 	for _, blocked := range []bool{false, true} {
 		dir := t.TempDir()
 		path := filepath.Join(dir, "recovery.jsonl")
+		home := dir
 		if blocked {
-			if err := os.Mkdir(path, 0o700); err != nil {
+			home = filepath.Join(dir, "blocked")
+			if err := os.WriteFile(home, nil, 0o600); err != nil {
 				t.Fatal(err)
 			}
 		}
-		worker := NewWorker(WorkerConfig{AgentDir: dir, ActiveSessionID: "create", RecoveryJournalPath: path}, reopenFixtureEngine{})
+		worker := NewWorker(WorkerConfig{AgentDir: home, ActiveSessionID: "create", RecoveryJournalPath: path}, reopenFixtureEngine{})
 		payload, err := json.Marshal(map[string]any{"cwd": dir, "noSession": true})
 		if err != nil {
 			t.Fatal(err)
@@ -39,13 +41,13 @@ func TestWorkerCreateRecordsBusyOnceWithoutRequiringJournal(t *testing.T) {
 		if blocked {
 			continue
 		}
-		data, err := os.ReadFile(path)
+		journal, err := OpenWorkerRecoveryJournal(home, path)
 		if err != nil {
 			t.Fatal(err)
 		}
-		var record WorkerRecoveryRecord
-		if err := json.Unmarshal(data, &record); err != nil || !record.Busy || record.Operation != "create" || record.ActiveSessionID != "create" {
-			t.Errorf("expected one busy create record, got %s (%v)", data, err)
+		records := journal.GetLatest()
+		if len(records) != 1 || !records[0].Busy || records[0].Operation != "create" || records[0].ActiveSessionID != "create" {
+			t.Errorf("expected one busy create record, got %+v", records)
 		}
 	}
 }

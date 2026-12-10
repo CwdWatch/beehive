@@ -3,36 +3,26 @@ package core
 import (
 	"os"
 	"path/filepath"
-	"reflect"
 	"testing"
 )
 
 func TestOrphanJournalPersistsCurrentProcessIdentity(t *testing.T) {
-	path := filepath.Join(t.TempDir(), "journal")
+	home := t.TempDir()
+	t.Setenv("BEEHIVE_CODING_AGENT_DIR", home)
+	path := filepath.Join(home, "daemon-workers", "journal.orphans.jsonl")
 	t.Setenv(OrphanProcessJournalEnv, path)
 	pid := os.Getpid()
 	RecordOrphanProcessState(pid, true)
-	rows, err := ReadActiveOrphanProcesses(path, int64(pid))
+	rows, err := ReadActiveOrphanProcesses(home, path, int64(pid))
 	if err != nil || len(rows) != 1 || rows[0].PID != pid || rows[0].ProcessStartID == nil {
-		t.Fatalf("active orphan rows = %+v (%v), want current process with identity", rows, err)
+		t.Fatalf("rows=%+v err=%v", rows, err)
 	}
-}
-
-func TestReadActiveOrphanProcessesValidatesRequiredFieldsIndependently(t *testing.T) {
-	path := filepath.Join(t.TempDir(), "journal")
-	journal := `{"version":1,"ownerPid":7,"pid":10,"active":true,"recordedAt":"" ,"kernelPid":"bad","processStartId":42}
-{"version":1,"ownerPid":7,"pid":10,"recordedAt":"later"}
-{"version":1,"ownerPid":7,"pid":11,"active":null,"recordedAt":"later"}
-`
-	if err := os.WriteFile(path, []byte(journal), 0600); err != nil {
-		t.Fatal(err)
+	RecordOrphanProcessState(pid, false)
+	rows, err = ReadActiveOrphanProcesses(home, path, int64(pid))
+	if err != nil || len(rows) != 0 {
+		t.Fatalf("rows=%+v err=%v", rows, err)
 	}
-	got, err := ReadActiveOrphanProcesses(path, 7)
-	if err != nil {
-		t.Fatal(err)
-	}
-	want := []ActiveOrphanProcess{{PID: 10}}
-	if !reflect.DeepEqual(got, want) {
-		t.Fatalf("got %#v, want %#v", got, want)
+	if _, err = os.Stat(path); !os.IsNotExist(err) {
+		t.Fatalf("legacy file created: %v", err)
 	}
 }

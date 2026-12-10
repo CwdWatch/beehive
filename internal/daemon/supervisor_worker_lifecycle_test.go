@@ -64,52 +64,50 @@ func TestSpawnPublicationCannotOverwriteStopTombstone(t *testing.T) {
 }
 
 func TestKillingSpawnedWorkerReapsItsOrphanJournal(t *testing.T) {
-	path := filepath.Join(t.TempDir(), "orphans.jsonl")
-	if err := os.WriteFile(path, nil, 0o600); err != nil {
-		t.Fatal(err)
-	}
+	home := t.TempDir()
+	t.Setenv("BEEHIVE_CODING_AGENT_DIR", home)
+	path := filepath.Join(home, "daemon-workers", "orphans.jsonl")
 	command := exec.Command("sleep", "60")
 	if err := command.Start(); err != nil {
 		t.Fatal(err)
 	}
 	child := newOperatingSystemWorker(command, uint32(command.Process.Pid))
-	t.Cleanup(func() {
-		_ = command.Process.Kill()
-		_ = child.Wait()
-	})
-	process := &SpawnedWorker{
-		Child: child, Orphan: OrphanGenerationFromDescriptor(uint64(child.pid), &path),
-		Reap: func(path string, pid uint32) { core.ReapWorkerOrphanProcesses(path, int(pid)) },
-	}
-	if err := process.Kill(); err != nil {
+	t.Cleanup(func() { _ = command.Process.Kill(); _ = child.Wait() })
+	d, key, err := openJournalDB(testJournalHome(t), path)
+	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := os.Stat(path); !os.IsNotExist(err) {
-		t.Fatalf("killed worker's orphan journal was not reaped: %v", err)
+	if _, err = d.Exec("INSERT INTO journals_orphans VALUES(?,?,?,?)", key, child.pid, 123, `{"pid":123,"active":false}`); err != nil {
+		t.Fatal(err)
+	}
+	process := &SpawnedWorker{Child: child, Orphan: OrphanGenerationFromDescriptor(uint64(child.pid), &path), Reap: func(path string, pid uint32) { core.ReapWorkerOrphanProcesses(home, path, int(pid)) }}
+	if err = process.Kill(); err != nil {
+		t.Fatal(err)
+	}
+	var count int
+	if err = d.QueryRow("SELECT count(*) FROM journals_orphans WHERE journal=?", key).Scan(&count); err != nil || count != 0 {
+		t.Fatalf("orphan rows=%d err=%v", count, err)
 	}
 }
 
 func TestSpawnedWorkerCrashReapsItsOrphanJournal(t *testing.T) {
 	dir := t.TempDir()
+	t.Setenv("BEEHIVE_CODING_AGENT_DIR", dir)
 	path := filepath.Join(dir, "orphans.jsonl")
-	if err := os.WriteFile(path, nil, 0o600); err != nil {
-		t.Fatal(err)
-	}
 	command := exec.Command("sh", "-c", "exit 7")
 	if err := command.Start(); err != nil {
 		t.Fatal(err)
 	}
 	child := newOperatingSystemWorker(command, uint32(command.Process.Pid))
+	seedOrphanForReaping(t, path, int(child.pid))
 	process := &SpawnedWorker{Child: child, Orphan: OrphanGenerationFromDescriptor(uint64(child.pid), &path)}
 	worker := NewResidentWorker("worker", WorkerDescriptor{PID: uint64(child.pid)}, "")
-	supervisor := &Supervisor{log: NewRotatingLog(filepath.Join(dir, "daemon.log"))}
+	supervisor := &Supervisor{options: SupervisorOptions{AgentDir: dir}, log: NewRotatingLog(filepath.Join(dir, "daemon.log"))}
 	supervisor.shuttingDown.Store(true)
 	synctest.Test(t, func(t *testing.T) {
 		supervisor.ArmWorkerMonitor(worker, process)
 	})
-	if _, err := os.Stat(path); !os.IsNotExist(err) {
-		t.Fatalf("crashed worker's orphan journal was not reaped: %v", err)
-	}
+	assertOrphanReaped(t, path)
 }
 
 func TestAdoptedWorkerExitReapsItsOrphanJournal(t *testing.T) {
@@ -120,19 +118,38 @@ func TestAdoptedWorkerExitReapsItsOrphanJournal(t *testing.T) {
 		t.Skipf("fixture PID is not known to be dead: alive=%t, error=%v", alive, err)
 	}
 	dir := t.TempDir()
+	t.Setenv("BEEHIVE_CODING_AGENT_DIR", dir)
 	path := filepath.Join(dir, "orphans.jsonl")
-	if err := os.WriteFile(path, nil, 0o600); err != nil {
-		t.Fatal(err)
-	}
+	seedOrphanForReaping(t, path, pid)
 	worker := NewResidentWorker("worker", WorkerDescriptor{PID: pid, OrphanProcessJournalPath: &path}, "")
-	supervisor := &Supervisor{log: NewRotatingLog(filepath.Join(dir, "daemon.log"))}
+	supervisor := &Supervisor{options: SupervisorOptions{AgentDir: dir}, log: NewRotatingLog(filepath.Join(dir, "daemon.log"))}
 	supervisor.shuttingDown.Store(true)
 	synctest.Test(t, func(t *testing.T) {
 		supervisor.spawnMonitor(worker, nil, pid, OrphanGenerationFromDescriptor(pid, &path))
 		synctest.Wait()
 	})
-	if _, err := os.Stat(path); !os.IsNotExist(err) {
-		t.Fatalf("adopted worker's orphan journal was not reaped: %v", err)
+	assertOrphanReaped(t, path)
+}
+
+func seedOrphanForReaping(t *testing.T, path string, owner int) {
+	t.Helper()
+	d, key, err := openJournalDB(testJournalHome(t), path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err = d.Exec("INSERT INTO journals_orphans VALUES(?,?,?,?)", key, owner, 123, `{"pid":123,"active":false}`); err != nil {
+		t.Fatal(err)
+	}
+}
+func assertOrphanReaped(t *testing.T, path string) {
+	t.Helper()
+	d, key, err := openJournalDB(testJournalHome(t), path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var count int
+	if err = d.QueryRow("SELECT count(*) FROM journals_orphans WHERE journal=?", key).Scan(&count); err != nil || count != 0 {
+		t.Fatalf("orphan rows=%d err=%v", count, err)
 	}
 }
 
@@ -181,7 +198,7 @@ func TestRetireWorkerReadsInterruptedWorkWithoutTakingWriterLock(t *testing.T) {
 	old := "retired:" + *current
 	dir := t.TempDir()
 	journalPath := filepath.Join(dir, "recovery.jsonl")
-	journal, err := OpenWorkerRecoveryJournal(journalPath)
+	journal, err := OpenWorkerRecoveryJournal(dir, journalPath)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -198,11 +215,11 @@ func TestRetireWorkerReadsInterruptedWorkWithoutTakingWriterLock(t *testing.T) {
 	if err := PersistWorker(path, worker.DescriptorSnapshot()); err != nil {
 		t.Fatal(err)
 	}
-	supervisor := &Supervisor{log: NewRotatingLog(filepath.Join(dir, "daemon.log"))}
+	supervisor := &Supervisor{options: SupervisorOptions{AgentDir: dir}, log: NewRotatingLog(filepath.Join(dir, "daemon.log"))}
 	if supervisor.retireWorkerAfterStop(t.Context(), worker, preserveInterruptedStop) {
 		t.Fatal("retired a worker with interrupted work while the journal was locked")
 	}
-	if !ReadInterrupted(journalPath) {
+	if !ReadInterrupted(dir, journalPath) {
 		t.Fatal("interrupted work was not preserved")
 	}
 	data, err := os.ReadFile(path)

@@ -12,6 +12,7 @@ import selectors
 import shutil
 import signal
 import socket
+import sqlite3
 import struct
 import subprocess
 import sys
@@ -1655,25 +1656,18 @@ def _record_journal(pid: int, active: bool) -> bool:
         "active": active,
         "recordedAt": datetime.now(timezone.utc).isoformat(),
     }
-    data = (json.dumps(record) + "\n").encode()
-    # Process tracking must not
-    # make a successfully spawned command fail - a journal that cannot be
-    # written (a vanished dir, a full disk) means the command runs untracked,
-    # never that the spawn dies. The short-write guard still drops truncated
-    # lines (the host discards them) but returns True: the command is alive.
+    from . import db
+    from .paths import agent_dir
+
+    key = os.path.relpath(path, agent_dir() / "daemon-workers").replace(os.sep, "/")
     try:
-        fd = os.open(path, os.O_WRONLY | os.O_APPEND | os.O_CREAT, 0o600)
-        try:
-            view = memoryview(data)
-            while view:
-                written = os.write(fd, view)
-                if written <= 0:
-                    break
-                view = view[written:]
-            os.fsync(fd)
-        finally:
-            os.close(fd)
-    except OSError:
+        with db.write() as conn:
+            conn.execute(
+                "INSERT INTO journals_orphans VALUES(?,?,?,?) "
+                "ON CONFLICT(journal,owner_pid,pid) DO UPDATE SET payload=excluded.payload",
+                (key, owner_pid, pid, json.dumps(record)),
+            )
+    except (OSError, sqlite3.Error):
         pass
     return True
 

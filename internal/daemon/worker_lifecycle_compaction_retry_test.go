@@ -43,7 +43,7 @@ func TestCompactionWaitFailureCanRetryAndResumeQueue(t *testing.T) {
 	if err := w.closeRecoveryJournal(); err != nil {
 		t.Fatal(err)
 	}
-	j, err := OpenWorkerRecoveryJournal(path)
+	j, err := OpenWorkerRecoveryJournal(testJournalHome(t), path)
 	if err != nil {
 		t.Fatal(err)
 	}

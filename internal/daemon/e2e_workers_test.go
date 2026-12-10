@@ -561,7 +561,7 @@ print("PYGOAL" + "SUCCESS")
 			t.Fatal(err)
 		}
 		descriptor := worker.DescriptorSnapshot()
-		records, err := ReadLatestWorkerRecords(descriptor.RecoveryJournalPath)
+		records, err := ReadLatestWorkerRecords(supervisor.options.AgentDir, descriptor.RecoveryJournalPath)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -968,7 +968,7 @@ print("PYGOAL" + "SUCCESS")
 			if err := os.Remove(path + ".mailbox"); err != nil {
 				t.Fatal(err)
 			}
-			journal, err := OpenWorkerRecoveryJournal(descriptor.RecoveryJournalPath)
+			journal, err := OpenWorkerRecoveryJournal(supervisor.options.AgentDir, descriptor.RecoveryJournalPath)
 			if err != nil {
 				t.Fatal(err)
 			}
