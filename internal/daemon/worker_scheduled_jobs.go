@@ -158,37 +158,57 @@ func (w *Worker) QueueScheduledFire(ctx context.Context, job core.AgentCronJob) 
 		Policy:        TurnInjected,
 		Done:          make(chan TurnSettle, 1),
 	}
+	w.recoveryMu.Lock()
 	w.lockCore()
 	if !w.Core.Created || w.Core.ShutdownRequested || job.Status != core.JobStatusActive {
 		w.unlockCore()
+		w.recoveryMu.Unlock()
 		return ScheduledJobSkipped, nil
 	}
+	steering := append([]QueuedItem(nil), w.Core.Steering...)
+	followUp := append([]QueuedItem(nil), w.Core.FollowUp...)
+	var replaced []QueuedItem
 	if core.IsHeartbeatCronJob(job) {
 		remove := func(queue []QueuedItem) []QueuedItem {
 			kept := queue[:0]
 			for _, queued := range queue {
 				if queued.QueueKey != nil && *queued.QueueKey == *queueKey {
-					if queued.Done != nil {
-						queued.Done <- TurnSettle{Kind: TurnWithdrawn, Text: QueuedPromptDeleted}
-						close(queued.Done)
-					}
+					replaced = append(replaced, queued)
 					continue
 				}
 				kept = append(kept, queued)
 			}
 			return kept
 		}
-		w.Core.Steering = remove(w.Core.Steering)
-		w.Core.FollowUp = remove(w.Core.FollowUp)
+		steering = remove(steering)
+		followUp = remove(followUp)
 	}
-	w.Core.Enqueue(lane, item)
+	if lane == LaneSteering {
+		steering = EnqueuePriority(steering, item)
+	} else {
+		followUp = EnqueuePriority(followUp, item)
+	}
+	if journal := w.recoveryJournal; journal != nil {
+		if err := w.recordInboxQueue(journal, "scheduled_job_fire", true, steering, followUp); err != nil {
+			w.unlockCore()
+			w.recoveryMu.Unlock()
+			return ScheduledJobSkipped, fmt.Errorf("persist scheduled fire: %w", err)
+		}
+	}
+	w.Core.Steering, w.Core.FollowUp = steering, followUp
+	for _, queued := range replaced {
+		if queued.Done != nil {
+			queued.Done <- TurnSettle{Kind: TurnWithdrawn, Text: QueuedPromptDeleted}
+			close(queued.Done)
+		}
+	}
 	w.unlockCore()
+	w.recoveryMu.Unlock()
 	w.signalStateChanged()
 	select {
 	case w.Work <- struct{}{}:
 	default:
 	}
-	w.checkpointQueueRecovery(QueueCheckpoint{Admitted: true, Operation: "scheduled_job_fire"})
 	select {
 	case settle := <-item.Done:
 		switch settle.Kind {
