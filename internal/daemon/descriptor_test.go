@@ -12,6 +12,17 @@ import (
 	"github.com/csmoke66/beehive/internal/workerdescriptors"
 )
 
+func DescriptorDir(agentDir, socketPath string) string {
+	return filepath.Join(agentDir, "daemon-workers", HashKey(socketPath, 12))
+}
+func WriteIdentityPending(path, sessionID, sessionFile, movedAt string) error {
+	data, err := json.Marshal(map[string]string{"sessionId": sessionID, "sessionFile": sessionFile, "movedAt": movedAt})
+	if err != nil {
+		return err
+	}
+	return workerdescriptors.WritePending(path, data)
+}
+
 func testDescriptorDir(t *testing.T) string {
 	t.Helper()
 	dir := filepath.Join(t.TempDir(), "daemon-workers", "socket")

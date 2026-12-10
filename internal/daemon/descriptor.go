@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"os"
 	"path/filepath"
 	"sort"
 	"strings"
@@ -24,12 +23,6 @@ type PersistedSupervisorConfig struct {
 	DefaultSessionDir *string                   `json:"defaultSessionDir,omitempty"`
 	Bindings          map[string]sessionBinding `json:"sessionBindings,omitempty"`
 }
-type TempSync uint8
-
-const (
-	TempSynced TempSync = iota
-	TempUnsynced
-)
 
 func WorkerLaunchEnv(agentDir, supervisorSocket, instanceID string, d WorkerDescriptor) map[string]string {
 	cwd := "/"
@@ -79,43 +72,6 @@ func ValidateDescriptor(d WorkerDescriptor, socketPath string) error {
 }
 func normalizeDescriptorPath(s string) string {
 	return strings.TrimRight(s, "/")
-}
-func DescriptorDir(agentDir, socketPath string) string {
-	return filepath.Join(agentDir, "daemon-workers", HashKey(socketPath, 12))
-}
-func WriteFileAtomic(path string, content []byte) error {
-	return writeFileAtomic(path, content, TempSynced)
-}
-func WriteFileAtomicUnsynced(path string, content []byte) error {
-	return writeFileAtomic(path, content, TempUnsynced)
-}
-func writeFileAtomic(path string, content []byte, syncMode TempSync) error {
-	parent := filepath.Dir(path)
-	if err := os.MkdirAll(parent, 0700); err != nil {
-		return err
-	}
-	f, err := os.CreateTemp(parent, filepath.Base(path)+".tmp-*")
-	if err != nil {
-		return fmt.Errorf("create temporary file for %s: %w", path, err)
-	}
-	temp := f.Name()
-	_, err = f.Write(content)
-	if err == nil && syncMode == TempSynced {
-		err = f.Sync()
-	}
-	closeErr := f.Close()
-	if err == nil {
-		err = closeErr
-	}
-	if err != nil {
-		_ = os.Remove(temp)
-		return err
-	}
-	if err = os.Rename(temp, path); err != nil {
-		_ = os.Remove(temp)
-		return fmt.Errorf("persist %s: %w", path, err)
-	}
-	return nil
 }
 func PersistWorker(path string, d WorkerDescriptor) error {
 	d.UpdatedAt = time.Now().UTC().Format("2006-01-02T15:04:05.000Z")
@@ -394,13 +350,6 @@ func BackfillOrphanJournalPath(dir string, d *WorkerDescriptor) {
 		p := orphanJournalPath(dir, d.WorkerID)
 		d.OrphanProcessJournalPath = &p
 	}
-}
-func WriteIdentityPending(path, sessionID, sessionFile, movedAt string) error {
-	data, err := json.Marshal(map[string]string{"sessionId": sessionID, "sessionFile": sessionFile, "movedAt": movedAt})
-	if err != nil {
-		return err
-	}
-	return workerdescriptors.WritePending(path, data)
 }
 func ReadIdentityPending(path string) (string, string, string, bool) {
 	data, err := workerdescriptors.ReadPending(path)
