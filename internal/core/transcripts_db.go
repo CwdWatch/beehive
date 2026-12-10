@@ -275,10 +275,25 @@ func (t *Transcripts) List(ctx context.Context, parent *string) ([]SessionRow, e
 	return out, rows.Err()
 }
 
-// Delete removes a session and its entries.
+// Delete removes a session and its per-session state atomically.
 func (t *Transcripts) Delete(ctx context.Context, sessionID string) error {
-	_, err := t.d.ExecContext(ctx, `DELETE FROM sessions WHERE id = ?`, sessionID)
-	return err
+	return t.d.Tx(ctx, func(tx *sql.Tx) error {
+		for _, query := range []string{
+			`DELETE FROM mailbox_events WHERE session_id = ?`,
+			`DELETE FROM mailbox_ids WHERE session_id = ?`,
+			`DELETE FROM mailbox_imports WHERE session_id = ?`,
+			`DELETE FROM session_dirs WHERE session_id = ?`,
+			`DELETE FROM workflow_run_policies WHERE session_id = ?`,
+			`DELETE FROM session_subagent_policies WHERE session_id = ?`,
+			`DELETE FROM session_prompt_segments WHERE session_id = ?`,
+			`DELETE FROM sessions WHERE id = ?`,
+		} {
+			if _, err := tx.ExecContext(ctx, query, sessionID); err != nil {
+				return err
+			}
+		}
+		return nil
+	})
 }
 
 // TranscriptsForHome opens the transcript store in a Beehive home directory.

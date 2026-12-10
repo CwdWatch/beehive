@@ -12,6 +12,50 @@ import (
 	"github.com/csmoke66/beehive/internal/core"
 )
 
+func TestSavedDeleteRemovesSessionDatabaseState(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("BEEHIVE_CODING_AGENT_DIR", home)
+	transcripts, err := core.TranscriptsForHome(home)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, id := range []string{"delete-me", "keep-me"} {
+		if err := transcripts.Create(context.Background(), id, `{"type":"session","version":3,"id":"`+id+`","cwd":"/work"}`); err != nil {
+			t.Fatal(err)
+		}
+		for _, query := range []string{
+			`INSERT INTO mailbox_events(session_id,action,payload) VALUES (?, 'accepted', '{}')`,
+			`INSERT INTO mailbox_ids(session_id,input_id) VALUES (?, 'input')`,
+			`INSERT INTO mailbox_imports(session_id) VALUES (?)`,
+			`INSERT INTO session_dirs(session_id,session_dir) VALUES (?, '/work')`,
+			`INSERT INTO workflow_run_policies(session_id,policy) VALUES (?, '{}')`,
+			`INSERT INTO session_subagent_policies(session_id,policy) VALUES (?, '{}')`,
+			`INSERT INTO session_prompt_segments(session_id,edits) VALUES (?, '{}')`,
+		} {
+			if _, err := transcripts.Database().Exec(query, id); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	if result := DeleteSessionFile("delete-me"); !result.OK {
+		t.Fatalf("delete: %+v", result)
+	}
+	for _, table := range []string{"mailbox_events", "mailbox_ids", "mailbox_imports", "session_dirs", "workflow_run_policies", "session_subagent_policies", "session_prompt_segments"} {
+		for _, tc := range []struct {
+			id   string
+			want int
+		}{{"delete-me", 0}, {"keep-me", 1}} {
+			var count int
+			if err := transcripts.Database().QueryRow("SELECT count(*) FROM "+table+" WHERE session_id = ?", tc.id).Scan(&count); err != nil {
+				t.Fatal(err)
+			}
+			if count != tc.want {
+				t.Errorf("%s for %s: got %d, want %d", table, tc.id, count, tc.want)
+			}
+		}
+	}
+}
+
 func TestReservationKeyCanonicalizesParentPath(t *testing.T) {
 	root := t.TempDir()
 	parent := filepath.Join(root, "parent")
