@@ -156,6 +156,54 @@ func TestWithdrawBashCompletionClearsNoteOnlyWhenIdleQueueEmpties(t *testing.T) 
 	}
 }
 
+func TestRecoveryCheckpointsDoNotWaitForWorkerLock(t *testing.T) {
+	worker := NewWorker(WorkerConfig{ActiveSessionID: "session", RecoveryJournalPath: filepath.Join(t.TempDir(), "journal")}, nil)
+	worker.Core.QueuedInputSuspended = true
+	worker.recoveryJournalReady = true
+	journal, err := worker.recoveryJournalLocked()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer worker.closeRecoveryJournal()
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	defer cancel()
+	loopCtx, stopLoop := context.WithCancel(context.Background())
+	loop := newSessionLoop(loopCtx, worker.Core)
+	worker.sessionMu.Lock()
+	worker.sessionLoop, worker.sessionRefs = loop, 1
+	worker.sessionMu.Unlock()
+	defer func() { stopLoop(); <-loop.stopped }()
+	worker.Mu.Lock()
+	locked := true
+	defer func() {
+		if locked {
+			worker.Mu.Unlock()
+		}
+	}()
+	result := make(chan error, 1)
+	go func() {
+		if err := worker.checkpointTurnBoundary(&WorkerTurnInFlight{ID: "turn"}, "turn_started"); err != nil {
+			result <- err
+			return
+		}
+		result <- worker.checkpointQueueRecovery(QueueCheckpoint{Operation: "queue_suspended"})
+	}()
+	select {
+	case err := <-result:
+		if err != nil {
+			t.Fatal(err)
+		}
+	case <-ctx.Done():
+		t.Fatal("recovery checkpoint waited for worker lock")
+	}
+	record := journal.latest["session"]
+	if record.InFlight == nil || record.InFlight.ID != "turn" || record.QueueSuspended == nil || !*record.QueueSuspended {
+		t.Fatalf("checkpoint = %+v", record)
+	}
+	worker.Mu.Unlock()
+	locked = false
+}
+
 func TestQueueMutationDoesNotWaitForWorkerLock(t *testing.T) {
 	worker := NewWorker(WorkerConfig{ActiveSessionID: "session"}, nil)
 	mailbox, err := core.OpenMailbox(filepath.Join(t.TempDir(), "mailbox"))
