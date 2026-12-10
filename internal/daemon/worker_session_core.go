@@ -138,10 +138,14 @@ func (c *SessionCore) CompactionClock() (uint64, *uint64) {
 	return c.CompactionClockAt(time.Now(), uint64(time.Now().UnixMilli()))
 }
 func (c *SessionCore) CompactionClockAt(monotonicNow time.Time, wallNowMS uint64) (uint64, *uint64) {
-	if c.CompactionActiveSince.IsZero() {
-		return c.CompactionActiveMS, nil
+	return compactionClockAt(c.CompactionActiveMS, c.CompactionActiveSince, monotonicNow, wallNowMS)
+}
+
+func compactionClockAt(activeMS uint64, activeSince, monotonicNow time.Time, wallNowMS uint64) (uint64, *uint64) {
+	if activeSince.IsZero() {
+		return activeMS, nil
 	}
-	return addCompactionElapsed(c.CompactionActiveMS, monotonicNow.Sub(c.CompactionActiveSince)), &wallNowMS
+	return addCompactionElapsed(activeMS, monotonicNow.Sub(activeSince)), &wallNowMS
 }
 func (c *SessionCore) CompactionEpochID() *string { return c.CompactionEpoch }
 func (c *SessionCore) StartCompactionClock()      { c.StartCompactionClockAt(time.Now()) }

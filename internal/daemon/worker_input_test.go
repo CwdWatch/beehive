@@ -1054,8 +1054,10 @@ func TestWorkerGetStateProjectsRustSessionSummary(t *testing.T) {
 	worker := NewWorker(WorkerConfig{ActiveSessionID: "active", WorkerInstanceID: "worker-instance"}, engine)
 	worker.rosterDeltaSequence.Store(4)
 	setCreatedForTest(worker)
+	worker.lockCore()
 	worker.Core.Store = store
 	worker.Core.setQueue(LaneSteering, []QueuedItem{{Message: "next"}})
+	worker.unlockCore()
 	response := worker.DispatchCommand(context.Background(), "get_state", nil)
 	if !response.Success {
 		t.Fatalf("get state: %+v", response)
@@ -1099,7 +1101,9 @@ func TestWorkerGetStateProjectsRustSessionSummary(t *testing.T) {
 
 	empty := NewWorker(WorkerConfig{ActiveSessionID: "empty"}, nil)
 	setCreatedForTest(empty)
-	empty.Core.Store = &SessionFile{Header: SessionHeader{ID: "empty-session"}, byID: map[string]int{}}
+	empty.lockCore()
+	empty.Core.Store = NewSessionFile("", nil, 0)
+	empty.unlockCore()
 	response = empty.DispatchCommand(context.Background(), "get_state", nil)
 	if !response.Success {
 		t.Fatalf("empty get state: %+v", response)

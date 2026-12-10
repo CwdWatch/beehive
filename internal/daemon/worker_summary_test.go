@@ -314,3 +314,57 @@ func TestConnectionStateDoesNotWaitForWorkerLock(t *testing.T) {
 	}
 	w.unlockCore()
 }
+
+func TestGetStateDoesNotWaitForWorkerLock(t *testing.T) {
+	w := NewWorker(WorkerConfig{ActiveSessionID: "session"}, nil)
+	store := NewSessionFile("/work", nil, 0)
+	w.lockCore()
+	w.Core.Created, w.Core.CWD, w.Core.Store = true, "/work", store
+	parent, epoch := "parent", "epoch"
+	w.Core.ParentSessionID, w.Core.CompactionEpoch = &parent, &epoch
+	w.Core.Enqueue(LaneSteering, QueuedItem{Message: "queued"})
+	w.unlockCore()
+	w.lockCore()
+	done := make(chan DaemonResponse, 1)
+	go func() { done <- w.HandleGetState() }()
+	select {
+	case response := <-done:
+		w.unlockCore()
+		if !response.Success {
+			t.Fatal(response.Error)
+		}
+		var state struct {
+			CWD             string                `json:"cwd"`
+			IsSessionActive bool                  `json:"isSessionActive"`
+			SessionActions  SessionActionSnapshot `json:"sessionActions"`
+		}
+		raw, err := json.Marshal(response.Data)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := json.Unmarshal(raw, &state); err != nil {
+			t.Fatal(err)
+		}
+		if state.CWD != "/work" || !state.IsSessionActive || !reflect.DeepEqual(state.SessionActions.Steering, []string{"queued"}) {
+			t.Fatalf("state = %+v", state)
+		}
+		value := response.Data.(struct {
+			SessionSummary
+			DaybreakBlue bool `json:"daybreakBlue"`
+		})
+		*value.ParentSessionID = "changed"
+		*value.ContextHealth.CompactionEpoch = "changed"
+		value.SessionActions.Steering[0] = "changed"
+		again := w.HandleGetState().Data.(struct {
+			SessionSummary
+			DaybreakBlue bool `json:"daybreakBlue"`
+		})
+		if *again.ParentSessionID != "parent" || *again.ContextHealth.CompactionEpoch != "epoch" || !reflect.DeepEqual(again.SessionActions.Steering, []string{"queued"}) {
+			t.Fatal("state response aliases published facts")
+		}
+	case <-time.After(5 * time.Second):
+		w.unlockCore()
+		<-done
+		t.Fatal("get_state waited for worker lock")
+	}
+}

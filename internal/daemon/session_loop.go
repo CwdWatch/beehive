@@ -26,6 +26,7 @@ type SessionSnapshot struct {
 	storeSlot                  *atomic.Pointer[sessionFileSnapshot]
 	queueView                  *SessionActionSnapshot
 	activeAction               *SessionActionActive
+	summary                    summaryCoreFacts
 }
 
 type sessionCommand struct {
@@ -74,6 +75,7 @@ func snapshotSessionCore(core *SessionCore) *SessionSnapshot {
 		return &SessionSnapshot{}
 	}
 	s := &SessionSnapshot{ActiveSessionID: core.ActiveSessionID, CWD: core.CWD, Busy: core.Busy, Created: core.Created, Compacting: core.Compacting, SteeringCount: len(core.steeringItems()), FollowUpCount: len(core.followUpItems()), QueuedInputSuspended: core.QueuedInputSuspended, ShutdownRequested: core.ShutdownRequested, ActiveServiceTier: cloneString(core.ActiveServiceTier), SteeringMode: core.SteeringMode, FollowUpMode: core.FollowUpMode, AutoCompactionEnabled: core.AutoCompactionEnabled}
+	s.summary = snapshotSummaryCore(core)
 	if core.ScopedModels != nil {
 		s.ScopedModels = make([]json.RawMessage, len(core.ScopedModels))
 		for i, v := range core.ScopedModels {

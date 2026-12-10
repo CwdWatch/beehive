@@ -1476,11 +1476,14 @@ func (w *Worker) HandleGetState() DaemonResponse {
 	if err := w.requireCreated(command); err != nil {
 		return responseFailure(nil, command, err.Error(), nil)
 	}
-	core := w.Snapshot()
+	summary, ok := w.publishedSessionSummary()
+	if !ok {
+		return responseFailure(nil, command, "Session store snapshot is not available", nil)
+	}
 	data := struct {
 		SessionSummary
 		DaybreakBlue bool `json:"daybreakBlue"`
-	}{SessionSummary: attachSessionSummary(w, core)}
+	}{SessionSummary: summary}
 	if engine, ok := w.Engine.(interface{ PublishedDaybreakBlue() bool }); ok {
 		data.DaybreakBlue = engine.PublishedDaybreakBlue()
 	}

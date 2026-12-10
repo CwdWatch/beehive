@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"path/filepath"
 	"strings"
-	"time"
 	"unicode/utf8"
 
 	"github.com/csmoke66/beehive/internal/core"
@@ -169,13 +168,7 @@ func (w *Worker) summaryInputsAndSnapshot() summaryInputSnapshot {
 		if w.userBash != nil {
 			snapshot.BashRunning = w.userBash.IsRunning()
 		}
-		if engine, ok := w.Engine.(*AgentSessionEngine); ok {
-			snapshot.ModelFallbackMessage = engine.ModelFallbackMessage()
-			snapshot.QuotaParked = engine.IsQuotaParked(time.Now())
-			snapshot.SubagentsRunning = engine.HasRunningSubagents()
-			snapshot.ProgressNote = engine.ProgressNote()
-			snapshot.RetainedToolOutput = engine.RetainedToolOutput()
-		}
+		captureSummaryEngineInputs(&snapshot, w.Engine)
 		stable := details.identity == workerModelIdentity(w.Engine)
 		if stable {
 			return snapshot
