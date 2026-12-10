@@ -211,25 +211,6 @@ func SessionSummaryFromValue(value any) (SessionSummary, bool) {
 	}
 	return SessionSummary{ID: id, SessionID: sessionID, SessionName: name, Lifecycle: lifecycle, Activity: activity, Modified: modified, Model: model, MessageCount: messages, AttachedClients: clients, ActiveSessionID: activeID}, true
 }
-func GetSessionSummaries(data any) ([]SessionSummary, bool) {
-	m, ok := data.(map[string]any)
-	if !ok {
-		return nil, false
-	}
-	values, ok := m["sessions"].([]any)
-	if !ok {
-		return nil, false
-	}
-	rows := make([]SessionSummary, 0, len(values))
-	for _, value := range values {
-		summary, ok := SessionSummaryFromValue(value)
-		if !ok {
-			return nil, false
-		}
-		rows = append(rows, summary)
-	}
-	return rows, true
-}
 func FormatSessionDisplayID(id string) string {
 	normalized := normalizeSessionID(id)
 	if isHex(normalized) {

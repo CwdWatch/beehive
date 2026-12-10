@@ -1,7 +1,6 @@
 package cli
 
 import (
-	"bufio"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -72,23 +71,6 @@ type IncidentLogEntry struct {
 	Summary  string                  `json:"summary"`
 	Session  string                  `json:"sessionId"`
 	Raw      *types.IncidentLogEntry `json:"-"`
-}
-
-func ReadIncidentLogEntries(path string) []IncidentLogEntry {
-	f, err := os.Open(path)
-	if err != nil {
-		return nil
-	}
-	defer f.Close()
-	var entries []IncidentLogEntry
-	scanner := bufio.NewScanner(f)
-	scanner.Buffer(make([]byte, 4096), 4*1024*1024)
-	for scanner.Scan() {
-		if entry, ok := parseIncidentJSONLine(scanner.Text()); ok {
-			entries = append(entries, entry)
-		}
-	}
-	return entries
 }
 
 type incidentLogSource struct {
