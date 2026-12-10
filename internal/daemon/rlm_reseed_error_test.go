@@ -10,9 +10,11 @@ func TestReseedReportsLedgerReadFailure(t *testing.T) {
 	dir := t.TempDir()
 	parent := filepath.Join(dir, "parent.jsonl")
 	ledger := NewRLMChildLedger(dir, dir)
-	if err := os.MkdirAll(ledger.path, 0700); err != nil {
+	badHome := filepath.Join(dir, "not-a-directory")
+	if err := os.WriteFile(badHome, nil, 0600); err != nil {
 		t.Fatal(err)
 	}
+	ledger.agentDir = badHome
 	host := NewSupervisorChildSessions(nil, "", "parent", "token")
 	host.SetIdentity(ParentIdentity{SessionFile: &parent})
 	if err := host.ReseedFromLedger(ledger); err == nil {

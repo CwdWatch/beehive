@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"os"
 	"path/filepath"
 	"sync/atomic"
 	"testing"
@@ -173,6 +174,7 @@ func TestWaitUntilQuiescentWaitsForChildSettleThenRechecksIdle(t *testing.T) {
 }
 
 func TestAutomaticResumeCheckpointFailureCanBeRetried(t *testing.T) {
+	t.Setenv("BEEHIVE_CODING_AGENT_DIR", t.TempDir())
 	path := filepath.Join(t.TempDir(), "recovery.jsonl")
 	w := NewWorker(WorkerConfig{ActiveSessionID: "active", RecoveryJournalPath: path}, nil)
 	setCreatedForTest(w)
@@ -185,8 +187,13 @@ func TestAutomaticResumeCheckpointFailureCanBeRetried(t *testing.T) {
 	defer w.closeRecoveryJournal()
 	w.checkpointQueueRecovery(QueueCheckpoint{Operation: "queue_suspended"})
 
-	// A directory cannot be opened for append, simulating a transient write failure.
-	journal.path = filepath.Dir(path)
+	// A file cannot serve as the database home, simulating a transient write failure.
+	originalHome := journal.home
+	badHome := filepath.Join(filepath.Dir(path), "not-a-directory")
+	if err := os.WriteFile(badHome, nil, 0600); err != nil {
+		t.Fatal(err)
+	}
+	journal.home = badHome
 	w.resumeQueuedInput()
 	if !w.Core.QueuedInputSuspended || len(w.Core.followUpItems()) != 1 {
 		t.Fatalf("failed checkpoint lost suspension or queued work: %+v", w.Core)
@@ -196,7 +203,7 @@ func TestAutomaticResumeCheckpointFailureCanBeRetried(t *testing.T) {
 		t.Fatal("failed checkpoint woke the queue")
 	default:
 	}
-	journal.path = path
+	journal.home = originalHome
 	response := w.HandleResumeQueue()
 	if !response.Success || w.Core.QueuedInputSuspended {
 		t.Fatalf("retry failed: response=%+v suspended=%v", response, w.Core.QueuedInputSuspended)

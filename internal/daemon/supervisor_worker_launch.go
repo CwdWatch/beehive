@@ -81,20 +81,20 @@ func ResolveWorkerCreateCWD(sessionPath *string, explicitCWD *string) (*string, 
 					return nil, "", err
 				}
 			}
-			abs, err := filepath.Abs(value)
-			if err != nil {
-				return nil, "", err
+			if strings.ContainsRune(value, os.PathSeparator) {
+				abs, err := filepath.Abs(value)
+				if err != nil {
+					return nil, "", err
+				}
+				value = abs
 			}
-			value = abs
 		}
 		resolved = &value
 	}
 	savedCWD := ""
 	if explicitCWD == nil && resolved != nil {
-		if file, err := os.Stat(*resolved); err == nil && file.Mode().IsRegular() {
-			if info, ok := ReadSessionInfo(*resolved); ok {
-				savedCWD = info.Cwd
-			}
+		if info, ok := ReadSessionInfo(*resolved); ok {
+			savedCWD = info.Cwd
 		}
 	}
 	if savedCWD != "" {

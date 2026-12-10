@@ -9,6 +9,8 @@ import (
 	"sync/atomic"
 	"testing"
 	"time"
+
+	"github.com/csmoke66/beehive/internal/core"
 )
 
 func TestNavigationReadersDoNotWaitForBusySessionLoop(t *testing.T) {
@@ -47,6 +49,7 @@ func TestNavigationReadersDoNotWaitForBusySessionLoop(t *testing.T) {
 
 func TestNavigationExportOmitsUnconfirmedTail(t *testing.T) {
 	dir := t.TempDir()
+	t.Setenv("BEEHIVE_CODING_AGENT_DIR", t.TempDir())
 	store := NewSessionFile(dir, nil, 0)
 	store.Path = filepath.Join(dir, "session.jsonl")
 	if err := store.Rewrite(); err != nil {
@@ -140,6 +143,7 @@ func TestPreparedForkRejectsReplacedSource(t *testing.T) {
 
 func TestSwitchSessionRejectsEmptyCWDOverrideBeforeTeardown(t *testing.T) {
 	dir := t.TempDir()
+	t.Setenv("BEEHIVE_CODING_AGENT_DIR", t.TempDir())
 	target := NewSessionFile(dir, nil, 0)
 	target.Path = filepath.Join(dir, "target.jsonl")
 	if err := target.Rewrite(); err != nil {
@@ -167,7 +171,13 @@ func TestContextTreeWindowPreservesEmptyLeafSelection(t *testing.T) {
 	data := `{"type":"session","id":"s","timestamp":"t","cwd":"/"}
 {"type":"message","id":"","timestamp":"t","message":{"role":"assistant","content":[],"usage":{"input":20,"totalTokens":20}}}
 `
-	if err := os.WriteFile(path, []byte(data), 0600); err != nil {
+	t.Setenv("BEEHIVE_CODING_AGENT_DIR", t.TempDir())
+	transcripts, err := core.DefaultTranscripts()
+	if err != nil {
+		t.Fatal(err)
+	}
+	lines := strings.Split(strings.TrimSpace(data), "\n")
+	if err := transcripts.Replace(context.Background(), core.SessionIDFromRef(path), lines[0], lines[1:]); err != nil {
 		t.Fatal(err)
 	}
 	for _, tc := range []struct {

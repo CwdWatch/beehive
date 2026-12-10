@@ -1,16 +1,18 @@
 package daemon
 
 import (
+	"context"
 	"encoding/json"
-	"os"
 	"path/filepath"
-	"strings"
 	"testing"
 	"time"
+
+	"github.com/csmoke66/beehive/internal/core"
 )
 
 func TestApplyEditedContextPersistsTypedToolResultMessage(t *testing.T) {
 	dir := t.TempDir()
+	t.Setenv("BEEHIVE_CODING_AGENT_DIR", t.TempDir())
 	store := NewSessionFile(dir, nil, 0)
 	store.Path = filepath.Join(dir, "session.jsonl")
 	raw := json.RawMessage(`{"role":"toolResult","timestamp":42,"extra":{"z":1,"a":2},"type":"metadata","details":null,"isError":false,"content":[{"type":"text","extraBlock":{"z":1,"a":2},"textSignature":null,"text":"hello"},{"type":"unknown","z":1,"a":2}],"toolName":"","toolCallId":"call-1"}`)
@@ -18,19 +20,22 @@ func TestApplyEditedContextPersistsTypedToolResultMessage(t *testing.T) {
 	if err != nil || !changed {
 		t.Fatalf("context edit: changed=%v err=%v", changed, err)
 	}
-	data, err := os.ReadFile(store.Path)
+	transcripts, err := core.DefaultTranscripts()
 	if err != nil {
 		t.Fatal(err)
 	}
-	lines := strings.Split(strings.TrimSpace(string(data)), "\n")
-	if len(lines) != 3 {
-		t.Fatalf("expected header, compaction, message: %q", data)
+	lines, _, err := transcripts.Lines(context.Background(), core.SessionIDFromRef(store.Path), 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(lines) != 2 {
+		t.Fatalf("expected compaction and message: %q", lines)
 	}
 	var row struct {
 		Type    string          `json:"type"`
 		Message json.RawMessage `json:"message"`
 	}
-	if err := json.Unmarshal([]byte(lines[2]), &row); err != nil {
+	if err := json.Unmarshal([]byte(lines[1]), &row); err != nil {
 		t.Fatal(err)
 	}
 	// bh-types' serde ToolResultMessage and UserContentBlock serialization order.

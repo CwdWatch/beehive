@@ -5,19 +5,19 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
-	"strings"
 	"testing"
 
 	"github.com/csmoke66/beehive/internal/core"
 )
 
 func TestInboxWakeRecoveryKeepsUnreadBody(t *testing.T) {
+	t.Setenv("BEEHIVE_CODING_AGENT_DIR", t.TempDir())
 	store := NewSessionFile(t.TempDir(), nil, 0)
 	store.Path = filepath.Join(t.TempDir(), "session.jsonl")
 	if err := store.Rewrite(); err != nil {
 		t.Fatal(err)
 	}
-	mailbox, err := openTestMailbox(store.Path + ".mailbox")
+	mailbox, _, _, err := openTestInputMailbox(store, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -42,6 +42,7 @@ func TestInboxWakeRecoveryKeepsUnreadBody(t *testing.T) {
 }
 
 func TestOpenInputMailboxWithoutPendingInputsSkipsTranscript(t *testing.T) {
+	t.Setenv("BEEHIVE_CODING_AGENT_DIR", t.TempDir())
 	store := NewSessionFile(t.TempDir(), nil, 0)
 	store.Path = filepath.Join(t.TempDir(), "unwritten.jsonl")
 	mailbox, _, _, err := openTestInputMailbox(store, nil)
@@ -54,6 +55,7 @@ func TestOpenInputMailboxWithoutPendingInputsSkipsTranscript(t *testing.T) {
 }
 
 func TestLegacyQueueSnapshotImportsOnce(t *testing.T) {
+	t.Setenv("BEEHIVE_CODING_AGENT_DIR", t.TempDir())
 	store := NewSessionFile(t.TempDir(), nil, 0)
 	store.Path = filepath.Join(t.TempDir(), "session.jsonl")
 	if err := store.Rewrite(); err != nil {
@@ -69,15 +71,6 @@ func TestLegacyQueueSnapshotImportsOnce(t *testing.T) {
 	}
 	id := steering[0].InputID
 	if err := mailbox.Close(); err != nil {
-		t.Fatal(err)
-	}
-	data, err := os.ReadFile(store.Path + ".mailbox")
-	if err != nil {
-		t.Fatal(err)
-	}
-	end := len(data) - 1
-	start := strings.LastIndexByte(string(data[:end]), '\n') + 1
-	if err := os.Truncate(store.Path+".mailbox", int64(start)); err != nil {
 		t.Fatal(err)
 	}
 	legacy = []QueuedItem{{Message: "old queued input"}}
@@ -106,6 +99,7 @@ func TestLegacyQueueSnapshotImportsOnce(t *testing.T) {
 }
 
 func TestQueueAdmissionsRefuseFailedCheckpoint(t *testing.T) {
+	t.Setenv("BEEHIVE_CODING_AGENT_DIR", t.TempDir())
 	for _, agent := range []bool{false, true} {
 		t.Run(fmt.Sprint(agent), func(t *testing.T) {
 			dir := t.TempDir()
@@ -116,7 +110,11 @@ func TestQueueAdmissionsRefuseFailedCheckpoint(t *testing.T) {
 				t.Fatal(err)
 			}
 			defer w.closeRecoveryJournal()
-			journal.path = dir
+			badHome := filepath.Join(dir, "not-a-directory")
+			if err := os.WriteFile(badHome, nil, 0600); err != nil {
+				t.Fatal(err)
+			}
+			journal.home = badHome
 			var response DaemonResponse
 			if agent {
 				response = w.HandleWorkerDeliverMessage(json.RawMessage(`{"message":"not durable"}`))
@@ -134,6 +132,7 @@ func TestQueueAdmissionsRefuseFailedCheckpoint(t *testing.T) {
 }
 
 func TestQueueMutationRefusesFailedCheckpoint(t *testing.T) {
+	t.Setenv("BEEHIVE_CODING_AGENT_DIR", t.TempDir())
 	dir := t.TempDir()
 	w := NewWorker(WorkerConfig{ActiveSessionID: "active", RecoveryJournalPath: filepath.Join(dir, "recovery")}, nil)
 	setCreatedForTest(w)
@@ -142,7 +141,11 @@ func TestQueueMutationRefusesFailedCheckpoint(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer w.closeRecoveryJournal()
-	journal.path = dir
+	badHome := filepath.Join(dir, "not-a-directory")
+	if err := os.WriteFile(badHome, nil, 0600); err != nil {
+		t.Fatal(err)
+	}
+	journal.home = badHome
 	done := make(chan TurnSettle, 1)
 	w.Core.setQueue(LaneSteering, []QueuedItem{{Message: "preserve", Done: done}})
 	response := w.HandleMutateQueuedMessage(map[string]any{"lane": "steering", "index": json.Number("0"), "expectedText": "preserve", "mutation": map[string]any{"type": "delete"}})
@@ -160,13 +163,14 @@ func TestQueueMutationRefusesFailedCheckpoint(t *testing.T) {
 }
 
 func TestQueueMovePersistsMailboxOrder(t *testing.T) {
+	t.Setenv("BEEHIVE_CODING_AGENT_DIR", t.TempDir())
 	dir := t.TempDir()
 	store := NewSessionFile(dir, nil, 0)
 	store.Path = filepath.Join(dir, "session.jsonl")
 	if err := store.Rewrite(); err != nil {
 		t.Fatal(err)
 	}
-	mailbox, err := openTestMailbox(store.Path + ".mailbox")
+	mailbox, _, _, err := openTestInputMailbox(store, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -198,13 +202,14 @@ func TestQueueMovePersistsMailboxOrder(t *testing.T) {
 }
 
 func TestQueueMutationPersistsMailboxReplacement(t *testing.T) {
+	t.Setenv("BEEHIVE_CODING_AGENT_DIR", t.TempDir())
 	dir := t.TempDir()
 	store := NewSessionFile(dir, nil, 0)
 	store.Path = filepath.Join(dir, "session.jsonl")
 	if err := store.Rewrite(); err != nil {
 		t.Fatal(err)
 	}
-	mailbox, err := openTestMailbox(store.Path + ".mailbox")
+	mailbox, _, _, err := openTestInputMailbox(store, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -234,6 +239,7 @@ func TestQueueMutationPersistsMailboxReplacement(t *testing.T) {
 }
 
 func TestQueueMutationWithdrawsMailboxInput(t *testing.T) {
+	t.Setenv("BEEHIVE_CODING_AGENT_DIR", t.TempDir())
 	dir := t.TempDir()
 	path := filepath.Join(dir, "mailbox")
 	mailbox, err := openTestMailbox(path)
@@ -266,13 +272,14 @@ func TestQueueMutationWithdrawsMailboxInput(t *testing.T) {
 }
 
 func TestMailboxRecoverySkipsTranscriptInputWithoutDeliveredMarker(t *testing.T) {
+	t.Setenv("BEEHIVE_CODING_AGENT_DIR", t.TempDir())
 	dir := t.TempDir()
 	store := NewSessionFile(dir, nil, 0)
 	store.Path = filepath.Join(dir, "session.jsonl")
 	if err := store.Rewrite(); err != nil {
 		t.Fatal(err)
 	}
-	mailbox, err := openTestMailbox(store.Path + ".mailbox")
+	mailbox, _, _, err := openTestInputMailbox(store, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -302,6 +309,7 @@ func TestMailboxRecoverySkipsTranscriptInputWithoutDeliveredMarker(t *testing.T)
 }
 
 func TestPromptRefusesFailedMailboxAppend(t *testing.T) {
+	t.Setenv("BEEHIVE_CODING_AGENT_DIR", t.TempDir())
 	mailbox, err := openTestMailbox(filepath.Join(t.TempDir(), "mailbox"))
 	if err != nil {
 		t.Fatal(err)
@@ -319,6 +327,7 @@ func TestPromptRefusesFailedMailboxAppend(t *testing.T) {
 }
 
 func TestAbortRefusesFailedSuspensionCheckpoint(t *testing.T) {
+	t.Setenv("BEEHIVE_CODING_AGENT_DIR", t.TempDir())
 	dir := t.TempDir()
 	worker := NewWorker(WorkerConfig{ActiveSessionID: "active", RecoveryJournalPath: filepath.Join(dir, "journal")}, nil)
 	setCreatedForTest(worker)
@@ -327,7 +336,11 @@ func TestAbortRefusesFailedSuspensionCheckpoint(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer worker.closeRecoveryJournal()
-	journal.path = dir
+	badHome := filepath.Join(dir, "not-a-directory")
+	if err := os.WriteFile(badHome, nil, 0600); err != nil {
+		t.Fatal(err)
+	}
+	journal.home = badHome
 	if reply := worker.HandleAbort(); reply.Success {
 		t.Fatal("abort succeeded without recording suspension")
 	}
@@ -337,6 +350,7 @@ func TestAbortRefusesFailedSuspensionCheckpoint(t *testing.T) {
 }
 
 func TestAbortRefusesFailedMailboxWithdrawal(t *testing.T) {
+	t.Setenv("BEEHIVE_CODING_AGENT_DIR", t.TempDir())
 	mailbox, err := openTestMailbox(filepath.Join(t.TempDir(), "mailbox"))
 	if err != nil {
 		t.Fatal(err)
@@ -367,6 +381,7 @@ func TestAbortRefusesFailedMailboxWithdrawal(t *testing.T) {
 }
 
 func TestClearQueueWithdrawsMailboxInput(t *testing.T) {
+	t.Setenv("BEEHIVE_CODING_AGENT_DIR", t.TempDir())
 	dir := t.TempDir()
 	path := filepath.Join(dir, "mailbox")
 	mailbox, err := openTestMailbox(path)
@@ -398,6 +413,7 @@ func TestClearQueueWithdrawsMailboxInput(t *testing.T) {
 }
 
 func TestRestoreActionsRefusesFailedCheckpoint(t *testing.T) {
+	t.Setenv("BEEHIVE_CODING_AGENT_DIR", t.TempDir())
 	dir := t.TempDir()
 	w := NewWorker(WorkerConfig{ActiveSessionID: "active", RecoveryJournalPath: filepath.Join(dir, "recovery")}, nil)
 	setCreatedForTest(w)
@@ -406,7 +422,11 @@ func TestRestoreActionsRefusesFailedCheckpoint(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer w.closeRecoveryJournal()
-	journal.path = dir
+	badHome := filepath.Join(dir, "not-a-directory")
+	if err := os.WriteFile(badHome, nil, 0600); err != nil {
+		t.Fatal(err)
+	}
+	journal.home = badHome
 	w.Core.setQueue(LaneSteering, []QueuedItem{{Message: "existing"}})
 	response := w.HandleRestoreActions(map[string]any{"snapshot": map[string]any{"formatVersion": 1, "actions": []any{map[string]any{"id": "action", "payload": map[string]any{"text": "restored"}}}}})
 	if response["success"] != false {
@@ -418,6 +438,7 @@ func TestRestoreActionsRefusesFailedCheckpoint(t *testing.T) {
 }
 
 func TestPromptRefusesFailedQueueCheckpoint(t *testing.T) {
+	t.Setenv("BEEHIVE_CODING_AGENT_DIR", t.TempDir())
 	dir := t.TempDir()
 	w := NewWorker(WorkerConfig{ActiveSessionID: "active", RecoveryJournalPath: filepath.Join(dir, "recovery")}, nil)
 	setCreatedForTest(w)
@@ -426,7 +447,11 @@ func TestPromptRefusesFailedQueueCheckpoint(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer w.closeRecoveryJournal()
-	journal.path = dir
+	badHome := filepath.Join(dir, "not-a-directory")
+	if err := os.WriteFile(badHome, nil, 0600); err != nil {
+		t.Fatal(err)
+	}
+	journal.home = badHome
 	response := w.HandlePrompt(json.RawMessage(`{"message":"not durable"}`), false)
 	if response.Success {
 		t.Fatal("prompt accepted after queue checkpoint failed")
@@ -437,6 +462,7 @@ func TestPromptRefusesFailedQueueCheckpoint(t *testing.T) {
 }
 
 func TestQueueRestoreNullPriorityUsesLegacyDefaults(t *testing.T) {
+	t.Setenv("BEEHIVE_CODING_AGENT_DIR", t.TempDir())
 	for _, tc := range []struct {
 		name   string
 		custom json.RawMessage
@@ -456,6 +482,7 @@ func TestQueueRestoreNullPriorityUsesLegacyDefaults(t *testing.T) {
 }
 
 func TestQueueSnapshotRoundTripKeepsOrderAndRecoveryFields(t *testing.T) {
+	t.Setenv("BEEHIVE_CODING_AGENT_DIR", t.TempDir())
 	preview, key, admission := "label", "cron:1", "transient"
 	core := NewSessionCore("active")
 	core.setQueue(LaneSteering, []QueuedItem{{Message: "plain", Priority: PriorityHuman, Preview: &preview, QueueKey: &key, AdmissionID: &admission, QueueVisible: true, Policy: TurnDirect, Images: []PromptImage{{Data: "abc", MIMEType: "image/png"}}}})
@@ -484,6 +511,7 @@ func TestQueueSnapshotRoundTripKeepsOrderAndRecoveryFields(t *testing.T) {
 
 // Serde treats a null optional custom_message as None, so it remains batchable.
 func TestQueueRestoreNullCustomMessageBatchesAsPlainPrompt(t *testing.T) {
+	t.Setenv("BEEHIVE_CODING_AGENT_DIR", t.TempDir())
 	records := parseSnapshotLane(json.RawMessage(`[{"message":"first","priority":"human","custom_message":null},{"message":"second","priority":"human"}]`))
 	journal := &WorkerRecoveryJournal{queueSnapshots: map[string]WorkerQueueSnapshotRecord{
 		"active": {Steering: records},

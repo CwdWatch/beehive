@@ -14,6 +14,7 @@ import (
 
 func TestWindowedJSONLExportRechainsRootWithNullParent(t *testing.T) {
 	dir := t.TempDir()
+	t.Setenv("BEEHIVE_CODING_AGENT_DIR", t.TempDir())
 	store := NewSessionFile(dir, nil, 0)
 	store.Path = filepath.Join(dir, "source.jsonl")
 	const stamp = "2026-01-01T00:00:00.000Z"
@@ -57,6 +58,7 @@ func TestWindowedJSONLExportRechainsRootWithNullParent(t *testing.T) {
 
 func TestHTMLExportReadsCompleteWindowedHistory(t *testing.T) {
 	dir := t.TempDir()
+	t.Setenv("BEEHIVE_CODING_AGENT_DIR", t.TempDir())
 	file := NewSessionFile(dir, nil, 0)
 	file.Path = filepath.Join(dir, "source.jsonl")
 	const stamp = "2026-01-01T00:00:00.000Z"
@@ -107,7 +109,13 @@ func TestExportPreservesEmptyActiveLeaf(t *testing.T) {
 	source := filepath.Join(dir, "source.jsonl")
 	data := `{"type":"session","version":3,"id":"s","timestamp":"2026-01-01T00:00:00.000Z","cwd":"/"}` + "\n" +
 		`{"type":"message","id":"","parentId":null,"timestamp":"2026-01-01T00:00:00.000Z","message":{"role":"user","content":"hello"}}` + "\n"
-	if err := os.WriteFile(source, []byte(data), 0600); err != nil {
+	t.Setenv("BEEHIVE_CODING_AGENT_DIR", t.TempDir())
+	transcripts, err := core.DefaultTranscripts()
+	if err != nil {
+		t.Fatal(err)
+	}
+	lines := strings.Split(strings.TrimSpace(data), "\n")
+	if err := transcripts.Replace(context.Background(), core.SessionIDFromRef(source), lines[0], lines[1:]); err != nil {
 		t.Fatal(err)
 	}
 	store, err := OpenSessionFile(source)

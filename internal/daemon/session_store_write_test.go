@@ -4,8 +4,8 @@ import (
 	"context"
 
 	"github.com/csmoke66/beehive/internal/core"
-	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 )
 
@@ -46,7 +46,13 @@ func TestWindowedSessionStateAfterAppendAndHydration(t *testing.T) {
 	data := `{"type":"session","version":3,"id":"fixture","timestamp":"t","cwd":"/"}` + "\n" +
 		`{"type":"session_state","id":"root","parentId":null,"timestamp":"t","state":{"status":"archived"}}` + "\n" +
 		`{"type":"message","id":"msg","parentId":"root","timestamp":"t","message":{"role":"user","content":"hello","timestamp":1}}` + "\n"
-	if err := os.WriteFile(path, []byte(data), 0600); err != nil {
+	t.Setenv("BEEHIVE_CODING_AGENT_DIR", t.TempDir())
+	transcripts, err := core.DefaultTranscripts()
+	if err != nil {
+		t.Fatal(err)
+	}
+	lines := strings.Split(strings.TrimSpace(data), "\n")
+	if err := transcripts.Replace(context.Background(), core.SessionIDFromRef(path), lines[0], lines[1:]); err != nil {
 		t.Fatal(err)
 	}
 	store, err := OpenSessionFileWindowed(path)

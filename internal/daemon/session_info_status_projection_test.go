@@ -1,7 +1,10 @@
 package daemon
 
 import (
-	"os"
+	"context"
+	"strings"
+
+	"github.com/csmoke66/beehive/internal/core"
 	"path/filepath"
 	"testing"
 )
@@ -11,7 +14,13 @@ func TestSavedSessionStatusAndModifiedUseExactKeys(t *testing.T) {
 	rows := `{"type":"session","id":"s","timestamp":"2026-01-01T00:00:00.000Z","cwd":"/work"}` + "\n" +
 		`{"type":"session_state","id":"a","timestamp":"t","state":{"status":"archived","Status":"active"}}` + "\n" +
 		`{"type":"message","id":"m","timestamp":"t","message":{"role":"user","timestamp":1000,"Timestamp":2000}}` + "\n"
-	if err := os.WriteFile(path, []byte(rows), 0600); err != nil {
+	t.Setenv("BEEHIVE_CODING_AGENT_DIR", t.TempDir())
+	transcripts, err := core.DefaultTranscripts()
+	if err != nil {
+		t.Fatal(err)
+	}
+	lines := strings.Split(strings.TrimSpace(rows), "\n")
+	if err := transcripts.Replace(context.Background(), core.SessionIDFromRef(path), lines[0], lines[1:]); err != nil {
 		t.Fatal(err)
 	}
 	info, ok := ReadSessionInfo(path)

@@ -1,6 +1,7 @@
 package daemon
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"net"
@@ -100,7 +101,12 @@ func TestWorkflowHostRunPreservesNumbers(t *testing.T) {
 				prompts <- envelope.Command.Message
 				answer := `{"value":9007199254740993,"nested":{"n":9007199254740995}}`
 				log, _ := json.Marshal(map[string]any{"type": "message", "message": map[string]any{"role": "assistant", "stopReason": "stop", "content": answer}})
-				if err := os.WriteFile(sessionFile, append(log, '\n'), 0600); err != nil {
+				transcripts, err := core.TranscriptsForHome(dir)
+				if err == nil {
+					id := core.SessionIDFromRef(sessionFile)
+					err = transcripts.Replace(context.Background(), id, `{"type":"session","id":"`+id+`","timestamp":"t","cwd":"/"}`, []string{string(log)})
+				}
+				if err != nil {
 					conn.Close()
 					serverErr <- err
 					return

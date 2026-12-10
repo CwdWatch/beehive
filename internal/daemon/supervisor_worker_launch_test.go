@@ -14,6 +14,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/csmoke66/beehive/internal/core"
 	"github.com/csmoke66/beehive/internal/types"
 )
 
@@ -186,13 +187,18 @@ func TestPlanWorkerCreateRejectsConflictingAndUnsupportedFlags(t *testing.T) {
 
 func TestPlanWorkerCreateUsesSavedCWDForNullOverride(t *testing.T) {
 	dir := t.TempDir()
-	path := filepath.Join(dir, "saved.jsonl")
+	path := "saved"
 	saved, err := json.Marshal(dir)
 	if err != nil {
 		t.Fatal(err)
 	}
 	transcript := `{"type":"session","version":3,"id":"saved","cwd":` + string(saved) + `,"timestamp":"2026-01-01T00:00:00Z"}` + "\n"
-	if err := os.WriteFile(path, []byte(transcript), 0o600); err != nil {
+	t.Setenv("BEEHIVE_CODING_AGENT_DIR", t.TempDir())
+	transcripts, err := core.DefaultTranscripts()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := transcripts.Create(context.Background(), core.SessionIDFromRef(path), strings.TrimSpace(transcript)); err != nil {
 		t.Fatal(err)
 	}
 	for _, tc := range []struct{ wire, want string }{
