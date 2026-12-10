@@ -1,10 +1,37 @@
 package daemon
 
 import (
-	"os"
-	"path/filepath"
+	"context"
+	"encoding/json"
+	"strings"
 	"testing"
+
+	"github.com/csmoke66/beehive/internal/core"
 )
+
+func seedDBTranscript(t *testing.T, rows string) string {
+	t.Helper()
+	home := t.TempDir()
+	t.Setenv("BEEHIVE_CODING_AGENT_DIR", home)
+	store, err := core.TranscriptsForHome(home)
+	if err != nil {
+		t.Fatal(err)
+	}
+	lines := strings.Split(strings.TrimSpace(rows), "\n")
+	var header struct {
+		ID string `json:"id"`
+	}
+	if err := json.Unmarshal([]byte(lines[0]), &header); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.Create(context.Background(), header.ID, lines[0]); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.Append(context.Background(), header.ID, lines[1:]...); err != nil {
+		t.Fatal(err)
+	}
+	return header.ID
+}
 
 func TestPersistedCompactionClockRecords(t *testing.T) {
 	cases := []struct {
@@ -22,10 +49,7 @@ func TestPersistedCompactionClockRecords(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			rows := `{"type":"session","id":"s","timestamp":"2026-01-01T00:00:00.000Z","cwd":"/work"}` + "\n" +
 				`{"type":"session_work_clock","timestamp":"2026-01-01T00:00:00Z","id":"a","parentId":null,"activeMsSinceCompaction":17,"compactionEpoch":"old"}` + "\n" + tc.newest + "\n"
-			path := filepath.Join(t.TempDir(), "session.jsonl")
-			if err := os.WriteFile(path, []byte(rows), 0600); err != nil {
-				t.Fatal(err)
-			}
+			path := seedDBTranscript(t, rows)
 			store, err := OpenSessionFile(path)
 			if err != nil {
 				t.Fatal(err)
@@ -41,10 +65,7 @@ func TestPersistedCompactionClockRecords(t *testing.T) {
 func TestCompactionClockInvalidEpochIsAbsent(t *testing.T) {
 	rows := `{"type":"session","id":"s","timestamp":"2026-01-01T00:00:00.000Z","cwd":"/work"}` + "\n" +
 		`{"type":"session_work_clock","timestamp":"2026-01-01T00:00:00Z","id":"a","parentId":null,"activeMsSinceCompaction":23,"compactionEpoch":42}` + "\n"
-	path := filepath.Join(t.TempDir(), "session.jsonl")
-	if err := os.WriteFile(path, []byte(rows), 0600); err != nil {
-		t.Fatal(err)
-	}
+	path := seedDBTranscript(t, rows)
 	store, err := OpenSessionFile(path)
 	if err != nil {
 		t.Fatal(err)

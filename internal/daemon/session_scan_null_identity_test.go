@@ -1,10 +1,6 @@
 package daemon
 
-import (
-	"os"
-	"path/filepath"
-	"testing"
-)
+import "testing"
 
 func TestSessionScanNullModelIdentity(t *testing.T) {
 	const header = `{"type":"session","id":"session","timestamp":"2026-01-01T00:00:00.000Z","cwd":"/work"}` + "\n"
@@ -18,10 +14,7 @@ func TestSessionScanNullModelIdentity(t *testing.T) {
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			path := filepath.Join(t.TempDir(), "session.jsonl")
-			if err := os.WriteFile(path, []byte(header+change+tc.row+"\n"), 0600); err != nil {
-				t.Fatal(err)
-			}
+			path := seedDBTranscript(t, header+change+tc.row+"\n")
 			info, ok := ReadSessionInfo(path)
 			if ok != tc.valid {
 				t.Fatalf("valid = %v, want %v", ok, tc.valid)

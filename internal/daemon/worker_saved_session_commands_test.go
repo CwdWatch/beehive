@@ -3,23 +3,24 @@ package daemon
 import (
 	"context"
 	"encoding/json"
-	"os"
-	"path/filepath"
+	"github.com/csmoke66/beehive/internal/core"
 	"testing"
 )
 
 func writeWorkerSavedSession(t *testing.T, path, name string) *SessionFile {
 	t.Helper()
-	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
-		t.Fatal(err)
-	}
+	id := core.SessionIDFromRef(path)
 	header, err := json.Marshal(map[string]any{
-		"type": "session", "id": filepath.Base(path), "timestamp": "2026-01-01T00:00:00Z", "cwd": t.TempDir(), "sessionName": name,
+		"type": "session", "id": id, "timestamp": "2026-01-01T00:00:00Z", "cwd": t.TempDir(), "sessionName": name,
 	})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(path, append(header, '\n'), 0o600); err != nil {
+	transcripts, err := core.DefaultTranscripts()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := transcripts.Create(context.Background(), id, string(header)); err != nil {
 		t.Fatal(err)
 	}
 	store, err := OpenSessionFile(path)
@@ -47,7 +48,8 @@ func workerForSavedSessionCommands(agentDir string, current *SessionFile) *Worke
 
 func TestWorkerRenameSavedSessionDispatchesOwnAndSavedFiles(t *testing.T) {
 	agentDir := t.TempDir()
-	activePath := filepath.Join(agentDir, "sessions", "active.jsonl")
+	t.Setenv("BEEHIVE_CODING_AGENT_DIR", agentDir)
+	activePath := "active"
 	active := writeWorkerSavedSession(t, activePath, "before")
 	worker := workerForSavedSessionCommands(agentDir, active)
 
@@ -60,7 +62,7 @@ func TestWorkerRenameSavedSessionDispatchesOwnAndSavedFiles(t *testing.T) {
 		t.Fatalf("active session info after rename = %#v, found %v", info, ok)
 	}
 
-	savedPath := filepath.Join(agentDir, "sessions", "saved.jsonl")
+	savedPath := "saved"
 	writeWorkerSavedSession(t, savedPath, "before")
 	response = worker.DispatchCommand(context.Background(), "rename_saved_session", savedSessionCommandInput(t, map[string]string{"sessionPath": savedPath, "name": "saved rename"}))
 	if !response.Success || response.Data != nil {
@@ -74,7 +76,8 @@ func TestWorkerRenameSavedSessionDispatchesOwnAndSavedFiles(t *testing.T) {
 
 func TestWorkerDeleteSavedSessionProtectsActiveAndDeletesSavedFile(t *testing.T) {
 	agentDir := t.TempDir()
-	activePath := filepath.Join(agentDir, "sessions", "active.jsonl")
+	t.Setenv("BEEHIVE_CODING_AGENT_DIR", agentDir)
+	activePath := "active"
 	active := writeWorkerSavedSession(t, activePath, "active")
 	worker := workerForSavedSessionCommands(agentDir, active)
 
@@ -82,11 +85,15 @@ func TestWorkerDeleteSavedSessionProtectsActiveAndDeletesSavedFile(t *testing.T)
 	if activeResponse.Success || activeResponse.Error == nil || *activeResponse.Error != "Cannot delete the currently active session" {
 		t.Fatalf("delete active session = %#v", activeResponse)
 	}
-	if _, err := os.Stat(activePath); err != nil {
-		t.Fatalf("active file was removed: %v", err)
+	transcripts, err := core.DefaultTranscripts()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := transcripts.Header(context.Background(), "active"); err != nil {
+		t.Fatalf("active transcript was removed: %v", err)
 	}
 
-	savedPath := filepath.Join(agentDir, "sessions", "saved.jsonl")
+	savedPath := "saved"
 	writeWorkerSavedSession(t, savedPath, "saved")
 	t.Setenv("PATH", t.TempDir())
 	savedResponse := worker.DispatchCommand(context.Background(), "delete_saved_session", savedSessionCommandInput(t, map[string]string{"sessionPath": savedPath}))
@@ -94,7 +101,7 @@ func TestWorkerDeleteSavedSessionProtectsActiveAndDeletesSavedFile(t *testing.T)
 	if !savedResponse.Success || !ok || !result.OK {
 		t.Fatalf("delete saved session = %#v", savedResponse)
 	}
-	if _, err := os.Stat(savedPath); !os.IsNotExist(err) {
-		t.Fatalf("saved file still exists or stat failed unexpectedly: %v", err)
+	if _, err := transcripts.Header(context.Background(), "saved"); err != core.ErrNoTranscript {
+		t.Fatalf("saved transcript still exists: %v", err)
 	}
 }

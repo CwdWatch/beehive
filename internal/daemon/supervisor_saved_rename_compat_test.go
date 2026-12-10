@@ -1,25 +1,18 @@
 package daemon
 
 import (
-	"bytes"
 	"context"
 	"encoding/json"
 	"os"
-	"path/filepath"
 	"testing"
+
+	"github.com/csmoke66/beehive/internal/core"
 )
 
 func TestSupervisorSavedRenameRustHeaderAndWhitespace(t *testing.T) {
-	agentDir := t.TempDir()
-	dir := filepath.Join(agentDir, "sessions")
-	if err := os.MkdirAll(dir, 0700); err != nil {
-		t.Fatal(err)
-	}
-	path := filepath.Join(dir, "fixture.jsonl")
 	header := `{"type":"session","version":3,"id":"fixture","timestamp":"2026-01-01T00:00:00.000Z","cwd":"/work","parentSession":"parent","rlmDepth":0,"custom":true}`
-	if err := os.WriteFile(path, []byte(header+"\n"), 0600); err != nil {
-		t.Fatal(err)
-	}
+	path := seedDBTranscript(t, header)
+	agentDir := os.Getenv("BEEHIVE_CODING_AGENT_DIR")
 	supervisor := &Supervisor{registry: NewSessionRegistry(), roster: NewAgentRoster(), options: SupervisorOptions{AgentDir: agentDir}, pendingSessionNames: make(map[string]struct{})}
 	payload, err := json.Marshal(map[string]string{"sessionPath": path, "name": "  Named fixture  "})
 	if err != nil {
@@ -40,22 +33,23 @@ func TestSupervisorSavedRenameRustHeaderAndWhitespace(t *testing.T) {
 	if !response.Success {
 		t.Fatalf("rename failed: %s", response.Error)
 	}
-	data, err := os.ReadFile(path)
+	transcripts, err := core.DefaultTranscripts()
 	if err != nil {
 		t.Fatal(err)
 	}
-	var rows []json.RawMessage
-	for _, line := range bytes.Split(bytes.TrimSpace(data), []byte("\n")) {
-		rows = append(rows, line)
+	gotHeader, err := transcripts.Header(context.Background(), path)
+	if err != nil || gotHeader != header {
+		t.Fatalf("header = %q, error = %v", gotHeader, err)
 	}
-	if len(rows) != 2 || string(rows[0]) != header {
-		t.Fatalf("rewritten rows = %s", data)
+	rows, _, err := transcripts.Lines(context.Background(), path, 0)
+	if err != nil || len(rows) != 1 {
+		t.Fatalf("rows = %v, error = %v", rows, err)
 	}
 	var entry struct {
 		Type string `json:"type"`
 		Name string `json:"name"`
 	}
-	if err := json.Unmarshal(rows[1], &entry); err != nil {
+	if err := json.Unmarshal([]byte(rows[0]), &entry); err != nil {
 		t.Fatal(err)
 	}
 	if entry.Type != "session_info" || entry.Name != "Named fixture" {

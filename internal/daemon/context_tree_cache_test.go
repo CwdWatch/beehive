@@ -4,20 +4,16 @@ import (
 	"context"
 	"encoding/json"
 	"os"
-	"path/filepath"
 	"testing"
 	"time"
 )
 
 func TestContextTreeReadsFullHistoryWithoutChangingResidentWindow(t *testing.T) {
-	path := filepath.Join(t.TempDir(), "session.jsonl")
 	data := `{"type":"session","id":"s","timestamp":"t","cwd":"/"}
 {"type":"message","id":"old","timestamp":"t","message":{"role":"assistant","content":[],"usage":{"input":20,"output":2,"totalTokens":22}}}
 {"type":"message","id":"tail","parentId":"old","timestamp":"t","message":{"role":"assistant","content":[],"usage":{"input":5,"output":1,"totalTokens":6}}}
 `
-	if err := os.WriteFile(path, []byte(data), 0600); err != nil {
-		t.Fatal(err)
-	}
+	path := seedDBTranscript(t, data)
 	store, err := OpenSessionFile(path)
 	if err != nil {
 		t.Fatal(err)
@@ -46,19 +42,13 @@ func TestContextTreeReadsFullHistoryWithoutChangingResidentWindow(t *testing.T) 
 }
 
 func TestContextTreeRefreshLoadsLiveChildOutsideArtifacts(t *testing.T) {
-	dir := t.TempDir()
-	childDir := filepath.Join(dir, "live-child")
-	if err := os.Mkdir(childDir, 0755); err != nil {
-		t.Fatal(err)
-	}
 	data := `{"type":"session","id":"child","timestamp":"t","cwd":"/"}
 {"type":"message","id":"a","timestamp":"t","message":{"role":"assistant","content":[],"usage":{"input":42,"totalTokens":42}}}
 `
-	if err := os.WriteFile(filepath.Join(childDir, "session.jsonl"), []byte(data), 0600); err != nil {
-		t.Fatal(err)
-	}
+	childID := seedDBTranscript(t, data)
+	dir := os.Getenv("BEEHIVE_CODING_AGENT_DIR")
 	children := NewSupervisorChildSessions(nil, dir, "parent", "")
-	children.Register(ChildRecord{ChildID: "sub-live", SessionDir: childDir, Label: "live", State: RunningRunState()})
+	children.Register(ChildRecord{ChildID: "sub-live", SessionID: &childID, Label: "live", State: RunningRunState()})
 	worker := NewWorker(WorkerConfig{AgentDir: dir}, nil)
 	worker.Engine = &AgentSessionEngine{children: children}
 	worker.Core.Store = &SessionFile{Header: SessionHeader{ID: "parent"}}

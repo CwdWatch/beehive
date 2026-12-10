@@ -22,6 +22,7 @@ func (reopenFixtureEngine) SetQueueModes(string, string) {}
 func TestWorkerCreateRecordsBusyOnceWithoutRequiringJournal(t *testing.T) {
 	for _, blocked := range []bool{false, true} {
 		dir := t.TempDir()
+		t.Setenv("BEEHIVE_CODING_AGENT_DIR", dir)
 		path := filepath.Join(dir, "recovery.jsonl")
 		home := dir
 		if blocked {
@@ -55,6 +56,7 @@ func TestWorkerCreateRecordsBusyOnceWithoutRequiringJournal(t *testing.T) {
 
 func TestWorkerCreateRestoresScopedModels(t *testing.T) {
 	dir := t.TempDir()
+	t.Setenv("BEEHIVE_CODING_AGENT_DIR", dir)
 	path := filepath.Join(dir, "saved.jsonl")
 	payload, err := json.Marshal(map[string]string{"sessionPath": path, "cwd": dir})
 	if err != nil {
@@ -82,6 +84,7 @@ func TestWorkerCreateRestoresScopedModels(t *testing.T) {
 
 func TestWorkerCreateRestoresAutoCompaction(t *testing.T) {
 	dir := t.TempDir()
+	t.Setenv("BEEHIVE_CODING_AGENT_DIR", dir)
 	path := filepath.Join(dir, "saved.jsonl")
 	payload, err := json.Marshal(map[string]string{"sessionPath": path, "cwd": dir})
 	if err != nil {
@@ -107,6 +110,7 @@ func TestWorkerCreateRestoresAutoCompaction(t *testing.T) {
 
 func TestWorkerCreateRestoresSavedCWD(t *testing.T) {
 	dir := t.TempDir()
+	t.Setenv("BEEHIVE_CODING_AGENT_DIR", dir)
 	path := filepath.Join(dir, "saved.jsonl")
 	store := NewSessionFile(dir, nil, 0)
 	store.Path = path
@@ -136,7 +140,8 @@ func TestWorkerCreateRestoresSavedCWD(t *testing.T) {
 
 func TestWorkerCreateReturnsStructuredLeaseConflict(t *testing.T) {
 	dir := t.TempDir()
-	path := filepath.Join(dir, "saved.jsonl")
+	t.Setenv("BEEHIVE_CODING_AGENT_DIR", dir)
+	path := "saved"
 	lease, err := AcquireRuntimeSessionLease(path, dir)
 	if err != nil {
 		t.Fatal(err)
@@ -168,58 +173,9 @@ func TestWorkerCreateValidatesResourceListsBeforeOpening(t *testing.T) {
 	}
 }
 
-func TestWorkerCreateRepairsDamagedTranscriptBeforeOpening(t *testing.T) {
-	dir := t.TempDir()
-	path := filepath.Join(dir, "resume.jsonl")
-	const header = `{"type":"session","version":3,"id":"fixture","cwd":"/","timestamp":"t"}` + "\n"
-	const root = `{"type":"message","id":"root","parentId":null,"timestamp":"t","message":{"role":"user","content":"first","timestamp":1}}` + "\n"
-	const salvaged = `{"type":"message","id":"salvaged","parentId":"root","timestamp":"t","message":{"role":"user","content":"second","timestamp":2}}` + "\n"
-	original := header + root + "\x00\x00" + salvaged + `{"type":"message","id":"torn`
-	if err := os.WriteFile(path, []byte(original), 0600); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.Chmod(path, 0640); err != nil {
-		t.Fatal(err)
-	}
-	worker := NewWorker(WorkerConfig{AgentDir: dir, ActiveSessionID: "reopen"}, reopenFixtureEngine{})
-	encoded, err := json.Marshal(map[string]string{"cwd": dir, "sessionPath": path})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if reply := worker.HandleCreate(context.Background(), encoded); !reply.Success {
-		t.Fatal(responseError(reply))
-	}
-	t.Cleanup(worker.sessionLease.Release)
-	store := worker.Snapshot().Store
-	t.Cleanup(store.ClearWindowView)
-	if _, ok := store.Entry("salvaged"); !ok {
-		t.Fatal("reopen did not recover the valid message after the zero-filled prefix")
-	}
-	data, err := os.ReadFile(path)
-	if err != nil || !strings.HasPrefix(string(data), header+root+salvaged) || strings.Contains(string(data), "torn") {
-		t.Fatalf("unexpected repaired data: %q (%v)", data, err)
-	}
-	backups, err := filepath.Glob(path + ".pre-rewrite-*")
-	if err != nil || len(backups) != 1 {
-		t.Fatalf("repair backups = %v (%v)", backups, err)
-	}
-	backup, err := os.ReadFile(backups[0])
-	if err != nil || string(backup) != original {
-		t.Fatalf("backup did not preserve original bytes: %q (%v)", backup, err)
-	}
-	for name, mode := range map[string]os.FileMode{path: 0600, backups[0]: 0640} {
-		info, err := os.Stat(name)
-		if err != nil {
-			t.Fatal(err)
-		}
-		if got := info.Mode().Perm(); got != mode {
-			t.Fatalf("%s mode = %o, want %o", name, got, mode)
-		}
-	}
-}
-
 func TestWorkerReplacementRetainsConfiguredChildScript(t *testing.T) {
 	dir := t.TempDir()
+	t.Setenv("BEEHIVE_CODING_AGENT_DIR", dir)
 	t.Setenv("BEEHIVE_KERNEL_PYTHON", filepath.Join(dir, "unused-python"))
 	engine, err := NewAgentSessionEngine(AgentEngineConfig{AgentDir: dir, CWD: dir})
 	if err != nil {
@@ -248,6 +204,7 @@ func TestWorkerReplacementRetainsConfiguredChildScript(t *testing.T) {
 
 func TestWorkerCreatePublishesChildFamilyIdentity(t *testing.T) {
 	dir := t.TempDir()
+	t.Setenv("BEEHIVE_CODING_AGENT_DIR", dir)
 	engine, err := NewAgentSessionEngine(AgentEngineConfig{CWD: dir, AgentDir: dir})
 	if err != nil {
 		t.Fatal(err)
@@ -255,8 +212,16 @@ func TestWorkerCreatePublishesChildFamilyIdentity(t *testing.T) {
 	t.Cleanup(engine.Close)
 	worker := NewWorker(WorkerConfig{AgentDir: dir, ActiveSessionID: "child"}, engine)
 	parentPath := filepath.Join(dir, "parent.jsonl")
+	parentID := "parent"
+	childDir, err := core.RlmChildSessionDir(dir, &parentID, "sub-child")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(filepath.Join(childDir, "child-durable"), 0700); err != nil {
+		t.Fatal(err)
+	}
 	payload, err := json.Marshal(map[string]any{
-		"cwd": dir, "sessionDir": dir, "rlmDepth": 1, "parentSessionPath": parentPath,
+		"cwd": dir, "sessionDir": childDir, "sessionPath": "child-durable", "rlmDepth": 1, "parentSessionPath": parentPath,
 		"runtimeMetadata": map[string]string{
 			"kind": "subagent", "rlmChildId": "sub-child", "parentActiveSessionId": "parent", "parentSessionId": "parent-durable",
 		},
@@ -308,6 +273,7 @@ func TestReseedCreateRLMChildrenFromLiveLedger(t *testing.T) {
 
 func TestCreateModelPatternsDistinguishesArrayFromFallback(t *testing.T) {
 	dir := t.TempDir()
+	t.Setenv("BEEHIVE_CODING_AGENT_DIR", dir)
 	settings := core.CreateSettingsManager(dir, dir)
 	configured := []string{"configured:model"}
 	if err := settings.SetEnabledModels(&configured); err != nil {
@@ -421,6 +387,7 @@ func TestPrepareCreateRequestValidationAndRuntimeIdentity(t *testing.T) {
 func TestPrepareCreateDistinguishesNullFromEmptyStrings(t *testing.T) {
 	t.Setenv(SessionDirEnv, "")
 	dir := t.TempDir()
+	t.Setenv("BEEHIVE_CODING_AGENT_DIR", dir)
 	req, err := PrepareCreateRequest(json.RawMessage(`{"noSession":true,"cwd":null,"sessionPath":null,"sessionDir":null,"model":null,"name":null}`), dir)
 	if err != nil || req.CWD != "/" || req.SessionDir != filepath.Join(dir, "sessions") || req.SessionPath != nil || req.FlaggedModel || req.Name != nil {
 		t.Fatalf("create with null options = %+v (%v)", req, err)
@@ -433,6 +400,7 @@ func TestPrepareCreateDistinguishesNullFromEmptyStrings(t *testing.T) {
 
 func TestWorkerServerCapabilitiesGateFactoryLane(t *testing.T) {
 	dir := t.TempDir()
+	t.Setenv("BEEHIVE_CODING_AGENT_DIR", dir)
 	enabled := workerServerCapabilities(dir)
 	if slices.Contains(enabled, "factory_activity") {
 		t.Fatal("factory lane enabled without opt-in")
@@ -468,6 +436,7 @@ func TestFactoryActivityGraphFallbackWithoutKernel(t *testing.T) {
 
 func TestCreateCommitsCoreOnSessionLoop(t *testing.T) {
 	dir := t.TempDir()
+	t.Setenv("BEEHIVE_CODING_AGENT_DIR", dir)
 	w := NewWorker(WorkerConfig{AgentDir: dir, ActiveSessionID: "create"}, reopenFixtureEngine{})
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
@@ -522,6 +491,7 @@ func TestCreateCommitsCoreOnSessionLoop(t *testing.T) {
 
 func TestCreateRejectsShutdownBeforeCommit(t *testing.T) {
 	dir := t.TempDir()
+	t.Setenv("BEEHIVE_CODING_AGENT_DIR", dir)
 	w := NewWorker(WorkerConfig{AgentDir: dir, ActiveSessionID: "create"}, reopenFixtureEngine{})
 	w.mutateCoreForTest(t, func(core *SessionCore) {
 		core.ShutdownRequested = true
