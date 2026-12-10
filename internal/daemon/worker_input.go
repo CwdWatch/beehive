@@ -1066,17 +1066,17 @@ const restartContinuationPrompt = "The daemon restarted. Continue the interrupte
 func (w *Worker) HandleShutdown(ctx context.Context, payload json.RawMessage) (reply DaemonResponse) {
 	const command = "shutdown"
 	fail := func(text string) DaemonResponse { return responseFailure(nil, command, text, nil) }
-	if w == nil || w.Core == nil {
+	if w == nil {
 		return fail("Session is still initializing")
 	}
 	for {
-		w.lockCore()
+		w.shutdownMu.Lock()
 		if w.shutdownComplete {
-			w.unlockCore()
+			w.shutdownMu.Unlock()
 			return responseSuccess(nil, command, nil)
 		}
 		if running := w.shutdownAttempt; running != nil {
-			w.unlockCore()
+			w.shutdownMu.Unlock()
 			select {
 			case <-running:
 				continue
@@ -1085,16 +1085,18 @@ func (w *Worker) HandleShutdown(ctx context.Context, payload json.RawMessage) (r
 			}
 		}
 		w.shutdownAttempt = make(chan struct{})
-		w.unlockCore()
+		w.shutdownMu.Unlock()
 		break
 	}
 	defer func() {
-		w.lockCore()
+		w.shutdownMu.Lock()
 		w.shutdownComplete = reply.Success
 		close(w.shutdownAttempt)
 		w.shutdownAttempt = nil
-		w.unlockCore()
+		w.shutdownMu.Unlock()
 	}()
+	loop, releaseLoop := w.acquireSessionLoop()
+	defer releaseLoop()
 	var request struct {
 		DaemonShutdown bool `json:"daemonShutdown"`
 	}
@@ -1106,16 +1108,25 @@ func (w *Worker) HandleShutdown(ctx context.Context, payload json.RawMessage) (r
 	if w.Events != nil {
 		w.Events.Send(SessionEventFrame([]byte(`{"type":"session_closed"}`)))
 	}
-	w.lockCore()
-	core := w.Core
-	w.shutdownInterrupted = w.shutdownInterrupted || (core.Busy && !core.AbortRequested && !core.TurnCompleted)
-	core.ShutdownRequested = true
-	core.AbortRequested = true
-	cancel := w.turnCancel
-	cancelNavigation := w.branchSummaryCancel
-	close(w.stateChanged)
-	w.stateChanged = make(chan struct{})
-	w.unlockCore()
+	var interrupted bool
+	var cancel, cancelNavigation context.CancelFunc
+	if err := loop.Do(context.Background(), func(core *SessionCore) error {
+		if core == nil {
+			return fmt.Errorf("Session is still initializing")
+		}
+		interrupted = core.Busy && !core.AbortRequested && !core.TurnCompleted
+		core.ShutdownRequested = true
+		core.AbortRequested = true
+		cancel, cancelNavigation = w.turnCancel, w.branchSummaryCancel
+		close(w.stateChanged)
+		w.stateChanged = make(chan struct{})
+		return nil
+	}); err != nil {
+		return fail(err.Error())
+	}
+	w.shutdownMu.Lock()
+	w.shutdownInterrupted = w.shutdownInterrupted || interrupted
+	w.shutdownMu.Unlock()
 	if cancel != nil {
 		cancel()
 	}
@@ -1147,13 +1158,22 @@ func (w *Worker) HandleShutdown(ctx context.Context, payload json.RawMessage) (r
 		return fail(err.Error())
 	}
 	if request.DaemonShutdown {
-		w.lockCore()
-		continueTurn := w.shutdownInterrupted && !w.Core.TurnCancelled && !w.Core.TurnCompleted
-		w.shutdownInterrupted = false
-		if continueTurn {
-			w.Core.setQueue(LaneSteering, append([]QueuedItem{{Message: restartContinuationPrompt, Priority: PriorityHuman, Policy: TurnDirect}}, w.Core.steeringItems()...))
+		w.shutdownMu.Lock()
+		wasInterrupted := w.shutdownInterrupted
+		w.shutdownMu.Unlock()
+		var continueTurn bool
+		if err := loop.Do(context.Background(), func(core *SessionCore) error {
+			continueTurn = wasInterrupted && !core.TurnCancelled && !core.TurnCompleted
+			if continueTurn {
+				core.setQueue(LaneSteering, append([]QueuedItem{{Message: restartContinuationPrompt, Priority: PriorityHuman, Policy: TurnDirect}}, core.steeringItems()...))
+			}
+			return nil
+		}); err != nil {
+			return fail(err.Error())
 		}
-		w.unlockCore()
+		w.shutdownMu.Lock()
+		w.shutdownInterrupted = false
+		w.shutdownMu.Unlock()
 		if continueTurn {
 			w.checkpointQueueRecovery(QueueCheckpoint{Admitted: true, Operation: "prompt_accepted"})
 		}

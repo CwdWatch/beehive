@@ -73,12 +73,17 @@ type Worker struct {
 	Engine                  SessionEngine
 	scheduled               *workerScheduledJobs
 	scheduledDispatches     sync.Map
+	sessionMu               sync.Mutex
+	sessionLoop             *sessionLoop
+	sessionCancel           context.CancelFunc
+	sessionRefs             int
 	runnerMu                sync.Mutex
 	cancel                  context.CancelFunc
 	runContext              context.Context
 	runnerDone              chan struct{}
 	turnCancel              context.CancelFunc
 	shutdownInterrupted     bool
+	shutdownMu              sync.Mutex
 	shutdownAttempt         chan struct{}
 	shutdownComplete        bool
 	branchSummaryCancel     context.CancelFunc
@@ -208,6 +213,32 @@ func (w *Worker) coreSnapshot() *SessionSnapshot {
 }
 
 // Start owns one serial turn loop until ctx is cancelled.
+func (w *Worker) acquireSessionLoop() (*sessionLoop, func()) {
+	w.sessionMu.Lock()
+	if w.sessionLoop == nil {
+		ctx, cancel := context.WithCancel(context.Background())
+		w.sessionLoop = newGuardedSessionLoop(ctx, w.Core, func(fn func()) { w.lockCore(); defer w.unlockCore(); fn() })
+		w.sessionCancel = cancel
+	}
+	loop := w.sessionLoop
+	w.sessionRefs++
+	w.sessionMu.Unlock()
+	return loop, func() {
+		w.sessionMu.Lock()
+		w.sessionRefs--
+		var cancel context.CancelFunc
+		if w.sessionRefs == 0 {
+			cancel = w.sessionCancel
+			w.sessionLoop, w.sessionCancel = nil, nil
+		}
+		w.sessionMu.Unlock()
+		if cancel != nil {
+			cancel()
+			<-loop.stopped
+		}
+	}
+}
+
 func (w *Worker) Start(ctx context.Context) error {
 	if w == nil || w.Core == nil {
 		return fmt.Errorf("worker core is unavailable")
@@ -224,8 +255,7 @@ func (w *Worker) Start(ctx context.Context) error {
 	if engine, ok := w.Engine.(*AgentSessionEngine); ok && engine.children != nil {
 		SpawnRunningChildrenWatch(engine.children, w.rosterPushes, runCtx.Done())
 	}
-	loopCtx, stopLoop := context.WithCancel(context.Background())
-	loop := newGuardedSessionLoop(loopCtx, w.Core, func(fn func()) { w.lockCore(); defer w.unlockCore(); fn() })
+	loop, releaseLoop := w.acquireSessionLoop()
 	var activeTurnSink *WorkerTurnEventSink
 	runner := &TurnRunner{Worker: w, loop: loop, Work: w.Work, Paused: w.inputPauses.Paused, BeforeExecute: func(_ Lane, batch []QueuedItem) {
 		if engine, ok := w.Engine.(*AgentSessionEngine); ok {
@@ -251,7 +281,7 @@ func (w *Worker) Start(ctx context.Context) error {
 	}}
 	go func() {
 		defer close(done)
-		defer func() { stopLoop(); <-loop.stopped }()
+		defer releaseLoop()
 		if err := runner.Run(runCtx); err != nil {
 			log.Printf("turn runner stopped: %v", err)
 		}

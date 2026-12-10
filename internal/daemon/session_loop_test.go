@@ -224,3 +224,27 @@ func TestPublishedQueueViewTracksMutationsWithoutAliasing(t *testing.T) {
 		t.Fatalf("held snapshot changed: %v", got)
 	}
 }
+
+func TestWorkerSessionLoopLivesUntilLastRelease(t *testing.T) {
+	w := NewWorker(WorkerConfig{ActiveSessionID: "session"}, nil)
+	first, releaseFirst := w.acquireSessionLoop()
+	second, releaseSecond := w.acquireSessionLoop()
+	if first != second {
+		releaseFirst()
+		releaseSecond()
+		t.Fatal("worker created multiple active session loops")
+	}
+	releaseFirst()
+	select {
+	case <-first.stopped:
+		releaseSecond()
+		t.Fatal("session loop stopped while still in use")
+	default:
+	}
+	releaseSecond()
+	select {
+	case <-first.stopped:
+	default:
+		t.Fatal("session loop did not stop after its last release")
+	}
+}

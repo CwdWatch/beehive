@@ -196,3 +196,55 @@ func (e *lockingTurnEngine) RunPrompt(context.Context, PromptRequest, func(Engin
 	close(e.called)
 	return nil
 }
+
+func TestShutdownMarksCoreOnSessionLoop(t *testing.T) {
+	w := NewWorker(WorkerConfig{ActiveSessionID: "session"}, nil)
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	loopCtx, stopLoop := context.WithCancel(context.Background())
+	loop := newSessionLoop(loopCtx, w.Core)
+	w.sessionMu.Lock()
+	w.sessionLoop, w.sessionCancel = loop, stopLoop
+	w.sessionMu.Unlock()
+	_, releaseLoop := w.acquireSessionLoop()
+	defer releaseLoop()
+	canceled := make(chan struct{}, 1)
+	w.lockCore()
+	w.turnCancel = func() { canceled <- struct{}{} }
+	w.unlockCore()
+	started, release, held := make(chan struct{}), make(chan struct{}), make(chan error, 1)
+	go func() { held <- loop.Do(ctx, func(*SessionCore) error { close(started); <-release; return nil }) }()
+	select {
+	case <-started:
+	case <-ctx.Done():
+		t.Fatal("loop command did not start")
+	}
+	done := make(chan DaemonResponse, 1)
+	go func() { done <- w.HandleShutdown(ctx, json.RawMessage(`{}`)) }()
+	var early bool
+	select {
+	case <-canceled:
+		early = true
+	case <-time.After(2 * time.Second):
+	}
+	if early {
+		<-done
+	}
+	close(release)
+	if err := <-held; err != nil {
+		t.Fatal(err)
+	}
+	if !early {
+		select {
+		case <-canceled:
+		case <-ctx.Done():
+			t.Fatal("shutdown did not mark the core")
+		}
+		if response := <-done; !response.Success {
+			t.Fatalf("shutdown failed: %#v", response)
+		}
+	}
+	if early {
+		t.Fatal("shutdown marked the core outside the session loop")
+	}
+}
