@@ -104,11 +104,6 @@ func (w *RequestTimingWiring) WithPayloadCapture(agentDir string) *RequestTiming
 	return w
 }
 
-func (w *RequestTimingWiring) withPayloadCapture(capture RequestPayloadCapture) *RequestTimingWiring {
-	w.payloadCapture = &capture
-	return w
-}
-
 func (w *RequestTimingWiring) isEnabled() bool { return w != nil && w.enabled != nil && w.enabled() }
 
 func (w *RequestTimingWiring) markDispatch(at time.Time) {

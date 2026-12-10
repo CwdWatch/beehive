@@ -53,10 +53,6 @@ func NewRequestPayloadCapture(agentDir string) RequestPayloadCapture {
 	return RequestPayloadCapture{root: agentDir, dir: filepath.Join(agentDir, "logs", "request-payloads"), keep: RequestPayloadCaptureKeep}
 }
 
-func RequestPayloadCaptureAtRooted(root, dir string, keep int) RequestPayloadCapture {
-	return RequestPayloadCapture{root: root, dir: dir, keep: keep}
-}
-
 func (c RequestPayloadCapture) Record(payload any, model agent.Model, sessionID *string, requestSeq uint64) {
 	if runtime.GOOS == "windows" {
 		return
