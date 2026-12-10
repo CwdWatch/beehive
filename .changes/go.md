@@ -58,3 +58,4 @@
 - Fixed a running `!` command from the previous session continuing after /new and writing its result into the new session; /new now stops it and keeps its result in the old session.
 - Fixed messages restored for the next turn never reaching the model; they are now saved and delivered once on the next model turn, even across restarts, and restoring queued actions is all-or-nothing.
 - Fixed late goal-check errors and continuations from a previous session appearing in the session that replaced it.
+- fix: restore goal continuation budget when its worker is unavailable during admission
