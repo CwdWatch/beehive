@@ -35,10 +35,10 @@ func transformMessagesWithNormalizer(messages []types.Message, model *types.Mode
 		for i := range aware {
 			if u := aware[i].User; u != nil {
 				if u.Content.Blocks != nil {
-					u.Content.Blocks = replaceUserImages(u.Content.Blocks, nonVisionUserImagePlaceholder)
+					u.Content.Blocks = replaceUserMedia(u.Content.Blocks, "image", nonVisionUserImagePlaceholder)
 				}
 			} else if tr := aware[i].ToolResult; tr != nil {
-				tr.Content = replaceToolImages(tr.Content, nonVisionToolImagePlaceholder)
+				tr.Content = replaceUserMedia(tr.Content, "image", nonVisionToolImagePlaceholder)
 			}
 		}
 	}
@@ -46,10 +46,10 @@ func transformMessagesWithNormalizer(messages []types.Message, model *types.Mode
 		for i := range aware {
 			if u := aware[i].User; u != nil {
 				if u.Content.Blocks != nil {
-					u.Content.Blocks = replaceUserVideos(u.Content.Blocks, nonVideoUserVideoPlaceholder)
+					u.Content.Blocks = replaceUserMedia(u.Content.Blocks, "video", nonVideoUserVideoPlaceholder)
 				}
 			} else if tr := aware[i].ToolResult; tr != nil {
-				tr.Content = replaceToolVideos(tr.Content, nonVideoToolVideoPlaceholder)
+				tr.Content = replaceUserMedia(tr.Content, "video", nonVideoToolVideoPlaceholder)
 			}
 		}
 	}
@@ -193,18 +193,6 @@ func transformMessagesWithNormalizer(messages []types.Message, model *types.Mode
 	}
 	appendMissing()
 	return result
-}
-func replaceUserImages(blocks []types.UserContentBlock, p string) []types.UserContentBlock {
-	return replaceUserMedia(blocks, "image", p)
-}
-func replaceUserVideos(blocks []types.UserContentBlock, p string) []types.UserContentBlock {
-	return replaceUserMedia(blocks, "video", p)
-}
-func replaceToolImages(blocks []types.UserContentBlock, p string) []types.UserContentBlock {
-	return replaceUserMedia(blocks, "image", p)
-}
-func replaceToolVideos(blocks []types.UserContentBlock, p string) []types.UserContentBlock {
-	return replaceUserMedia(blocks, "video", p)
 }
 func replaceUserMedia(blocks []types.UserContentBlock, kind, placeholder string) []types.UserContentBlock {
 	out := make([]types.UserContentBlock, 0, len(blocks))
