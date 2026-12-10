@@ -79,7 +79,7 @@ func TestHeadlessAutonomousChargesCacheWrites(t *testing.T) {
 	h := newHeadlessAutonomous(core.CreateAutonomousRuntimeState(&core.AgentAutonomousConfig{Enabled: new(true), MaxTokens: new(uint64(12))}, nil), t.TempDir())
 	sub := h.WireAccounting(loop)
 	defer sub.Unsubscribe()
-	if err := loop.Prompt(t.Context(), agent.PromptText("fixture prompt")); err != nil {
+	if err := loop.Prompt(t.Context(), agent.AgentPromptInput{Text: new("fixture prompt")}); err != nil {
 		t.Fatal(err)
 	}
 	if state := h.State(); state.TurnsUsed != 1 || state.TokensUsed != 12 {
