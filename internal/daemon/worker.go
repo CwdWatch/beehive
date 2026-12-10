@@ -163,9 +163,7 @@ func NewWorker(config WorkerConfig, engine SessionEngine) *Worker {
 func (w *Worker) lockCore() { w.Mu.Lock() }
 
 func (w *Worker) unlockCore() {
-	if w.Core != nil {
-		w.publishedCore.Store(snapshotSessionCore(w.Core))
-	}
+	w.publishedCore.Store(snapshotSessionCore(w.Core))
 	w.Mu.Unlock()
 }
 

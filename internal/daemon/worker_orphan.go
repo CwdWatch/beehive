@@ -8,11 +8,11 @@ import (
 )
 
 func (w *Worker) SupervisorSocketPath() string { return w.Config.SupervisorSocketPath }
-func (w *Worker) ShutdownRequested() bool      { return w.Snapshot().ShutdownRequested }
+func (w *Worker) ShutdownRequested() bool      { return w.coreSnapshot().ShutdownRequested }
 func (w *Worker) SupervisorClaimCount() int64  { return w.SupervisorClaims() }
 func (w *Worker) HasOngoingSessionWork() bool {
-	core := w.Snapshot()
-	return core.HasOngoingWork()
+	core := w.coreSnapshot()
+	return core.Busy || core.Compacting || core.SteeringCount > 0 || core.FollowUpCount > 0
 }
 func (w *Worker) UserBashRunning() bool { return w.userBash != nil && w.userBash.IsRunning() }
 func (w *Worker) DisposeKernel(ctx context.Context) error {
@@ -58,9 +58,9 @@ func (w *Worker) RecordShutdownRecovery() error {
 	return nil
 }
 func (w *Worker) WriteRecoverySidecars() {
-	core := w.Snapshot()
-	if core.Store != nil && w.sessionLease != nil && core.Store.Path != "" {
-		PersistInfoSidecar(core.Store.Path)
+	core := w.coreSnapshot()
+	if w.sessionLease != nil && core.SessionFilePath != "" {
+		PersistInfoSidecar(core.SessionFilePath)
 	}
 }
 func (w *Worker) CloseListenerThenCleanupSocket(ctx context.Context) error {

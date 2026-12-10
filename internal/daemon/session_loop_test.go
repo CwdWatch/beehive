@@ -61,3 +61,25 @@ func TestWorkerCoreSnapshotDoesNotWaitForWriter(t *testing.T) {
 		t.Fatal("unlock did not publish mutation")
 	}
 }
+
+func TestOrphanReadersDoNotWaitForWorkerLock(t *testing.T) {
+	w := NewWorker(WorkerConfig{ActiveSessionID: "session"}, nil)
+	w.lockCore()
+	w.Core.Busy = true
+	w.Core.ShutdownRequested = true
+	w.unlockCore()
+	w.lockCore()
+	done := make(chan bool, 1)
+	go func() { done <- w.ShutdownRequested() && w.HasOngoingSessionWork() }()
+	select {
+	case got := <-done:
+		if !got {
+			w.unlockCore()
+			t.Fatal("read stale state")
+		}
+	case <-time.After(5 * time.Second):
+		w.unlockCore()
+		t.Fatal("reader waited for worker lock")
+	}
+	w.unlockCore()
+}

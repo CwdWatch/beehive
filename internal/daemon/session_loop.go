@@ -16,6 +16,7 @@ type SessionSnapshot struct {
 	SteeringCount        int
 	FollowUpCount        int
 	QueuedInputSuspended bool
+	ShutdownRequested    bool
 	SessionFilePath      string
 }
 
@@ -60,7 +61,10 @@ func (l *sessionLoop) run(ctx context.Context, core *SessionCore) {
 }
 
 func snapshotSessionCore(core *SessionCore) *SessionSnapshot {
-	s := &SessionSnapshot{ActiveSessionID: core.ActiveSessionID, CWD: core.CWD, Busy: core.Busy, Created: core.Created, Compacting: core.Compacting, SteeringCount: len(core.Steering), FollowUpCount: len(core.FollowUp), QueuedInputSuspended: core.QueuedInputSuspended}
+	if core == nil {
+		return &SessionSnapshot{}
+	}
+	s := &SessionSnapshot{ActiveSessionID: core.ActiveSessionID, CWD: core.CWD, Busy: core.Busy, Created: core.Created, Compacting: core.Compacting, SteeringCount: len(core.Steering), FollowUpCount: len(core.FollowUp), QueuedInputSuspended: core.QueuedInputSuspended, ShutdownRequested: core.ShutdownRequested}
 	if core.Store != nil {
 		s.SessionFilePath = core.Store.Path
 	}
