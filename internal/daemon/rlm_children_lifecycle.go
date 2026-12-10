@@ -459,7 +459,7 @@ func (s *SupervisorChildSessions) recordChildReturn(r *ChildRecord) {
 	if path == nil {
 		return
 	}
-	last := core.LastCommittedRequestID(*path)
+	last := recorder.LastCommittedRequestID(*path)
 	recorder.RecordChildReturned(*r.SessionID, last)
 }
 

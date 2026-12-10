@@ -28,6 +28,7 @@ func TestSemanticRetryUsesSameRequestIDAfterReplacement(t *testing.T) {
 	}))
 	defer provider.Close()
 	dir := t.TempDir()
+	t.Setenv("BEEHIVE_CODING_AGENT_DIR", dir)
 	t.Setenv("BEEHIVE_KERNEL_PYTHON", filepath.Join(dir, "unused-python"))
 	if err := os.WriteFile(filepath.Join(dir, "settings.json"), []byte(`{"retry":{"maxRetries":1,"baseDelayMs":1}}`), 0600); err != nil {
 		t.Fatal(err)
