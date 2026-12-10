@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"testing"
+	"time"
 )
 
 func TestWorkerQueueProvenance(t *testing.T) {
@@ -48,6 +49,32 @@ func TestWorkerStateFacade(t *testing.T) {
 	}
 	if err := w.SetCompacting(false); err != nil {
 		t.Fatal(err)
+	}
+}
+
+func TestWorkerIdleAndRegistrationDoNotWaitForCoreMutex(t *testing.T) {
+	w := NewWorker(WorkerConfig{ActiveSessionID: "active"}, nil)
+	h := &RegistrationHandle{signals: make(chan struct{}, 1), retired: make(chan struct{})}
+	w.Mu.Lock()
+	done := make(chan error, 1)
+	go func() {
+		w.SetRegistration(h)
+		w.SessionCreated("durable")
+		done <- w.WaitIdle(context.Background())
+	}()
+	select {
+	case err := <-done:
+		w.Mu.Unlock()
+		if err != nil {
+			t.Fatal(err)
+		}
+	case <-time.After(time.Second):
+		w.Mu.Unlock()
+		<-done
+		t.Fatal("idle or registration waited for the core mutex")
+	}
+	if id := h.currentSessionID(); id == nil || *id != "durable" {
+		t.Fatalf("unexpected durable session ID: %v", id)
 	}
 }
 

@@ -92,7 +92,7 @@ type Worker struct {
 	stateChanged            chan struct{}
 	settledMu               sync.Mutex
 	settledChanged          chan struct{}
-	registration            *RegistrationHandle
+	registration            atomic.Pointer[RegistrationHandle]
 	supervisorClaims        atomic.Int64
 	connectionLifecycleMu   sync.Mutex
 	connectionListenerClose func() error
@@ -316,18 +316,28 @@ func (w *Worker) Start(ctx context.Context) error {
 	}()
 	if engine, ok := w.Engine.(*AgentSessionEngine); ok {
 		engine.SetInboxReadHook(func(inbox *core.SessionInbox, toolCallID string, messages []core.InboxMessage) {
+			generation := w.replacementGeneration.Load()
 			w.recoveryMu.Lock()
 			ids := inboxReadMailboxIDs(w.mailbox, messages)
 			w.recoveryMu.Unlock()
 			if len(ids) > 0 {
-				w.lockCore()
-				if w.inboxReadIDs == nil {
-					w.inboxReadIDs = make(map[string]string)
+				loop, release := w.acquireSessionLoop()
+				err := loop.Do(context.Background(), func(*SessionCore) error {
+					if w.replacement.Load() != nil || w.replacementGeneration.Load() != generation {
+						return nil
+					}
+					if w.inboxReadIDs == nil {
+						w.inboxReadIDs = make(map[string]string)
+					}
+					for _, id := range ids {
+						w.inboxReadIDs[id] = toolCallID
+					}
+					return nil
+				})
+				release()
+				if err != nil {
+					log.Printf("record inbox reads: %v", err)
 				}
-				for _, id := range ids {
-					w.inboxReadIDs[id] = toolCallID
-				}
-				w.unlockCore()
 			}
 			if w.WithdrawDrainedInboxNotice(engine, inbox) {
 				w.emitActionUpdateFresh()
@@ -363,21 +373,45 @@ func (w *Worker) executeTurn(ctx context.Context, lane Lane, batch []QueuedItem,
 		return sink.Finish(nil)
 	}
 	turnCtx, turnCancel := context.WithCancel(ctx)
-	w.lockCore()
-	if w.Core.TurnCancelled || w.Core.ShutdownRequested {
-		w.unlockCore()
+	loop, release := w.acquireSessionLoop()
+	defer release()
+	fileBacked := false
+	var promptContextLeaf *string
+	var generation string
+	var replacementGeneration uint64
+	admitted := false
+	if err := loop.Do(context.Background(), func(core *SessionCore) error {
+		if core.TurnCancelled || core.ShutdownRequested {
+			return nil
+		}
+		admitted = true
+		generation = core.Generation
+		replacementGeneration = w.replacementGeneration.Load()
+		w.turnCancel = turnCancel
+		if store := core.Store; store != nil {
+			fileBacked = store.Path != ""
+			promptContextLeaf = store.ActiveLeafID()
+		}
+		return nil
+	}); err != nil {
+		turnCancel()
+		return sink.Finish(err)
+	}
+	if !admitted {
 		turnCancel()
 		return sink.Finish(nil)
 	}
-	w.turnCancel = turnCancel
-	fileBacked := false
-	var promptContextLeaf *string
-	if store := w.Core.Store; store != nil {
-		fileBacked = store.Path != ""
-		promptContextLeaf = store.ActiveLeafID()
-	}
-	w.unlockCore()
-	defer func() { turnCancel(); w.lockCore(); w.turnCancel = nil; w.unlockCore() }()
+	defer func() {
+		turnCancel()
+		if err := loop.Do(context.Background(), func(core *SessionCore) error {
+			if core.Generation == generation && w.replacementGeneration.Load() == replacementGeneration {
+				w.turnCancel = nil
+			}
+			return nil
+		}); err != nil {
+			log.Printf("clear turn cancellation: %v", err)
+		}
+	}()
 	if len(batch) == 1 && len(batch[0].CustomMessage) == 0 {
 		command := parsePromptSessionCommand(batch[0].Message)
 		if command != nil && (command.Name == "refine" || command.Name == "autonomous") {
@@ -435,9 +469,14 @@ func (w *Worker) executeTurn(ctx context.Context, lane Lane, batch []QueuedItem,
 		return turnCtx.Err() == nil && sink.Emit(event)
 	})
 	if turnCtx.Err() != nil {
-		w.lockCore()
-		w.Core.TurnCancelled = true
-		w.unlockCore()
+		if commitErr := loop.Do(context.Background(), func(core *SessionCore) error {
+			if core.Generation == generation && w.replacementGeneration.Load() == replacementGeneration {
+				core.TurnCancelled = true
+			}
+			return nil
+		}); commitErr != nil {
+			return sink.Finish(commitErr)
+		}
 		err = nil
 	}
 	return sink.Finish(err)
@@ -466,16 +505,12 @@ func (w *Worker) stop(ctx context.Context) error {
 
 // SetRegistration installs the supervisor registration callback.
 func (w *Worker) SetRegistration(handle *RegistrationHandle) {
-	w.lockCore()
-	w.registration = handle
-	w.unlockCore()
+	w.registration.Store(handle)
 }
 
 // SessionCreated publishes the durable session id to the supervisor registration loop.
 func (w *Worker) SessionCreated(sessionID string) {
-	w.lockCore()
-	registration := w.registration
-	w.unlockCore()
+	registration := w.registration.Load()
 	if registration != nil {
 		registration.NotifySessionCreated(sessionID)
 	}
@@ -641,10 +676,15 @@ func cloneQueuedItem(item QueuedItem) QueuedItem {
 
 // signalStateChanged wakes observers without allowing a slow observer to block the worker.
 func (w *Worker) signalStateChanged() {
-	w.lockCore()
-	close(w.stateChanged)
-	w.stateChanged = make(chan struct{})
-	w.unlockCore()
+	loop, release := w.acquireSessionLoop()
+	defer release()
+	if err := loop.Do(context.Background(), func(*SessionCore) error {
+		close(w.stateChanged)
+		w.stateChanged = make(chan struct{})
+		return nil
+	}); err != nil {
+		log.Printf("signal session state: %v", err)
+	}
 }
 
 // WaitIdle waits until no turn is running and both queue lanes are empty.
@@ -653,10 +693,9 @@ func (w *Worker) WaitIdle(ctx context.Context) error {
 		return fmt.Errorf("worker core is unavailable")
 	}
 	for {
-		w.lockCore()
-		idle := !w.Core.Busy && !w.Core.Compacting && len(w.Core.steeringItems()) == 0 && len(w.Core.followUpItems()) == 0
-		changed := w.stateChanged
-		w.unlockCore()
+		snapshot := w.coreSnapshot()
+		idle := !snapshot.Busy && !snapshot.Compacting && snapshot.SteeringCount == 0 && snapshot.FollowUpCount == 0
+		changed := snapshot.stateChanged
 		if idle {
 			return nil
 		}
@@ -673,18 +712,27 @@ func (w *Worker) SetCompacting(compacting bool) error {
 	if w == nil || w.Core == nil {
 		return fmt.Errorf("worker core is unavailable")
 	}
-	w.lockCore()
-	w.Core.Compacting = compacting
-	close(w.stateChanged)
-	w.stateChanged = make(chan struct{})
-	w.unlockCore()
-	return nil
+	loop, release := w.acquireSessionLoop()
+	defer release()
+	return loop.Do(context.Background(), func(core *SessionCore) error {
+		core.Compacting = compacting
+		close(w.stateChanged)
+		w.stateChanged = make(chan struct{})
+		return nil
+	})
 }
 
 func (w *Worker) Snapshot() SessionCore {
-	w.lockCore()
-	defer w.unlockCore()
-	return cloneSessionCore(w.Core)
+	loop, release := w.acquireSessionLoop()
+	defer release()
+	var snapshot SessionCore
+	if err := loop.Do(context.Background(), func(core *SessionCore) error {
+		snapshot = cloneSessionCore(core)
+		return nil
+	}); err != nil {
+		log.Printf("snapshot session: %v", err)
+	}
+	return snapshot
 }
 
 // cloneSessionCore copies mutable core-owned data. Store has its own publisher.
