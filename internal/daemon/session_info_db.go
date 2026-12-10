@@ -57,43 +57,80 @@ func PrecomputeInfo(t *core.Transcripts, ref string) (SessionInfo, error) {
 		return SessionInfo{}, err
 	}
 	var result SessionInfo
-	err = d.Tx(ctx, func(tx *sql.Tx) error {
-		var header string
-		if err := tx.QueryRowContext(ctx, `SELECT header FROM sessions WHERE id=?`, id).Scan(&header); err != nil {
+	err = d.Tx(ctx, func(tx *sql.Tx) error { return foldInfoTx(ctx, tx, id, &result) })
+	return result, err
+}
+
+func foldInfoTx(ctx context.Context, tx *sql.Tx, id string, result *SessionInfo) error {
+	var header string
+	if err := tx.QueryRowContext(ctx, `SELECT header FROM sessions WHERE id=?`, id).Scan(&header); err != nil {
+		return err
+	}
+	var raw string
+	var seq int64
+	err := tx.QueryRowContext(ctx, `SELECT info, through_seq FROM session_info_stats WHERE session_id=?`, id).Scan(&raw, &seq)
+	var acc sessionInfoAccumulator
+	if errors.Is(err, sql.ErrNoRows) {
+		acc = sessionInfoAccumulator{info: SessionInfo{Path: id}, usageIndex: map[string]int{}, attributedIDs: map[string]struct{}{}}
+		if !foldSessionInfoLine(&acc, []byte(header)) {
+			return errors.New("invalid session header")
+		}
+	} else if err != nil {
+		return err
+	} else {
+		var snap infoSnapshot
+		if err := json.Unmarshal([]byte(raw), &snap); err != nil {
 			return err
 		}
-		var raw string
-		var seq int64
-		err := tx.QueryRowContext(ctx, `SELECT info, through_seq FROM session_info_stats WHERE session_id=?`, id).Scan(&raw, &seq)
-		var acc sessionInfoAccumulator
-		if errors.Is(err, sql.ErrNoRows) {
-			acc = sessionInfoAccumulator{info: SessionInfo{Path: id}, usageIndex: map[string]int{}, attributedIDs: map[string]struct{}{}}
-			if !foldSessionInfoLine(&acc, []byte(header)) {
-				return errors.New("invalid session header")
-			}
-		} else if err != nil {
+		acc = snap.accumulator()
+	}
+	rows, err := tx.QueryContext(ctx, `SELECT seq,line FROM session_entries WHERE session_id=? AND seq>? ORDER BY seq`, id, seq)
+	if err != nil {
+		return err
+	}
+	for rows.Next() {
+		var line string
+		if err := rows.Scan(&seq, &line); err != nil {
+			rows.Close()
 			return err
-		} else {
-			var snap infoSnapshot
-			if err := json.Unmarshal([]byte(raw), &snap); err != nil {
-				return err
-			}
-			acc = snap.accumulator()
 		}
-		rows, err := tx.QueryContext(ctx, `SELECT seq,line FROM session_entries WHERE session_id=? AND seq>? ORDER BY seq`, id, seq)
+		if !foldSessionInfoLine(&acc, []byte(line)) {
+			rows.Close()
+			return errors.New("invalid session entry")
+		}
+	}
+	if err := rows.Err(); err != nil {
+		rows.Close()
+		return err
+	}
+	if err := rows.Close(); err != nil {
+		return err
+	}
+	payload, err := json.Marshal(snapshotInfo(acc))
+	if err != nil {
+		return err
+	}
+	if _, err := tx.ExecContext(ctx, `INSERT INTO session_info_stats(session_id,through_seq,info) VALUES(?,?,?) ON CONFLICT(session_id) DO UPDATE SET through_seq=excluded.through_seq,info=excluded.info`, id, seq, string(payload)); err != nil {
+		return err
+	}
+	*result = finishSessionInfo(acc)
+	return nil
+}
+
+func init() {
+	db.RegisterImporter(db.Importer{Area: "sessions_info", Run: func(ctx context.Context, home string, d *db.DB) error {
+		rows, err := d.QueryContext(ctx, `SELECT s.id FROM sessions s LEFT JOIN session_info_stats c ON c.session_id=s.id WHERE c.session_id IS NULL OR c.through_seq < COALESCE((SELECT MAX(seq) FROM session_entries WHERE session_id=s.id),0)`)
 		if err != nil {
 			return err
 		}
+		var ids []string
 		for rows.Next() {
-			var line string
-			if err := rows.Scan(&seq, &line); err != nil {
+			var id string
+			if err := rows.Scan(&id); err != nil {
 				rows.Close()
 				return err
 			}
-			if !foldSessionInfoLine(&acc, []byte(line)) {
-				rows.Close()
-				return errors.New("invalid session entry")
-			}
+			ids = append(ids, id)
 		}
 		if err := rows.Err(); err != nil {
 			rows.Close()
@@ -102,28 +139,18 @@ func PrecomputeInfo(t *core.Transcripts, ref string) (SessionInfo, error) {
 		if err := rows.Close(); err != nil {
 			return err
 		}
-		payload, err := json.Marshal(snapshotInfo(acc))
-		if err != nil {
-			return err
-		}
-		if _, err := tx.ExecContext(ctx, `INSERT INTO session_info_stats(session_id,through_seq,info) VALUES(?,?,?) ON CONFLICT(session_id) DO UPDATE SET through_seq=excluded.through_seq,info=excluded.info`, id, seq, string(payload)); err != nil {
-			return err
-		}
-		result = finishSessionInfo(acc)
-		return nil
-	})
-	return result, err
-}
-
-func init() {
-	db.RegisterImporter(db.Importer{Area: "sessions_info", Run: func(ctx context.Context, home string, d *db.DB) error {
-		t := core.OpenTranscripts(d)
-		rows, err := t.List(ctx, nil)
-		if err != nil {
-			return err
-		}
-		for _, row := range rows {
-			if _, err := PrecomputeInfo(t, row.ID); err != nil {
+		const batchSize = 50
+		for start := 0; start < len(ids); start += batchSize {
+			end := min(start+batchSize, len(ids))
+			if err := d.Tx(ctx, func(tx *sql.Tx) error {
+				for _, id := range ids[start:end] {
+					var info SessionInfo
+					if err := foldInfoTx(ctx, tx, id, &info); err != nil {
+						return err
+					}
+				}
+				return nil
+			}); err != nil {
 				return err
 			}
 		}
