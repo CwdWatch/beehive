@@ -91,6 +91,9 @@ func (w *Worker) TeardownForReplacement(ctx context.Context) error {
 		engine.AbortCompaction()
 	}
 	w.Engine.AbortInFlightTurn()
+	if bash := w.coreSnapshot().userBash; bash != nil && !bash.AbortAndSettle(ctx) {
+		return fmt.Errorf("settle user bash during session replacement: %w", ctx.Err())
+	}
 	if err := w.WaitForSettled(ctx); err != nil {
 		return err
 	}

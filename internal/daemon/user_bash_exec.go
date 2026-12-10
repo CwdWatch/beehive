@@ -3,6 +3,7 @@ package daemon
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"os/exec"
@@ -147,7 +148,7 @@ func (w *Worker) HandleExecuteBash(payload json.RawMessage) DaemonResponse {
 		return responseFailure(nil, c, "execute_bash requires a command", nil)
 	}
 	command := *p.Command
-	ctx, err := w.admitStreamedBash()
+	admission, err := w.admitStreamedBash()
 	if err != nil {
 		return responseFailure(nil, c, err.Error(), nil)
 	}
@@ -164,11 +165,11 @@ func (w *Worker) HandleExecuteBash(payload json.RawMessage) DaemonResponse {
 	}
 	w.emitEngineWorkerEvent(start)
 	go func() {
-		result, err := w.runUserBash(ctx, command, true)
+		defer admission.bash.Release()
+		result, err := w.runUserBash(admission.ctx, command, true)
 		if !p.Transient {
-			w.recordBashResult(command, result, p.Exclude)
+			err = errors.Join(err, w.recordBashResult(admission.origin, command, result, p.Exclude))
 		}
-		w.userBash.Release()
 		end := map[string]any{"type": "bash_end", "exitCode": result.ExitCode, "cancelled": result.Cancelled, "truncated": result.Truncated}
 		if result.FullOutputPath != nil {
 			end["fullOutputPath"] = *result.FullOutputPath
@@ -199,20 +200,22 @@ func (w *Worker) HandleExecuteBashAndWait(payload json.RawMessage) DaemonRespons
 		return responseFailure(nil, c, "execute_bash_and_wait requires a command", nil)
 	}
 	command := *p.Command
-	run, err := w.admitAwaitedBash()
+	admission, err := w.admitAwaitedBash()
 	if err != nil {
 		return responseFailure(nil, c, err.Error(), nil)
 	}
-	defer run.Close()
-	result, err := w.runUserBash(run.Context, command, false)
+	defer admission.run.Close()
+	result, err := w.runUserBash(admission.run.Context, command, false)
 	if err != nil {
 		return responseFailure(nil, c, err.Error(), nil)
 	}
-	w.recordBashResult(command, result, false)
+	if err := w.recordBashResult(admission.origin, command, result, false); err != nil {
+		return responseFailure(nil, c, fmt.Sprintf("Bash completed, but its result could not be saved: %v", err), nil)
+	}
 	return responseSuccess(nil, c, result)
 }
 func (w *Worker) runUserBash(ctx context.Context, command string, stream bool) (bashOutcome, error) {
-	cwd := w.Snapshot().CWD
+	cwd := w.coreSnapshot().CWD
 	if _, err := os.Stat(cwd); err != nil {
 		return bashOutcome{}, fmt.Errorf("Working directory does not exist: %s\nCannot execute bash commands.", cwd)
 	}
@@ -285,15 +288,25 @@ func (w *Worker) runUserBash(ctx context.Context, command string, stream bool) (
 	}
 	return result, nil
 }
-func (w *Worker) recordBashResult(command string, r bashOutcome, exclude bool) {
-	if w == nil || w.Core == nil {
-		return
-	}
-	w.lockCore()
-	defer w.unlockCore()
-	if w.Core.Store == nil {
-		return
-	}
+
+type bashOrigin struct {
+	replacementGeneration uint64
+	sessionGeneration     string
+	store                 *SessionFile
+}
+
+type streamedBashAdmission struct {
+	ctx    context.Context
+	bash   *UserBash
+	origin bashOrigin
+}
+
+type awaitedBashAdmission struct {
+	run    *AwaitedBashRun
+	origin bashOrigin
+}
+
+func (w *Worker) recordBashResult(origin bashOrigin, command string, r bashOutcome, exclude bool) error {
 	row := map[string]any{"role": "bashExecution", "command": command, "output": r.Output, "cancelled": r.Cancelled, "truncated": r.Truncated, "timestamp": time.Now().UnixMilli()}
 	if r.ExitCode != nil {
 		row["exitCode"] = *r.ExitCode
@@ -304,41 +317,71 @@ func (w *Worker) recordBashResult(command string, r bashOutcome, exclude bool) {
 	if exclude {
 		row["excludeFromContext"] = true
 	}
-	b, _ := json.Marshal(row)
-	_, _ = w.Core.Store.PersistEntry("message", map[string]json.RawMessage{"message": b}, NowISO())
+	body, err := json.Marshal(row)
+	if err != nil {
+		return err
+	}
+	loop, release := w.acquireSessionLoop()
+	defer release()
+	return loop.Do(context.Background(), func(session *SessionCore) error {
+		if session == nil || session.Generation != origin.sessionGeneration || session.Store != origin.store || (w.replacement.Load() == nil && w.replacementGeneration.Load() != origin.replacementGeneration) {
+			return errEngineSessionReplaced
+		}
+		if session.Store == nil {
+			return nil
+		}
+		_, err := session.Store.PersistEntry("message", map[string]json.RawMessage{"message": body}, NowISO())
+		return err
+	})
 }
 
-// Admission shares the shutdown lock with close: an accepted cancellation token
-// is either visible to AbortAndSettle or rejected after shutdown begins.
-func (w *Worker) admitStreamedBash() (context.Context, error) {
-	w.lockCore()
-	defer w.unlockCore()
-	if w.Core == nil || !w.Core.Created {
-		return nil, fmt.Errorf("Session is still initializing")
-	}
-	if w.Core.ShutdownRequested {
-		return nil, fmt.Errorf("Session is shutting down")
-	}
-	if w.userBash == nil {
-		w.userBash = NewUserBash()
-	}
-	ctx, ok := w.userBash.Claim()
-	if !ok {
-		return nil, fmt.Errorf("A bash command is already running")
-	}
-	return ctx, nil
+// Admission shares the session loop with close: accepted cancellation tokens are visible to shutdown.
+func (w *Worker) admitStreamedBash() (*streamedBashAdmission, error) {
+	loop, release := w.acquireSessionLoop()
+	defer release()
+	var admitted *streamedBashAdmission
+	err := loop.Do(context.Background(), func(session *SessionCore) error {
+		if session == nil || !session.Created {
+			return fmt.Errorf("Session is still initializing")
+		}
+		if session.ShutdownRequested {
+			return fmt.Errorf("Session is shutting down")
+		}
+		if w.replacement.Load() != nil {
+			return errEngineSessionReplaced
+		}
+		if w.userBash == nil {
+			w.userBash = NewUserBash()
+		}
+		ctx, ok := w.userBash.Claim()
+		if !ok {
+			return fmt.Errorf("A bash command is already running")
+		}
+		admitted = &streamedBashAdmission{ctx: ctx, bash: w.userBash, origin: bashOrigin{replacementGeneration: w.replacementGeneration.Load(), sessionGeneration: session.Generation, store: session.Store}}
+		return nil
+	})
+	return admitted, err
 }
-func (w *Worker) admitAwaitedBash() (*AwaitedBashRun, error) {
-	w.lockCore()
-	defer w.unlockCore()
-	if w.Core == nil || !w.Core.Created {
-		return nil, fmt.Errorf("Session is still initializing")
-	}
-	if w.Core.ShutdownRequested {
-		return nil, fmt.Errorf("Session is shutting down")
-	}
-	if w.userBash == nil {
-		w.userBash = NewUserBash()
-	}
-	return w.userBash.BeginAwaited(), nil
+
+func (w *Worker) admitAwaitedBash() (*awaitedBashAdmission, error) {
+	loop, release := w.acquireSessionLoop()
+	defer release()
+	var admitted *awaitedBashAdmission
+	err := loop.Do(context.Background(), func(session *SessionCore) error {
+		if session == nil || !session.Created {
+			return fmt.Errorf("Session is still initializing")
+		}
+		if session.ShutdownRequested {
+			return fmt.Errorf("Session is shutting down")
+		}
+		if w.replacement.Load() != nil {
+			return errEngineSessionReplaced
+		}
+		if w.userBash == nil {
+			w.userBash = NewUserBash()
+		}
+		admitted = &awaitedBashAdmission{run: w.userBash.BeginAwaited(), origin: bashOrigin{replacementGeneration: w.replacementGeneration.Load(), sessionGeneration: session.Generation, store: session.Store}}
+		return nil
+	})
+	return admitted, err
 }

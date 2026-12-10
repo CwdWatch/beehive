@@ -7,12 +7,98 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 )
+
+func TestAwaitedBashReportsResultPersistenceFailure(t *testing.T) {
+	dir := t.TempDir()
+	worker := NewWorker(WorkerConfig{AgentDir: dir}, nil)
+	store := NewSessionFile(dir, nil, 0)
+	store.Path = t.TempDir()
+	worker.lockCore()
+	worker.Core.Store = store
+	worker.Core.CWD = dir
+	worker.Core.Created = true
+	worker.unlockCore()
+	response := worker.HandleExecuteBashAndWait(json.RawMessage(`{"command":"true"}`))
+	if response.Success {
+		t.Fatal("bash result persistence error was swallowed")
+	}
+}
+
+func TestBashAdmissionWaitsForSessionLoop(t *testing.T) {
+	worker := NewWorker(WorkerConfig{}, nil)
+	setCreatedForTest(worker)
+	ctx, cancel := context.WithCancel(context.Background())
+	loop := newSessionLoop(ctx, worker.Core)
+	worker.sessionMu.Lock()
+	worker.sessionLoop, worker.sessionRefs = loop, 1
+	worker.sessionMu.Unlock()
+	entered, unblock := make(chan struct{}), make(chan struct{})
+	barrier := make(chan error, 1)
+	go func() {
+		barrier <- loop.Do(context.Background(), func(*SessionCore) error { close(entered); <-unblock; return nil })
+	}()
+	<-entered
+	done := make(chan *awaitedBashAdmission, 1)
+	go func() { run, _ := worker.admitAwaitedBash(); done <- run }()
+	var early bool
+	var run *awaitedBashAdmission
+	select {
+	case run = <-done:
+		early = true
+	case <-time.After(200 * time.Millisecond):
+	}
+	close(unblock)
+	if err := <-barrier; err != nil {
+		t.Fatal(err)
+	}
+	if !early {
+		run = <-done
+	}
+	cancel()
+	<-loop.stopped
+	if run != nil {
+		run.run.Close()
+	}
+	if early {
+		t.Fatal("bash admission bypassed session loop")
+	}
+	if run == nil {
+		t.Fatal("bash admission failed")
+	}
+}
+
+func TestBashResultRejectsReplacementStore(t *testing.T) {
+	worker := NewWorker(WorkerConfig{}, nil)
+	worker.lockCore()
+	worker.Core.Created = true
+	worker.Core.Store = NewSessionFile(t.TempDir(), nil, 0)
+	worker.unlockCore()
+	admission, err := worker.admitAwaitedBash()
+	if err != nil {
+		t.Fatal(err)
+	}
+	admission.run.Close()
+	replacement := NewSessionFile(t.TempDir(), nil, 0)
+	worker.lockCore()
+	worker.Core.Store = replacement
+	worker.replacementGeneration.Add(1)
+	worker.unlockCore()
+	if err := worker.recordBashResult(admission.origin, "echo old", bashOutcome{}, false); err == nil {
+		t.Fatal("accepted old bash result into replacement session")
+	}
+	if len(replacement.Entries) != 0 {
+		t.Fatal("old bash result was written to replacement store")
+	}
+}
 
 func TestUserBashReportsSignalExitCode(t *testing.T) {
 	dir := t.TempDir()
 	w := NewWorker(WorkerConfig{AgentDir: dir}, nil)
+	w.lockCore()
 	w.Core.CWD = dir
+	w.unlockCore()
 	result, err := w.runUserBash(context.Background(), "kill -TERM $$", false)
 	if err != nil || result.ExitCode == nil || *result.ExitCode != 143 || result.Cancelled {
 		t.Fatalf("signaled shell: %+v, %v", result, err)

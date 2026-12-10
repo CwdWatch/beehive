@@ -2151,6 +2151,58 @@ print("PYGOAL" + "SUCCESS")
 			t.Fatalf("settings rows missing: scoped=%v tier=%v", scopedRow, tierRow)
 		}
 	})
+	run("goals-restart", "replacement aborts user bash", func(t *testing.T) {
+		f.t = t
+		session := create("bash-replacement", nil)
+		active, oldPath := id(session), session["sessionFile"].(string)
+		f.command(map[string]any{"type": "execute_bash", "activeSessionId": active, "command": "printf BASH_OLD_SESSION_MARKER; exec sleep 60"})
+		deadline := time.NewTimer(10 * time.Second)
+		defer deadline.Stop()
+		for {
+			select {
+			case <-deadline.C:
+				t.Fatal("user bash did not start")
+			default:
+			}
+			state := f.command(map[string]any{"type": "get_connection_state", "activeSessionId": active})["data"].(map[string]any)
+			if state["isBashRunning"] == true {
+				break
+			}
+		}
+		f.command(map[string]any{"type": "new_session", "activeSessionId": active})
+		state := f.command(map[string]any{"type": "get_connection_state", "activeSessionId": active})["data"].(map[string]any)
+		if state["isBashRunning"] == true {
+			t.Fatal("old user bash survived session replacement")
+		}
+		newPath, ok := state["sessionFile"].(string)
+		if !ok || newPath == oldPath {
+			t.Fatalf("replacement session path: %v", state["sessionFile"])
+		}
+		data, err := os.ReadFile(newPath)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if bytes.Contains(data, []byte("BASH_OLD_SESSION_MARKER")) {
+			t.Fatal("old bash output appeared in replacement transcript")
+		}
+		oldStore, err := OpenSessionFile(oldPath)
+		if err != nil {
+			t.Fatal(err)
+		}
+		saved := false
+		for _, entry := range oldStore.Entries {
+			var message struct {
+				Role      string `json:"role"`
+				Cancelled bool   `json:"cancelled"`
+			}
+			if entry.Type == "message" && json.Unmarshal(entry.Fields["message"], &message) == nil && message.Role == "bashExecution" && message.Cancelled {
+				saved = true
+			}
+		}
+		if !saved {
+			t.Fatal("cancelled bash result was not saved in the old session")
+		}
+	})
 	run("goals-restart", "goal waits for child", func(t *testing.T) {
 		f.t = t
 		defer releaseGoal.Do(func() { close(releaseGoalChild) })
