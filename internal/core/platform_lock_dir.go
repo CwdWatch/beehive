@@ -1,8 +1,6 @@
 package core
 
 import (
-	"crypto/rand"
-	"encoding/hex"
 	"errors"
 	"fmt"
 	"io"
@@ -10,7 +8,6 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
-	"sync"
 	"syscall"
 	"time"
 )
@@ -30,49 +27,6 @@ func LockPathFor(file string) string { return file + ".lock" }
 
 func AcquireLockDir(file string, staleAfter time.Duration) (*LockDir, error) {
 	return acquireLockDir(file, staleAfter, "")
-}
-
-func AcquireLockDirRetrying(file string, staleAfter time.Duration, attempts int, interval time.Duration) (*LockDir, error) {
-	if attempts < 1 {
-		attempts = 1
-	}
-	var err error
-	for attempt := 0; attempt < attempts; attempt++ {
-		var lock *LockDir
-		lock, err = AcquireLockDir(file, staleAfter)
-		if err == nil {
-			return lock, nil
-		}
-		if !errors.Is(err, syscall.EWOULDBLOCK) {
-			return nil, err
-		}
-		if attempt+1 < attempts {
-			time.Sleep(interval)
-		}
-	}
-	return nil, err
-}
-
-func AcquireOwnedLockDir(file string, staleAfter time.Duration, attempts int, interval time.Duration) (*LockDir, error) {
-	if attempts < 1 {
-		attempts = 1
-	}
-	var err error
-	owner := lockOwnerIdentity()
-	for attempt := 0; attempt < attempts; attempt++ {
-		var lock *LockDir
-		lock, err = acquireLockDir(file, staleAfter, owner)
-		if err == nil {
-			return lock, nil
-		}
-		if !errors.Is(err, syscall.EWOULDBLOCK) {
-			return nil, err
-		}
-		if attempt+1 < attempts {
-			time.Sleep(interval)
-		}
-	}
-	return nil, err
 }
 
 func acquireLockDir(file string, staleAfter time.Duration, owner string) (*LockDir, error) {
@@ -225,23 +179,6 @@ func lockOwnerDead(record string) bool {
 	return errors.Is(err, syscall.ESRCH)
 }
 
-var lockOwnerTokenOnce sync.Once
-var lockOwnerToken string
-
-func lockOwnerIdentity() string {
-	lockOwnerTokenOnce.Do(func() {
-		var token [16]byte
-		if _, err := rand.Read(token[:]); err == nil {
-			lockOwnerToken = hex.EncodeToString(token[:])
-		}
-	})
-	var nonce [16]byte
-	if _, err := rand.Read(nonce[:]); err != nil {
-		return fmt.Sprintf("%d %s.%d", os.Getpid(), lockOwnerToken, time.Now().UnixNano())
-	}
-	return fmt.Sprintf("%d %s.%s", os.Getpid(), lockOwnerToken, hex.EncodeToString(nonce[:]))
-}
-
 func (l *LockDir) Path() string { return l.path }
 
 func (l *LockDir) EnsureOwned() error {
@@ -285,10 +222,4 @@ func (l *LockDir) Close() error {
 		return err
 	}
 }
-func (l *LockDir) Release() error       { return l.Close() }
-func LockExclusive(file *os.File) error { return syscall.Flock(int(file.Fd()), syscall.LOCK_EX) }
-func TryLockExclusive(file *os.File) error {
-	return syscall.Flock(int(file.Fd()), syscall.LOCK_EX|syscall.LOCK_NB)
-}
-func UnlockFile(file *os.File) error     { return syscall.Flock(int(file.Fd()), syscall.LOCK_UN) }
-func EnsureLockParent(path string) error { return os.MkdirAll(filepath.Dir(path), 0700) }
+func (l *LockDir) Release() error { return l.Close() }
