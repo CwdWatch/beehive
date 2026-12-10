@@ -36,17 +36,6 @@ func TestRepairAndPartialJSON(t *testing.T) {
 		t.Fatal("invalid input parsed")
 	}
 }
-func TestStreamingJSONAccumulatorRefresh(t *testing.T) {
-	a := NewStreamingJSONAccumulator(`{"a":`)
-	got, ok := a.Append(`1`)
-	if !ok || !reflect.DeepEqual(got, map[string]any{"a": json.Number("1")}) {
-		t.Fatalf("append=(%#v,%v)", got, ok)
-	}
-	if _, ok := a.Flush(); ok {
-		t.Fatal("clean accumulator should not flush")
-	}
-}
-
 func TestRepairedPartialJSONPreservesRustNumberSemantics(t *testing.T) {
 	input := `{"n":18446744073709551615,"s":"\q`
 	want := map[string]any{"n": json.Number("1.8446744073709552e+19"), "s": `\q`}

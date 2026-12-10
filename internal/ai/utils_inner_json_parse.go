@@ -164,7 +164,6 @@ func parsePartialJSONMode(input string, ordered bool) (any, error) {
 	}
 	return v, nil
 }
-func ParsePartialJSON(input string) (any, error) { return parsePartialJSON(input) }
 func (p *partialParser) value() (any, error) {
 	switch c := p.peek(); {
 	case c == '{':
@@ -488,49 +487,3 @@ func parseStreamingJSON(input *string) any {
 	return empty
 }
 func ParseStreamingJSON(input *string) any { return parseStreamingJSON(input) }
-
-const eagerParseLength = 8 * 1024
-
-type StreamingJSONAccumulator struct {
-	text         strings.Builder
-	lenUTF16     int
-	parsedLength int
-}
-
-func NewStreamingJSONAccumulator(text string) *StreamingJSONAccumulator {
-	a := &StreamingJSONAccumulator{lenUTF16: utf16Length(text)}
-	a.text.WriteString(text)
-	return a
-}
-func (a *StreamingJSONAccumulator) Text() string { return a.text.String() }
-func (a *StreamingJSONAccumulator) Append(delta string) (any, bool) {
-	a.text.WriteString(delta)
-	a.lenUTF16 += utf16Length(delta)
-	n := a.lenUTF16
-	if n > eagerParseLength && 16*(n-a.parsedLength) < a.parsedLength {
-		return nil, false
-	}
-	return a.parse(), true
-}
-func (a *StreamingJSONAccumulator) Flush() (any, bool) {
-	if a.parsedLength == a.lenUTF16 {
-		return nil, false
-	}
-	return a.parse(), true
-}
-func (a *StreamingJSONAccumulator) parse() any {
-	a.parsedLength = a.lenUTF16
-	text := a.text.String()
-	return parseStreamingJSON(&text)
-}
-func utf16Length(s string) int {
-	n := 0
-	for _, r := range s {
-		if r > 0xFFFF {
-			n += 2
-		} else {
-			n++
-		}
-	}
-	return n
-}
