@@ -319,47 +319,6 @@ func MergeHarnessStates(global *HarnessState, group, local *HarnessState) Harnes
 func GetRefinementHistoryPath(dir string) string {
 	return filepath.Join(dir, REFINEMENT_HISTORY_FILE_NAME)
 }
-func LoadGlobalRefinementHistory(dir string) []RefinementResult {
-	data, err := os.ReadFile(GetRefinementHistoryPath(dir))
-	if err != nil {
-		return nil
-	}
-	var results []RefinementResult
-	for _, line := range strings.Split(string(data), "\n") {
-		line = strings.TrimSpace(line)
-		if line == "" {
-			continue
-		}
-		var result RefinementResult
-		if json.Unmarshal([]byte(line), &result) == nil {
-			if result.Scope == nil {
-				scope := HarnessScopeGlobal
-				result.Scope = &scope
-			}
-			results = append(results, result)
-		}
-	}
-	return results
-}
-func AppendGlobalRefinement(dir string, result RefinementResult) error {
-	if err := os.MkdirAll(dir, 0700); err != nil {
-		return err
-	}
-	file, err := os.OpenFile(GetRefinementHistoryPath(dir), os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0600)
-	if err != nil {
-		return err
-	}
-	defer file.Close()
-	if err := file.Chmod(0600); err != nil {
-		return err
-	}
-	encoded, err := json.Marshal(result)
-	if err != nil {
-		return err
-	}
-	_, err = fmt.Fprintln(file, string(encoded))
-	return err
-}
 func MergeRefinementHistory(histories ...[]RefinementResult) []RefinementResult {
 	byID := make(map[string]RefinementResult)
 	for _, history := range histories {
