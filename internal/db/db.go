@@ -132,6 +132,44 @@ func (d *DB) migrate(ctx context.Context) error {
 	})
 }
 
+// Importer moves one area's legacy file data from the Beehive home directory
+// into the database. It must be idempotent: a second run after success, or a
+// run after a crash midway, leaves the database correct. After a successful
+// import it moves the legacy files under LegacyDir(home, area).
+type Importer struct {
+	Area string
+	Run  func(ctx context.Context, home string, d *DB) error
+}
+
+var importers []Importer
+
+// RegisterImporter adds an area's legacy importer. Areas call it from init.
+func RegisterImporter(imp Importer) {
+	registryMu.Lock()
+	defer registryMu.Unlock()
+	importers = append(importers, imp)
+}
+
+// ImportLegacy runs every registered importer in area order. The daemon
+// calls it once at startup before serving sessions.
+func (d *DB) ImportLegacy(ctx context.Context, home string) error {
+	registryMu.Lock()
+	steps := append([]Importer(nil), importers...)
+	registryMu.Unlock()
+	sort.SliceStable(steps, func(i, j int) bool { return steps[i].Area < steps[j].Area })
+	for _, imp := range steps {
+		if err := imp.Run(ctx, home, d); err != nil {
+			return fmt.Errorf("import %s: %w", imp.Area, err)
+		}
+	}
+	return nil
+}
+
+// LegacyDir is where an area's imported legacy files are kept.
+func LegacyDir(home, area string) string {
+	return filepath.Join(home, "legacy-files", area)
+}
+
 // Placeholders returns "?, ?, ..." with n markers.
 func Placeholders(n int) string {
 	return strings.TrimSuffix(strings.Repeat("?, ", n), ", ")
