@@ -27,8 +27,8 @@ func TestCancelOneOfTwoParkedPlainJobFires(t *testing.T) {
 	}
 
 	w := NewWorker(WorkerConfig{ActiveSessionID: "active"}, nil)
-	setCreatedForTest(w)
 	w.Core.Store = store
+	setCreatedForTest(w)
 	mailbox, err := core.OpenMailbox(path + ".mailbox")
 	if err != nil {
 		t.Fatal(err)

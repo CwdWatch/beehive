@@ -429,6 +429,24 @@ func TestChildFollowUpWithoutReplySendsAnswer(t *testing.T) {
 	case <-time.After(2 * time.Second):
 		t.Fatal("child follow-up did not send a notice")
 	}
+	// The sender writes its turn-end marker after the supervisor acknowledges the notice.
+	deadline := time.NewTimer(2 * time.Second)
+	defer deadline.Stop()
+	tick := time.NewTicker(time.Millisecond)
+	defer tick.Stop()
+	for {
+		worker.lockCore()
+		_, _, pending := pendingChildTurnNotice(worker.Core.Store.Branch())
+		worker.unlockCore()
+		if !pending {
+			break
+		}
+		select {
+		case <-tick.C:
+		case <-deadline.C:
+			t.Fatal("child turn-end marker was not persisted")
+		}
+	}
 }
 
 func TestRecoverChildTurnNoticeOnlyOnce(t *testing.T) {
