@@ -167,7 +167,6 @@ type FieldUpdate[T any] struct {
 	Value T
 }
 
-func KeepField[T any]() FieldUpdate[T]       { return FieldUpdate[T]{} }
 func ClearField[T any]() FieldUpdate[T]      { return FieldUpdate[T]{Clear: true} }
 func SetField[T any](value T) FieldUpdate[T] { return FieldUpdate[T]{Set: true, Value: value} }
 
