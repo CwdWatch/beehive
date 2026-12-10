@@ -50,29 +50,3 @@ func liveKernelRegistryPrune() {
 	}
 	processLiveKernels.entries = out
 }
-func LiveKernelCount() int {
-	processLiveKernels.Lock()
-	defer processLiveKernels.Unlock()
-	liveKernelRegistryPrune()
-	return len(processLiveKernels.entries)
-}
-func ShutdownAllLiveKernels() {
-	processLiveKernels.Lock()
-	liveKernelRegistryPrune()
-	snapshot := make([]*Inner, 0, len(processLiveKernels.entries))
-	for _, w := range processLiveKernels.entries {
-		if p := w.Value(); p != nil {
-			snapshot = append(snapshot, p)
-		}
-	}
-	processLiveKernels.Unlock()
-	var wg sync.WaitGroup
-	for _, inner := range snapshot {
-		wg.Add(1)
-		go func(i *Inner) {
-			defer wg.Done()
-			_, _ = i.shutdownForCleanup(KernelShutdownOptions{Snapshot: true, DrainHostRequests: false})
-		}(inner)
-	}
-	wg.Wait()
-}
