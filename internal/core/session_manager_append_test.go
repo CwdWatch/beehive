@@ -1,10 +1,9 @@
 package core
 
 import (
+	"context"
 	"encoding/json"
-	"os"
 	"reflect"
-	"strings"
 	"testing"
 
 	"github.com/csmoke66/beehive/internal/types"
@@ -43,6 +42,7 @@ func TestAppendChildUsageAttributionUpdatesTargetAfterAppendReallocation(t *test
 // checking the entire durable row rather than only selected serialized fields.
 func TestAppendCompactionPersistsRustRecord(t *testing.T) {
 	dir := t.TempDir()
+	t.Setenv("BEEHIVE_CODING_AGENT_DIR", dir)
 	manager := Persisted(dir, dir)
 	parent, err := manager.AppendSessionInfo("synthetic")
 	if err != nil {
@@ -60,11 +60,14 @@ func TestAppendCompactionPersistsRustRecord(t *testing.T) {
 	if err := manager.flushNow(); err != nil {
 		t.Fatal(err)
 	}
-	data, err := os.ReadFile(manager.SessionFile())
+	store, err := DefaultTranscripts()
 	if err != nil {
 		t.Fatal(err)
 	}
-	lines := strings.Split(strings.TrimSpace(string(data)), "\n")
+	lines, _, err := store.Lines(context.Background(), manager.SessionID(), 0)
+	if err != nil {
+		t.Fatal(err)
+	}
 	var got map[string]any
 	if err := json.Unmarshal([]byte(lines[len(lines)-1]), &got); err != nil {
 		t.Fatal(err)

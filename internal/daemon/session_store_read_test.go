@@ -1,6 +1,10 @@
 package daemon
 
 import (
+	"context"
+	"strings"
+
+	"github.com/csmoke66/beehive/internal/core"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -8,12 +12,19 @@ import (
 )
 
 func TestOpenAndAppendEmptyEntryID(t *testing.T) {
-	path := filepath.Join(t.TempDir(), "history.jsonl")
+	home := t.TempDir()
+	t.Setenv("BEEHIVE_CODING_AGENT_DIR", home)
+	path := "history"
 	data := `{"type":"session","id":"history","timestamp":"t","cwd":"/work"}` + "\n" +
 		`{"type":"message","id":null,"timestamp":"t"}` + "\n" +
 		`{"type":"message","timestamp":"t"}` + "\n" +
 		`{"type":"message","id":"","timestamp":"t"}` + "\n"
-	if err := os.WriteFile(path, []byte(data), 0600); err != nil {
+	transcripts, err := core.DefaultTranscripts()
+	if err != nil {
+		t.Fatal(err)
+	}
+	lines := strings.Split(strings.TrimSpace(data), "\n")
+	if err := transcripts.Replace(context.Background(), path, lines[0], lines[1:]); err != nil {
 		t.Fatal(err)
 	}
 	store, err := OpenSessionFile(path)
@@ -48,11 +59,18 @@ func TestOpenAndAppendEmptyEntryID(t *testing.T) {
 }
 
 func TestOpenSessionFileSkipsNullEntryTimestamp(t *testing.T) {
-	path := filepath.Join(t.TempDir(), "history.jsonl")
+	home := t.TempDir()
+	t.Setenv("BEEHIVE_CODING_AGENT_DIR", home)
+	path := "history"
 	data := `{"type":"session","id":"history","timestamp":"t","cwd":"/work"}` + "\n" +
 		`{"type":"message","id":"valid","timestamp":"","message":{"role":"user","content":"kept"}}` + "\n" +
 		`{"type":"message","id":"invalid","parentId":"valid","timestamp":null,"message":{"role":"user","content":"skipped"}}` + "\n"
-	if err := os.WriteFile(path, []byte(data), 0600); err != nil {
+	transcripts, err := core.DefaultTranscripts()
+	if err != nil {
+		t.Fatal(err)
+	}
+	lines := strings.Split(strings.TrimSpace(data), "\n")
+	if err := transcripts.Replace(context.Background(), path, lines[0], lines[1:]); err != nil {
 		t.Fatal(err)
 	}
 	store, err := OpenSessionFile(path)

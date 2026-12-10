@@ -1,9 +1,9 @@
 package daemon
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
-	"io"
 	"os"
 	"path/filepath"
 	"strings"
@@ -56,7 +56,7 @@ func (n *sessionNavigation) prepareNewSession(parentSession *string) (*preparedR
 	if err := os.MkdirAll(n.SessionDir, 0700); err != nil {
 		return nil, fmt.Errorf("create session directory: %w", err)
 	}
-	path := filepath.Join(n.SessionDir, SessionFileName(f.SessionID()))
+	path := f.SessionID()
 	f.Path = path
 	lease, acquired, err := n.targetLease(path)
 	if err != nil {
@@ -78,66 +78,41 @@ func (n *sessionNavigation) prepareSwitchSession(path string, cwdOverride *strin
 
 // prepareImportJSONL copies the requested transcript into SessionDir before opening it.
 func (n *sessionNavigation) prepareImportJSONL(input string, cwdOverride *string) (*preparedReplacement, error) {
-	info, err := os.Stat(input)
-	if err != nil || !info.Mode().IsRegular() {
-		return nil, fmt.Errorf("File not found: %s", input)
-	}
-	if n.SessionDir == "" {
-		return nil, fmt.Errorf("session is still initializing")
-	}
-	if err = os.MkdirAll(n.SessionDir, 0700); err != nil {
-		return nil, fmt.Errorf("create sessions directory: %w", err)
-	}
-	target := filepath.Join(n.SessionDir, filepath.Base(input))
-	lease, acquired, err := n.targetLease(target)
+	data, err := os.ReadFile(input)
 	if err != nil {
-		return nil, fmt.Errorf("acquire session lease: %w", err)
+		return nil, err
 	}
-	keepLease := false
+	lines := ParseSessionEntries(string(data))
+	if len(lines) == 0 {
+		return nil, fmt.Errorf("empty imported session")
+	}
+	header, err := decodeSessionHeader(lines[0])
+	if err != nil {
+		return nil, err
+	}
+	lease, acquired, err := n.targetLease(header.ID)
+	if err != nil {
+		return nil, err
+	}
+	keep := false
 	defer func() {
-		if acquired && !keepLease {
+		if acquired && !keep {
 			lease.Release()
 		}
 	}()
-	a, _ := filepath.Abs(input)
-	b, _ := filepath.Abs(target)
-	sameFile := false
-	if targetInfo, err := os.Stat(target); err == nil {
-		if !targetInfo.Mode().IsRegular() {
-			return nil, fmt.Errorf("Saved session path is not a regular file: %s", target)
-		}
-		sameFile = os.SameFile(info, targetInfo)
-	} else if !os.IsNotExist(err) {
+	store, err := core.DefaultTranscripts()
+	if err != nil {
 		return nil, err
 	}
-	if a != b && !sameFile {
-		in, e := os.Open(input)
-		if e != nil {
-			return nil, e
-		}
-		out, e := os.OpenFile(target, os.O_WRONLY|os.O_CREATE|os.O_TRUNC, 0600)
-		if e != nil {
-			in.Close()
-			return nil, e
-		}
-		_, copyErr := io.Copy(out, in)
-		closeInErr := in.Close()
-		if copyErr == nil {
-			copyErr = closeInErr
-		}
-		if copyErr == nil {
-			copyErr = out.Sync()
-		}
-		closeOutErr := out.Close()
-		if copyErr == nil {
-			copyErr = closeOutErr
-		}
-		if copyErr != nil {
-			return nil, fmt.Errorf("copy imported session: %w", copyErr)
-		}
+	entries := make([]string, 0, len(lines)-1)
+	for _, line := range lines[1:] {
+		entries = append(entries, string(line))
 	}
-	result, err := n.openReplacementWithLease(target, cwdOverride, lease)
-	keepLease = err == nil
+	if err := store.Replace(context.Background(), header.ID, string(lines[0]), entries); err != nil {
+		return nil, err
+	}
+	result, err := n.openReplacementWithLease(header.ID, cwdOverride, lease)
+	keep = err == nil
 	return result, err
 }
 
@@ -160,16 +135,6 @@ func (e missingSessionCWDError) Error() string {
 }
 
 func (n *sessionNavigation) openReplacementWithLease(path string, cwdOverride *string, lease *SessionLease) (*preparedReplacement, error) {
-	info, err := os.Stat(path)
-	if err != nil {
-		return nil, err
-	}
-	if !info.Mode().IsRegular() {
-		return nil, fmt.Errorf("Saved session path is not a regular file: %s", path)
-	}
-	if lease != nil {
-		core.RepairSessionJSONLDamage(path)
-	}
 	f, err := OpenSessionFile(path)
 	if err != nil {
 		return nil, err
