@@ -957,20 +957,13 @@ func (w *Worker) HandleGetQueue() DaemonResponse {
 	if err := w.requireCreated(command); err != nil {
 		return fail(err.Error())
 	}
-	w.lockCore()
-	defer w.unlockCore()
-	project := func(items []QueuedItem) []string {
-		out := make([]string, 0, len(items))
-		for _, item := range items {
-			if item.Preview != nil {
-				out = append(out, *item.Preview)
-			} else {
-				out = append(out, item.Message)
-			}
-		}
-		return out
+	actions := w.coreSnapshot().queueView
+	steering, followUp := []string{}, []string{}
+	if actions != nil {
+		steering = append(steering, actions.Steering...)
+		followUp = append(followUp, actions.FollowUps...)
 	}
-	return responseSuccess(nil, command, map[string]any{"steering": project(w.Core.steeringItems()), "followUp": project(w.Core.followUpItems())})
+	return responseSuccess(nil, command, map[string]any{"steering": steering, "followUp": followUp})
 }
 
 // HandleResumeQueue releases the parked input lanes and wakes the turn pump.
@@ -1332,13 +1325,16 @@ func (w *Worker) HandleGetLastAssistantText() DaemonResponse {
 	if err := w.requireCreated(command); err != nil {
 		return responseFailure(nil, command, err.Error(), nil)
 	}
-	w.lockCore()
-	defer w.unlockCore()
-	if w.Core == nil || w.Core.Store == nil {
+	snapshot := w.coreSnapshot()
+	var view *sessionFileSnapshot
+	if snapshot.storeSlot != nil {
+		view = snapshot.storeSlot.Load()
+	}
+	if view == nil {
 		return responseFailure(nil, command, "Session is still initializing", nil)
 	}
 	var text any
-	messages := w.Core.Store.Messages()
+	messages := view.detachedSessionFile().Messages()
 	for i := len(messages) - 1; i >= 0; i-- {
 		var message map[string]json.RawMessage
 		if json.Unmarshal(messages[i], &message) != nil {
@@ -1363,12 +1359,15 @@ func (w *Worker) HandleGetSessionHeader() DaemonResponse {
 	if err := w.requireCreated(command); err != nil {
 		return responseFailure(nil, command, err.Error(), nil)
 	}
-	w.lockCore()
-	defer w.unlockCore()
-	if w.Core == nil || w.Core.Store == nil {
+	snapshot := w.coreSnapshot()
+	var view *sessionFileSnapshot
+	if snapshot.storeSlot != nil {
+		view = snapshot.storeSlot.Load()
+	}
+	if view == nil {
 		return responseFailure(nil, command, "Session is still initializing", nil)
 	}
-	header, err := SessionHeaderLine(w.Core.Store.Header)
+	header, err := SessionHeaderLine(view.header)
 	if err != nil {
 		return responseFailure(nil, command, err.Error(), nil)
 	}
@@ -1385,13 +1384,16 @@ func (w *Worker) HandleGetSessionStats() DaemonResponse {
 	if engine, ok := w.Engine.(interface{ ModelContextWindow() *uint64 }); ok {
 		window = engine.ModelContextWindow()
 	}
-	w.lockCore()
-	defer w.unlockCore()
-	if w.Core == nil || w.Core.Store == nil {
+	snapshot := w.coreSnapshot()
+	var view *sessionFileSnapshot
+	if snapshot.storeSlot != nil {
+		view = snapshot.storeSlot.Load()
+	}
+	if view == nil {
 		return responseFailure(nil, command, "Session is still initializing", nil)
 	}
 
-	stats := SessionStats(w.Core.Store, window)
+	stats := sessionStats(view.detachedSessionFile(), window, view.windowOlderPathStats)
 	if usage, ok := stats["contextUsage"].(map[string]any); ok {
 		stats["contextUsage"] = contextUsageWire(usage)
 	}

@@ -14,6 +14,62 @@ import (
 	"time"
 )
 
+func TestPublishedInputReadCommandsDoNotWaitForWorkerLock(t *testing.T) {
+	worker := NewWorker(WorkerConfig{}, nil)
+	worker.lockCore()
+	worker.Core.Created = true
+	worker.Core.Store = NewSessionFile(t.TempDir(), nil, 0)
+	worker.Core.setQueue(LaneSteering, []QueuedItem{{Message: "queued"}})
+	worker.unlockCore()
+	for name, read := range map[string]func() DaemonResponse{
+		"queue":     worker.HandleGetQueue,
+		"header":    worker.HandleGetSessionHeader,
+		"last text": worker.HandleGetLastAssistantText,
+		"stats":     worker.HandleGetSessionStats,
+	} {
+		t.Run(name, func(t *testing.T) {
+			worker.lockCore()
+			done := make(chan DaemonResponse, 1)
+			go func() { done <- read() }()
+			var early bool
+			var response DaemonResponse
+			select {
+			case response = <-done:
+				early = true
+			case <-time.After(200 * time.Millisecond):
+			}
+			worker.unlockCore()
+			if !early {
+				response = <-done
+			}
+			if !early {
+				t.Fatal("read waited for worker lock")
+			}
+			if !response.Success {
+				t.Fatal(responseError(response))
+			}
+		})
+	}
+}
+
+func TestPublishedSessionStatsRetainsWindowSummary(t *testing.T) {
+	store := NewSessionFile(t.TempDir(), nil, 0)
+	store.SetWindowView(SessionWindowView{OlderPathStats: json.RawMessage(`{"total_messages":3,"user_messages":2,"input":8,"cost":0}`)})
+	want := SessionStats(store, nil)
+	worker := NewWorker(WorkerConfig{}, nil)
+	worker.lockCore()
+	worker.Core.Created = true
+	worker.Core.Store = store
+	worker.unlockCore()
+	response := worker.HandleGetSessionStats()
+	if !response.Success {
+		t.Fatal(responseError(response))
+	}
+	if got := map[string]any(response.Data.(sessionStatsWire)); !reflect.DeepEqual(got, want) {
+		t.Fatalf("stats: got %#v, want %#v", got, want)
+	}
+}
+
 func TestAgentDeliveryDistinguishesNullFromOmittedPriority(t *testing.T) {
 	if _, err := ParseAgentDeliveryInput(json.RawMessage(`{"message":"hello","priority":null}`), false); err == nil {
 		t.Fatal("accepted explicit null priority")
@@ -649,9 +705,11 @@ func TestWorkerDispatchRoutesQueueCommands(t *testing.T) {
 func TestWorkerGetQueueAndResumeQueue(t *testing.T) {
 	worker := NewWorker(WorkerConfig{ActiveSessionID: "s1"}, nil)
 	setCreatedForTest(worker)
+	worker.lockCore()
 	worker.Core.QueuedInputSuspended = true
 	preview := "shown"
 	worker.Core.setQueue(LaneSteering, []QueuedItem{{Message: "raw", Preview: &preview}})
+	worker.unlockCore()
 	response := worker.DispatchCommand(context.Background(), "get_queue", nil)
 	if !response.Success {
 		t.Fatalf("get queue: %+v", response)
@@ -792,8 +850,10 @@ func TestWorkerGetLastAssistantTextSkipsNewerEmptyRows(t *testing.T) {
 		}
 	}
 	worker := NewWorker(WorkerConfig{ActiveSessionID: "s1"}, nil)
-	setCreatedForTest(worker)
+	worker.lockCore()
+	worker.Core.Created = true
 	worker.Core.Store = store
+	worker.unlockCore()
 	response := worker.DispatchCommand(context.Background(), "get_last_assistant_text", nil)
 	if !response.Success || response.Data.(map[string]any)["text"] != "first answer" {
 		t.Fatalf("assistant text: %+v", response)
@@ -806,8 +866,10 @@ func TestWorkerGetSessionHeaderAndStats(t *testing.T) {
 		t.Fatal(err)
 	}
 	worker := NewWorker(WorkerConfig{ActiveSessionID: "active"}, nil)
-	setCreatedForTest(worker)
+	worker.lockCore()
+	worker.Core.Created = true
 	worker.Core.Store = store
+	worker.unlockCore()
 	header := worker.DispatchCommand(context.Background(), "get_session_header", nil)
 	if !header.Success {
 		t.Fatalf("session header: %+v", header)
@@ -838,8 +900,10 @@ func TestWorkerSessionStatsWireOrderAndCost(t *testing.T) {
 		t.Fatal(err)
 	}
 	worker := NewWorker(WorkerConfig{ActiveSessionID: "active"}, nil)
-	setCreatedForTest(worker)
+	worker.lockCore()
+	worker.Core.Created = true
 	worker.Core.Store = store
+	worker.unlockCore()
 	response := worker.DispatchCommand(context.Background(), "get_session_stats", nil)
 	if !response.Success {
 		t.Fatalf("stats: %+v", response)

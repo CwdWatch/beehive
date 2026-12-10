@@ -2153,6 +2153,18 @@ print("PYGOAL" + "SUCCESS")
 		active := id(session)
 		originalPath := session["sessionFile"].(string)
 		f.command(map[string]any{"type": "prompt_and_wait", "activeSessionId": active, "message": "NAVIGATION_FORK_MARKER"})
+		header := f.command(map[string]any{"type": "get_session_header", "activeSessionId": active})["data"].(map[string]any)["header"].(map[string]any)
+		if header["id"] != session["sessionId"] {
+			t.Fatalf("session header: %+v", header)
+		}
+		stats := f.command(map[string]any{"type": "get_session_stats", "activeSessionId": active})["data"].(map[string]any)
+		if stats["totalMessages"].(float64) < 2 {
+			t.Fatalf("session stats: %+v", stats)
+		}
+		text := f.command(map[string]any{"type": "get_last_assistant_text", "activeSessionId": active})["data"].(map[string]any)["text"]
+		if value, ok := text.(string); !ok || value == "" {
+			t.Fatalf("last assistant text: %v", text)
+		}
 		response := f.command(map[string]any{"type": "get_user_messages_for_forking", "activeSessionId": active})
 		messages := response["data"].(map[string]any)["messages"].([]any)
 		var entryID string
