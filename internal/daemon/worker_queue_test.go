@@ -83,6 +83,46 @@ func TestAutonomousPurgeRejectsPreviouslyTakenAdmission(t *testing.T) {
 	}
 }
 
+func TestAutonomousFollowUpDoesNotWaitForWorkerLock(t *testing.T) {
+	worker := NewWorker(WorkerConfig{ActiveSessionID: "session"}, nil)
+	mailbox, err := core.OpenMailbox(filepath.Join(t.TempDir(), "mailbox"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer mailbox.Close()
+	worker.mailbox = mailbox
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	defer cancel()
+	loopCtx, stopLoop := context.WithCancel(context.Background())
+	loop := newSessionLoop(loopCtx, worker.Core)
+	worker.sessionMu.Lock()
+	worker.sessionLoop, worker.sessionRefs = loop, 1
+	worker.sessionMu.Unlock()
+	defer func() { stopLoop(); <-loop.stopped }()
+	worker.Mu.Lock()
+	locked := true
+	defer func() {
+		if locked {
+			worker.Mu.Unlock()
+		}
+	}()
+	result := make(chan error, 1)
+	go func() { result <- worker.AdmitAutonomousFollowUp("continue") }()
+	select {
+	case err := <-result:
+		if err != nil {
+			t.Fatal(err)
+		}
+	case <-ctx.Done():
+		t.Fatal("autonomous admission waited for worker lock")
+	}
+	if loop.Snapshot().FollowUpCount != 1 || len(mailbox.Pending()) != 1 {
+		t.Fatal("autonomous input was not admitted")
+	}
+	worker.Mu.Unlock()
+	locked = false
+}
+
 func TestAutonomousFollowUpRefusesFailedMailbox(t *testing.T) {
 	worker := NewWorker(WorkerConfig{}, nil)
 	mailbox, err := core.OpenMailbox(filepath.Join(t.TempDir(), "mailbox"))
