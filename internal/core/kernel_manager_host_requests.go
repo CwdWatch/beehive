@@ -6,7 +6,7 @@ import (
 	"fmt"
 )
 
-func (i *Inner) startHostRequest(requestID string, data json.RawMessage, generation uint64) {
+func (i *Inner) startHostRequest(requestID string, data json.RawMessage, generation uint64, toolCallID string) {
 	i.guardedMu.Lock()
 	if i.guarded.lifecycle.generation() != generation {
 		i.guardedMu.Unlock()
@@ -28,7 +28,7 @@ func (i *Inner) startHostRequest(requestID string, data json.RawMessage, generat
 	i.guardedMu.Unlock()
 	go func() {
 		defer i.hostRequests.Done()
-		result, err := i.handleHostRequest(data)
+		result, err := i.handleHostRequest(data, toolCallID)
 		var reply any
 		if err != nil {
 			i.appendDiagnostic(fmt.Sprintf("host request failed for %s: %v", requestID, err))
@@ -63,7 +63,7 @@ func (i *Inner) startHostRequest(requestID string, data json.RawMessage, generat
 		}
 	}()
 }
-func (i *Inner) handleHostRequest(data json.RawMessage) (json.RawMessage, error) {
+func (i *Inner) handleHostRequest(data json.RawMessage, toolCallID string) (json.RawMessage, error) {
 	obj := decodeJSONMap(data)
 	if obj == nil {
 		return nil, fmt.Errorf("host request payload must be an object")
@@ -91,5 +91,5 @@ func (i *Inner) handleHostRequest(data json.RawMessage) (json.RawMessage, error)
 	if !ok {
 		return nil, fmt.Errorf("host request type %q is not available in this session", requestType)
 	}
-	return handler(HostRequestPayload{Data: append(json.RawMessage(nil), data...)})
+	return handler(HostRequestPayload{Data: append(json.RawMessage(nil), data...), ToolCallID: toolCallID})
 }

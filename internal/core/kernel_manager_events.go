@@ -179,7 +179,7 @@ func (i *Inner) handleEvent(event Event, generation uint64) {
 		}
 	case "host_request":
 		if event.ID != nil {
-			i.startHostRequest(*event.ID, event.Data, generation)
+			i.startHostRequest(*event.ID, event.Data, generation, event.ToolCallID)
 		}
 	case "stdout":
 		i.routeStream(event.ID, StreamStdout, event.Text)

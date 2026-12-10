@@ -229,7 +229,7 @@ func (m *ReplKernelManager) executeInner(request Request, opts ExecuteOptions, s
 	execution.writeFrame = writeFrame
 	i.guarded.activeExecution = execution
 	i.guardedMu.Unlock()
-	frame, err := kernelRequestFrame(request, id)
+	frame, err := kernelRequestFrame(request, id, opts.ToolCallID)
 	if err != nil {
 		i.guardedMu.Lock()
 		i.guarded.activeExecution = nil

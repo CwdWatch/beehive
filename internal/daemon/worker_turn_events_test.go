@@ -106,6 +106,43 @@ func TestTurnFailsWhenInputTranscriptCannotBePersisted(t *testing.T) {
 	}
 }
 
+func TestInboxReadSettlesOnlyReadingToolCall(t *testing.T) {
+	dir := t.TempDir()
+	store := NewSessionFile(dir, nil, 0)
+	store.Path = filepath.Join(dir, "session.jsonl")
+	if err := store.Rewrite(); err != nil {
+		t.Fatal(err)
+	}
+	mailbox, err := core.OpenMailbox(store.Path + ".mailbox")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer mailbox.Close()
+	input := core.Input{ID: "read-by-second", Kind: "inbox", Message: json.RawMessage(`{}`)}
+	if err := mailbox.Accept(&input); err != nil {
+		t.Fatal(err)
+	}
+	w := NewWorker(WorkerConfig{ActiveSessionID: "active"}, nil)
+	w.mailbox, w.Core.Store = mailbox, store
+	w.inboxReadIDs = map[string]string{input.ID: "second"}
+	sink := newWorkerTurnEventSink(w, nil, LaneSteering)
+	defer sink.coalescer.Close()
+	first := EngineEvent{Type: "tool_result_message", Payload: json.RawMessage(`{"message":{"role":"toolResult","toolName":"python_repl","toolCallId":"first","content":[{"type":"text","text":"first finished"}]}}`)}
+	second := EngineEvent{Type: "tool_result_message", Payload: json.RawMessage(`{"message":{"role":"toolResult","toolName":"python_repl","toolCallId":"second","content":[{"type":"text","text":"second read"}]}}`)}
+	if !sink.Emit(first) {
+		t.Fatal("first tool result rejected")
+	}
+	if len(mailbox.Pending()) != 1 {
+		t.Fatal("first tool result settled another call's inbox read")
+	}
+	if !sink.Emit(second) {
+		t.Fatal("second tool result rejected")
+	}
+	if len(mailbox.Pending()) != 0 {
+		t.Fatal("reading tool result did not settle its inbox read")
+	}
+}
+
 func TestInboxReadIDsSettleOnlyWhenToolResultPersists(t *testing.T) {
 	dir := t.TempDir()
 	store := NewSessionFile(dir, nil, 0)
@@ -124,10 +161,10 @@ func TestInboxReadIDsSettleOnlyWhenToolResultPersists(t *testing.T) {
 	}
 	w := NewWorker(WorkerConfig{ActiveSessionID: "active"}, nil)
 	w.mailbox, w.Core.Store = mailbox, store
-	w.inboxReadIDs = map[string]struct{}{input.ID: {}}
+	w.inboxReadIDs = map[string]string{input.ID: "reader"}
 	sink := newWorkerTurnEventSink(w, nil, LaneSteering)
 	defer sink.coalescer.Close()
-	if !sink.Emit(EngineEvent{Type: "tool_result_message", Payload: json.RawMessage(`{"message":{"role":"toolResult","toolName":"python_repl","content":[{"type":"text","text":"read complete"}]}}`)}) {
+	if !sink.Emit(EngineEvent{Type: "tool_result_message", Payload: json.RawMessage(`{"message":{"role":"toolResult","toolName":"python_repl","toolCallId":"reader","content":[{"type":"text","text":"read complete"}]}}`)}) {
 		t.Fatal("tool result rejected")
 	}
 	if pending := mailbox.Pending(); len(pending) != 0 {

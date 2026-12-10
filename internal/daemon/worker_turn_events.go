@@ -2,7 +2,6 @@ package daemon
 
 import (
 	"bufio"
-	"bytes"
 	"encoding/json"
 	"os"
 	"time"
@@ -202,9 +201,9 @@ func (s *WorkerTurnEventSink) Emit(event EngineEvent) bool {
 		}
 	}
 	if event.Type == "tool_result_message" {
-		toolName := rawStringValue(rawObject(payload["message"])["toolName"])
-		for id := range w.inboxReadIDs {
-			if toolName == "python_repl" || bytes.Contains(event.Payload, []byte(id)) {
+		toolCallID := rawStringValue(rawObject(payload["message"])["toolCallId"])
+		for id, readerCallID := range w.inboxReadIDs {
+			if toolCallID != "" && readerCallID == toolCallID {
 				inputIDs = append(inputIDs, id)
 			}
 		}

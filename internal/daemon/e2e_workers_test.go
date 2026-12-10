@@ -100,7 +100,7 @@ func runE2EWorkers(t *testing.T, group string) {
 	requests := make(chan string, 32)
 	stopProvider := make(chan struct{})
 	var spawnOnce, blockOnce, goalOnce, slashBusyOnce, goalAPIOnce, deleteOnce, nestedOnce, nestedChildOnce, siblingSetupOnce, siblingSendOnce, siblingPromptOnce, siblingAliasOnce atomic.Bool
-	var goalMailboxSetupOnce, goalMailboxBlockOnce, legacyInboxReadOnce, shutdownBlockOnce, unreadReadOnce, directKernelOnce atomic.Bool
+	var goalMailboxSetupOnce, goalMailboxBlockOnce, legacyInboxReadOnce, shutdownBlockOnce, unreadReadOnce, directKernelOnce, correlatedReadOnce atomic.Bool
 	var directKernelFIFO atomic.Value
 	shutdownBlocked := make(chan struct{}, 1)
 	goalMailboxBlocked := make(chan struct{}, 1)
@@ -191,6 +191,16 @@ func runE2EWorkers(t *testing.T, group string) {
 		if strings.Contains(string(body), "SHUTDOWN_MAILBOX_BLOCK") && shutdownBlockOnce.CompareAndSwap(false, true) {
 			shutdownBlocked <- struct{}{}
 			<-r.Context().Done()
+			return
+		}
+		if strings.Contains(string(body), "TWO_CALL_INBOX_READ") && correlatedReadOnce.CompareAndSwap(false, true) {
+			first, _ := json.Marshal(map[string]any{"code": `print("first call")`})
+			second, _ := json.Marshal(map[string]any{"code": `print(await rlm.inbox.read())`})
+			event, _ := json.Marshal(map[string]any{"id": "fixture", "choices": []any{map[string]any{"index": 0, "delta": map[string]any{"tool_calls": []any{
+				map[string]any{"index": 0, "id": "read_first", "type": "function", "function": map[string]any{"name": "python_repl", "arguments": string(first)}},
+				map[string]any{"index": 1, "id": "read_second", "type": "function", "function": map[string]any{"name": "python_repl", "arguments": string(second)}},
+			}}, "finish_reason": "tool_calls"}}})
+			fmt.Fprintf(w, "data: %s\n\ndata: [DONE]\n\n", event)
 			return
 		}
 		if strings.Contains(string(body), "DIRECT_KERNEL_SETUP") && directKernelOnce.CompareAndSwap(false, true) {
@@ -542,6 +552,47 @@ print("PYGOAL" + "SUCCESS")
 		}
 	})
 	f.t = t
+	run("mailbox", "inbox read follows the correct tool call", func(t *testing.T) {
+		f.t = t
+		sender := create("correlation-sender", nil)
+		receiver := create("correlation-receiver", nil)
+		active, path := id(receiver), receiver["sessionFile"].(string)
+		f.command(map[string]any{"type": "send_message", "fromActiveSessionId": id(sender), "targetActiveSessionId": active, "messageId": "correlated-message", "message": "CORRELATED_INBOX_BODY"})
+		if nextRequestWith(t, requests, "CORRELATED_INBOX_BODY") == "" {
+			t.Fatal("inbox wake not delivered")
+		}
+		f.command(map[string]any{"type": "prompt_and_wait", "activeSessionId": active, "message": "TWO_CALL_INBOX_READ"})
+		store, err := OpenSessionFile(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var first, second []string
+		var seenFirst, seenSecond bool
+		for _, row := range store.Entries {
+			if row.Type != "message" {
+				continue
+			}
+			var message struct {
+				Role       string `json:"role"`
+				ToolCallID string `json:"toolCallId"`
+			}
+			if json.Unmarshal(row.Fields["message"], &message) != nil || message.Role != "toolResult" {
+				continue
+			}
+			switch message.ToolCallID {
+			case "read_first":
+				seenFirst = true
+				_ = json.Unmarshal(row.Fields["inputIds"], &first)
+			case "read_second":
+				seenSecond = true
+				_ = json.Unmarshal(row.Fields["inputIds"], &second)
+			}
+		}
+		if !seenFirst || !seenSecond || len(first) != 0 || len(second) != 1 || second[0] != "correlated-message" {
+			t.Fatalf("incorrect read attribution: first=%v (%t) second=%v (%t)", first, seenFirst, second, seenSecond)
+		}
+	})
+	f.t = t
 	run("mailbox", "notified unread inbox survives worker kill", func(t *testing.T) {
 		f.t = t
 		sender := create("unread-sender", nil)
@@ -744,7 +795,7 @@ print("PYGOAL" + "SUCCESS")
 			}
 		})
 		session = reopen(path)
-		if nextRequestWith(t, requests, "GOAL_MAILBOX_OBJECTIVE") == "" {
+		if nextRequestWith(t, requests, "Continue the full goal across turns.") == "" {
 			t.Fatal("goal continuation did not reach the model after restart")
 		}
 		mailbox, err = core.OpenMailbox(path + ".mailbox")

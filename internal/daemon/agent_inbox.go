@@ -12,7 +12,7 @@ import (
 
 const InboxReminderDisabledPollMS uint64 = 60_000
 
-type InboxReadHook func(*core.SessionInbox, []core.InboxMessage)
+type InboxReadHook func(*core.SessionInbox, string, []core.InboxMessage)
 
 func (e *AgentSessionEngine) SetInbox(inbox *core.SessionInbox) {
 	e.inboxMu.Lock()

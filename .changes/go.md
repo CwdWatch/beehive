@@ -45,3 +45,4 @@
 - Fixed turns interrupted by a daemon restart sometimes not resuming afterwards; the resume prompt is now saved before shutdown completes.
 - Legacy queued inputs and unread inbox messages are imported into the mailbox on first open; unread messages remain available after their arrival wake and a worker restart.
 - Background command and factory notices are saved before they are queued, including when the inbox is disabled.
+- Inbox reads are settled with the Python tool call that performed them, preventing an earlier tool result from acknowledging the wrong read.

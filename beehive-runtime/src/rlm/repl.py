@@ -75,7 +75,8 @@ _serve_task: asyncio.Task[Any] | None = None
 
 
 class _CellExecution:
-    def __init__(self) -> None:
+    def __init__(self, tool_call_id: str = "") -> None:
+        self.tool_call_id = tool_call_id
         self.finished = asyncio.Event()
         self.owner: asyncio.Task[Any] | None = None
         self.release_tool_outputs: str | list[str] | dict[str, int] | None = None
@@ -218,7 +219,11 @@ async def host_request(data: dict[str, Any]) -> dict[str, Any]:
     future: asyncio.Future[dict[str, Any]] = _loop.create_future()
     _pending_host[rid] = future
     try:
-        if _send({"event": "host_request", "id": rid, "data": data}) is False:
+        frame = {"event": "host_request", "id": rid, "data": data}
+        execution = _current_cell_execution.get()
+        if execution is not None and execution.tool_call_id:
+            frame["toolCallId"] = execution.tool_call_id
+        if _send(frame) is False:
             raise RuntimeError("host request failed to send: protocol connection closed")
         return await future
     finally:
@@ -678,7 +683,8 @@ async def _handle_execute(req: dict[str, Any], ns: dict[str, Any]) -> None:
     cell_id = req["id"]
     _cell_counter += 1
     filename = f"<cell-{_cell_counter}>"
-    execution = _CellExecution()
+    tool_call_id = req.get("toolCallId", "")
+    execution = _CellExecution(tool_call_id if isinstance(tool_call_id, str) else "")
     cell_token = _current_cell.set(cell_id)
     execution_token = _current_cell_execution.set(execution)
     try:
