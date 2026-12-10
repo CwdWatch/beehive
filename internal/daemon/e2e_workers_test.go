@@ -21,6 +21,7 @@ import (
 	"time"
 
 	"github.com/csmoke66/beehive/internal/core"
+	"github.com/csmoke66/beehive/internal/db"
 )
 
 func TestMain(m *testing.M) {
@@ -78,6 +79,9 @@ type e2eFixture struct {
 
 func (f *e2eFixture) command(cmd map[string]any) map[string]any {
 	f.t.Helper()
+	if err := f.conn.SetDeadline(time.Now().Add(30 * time.Second)); err != nil {
+		f.t.Fatal(err)
+	}
 	id := fmt.Sprintf("cmd-%d", time.Now().UnixNano())
 	if err := f.enc.Encode(map[string]any{"type": "command", "id": id, "protocol": map[string]any{"name": "beehive.daemon", "version": 7}, "command": cmd}); err != nil {
 		f.t.Fatal(err)
@@ -437,6 +441,39 @@ print("PYGOAL" + "SUCCESS")
 	if err := f.dec.Decode(&hello); err != nil {
 		t.Fatal(err)
 	}
+	readTranscript := func(id string) ([]byte, error) {
+		store, err := core.TranscriptsForHome(dir)
+		if err != nil {
+			return nil, err
+		}
+		header, err := store.Header(context.Background(), core.SessionIDFromRef(id))
+		if err != nil {
+			return nil, err
+		}
+		lines, _, err := store.Lines(context.Background(), core.SessionIDFromRef(id), 0)
+		if err != nil {
+			return nil, err
+		}
+		return []byte(strings.Join(append([]string{header}, lines...), "\n") + "\n"), nil
+	}
+	clearJournal := func(path string) error {
+		database, key, err := openJournalDB(dir, path)
+		if err != nil {
+			return err
+		}
+		if _, err := database.Exec(`DELETE FROM journals_recovery WHERE journal = ?`, key); err != nil {
+			return err
+		}
+		_, err = database.Exec(`DELETE FROM journals_snapshots WHERE journal = ?`, key)
+		return err
+	}
+	openMailbox := func(id string) (*core.Mailbox, error) {
+		database, err := db.OpenHome(dir)
+		if err != nil {
+			return nil, err
+		}
+		return core.OpenMailboxDB(database, id)
+	}
 	create := func(name string, parent map[string]any) map[string]any {
 		config := map[string]any{"cwd": dir, "provider": "openai", "model": "text"}
 		command := map[string]any{"type": "create", "name": name, "config": config}
@@ -586,20 +623,11 @@ print("PYGOAL" + "SUCCESS")
 			<-requests
 		}
 		restartAfterPrepared(t, stop, func(*Supervisor) {
-			data, err := os.ReadFile(descriptor.RecoveryJournalPath)
+			database, key, err := openJournalDB(dir, descriptor.RecoveryJournalPath)
 			if err != nil {
 				t.Fatal(err)
 			}
-			var retained []byte
-			for _, line := range bytes.SplitAfter(data, []byte("\n")) {
-				var record struct {
-					Type string `json:"type"`
-				}
-				if json.Unmarshal(bytes.TrimSpace(line), &record) == nil && record.Type != "queue_snapshot" {
-					retained = append(retained, line...)
-				}
-			}
-			if err := os.WriteFile(descriptor.RecoveryJournalPath, retained, 0600); err != nil {
+			if _, err := database.Exec(`DELETE FROM journals_snapshots WHERE journal = ?`, key); err != nil {
 				t.Fatal(err)
 			}
 		})
@@ -641,7 +669,7 @@ print("PYGOAL" + "SUCCESS")
 		if err != nil || !response.Success {
 			t.Fatalf("shutdown response=%+v err=%v", response, err)
 		}
-		mailbox, err := openTestMailbox(path + ".mailbox")
+		mailbox, err := openMailbox(path)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -661,7 +689,7 @@ print("PYGOAL" + "SUCCESS")
 			<-requests
 		}
 		restartAfterPrepared(t, stop, func(*Supervisor) {
-			if err := os.Remove(descriptor.RecoveryJournalPath); err != nil && !os.IsNotExist(err) {
+			if err := clearJournal(descriptor.RecoveryJournalPath); err != nil && !os.IsNotExist(err) {
 				t.Fatal(err)
 			}
 		})
@@ -731,7 +759,7 @@ print("PYGOAL" + "SUCCESS")
 			t.Fatal(err)
 		}
 		restartAfterPrepared(t, stop, func(*Supervisor) {
-			if err := os.Remove(descriptor.RecoveryJournalPath); err != nil && !os.IsNotExist(err) {
+			if err := clearJournal(descriptor.RecoveryJournalPath); err != nil && !os.IsNotExist(err) {
 				t.Fatal(err)
 			}
 			artifact := core.SessionArtifactDirForLog(path)
@@ -757,7 +785,7 @@ print("PYGOAL" + "SUCCESS")
 		if wakes != 1 {
 			t.Fatalf("inbox wake was delivered %d times", wakes)
 		}
-		mailbox, err := openTestMailbox(path + ".mailbox")
+		mailbox, err := openMailbox(path)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -871,6 +899,7 @@ print("PYGOAL" + "SUCCESS")
 		f.t = t
 		session := create("cancel-prompt", nil)
 		active, path := id(session), session["sessionFile"].(string)
+		blockOnce.Store(false)
 		f.command(map[string]any{"type": "prompt", "activeSessionId": active, "message": "BLOCK_PARENT_TURN"})
 		nextRequestWith(t, requests, "BLOCK_PARENT_TURN")
 		worker, err := supervisor.registry.Resolve(active)
@@ -958,94 +987,7 @@ print("PYGOAL" + "SUCCESS")
 			t.Fatalf("follow-up delivery: %s", body)
 		}
 	})
-	run("mailbox-inputs", "legacy inputs import once", func(t *testing.T) {
-		f.t = t
-		session := create("legacy-import", nil)
-		active, path := id(session), session["sessionFile"].(string)
-		worker, err := supervisor.registry.Resolve(active)
-		if err != nil {
-			t.Fatal(err)
-		}
-		descriptor := worker.DescriptorSnapshot()
-		artifactDir := core.SessionArtifactDirForLog(path)
-		if artifactDir == nil {
-			t.Fatal("missing artifact directory")
-		}
-		var oldInbox []byte
-		restartAfterPrepared(t, stop, func(*Supervisor) {
-			if err := os.Remove(path + ".mailbox"); err != nil {
-				t.Fatal(err)
-			}
-			journal, err := OpenWorkerRecoveryJournal(supervisor.options.AgentDir, descriptor.RecoveryJournalPath)
-			if err != nil {
-				t.Fatal(err)
-			}
-			items := queueLaneRecords([]QueuedItem{{Message: "LEGACY_QUEUE_PENDING", Priority: PriorityHuman, Policy: TurnDirect}})
-			if err := journal.RecordQueueSnapshot(active, items, nil, false); err != nil {
-				t.Fatal(err)
-			}
-			if err := journal.Close(); err != nil {
-				t.Fatal(err)
-			}
-			oldInbox = []byte(`{"kind":"message","id":"inbox-1","class":"agent-message","arrivedAtMs":1,"text":"LEGACY_INBOX_BODY","meta":{"id":"legacy-agent-id","priority":"default"}}` + "\n")
-			if err := os.WriteFile(filepath.Join(*artifactDir, core.InboxJournalFile), oldInbox, 0600); err != nil {
-				t.Fatal(err)
-			}
-		})
-		for len(requests) > 0 {
-			<-requests
-		}
-		reopen(path)
-		if nextRequestWith(t, requests, "LEGACY_INBOX_BODY") == "" {
-			t.Fatal("legacy inbox body did not reach model")
-		}
-		after, err := os.ReadFile(filepath.Join(*artifactDir, core.InboxJournalFile))
-		if err != nil {
-			t.Fatal(err)
-		}
-		if !bytes.Equal(after, oldInbox) {
-			t.Fatal("legacy inbox journal was modified after import")
-		}
-		mailbox, err := openTestMailbox(path + ".mailbox")
-		if err != nil {
-			t.Fatal(err)
-		}
-		if !mailbox.LegacyImported("queue-snapshot") || !mailbox.LegacyImported("inbox-journal") {
-			t.Fatal("legacy import did not complete")
-		}
-		if mailbox.Withdrawn("legacy-agent-id") || !mailbox.Has("legacy-agent-id") {
-			t.Fatal("legacy inbox message not imported")
-		}
-		for _, input := range mailbox.Pending() {
-			if input.ID == "legacy-agent-id" || strings.Contains(string(input.Message), "LEGACY_QUEUE_PENDING") {
-				t.Fatalf("legacy input remained pending after delivery: %+v", input)
-			}
-		}
-		if err := mailbox.Close(); err != nil {
-			t.Fatal(err)
-		}
-		restart(t)
-		reopened := reopen(path)
-		f.command(map[string]any{"type": "prompt_and_wait", "activeSessionId": id(reopened), "message": "LEGACY_REOPEN_BARRIER"})
-		store, err := OpenSessionFile(path)
-		if err != nil {
-			t.Fatal(err)
-		}
-		var queueDeliveries int
-		for _, row := range store.Entries {
-			if row.Type == "message" && strings.Contains(string(row.Fields["message"]), "LEGACY_QUEUE_PENDING") {
-				queueDeliveries++
-			}
-		}
-		if queueDeliveries != 1 {
-			t.Fatalf("legacy queue input delivered %d times", queueDeliveries)
-		}
-		after, err = os.ReadFile(filepath.Join(*artifactDir, core.InboxJournalFile))
-		if err != nil || !bytes.Equal(after, oldInbox) {
-			t.Fatalf("legacy inbox journal changed after second reopen: %v", err)
-		}
-	})
-	f.t = t
+
 	run("mailbox-recovery", "workflow continuation survives worker kill", func(t *testing.T) {
 		definition := core.Workflow{Version: 1, Model: "openai/text", Prompt: "WORKFLOW_RECOVERY_CHILD", InputFields: core.Fields{}, OutputFields: core.Fields{"ok": {Kind: core.FieldString, Required: true}}}
 		if err := core.CreateWorkflow(dir, "workflow-recovery", definition); err != nil {
@@ -1073,7 +1015,7 @@ print("PYGOAL" + "SUCCESS")
 				break
 			}
 		}
-		mailbox, err := openTestMailbox(path + ".mailbox")
+		mailbox, err := openMailbox(path)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -1093,7 +1035,7 @@ print("PYGOAL" + "SUCCESS")
 			t.Fatal(err)
 		}
 		restartAfterPrepared(t, stop, func(*Supervisor) {
-			if err := os.Remove(descriptor.RecoveryJournalPath); err != nil && !os.IsNotExist(err) {
+			if err := clearJournal(descriptor.RecoveryJournalPath); err != nil && !os.IsNotExist(err) {
 				t.Fatal(err)
 			}
 		})
@@ -1143,7 +1085,7 @@ print("PYGOAL" + "SUCCESS")
 				break
 			}
 		}
-		mailbox, err := openTestMailbox(path + ".mailbox")
+		mailbox, err := openMailbox(path)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -1167,7 +1109,7 @@ print("PYGOAL" + "SUCCESS")
 			t.Fatal(err)
 		}
 		restartAfterPrepared(t, stop, func(*Supervisor) {
-			if err := os.Remove(descriptor.RecoveryJournalPath); err != nil && !os.IsNotExist(err) {
+			if err := clearJournal(descriptor.RecoveryJournalPath); err != nil && !os.IsNotExist(err) {
 				t.Fatal(err)
 			}
 		})
@@ -1183,39 +1125,24 @@ print("PYGOAL" + "SUCCESS")
 				t.Fatal("goal continuation was not marked delivered")
 			default:
 			}
-			data, err := os.ReadFile(path + ".mailbox")
+			mailbox, err := openMailbox(path)
 			if err != nil {
 				t.Fatal(err)
 			}
-			delivered := false
-			for _, line := range bytes.Split(data, []byte("\n")) {
-				var entry struct {
-					Record struct {
-						Action string   `json:"action"`
-						ID     string   `json:"id"`
-						IDs    []string `json:"ids"`
-						State  string   `json:"state"`
-					} `json:"record"`
+			delivered := mailbox.Has(inputID)
+			for _, input := range mailbox.Pending() {
+				if input.ID == inputID {
+					delivered = false
 				}
-				if json.Unmarshal(line, &entry) != nil {
-					continue
-				}
-				if entry.Record.ID == inputID && (entry.Record.Action == "delivered" || entry.Record.Action == "settled" && entry.Record.State == "delivered") {
-					delivered = true
-				}
-				if entry.Record.Action == "consumed" || entry.Record.Action == "delivered_many" {
-					for _, id := range entry.Record.IDs {
-						if id == inputID {
-							delivered = true
-						}
-					}
-				}
+			}
+			if err := mailbox.Close(); err != nil {
+				t.Fatal(err)
 			}
 			if delivered {
 				break
 			}
 		}
-		mailbox, err = openTestMailbox(path + ".mailbox")
+		mailbox, err = openMailbox(path)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -1281,7 +1208,7 @@ print("PYGOAL" + "SUCCESS")
 				break
 			}
 		}
-		mailbox, err := openTestMailbox(path + ".mailbox")
+		mailbox, err := openMailbox(path)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -1309,7 +1236,7 @@ print("PYGOAL" + "SUCCESS")
 			<-requests
 		}
 		restartAfterPrepared(t, stop, func(*Supervisor) {
-			if err := os.Remove(descriptor.RecoveryJournalPath); err != nil && !os.IsNotExist(err) {
+			if err := clearJournal(descriptor.RecoveryJournalPath); err != nil && !os.IsNotExist(err) {
 				t.Fatal(err)
 			}
 		})
@@ -1392,7 +1319,7 @@ print("PYGOAL" + "SUCCESS")
 				break
 			}
 		}
-		mailbox, err := openTestMailbox(path + ".mailbox")
+		mailbox, err := openMailbox(path)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -1414,7 +1341,7 @@ print("PYGOAL" + "SUCCESS")
 			<-requests
 		}
 		restartAfterPrepared(t, stop, func(*Supervisor) {
-			if err := os.Remove(descriptor.RecoveryJournalPath); err != nil && !os.IsNotExist(err) {
+			if err := clearJournal(descriptor.RecoveryJournalPath); err != nil && !os.IsNotExist(err) {
 				t.Fatal(err)
 			}
 		})
@@ -1497,7 +1424,7 @@ print("PYGOAL" + "SUCCESS")
 				break
 			}
 		}
-		mailbox, err := openTestMailbox(path + ".mailbox")
+		mailbox, err := openMailbox(path)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -1517,7 +1444,7 @@ print("PYGOAL" + "SUCCESS")
 			t.Fatal(err)
 		}
 		restartAfterPrepared(t, stop, func(*Supervisor) {
-			if err := os.Remove(descriptor.RecoveryJournalPath); err != nil && !os.IsNotExist(err) {
+			if err := clearJournal(descriptor.RecoveryJournalPath); err != nil && !os.IsNotExist(err) {
 				t.Fatal(err)
 			}
 		})
@@ -1582,7 +1509,7 @@ print("PYGOAL" + "SUCCESS")
 				break
 			}
 		}
-		mailbox, err := openTestMailbox(path + ".mailbox")
+		mailbox, err := openMailbox(path)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -1603,7 +1530,7 @@ print("PYGOAL" + "SUCCESS")
 			t.Fatal(err)
 		}
 		restartAfterPrepared(t, stop, func(*Supervisor) {
-			if err := os.Remove(descriptor.RecoveryJournalPath); err != nil && !os.IsNotExist(err) {
+			if err := clearJournal(descriptor.RecoveryJournalPath); err != nil && !os.IsNotExist(err) {
 				t.Fatal(err)
 			}
 			artifact := core.SessionArtifactDirForLog(path)
@@ -1619,7 +1546,7 @@ print("PYGOAL" + "SUCCESS")
 		if nextRequestWith(t, requests, "(heartbeat)") == "" {
 			queue := f.command(map[string]any{"type": "get_queue", "activeSessionId": active})
 			state := f.command(map[string]any{"type": "get_state", "activeSessionId": active})
-			raw, _ := os.ReadFile(path)
+			raw, _ := readTranscript(path)
 			mailboxRaw, _ := os.ReadFile(path + ".mailbox")
 			t.Fatalf("heartbeat wake was not delivered after restart; queue=%+v state=%+v transcript=%s mailbox=%s", queue, state, raw, mailboxRaw)
 		}
@@ -1633,7 +1560,7 @@ print("PYGOAL" + "SUCCESS")
 		}
 		restart(t)
 		reopen(path)
-		mailbox, err = openTestMailbox(path + ".mailbox")
+		mailbox, err = openMailbox(path)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -1674,7 +1601,7 @@ print("PYGOAL" + "SUCCESS")
 		active = id(receiver)
 		send(id(sender), active)
 		f.command(map[string]any{"type": "prompt_and_wait", "activeSessionId": active, "message": "LOW_AGENT_BARRIER"})
-		raw, err := os.ReadFile(path)
+		raw, err := readTranscript(path)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -1739,7 +1666,7 @@ print("PYGOAL" + "SUCCESS")
 			t.Fatal(err)
 		}
 		restartAfterPrepared(t, stop, func(*Supervisor) {
-			if err := os.Remove(descriptor.RecoveryJournalPath); err != nil && !os.IsNotExist(err) {
+			if err := clearJournal(descriptor.RecoveryJournalPath); err != nil && !os.IsNotExist(err) {
 				t.Fatal(err)
 			}
 			artifact := core.SessionArtifactDirForLog(path)
@@ -1824,7 +1751,7 @@ print("PYGOAL" + "SUCCESS")
 		active = id(receiver)
 		send(id(sender), active)
 		f.command(map[string]any{"type": "prompt_and_wait", "activeSessionId": active, "message": "AGENT_RETRY_BARRIER"})
-		transcript, err := os.ReadFile(receiverPath)
+		transcript, err := readTranscript(receiverPath)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -1854,7 +1781,7 @@ print("PYGOAL" + "SUCCESS")
 			t.Fatal("agent message did not reach the model")
 		}
 		f.command(map[string]any{"type": "prompt_and_wait", "activeSessionId": active, "message": "AGENT_RESTART_READY"})
-		raw, err := os.ReadFile(path)
+		raw, err := readTranscript(path)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -1891,7 +1818,7 @@ print("PYGOAL" + "SUCCESS")
 			t.Fatalf("prompt was not queued before replacement: %s (%v)", queueJSON, err)
 		}
 		f.command(map[string]any{"type": "new_session", "activeSessionId": active})
-		oldMailbox, err := openTestMailbox(oldPath + ".mailbox")
+		oldMailbox, err := openMailbox(oldPath)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -1908,9 +1835,13 @@ print("PYGOAL" + "SUCCESS")
 		}
 		f.command(map[string]any{"type": "release_session_input_pause", "activeSessionId": active, "pauseId": pause["data"].(map[string]any)["pauseId"]})
 		f.command(map[string]any{"type": "prompt_and_wait", "activeSessionId": active, "message": "MAILBOX_SWITCH_MARKER"})
-		data, err := os.ReadFile(newPath + ".mailbox")
-		if err != nil || !strings.Contains(string(data), "MAILBOX_SWITCH_MARKER") {
-			t.Fatalf("new session mailbox missing input: %s, %v", data, err)
+		transcripts, err := core.TranscriptsForHome(dir)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var count int
+		if err := transcripts.Database().QueryRow(`SELECT count(*) FROM mailbox_events WHERE session_id = ? AND payload LIKE ?`, newPath, "%MAILBOX_SWITCH_MARKER%").Scan(&count); err != nil || count == 0 {
+			t.Fatalf("new session mailbox missing input: count=%d err=%v", count, err)
 		}
 	})
 	f.t = t
@@ -1920,35 +1851,22 @@ print("PYGOAL" + "SUCCESS")
 		active := id(session)
 		f.command(map[string]any{"type": "prompt_and_wait", "activeSessionId": active, "message": "MAILBOX_TRANSCRIPT_MARKER", "admissionId": "mailbox-transcript-id"})
 		path := session["sessionFile"].(string)
-		mailboxPath := path + ".mailbox"
-		data, err := os.ReadFile(mailboxPath)
+		database, err := db.OpenHome(dir)
 		if err != nil {
 			t.Fatal(err)
 		}
-		end := len(data) - 1
-		if end < 0 || data[end] != '\n' {
-			t.Fatal("mailbox record incomplete")
+		var seq int64
+		var payload string
+		if err := database.QueryRow(`SELECT seq, payload FROM mailbox_events WHERE session_id = ? ORDER BY seq DESC LIMIT 1`, path).Scan(&seq, &payload); err != nil {
+			t.Fatal(err)
 		}
-		start := strings.LastIndexByte(string(data[:end]), '\n') + 1
 		var last struct {
-			Record struct {
-				Action string `json:"action"`
-			} `json:"record"`
+			Action string `json:"action"`
 		}
-		if err := json.Unmarshal(data[start:end], &last); err != nil || last.Record.Action != "consumed" {
-			t.Fatalf("last record is not delivery: %s (%v)", data[start:end], err)
+		if err := json.Unmarshal([]byte(payload), &last); err != nil || last.Action != "consumed" {
+			t.Fatalf("last record is not delivery: %s (%v)", payload, err)
 		}
-		file, err := os.OpenFile(mailboxPath, os.O_WRONLY, 0)
-		if err != nil {
-			t.Fatal(err)
-		}
-		if err := file.Truncate(int64(start)); err != nil {
-			t.Fatal(err)
-		}
-		if err := file.Sync(); err != nil {
-			t.Fatal(err)
-		}
-		if err := file.Close(); err != nil {
+		if _, err := database.Exec(`DELETE FROM mailbox_events WHERE session_id = ? AND seq = ?`, path, seq); err != nil {
 			t.Fatal(err)
 		}
 		worker, err := supervisor.registry.Resolve(active)
@@ -2400,7 +2318,7 @@ print("PYGOAL" + "SUCCESS")
 		if !ok || newPath == oldPath {
 			t.Fatalf("replacement session path: %v", state["sessionFile"])
 		}
-		data, err := os.ReadFile(newPath)
+		data, err := readTranscript(newPath)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -2694,7 +2612,7 @@ print("PYGOAL" + "SUCCESS")
 		case <-time.After(20 * time.Second):
 			t.Fatal("parent receipt was not observed at proxy")
 		}
-		mailbox, err := openTestMailbox(parentPath + ".mailbox")
+		mailbox, err := openMailbox(parentPath)
 		if err != nil {
 			t.Fatal(err)
 		}
