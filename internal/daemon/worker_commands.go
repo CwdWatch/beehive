@@ -246,24 +246,6 @@ func RouteWorkerCommand(command string) (WorkerCommandHandler, bool) {
 	return handler, ok
 }
 
-// clearedAgentMessageBounceText explains that a queued delivery was removed.
-func clearedAgentMessageBounceText(receiver, message string) string {
-	const opening = "Your agent message was cleared from "
-	const ending = "'s queue before delivery: "
-	receiverBudget := defaultAgentMessageMaxChars - len([]rune(opening)) - len([]rune(ending))
-	receiverRunes := []rune(receiver)
-	if len(receiverRunes) > receiverBudget {
-		receiverRunes = receiverRunes[:receiverBudget]
-	}
-	prefix := opening + string(receiverRunes) + ending
-	budget := defaultAgentMessageMaxChars - len([]rune(prefix))
-	body := []rune(message)
-	if len(body) > budget {
-		body = body[:budget]
-	}
-	return prefix + string(body)
-}
-
 // transcriptPage decodes the optional display-transcript page of a command payload.
 func transcriptPage(payload json.RawMessage) *TranscriptPage {
 	var envelope struct {

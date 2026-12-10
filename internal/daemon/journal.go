@@ -259,13 +259,6 @@ func cloneQueueItems(items []WorkerQueueItemRecord) []WorkerQueueItemRecord {
 	return out
 }
 
-func sameString(a, b *string) bool {
-	if a == nil || b == nil {
-		return a == b
-	}
-	return *a == *b
-}
-
 const queueSnapshotRecordType = "queue_snapshot"
 const queueSnapshotVersion = 2
 

@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"reflect"
 	"runtime"
+	"strings"
 	"testing"
 	"testing/synctest"
 	"time"
@@ -719,7 +720,12 @@ func TestClearQueueBouncesAgentMessageAndUpdatesActions(t *testing.T) {
 	worker := NewWorker(WorkerConfig{ActiveSessionID: "receiver", SupervisorSocketPath: socket}, nil)
 	setCreatedForTest(worker)
 	events := worker.Events.Subscribe()
-	delivery := worker.HandleWorkerDeliverMessage(json.RawMessage(`{"message":"hello","sender":{"activeSessionId":"sender"}}`))
+	body := strings.Repeat("文", defaultAgentMessageMaxChars)
+	payload, err := json.Marshal(map[string]any{"message": body, "sender": map[string]any{"activeSessionId": "sender"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	delivery := worker.HandleWorkerDeliverMessage(payload)
 	if !delivery.Success {
 		t.Fatalf("delivery: %+v", delivery)
 	}
@@ -733,7 +739,8 @@ func TestClearQueueBouncesAgentMessageAndUpdatesActions(t *testing.T) {
 	}
 	select {
 	case command := <-commands:
-		want := map[string]any{"type": "send_message", "targetActiveSessionId": "sender", "message": "Your agent message was cleared from receiver's queue before delivery: hello", "fromActiveSessionId": "receiver", "agentOrigin": true}
+		prefix := "Your agent message was cleared from receiver's queue before delivery: "
+		want := map[string]any{"type": "send_message", "targetActiveSessionId": "sender", "message": prefix + strings.Repeat("文", defaultAgentMessageMaxChars-len([]rune(prefix))), "fromActiveSessionId": "receiver", "agentOrigin": true}
 		if !reflect.DeepEqual(command, want) {
 			t.Fatalf("bounce = %#v, want %#v", command, want)
 		}

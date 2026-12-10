@@ -5,10 +5,8 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
-	"strings"
 	"testing"
 	"time"
-	"unicode/utf8"
 
 	"github.com/csmoke66/beehive/internal/agent"
 	"github.com/csmoke66/beehive/internal/core"
@@ -234,12 +232,6 @@ func TestWorkerCommandRouting(t *testing.T) {
 	}
 }
 
-func TestClearedAgentMessageBounceHonorsRuneLimit(t *testing.T) {
-	got := clearedAgentMessageBounceText(strings.Repeat("界", 20000), strings.Repeat("文", 20000))
-	if utf8.RuneCountInString(got) != defaultAgentMessageMaxChars || !strings.HasPrefix(got, "Your agent message was cleared from ") {
-		t.Fatalf("invalid bounded notice (%d runes)", utf8.RuneCountInString(got))
-	}
-}
 func TestTranscriptPageReadsHistory(t *testing.T) {
 	cases := []struct {
 		name string

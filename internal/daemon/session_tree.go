@@ -340,8 +340,6 @@ func EntryJSON(entry SessionStoreEntry) json.RawMessage {
 	return data
 }
 
-func newBranchedSessionID() string { return newSessionID() }
-
 // CreateBranchedFile writes a fork containing the root-to-leaf path and carried labels.
 func (s *SessionFile) CreateBranchedFile(leafID, sessionDir string) (*SessionFile, error) {
 	path, ok := s.branchPath(leafID)
