@@ -101,7 +101,7 @@ func runE2EWorkers(t *testing.T, group string) {
 	requests := make(chan string, 32)
 	stopProvider := make(chan struct{})
 	var spawnOnce, blockOnce, goalOnce, slashBusyOnce, goalAPIOnce, deleteOnce, nestedOnce, nestedChildOnce, siblingSetupOnce, siblingSendOnce, siblingPromptOnce, siblingAliasOnce atomic.Bool
-	var goalMailboxSetupOnce, goalMailboxBlockOnce, legacyInboxReadOnce, shutdownBlockOnce, unreadReadOnce, directKernelOnce, correlatedReadOnce atomic.Bool
+	var goalMailboxSetupOnce, goalMailboxBlockOnce, legacyInboxReadOnce, shutdownBlockOnce, unreadReadOnce, directKernelOnce, correlatedReadOnce, markerReadOnce atomic.Bool
 	var directKernelFIFO atomic.Value
 	shutdownBlocked := make(chan struct{}, 1)
 	goalMailboxBlocked := make(chan struct{}, 1)
@@ -192,6 +192,12 @@ func runE2EWorkers(t *testing.T, group string) {
 		if strings.Contains(string(body), "SHUTDOWN_MAILBOX_BLOCK") && shutdownBlockOnce.CompareAndSwap(false, true) {
 			shutdownBlocked <- struct{}{}
 			<-r.Context().Done()
+			return
+		}
+		if strings.Contains(string(body), "CHILD_MARKER_READ") && markerReadOnce.CompareAndSwap(false, true) {
+			args, _ := json.Marshal(map[string]any{"code": `print(await rlm.inbox.read())`})
+			event, _ := json.Marshal(map[string]any{"id": "fixture", "choices": []any{map[string]any{"index": 0, "delta": map[string]any{"tool_calls": []any{map[string]any{"index": 0, "id": "marker_read", "type": "function", "function": map[string]any{"name": "python_repl", "arguments": string(args)}}}}, "finish_reason": "tool_calls"}}})
+			fmt.Fprintf(w, "data: %s\n\ndata: [DONE]\n\n", event)
 			return
 		}
 		if strings.Contains(string(body), "TWO_CALL_INBOX_READ") && correlatedReadOnce.CompareAndSwap(false, true) {
@@ -1999,19 +2005,27 @@ print("PYGOAL" + "SUCCESS")
 				break
 			}
 		}
-		f.command(map[string]any{"type": "prompt_and_wait", "activeSessionId": id(parent), "message": "CHILD_MARKER_BARRIER"})
+		f.command(map[string]any{"type": "prompt_and_wait", "activeSessionId": id(parent), "message": "CHILD_MARKER_READ"})
 		store, err := OpenSessionFile(parentPath)
 		if err != nil {
 			t.Fatal(err)
 		}
 		count := 0
 		for _, row := range store.Entries {
-			if row.Type == "custom_message" && strings.Contains(string(row.Fields["content"]), "Automatic child turn-end notice") {
-				count++
+			if row.Type != "message" {
+				continue
+			}
+			var message struct {
+				Role       string          `json:"role"`
+				ToolCallID string          `json:"toolCallId"`
+				Content    json.RawMessage `json:"content"`
+			}
+			if json.Unmarshal(row.Fields["message"], &message) == nil && message.Role == "toolResult" && message.ToolCallID == "marker_read" {
+				count += strings.Count(string(message.Content), "Automatic child turn-end notice")
 			}
 		}
 		if count != 1 {
-			t.Fatalf("parent received child notice %d times", count)
+			t.Fatalf("parent read child notice %d times", count)
 		}
 	})
 	f.t = t
