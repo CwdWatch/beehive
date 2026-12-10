@@ -143,12 +143,12 @@ func TestCycleScopedModelDoesNotPersistItsPinnedThinkingSeparately(t *testing.T)
 	defer engine.Close()
 	worker := NewWorker(WorkerConfig{AgentDir: dir}, engine)
 	worker.Core.CWD = dir
-	setCreatedForTest(worker)
 	worker.Core.Store = NewSessionFile(dir, nil, 0)
 	worker.Core.ScopedModels = []json.RawMessage{
 		json.RawMessage(`{"model":{"provider":"openai","id":"first"}}`),
 		json.RawMessage(`{"model":{"provider":"openai","id":"next"},"thinkingLevel":"high"}`),
 	}
+	setCreatedForTest(worker)
 	response := worker.HandleCycleModel(json.RawMessage(`{}`))
 	if !response.Success {
 		t.Fatal(responseError(response))
