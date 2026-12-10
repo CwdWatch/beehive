@@ -30,19 +30,25 @@ func (w *Worker) checkpointTurnBoundary(turn *WorkerTurnInFlight, operation stri
 	if err != nil {
 		return err
 	}
-	w.lockCore()
-	defer w.unlockCore()
-	sessionID := ""
-	var sessionFile *string
-	if w.Core.Store != nil {
-		sessionID = w.Core.Store.Header.ID
-		sessionFile = &w.Core.Store.Path
-	}
-	busy := w.Core.Busy || len(w.Core.steeringItems()) != 0 || len(w.Core.followUpItems()) != 0
-	return journal.RecordTurn(w.Core.ActiveSessionID, sessionID, sessionFile, turn, busy, operation)
+	loop, release := w.acquireSessionLoop()
+	defer release()
+	return loop.Do(context.Background(), func(session *SessionCore) error {
+		if session == nil {
+			return nil
+		}
+		sessionID := ""
+		var sessionFile *string
+		if session.Store != nil {
+			sessionID = session.Store.Header.ID
+			path := session.Store.Path
+			sessionFile = &path
+		}
+		busy := session.Busy || len(session.steeringItems()) != 0 || len(session.followUpItems()) != 0
+		return journal.RecordTurn(session.ActiveSessionID, sessionID, sessionFile, turn, busy, operation)
+	})
 }
 
-// checkpointQueueRecovery records suspension and the busy verdict from the same core-lock read.
+// checkpointQueueRecovery records suspension and the busy verdict in the session loop.
 func (w *Worker) checkpointQueueRecovery(checkpoint QueueCheckpoint) error {
 	w.recoveryMu.Lock()
 	defer w.recoveryMu.Unlock()
@@ -50,24 +56,22 @@ func (w *Worker) checkpointQueueRecovery(checkpoint QueueCheckpoint) error {
 	if journal == nil {
 		return nil
 	}
-	w.lockCore()
-	core := w.Core
-	if core == nil {
-		w.unlockCore()
-		return nil
-	}
-	busy := checkpoint.Admitted || core.Busy || len(core.steeringItems()) != 0 || len(core.followUpItems()) != 0
-	activeID := core.ActiveSessionID
-	sessionID := ""
-	var sessionFile *string
-	if core.Store != nil {
-		sessionID = core.Store.Header.ID
-		path := core.Store.Path
-		sessionFile = &path
-	}
-	suspended := core.QueuedInputSuspended
-	w.unlockCore()
-	return journal.RecordQueueState(activeID, sessionID, sessionFile, busy, checkpoint.Operation, suspended)
+	loop, release := w.acquireSessionLoop()
+	defer release()
+	return loop.Do(context.Background(), func(session *SessionCore) error {
+		if session == nil {
+			return nil
+		}
+		busy := checkpoint.Admitted || session.Busy || len(session.steeringItems()) != 0 || len(session.followUpItems()) != 0
+		sessionID := ""
+		var sessionFile *string
+		if session.Store != nil {
+			sessionID = session.Store.Header.ID
+			path := session.Store.Path
+			sessionFile = &path
+		}
+		return journal.RecordQueueState(session.ActiveSessionID, sessionID, sessionFile, busy, checkpoint.Operation, session.QueuedInputSuspended)
+	})
 }
 
 // clearWithdrawnProgressNoteLocked removes a note only after its reported queue is empty.
