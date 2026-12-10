@@ -18,7 +18,6 @@ type SessionCore struct {
 	queues                                                                              sessionQueues
 	queueRevision                                                                       uint64
 	Busy, Created                                                                       bool
-	AttachedClientIDs                                                                   []string
 	AbortRequested, TurnCancelled, TurnCompleted, SuppressAbortedRow, ShutdownRequested bool
 	Compacting                                                                          bool
 	RunningToolCalls                                                                    map[string]struct{}

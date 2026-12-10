@@ -53,7 +53,6 @@ func TestWorkerStateFacade(t *testing.T) {
 
 func TestWorkerConnectionLifecycleAndRegistration(t *testing.T) {
 	w := NewWorker(WorkerConfig{ActiveSessionID: "active"}, nil)
-	w.Core.AttachedClientIDs = []string{"shared", "only-a"}
 	sinkA := NewConnectionSink(1)
 	sinkB := NewConnectionSink(1)
 	if !w.RegisterConnection("a", sinkA) || !w.RegisterConnection("b", sinkB) {
@@ -63,8 +62,8 @@ func TestWorkerConnectionLifecycleAndRegistration(t *testing.T) {
 		t.Fatal("client attachment registration rejected")
 	}
 	w.ReleaseConnection("a")
-	if len(w.Core.AttachedClientIDs) != 1 || w.Core.AttachedClientIDs[0] != "shared" {
-		t.Fatalf("shared attachment released too early: %v", w.Core.AttachedClientIDs)
+	if len(w.attachedClients) != 1 || w.attachedClients[0] != "shared" {
+		t.Fatalf("shared attachment released too early: %v", w.attachedClients)
 	}
 	sinkA.mu.Lock()
 	closed := sinkA.closed
@@ -76,8 +75,8 @@ func TestWorkerConnectionLifecycleAndRegistration(t *testing.T) {
 		t.Fatal("released token was reused")
 	}
 	w.ReleaseConnection("b")
-	if len(w.Core.AttachedClientIDs) != 0 {
-		t.Fatalf("attachments remain after final release: %v", w.Core.AttachedClientIDs)
+	if len(w.attachedClients) != 0 {
+		t.Fatalf("attachments remain after final release: %v", w.attachedClients)
 	}
 	h := &RegistrationHandle{signals: make(chan struct{}, 1), retired: make(chan struct{})}
 	w.SetRegistration(h)

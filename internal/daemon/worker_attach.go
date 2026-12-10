@@ -121,11 +121,12 @@ func (w *Worker) HandleAttach(payload json.RawMessage) DaemonResponse {
 	if token := attachString(request.ConnectionToken); token != nil {
 		w.RetainSessionClients(*token, []string{clientID})
 	} else {
-		w.lockCore()
-		if w.Core != nil && !containsString(w.Core.AttachedClientIDs, clientID) {
-			w.Core.AttachedClientIDs = append(w.Core.AttachedClientIDs, clientID)
+		w.clientMu.Lock()
+		if !containsString(w.attachedClients, clientID) {
+			w.attachedClients = append(w.attachedClients, clientID)
 		}
-		w.unlockCore()
+		w.attachedCount.Store(int64(len(w.attachedClients)))
+		w.clientMu.Unlock()
 	}
 	captured := w.attachInputsCapture(clientCaps)
 	core := captured.core
@@ -256,20 +257,19 @@ func (w *Worker) HandleDetach(payload json.RawMessage) DaemonResponse {
 	if token := attachString(request.ConnectionToken); token != nil {
 		w.ReleaseSessionClients(*token)
 	}
-	w.lockCore()
-	if w.Core != nil {
-		stillHeld := false
-		for _, ids := range w.attachments {
-			if containsString(ids, clientID) {
-				stillHeld = true
-				break
-			}
-		}
-		if !stillHeld {
-			w.Core.AttachedClientIDs = removeString(w.Core.AttachedClientIDs, clientID)
+	w.clientMu.Lock()
+	stillHeld := false
+	for _, ids := range w.attachments {
+		if containsString(ids, clientID) {
+			stillHeld = true
+			break
 		}
 	}
-	w.unlockCore()
+	if !stillHeld {
+		w.attachedClients = removeString(w.attachedClients, clientID)
+	}
+	w.attachedCount.Store(int64(len(w.attachedClients)))
+	w.clientMu.Unlock()
 	select {
 	case w.Work <- struct{}{}:
 	default:
@@ -508,8 +508,8 @@ func snapshotSummaryCore(core *SessionCore) summaryCoreFacts {
 	return summaryCoreFacts{
 		activeSessionID: core.ActiveSessionID, cwd: core.CWD, runtimeKind: core.RuntimeKind,
 		busy: core.Busy, compacting: core.Compacting, runningTools: len(core.RunningToolCalls) > 0, storePresent: core.Store != nil,
-		queuedCount: len(core.steeringItems()) + len(core.followUpItems()), attachedClients: len(core.AttachedClientIDs),
-		rlmDepth: core.RLMDepth, toolUseCount: core.ToolUseCount,
+		queuedCount: len(core.steeringItems()) + len(core.followUpItems()),
+		rlmDepth:    core.RLMDepth, toolUseCount: core.ToolUseCount,
 		parentActiveSessionID: cloneString(core.ParentActiveSessionID), parentSessionID: cloneString(core.ParentSessionID), rlmChildID: cloneString(core.RLMChildID),
 		compactionActiveMS: core.CompactionActiveMS, compactionActiveSince: core.CompactionActiveSince, compactionEpoch: cloneString(core.CompactionEpoch),
 	}
@@ -522,6 +522,7 @@ func attachSessionSummaryWithInputs(w *Worker, core SessionCore, inputs summaryI
 }
 
 func attachSessionSummaryFromFacts(w *Worker, facts summaryCoreFacts, inputs summaryInputSnapshot) SessionSummary {
+	facts.attachedClients = int(w.attachedCount.Load())
 	count := 0
 	sessionID := ""
 	var sessionFile, sessionName *string

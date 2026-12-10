@@ -193,9 +193,7 @@ func TestWorkerDisconnectReleasesAttachmentAndWakesRunner(t *testing.T) {
 	if err := <-done; err != nil {
 		t.Fatal(err)
 	}
-	worker.lockCore()
-	attached := len(worker.Core.AttachedClientIDs)
-	worker.unlockCore()
+	attached := worker.attachedCount.Load()
 	if attached != 0 {
 		t.Fatalf("disconnect left %d attached clients", attached)
 	}
