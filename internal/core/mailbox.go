@@ -30,6 +30,7 @@ type Input struct {
 type mailboxRecord struct {
 	Action string   `json:"action"`
 	Input  *Input   `json:"input,omitempty"`
+	Inputs []Input  `json:"inputs,omitempty"`
 	ID     string   `json:"id,omitempty"`
 	State  string   `json:"state,omitempty"`
 	IDs    []string `json:"ids,omitempty"`
@@ -135,6 +136,22 @@ func (m *Mailbox) apply(r mailboxRecord) error {
 		m.seen[r.Input.ID] = "accepted"
 		m.pending[r.Input.ID] = *r.Input
 		m.order = append(m.order, r.Input.ID)
+	case "accepted_batch":
+		if len(r.Inputs) == 0 {
+			return errors.New("empty accepted batch")
+		}
+		ids := make(map[string]bool, len(r.Inputs))
+		for _, input := range r.Inputs {
+			if input.ID == "" || m.seen[input.ID] != "" || ids[input.ID] {
+				return errors.New("invalid or duplicate batch id")
+			}
+			ids[input.ID] = true
+		}
+		for _, input := range r.Inputs {
+			m.seen[input.ID] = "accepted"
+			m.pending[input.ID] = input
+			m.order = append(m.order, input.ID)
+		}
 	case "replaced":
 		if r.Input == nil || r.Input.ID == "" || m.seen[r.Input.ID] != "" {
 			return errors.New("invalid replacement id")
@@ -309,6 +326,40 @@ func (m *Mailbox) Accept(item *Input) error {
 	copyItem.Message = append(json.RawMessage(nil), item.Message...)
 	copyItem.Images = append(json.RawMessage(nil), item.Images...)
 	return m.append(mailboxRecord{Action: "accepted", Input: &copyItem})
+}
+
+// AcceptBatch assigns missing IDs and durably accepts all new inputs in one record.
+// Retrying previously accepted IDs is a no-op.
+func (m *Mailbox) AcceptBatch(items []*Input) error {
+	if m.failed != nil {
+		return fmt.Errorf("mailbox requires reopening: %w", m.failed)
+	}
+	inputs := make([]Input, 0, len(items))
+	ids := make(map[string]bool, len(items))
+	for _, item := range items {
+		if item == nil {
+			return errors.New("nil input")
+		}
+		if item.ID == "" {
+			var b [16]byte
+			if _, err := rand.Read(b[:]); err != nil {
+				return err
+			}
+			item.ID = hex.EncodeToString(b[:])
+		}
+		if m.seen[item.ID] != "" || ids[item.ID] {
+			continue
+		}
+		ids[item.ID] = true
+		copyItem := *item
+		copyItem.Message = append(json.RawMessage(nil), item.Message...)
+		copyItem.Images = append(json.RawMessage(nil), item.Images...)
+		inputs = append(inputs, copyItem)
+	}
+	if len(inputs) == 0 {
+		return nil
+	}
+	return m.append(mailboxRecord{Action: "accepted_batch", Inputs: inputs})
 }
 
 // RestoreLegacyUnread recovers a legacy unread inbox body after its old wake was delivered.

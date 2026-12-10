@@ -1,12 +1,71 @@
 package core
 
 import (
+	"bytes"
 	"errors"
 	"os"
 	"path/filepath"
 	"reflect"
 	"testing"
 )
+
+func TestMailboxBatchAdmissionIsAtomicAndIdempotent(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "mailbox")
+	mailbox, err := OpenMailbox(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	items := []*Input{{ID: "one", Kind: "queue", Text: "one"}, {ID: "two", Kind: "queue", Text: "two"}}
+	mailbox.write = func(file *os.File, data []byte) (int, error) {
+		if bytes.Contains(data, []byte("two")) {
+			return file.Write(data[:len(data)/2])
+		}
+		return file.Write(data)
+	}
+	if err := mailbox.AcceptBatch(items); err == nil {
+		t.Fatal("partial batch append succeeded")
+	}
+	if len(mailbox.Pending()) != 0 {
+		t.Fatal("partial batch became visible")
+	}
+	if err := mailbox.Close(); err != nil {
+		t.Fatal(err)
+	}
+	mailbox, err = OpenMailbox(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer mailbox.Close()
+	if len(mailbox.Pending()) != 0 {
+		t.Fatal("partial batch survived replay")
+	}
+	writes, syncs := 0, 0
+	mailbox.write = func(file *os.File, data []byte) (int, error) { writes++; return file.Write(data) }
+	mailbox.syncFile = func(file *os.File) error { syncs++; return file.Sync() }
+	if err := mailbox.AcceptBatch(items); err != nil {
+		t.Fatal(err)
+	}
+	if err := mailbox.AcceptBatch([]*Input{items[0], items[0], items[1]}); err != nil {
+		t.Fatal(err)
+	}
+	if writes != 1 || syncs != 1 {
+		t.Fatalf("writes=%d syncs=%d", writes, syncs)
+	}
+	if got := mailbox.Pending(); !reflect.DeepEqual(got, []Input{*items[0], *items[1]}) {
+		t.Fatalf("pending = %+v", got)
+	}
+	if err := mailbox.Close(); err != nil {
+		t.Fatal(err)
+	}
+	mailbox, err = OpenMailbox(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer mailbox.Close()
+	if got := mailbox.Pending(); !reflect.DeepEqual(got, []Input{*items[0], *items[1]}) {
+		t.Fatalf("replayed = %+v", got)
+	}
+}
 
 func TestLegacyUnreadRestoresPreviouslyDeliveredInboxAfterCompaction(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "mailbox")
