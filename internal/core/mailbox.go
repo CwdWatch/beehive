@@ -46,6 +46,7 @@ type Mailbox struct {
 	seen      map[string]string
 	imports   map[string]bool
 	notified  map[string]bool
+	closed    bool
 }
 
 // OpenMailboxDB opens a mailbox and recovers its pending inputs from the database.
@@ -218,6 +219,9 @@ func (m *Mailbox) apply(r mailboxRecord) error {
 }
 
 func (m *Mailbox) append(r mailboxRecord) error {
+	if m.closed {
+		return errors.New("mailbox is closed")
+	}
 	if err := appendMailboxRecord(m.db, m.sessionID, r); err != nil {
 		return err
 	}
@@ -294,6 +298,9 @@ func (m *Mailbox) RestoreLegacyUnread(input Input) error {
 
 // RestoreLegacyUnreadMany restores unread inputs and records their import marker atomically.
 func (m *Mailbox) RestoreLegacyUnreadMany(inputs []Input, marker string) error {
+	if m.closed {
+		return errors.New("mailbox is closed")
+	}
 	if marker == "" {
 		return errors.New("empty legacy source")
 	}
@@ -521,4 +528,4 @@ func (m *Mailbox) Recover(transcriptHasID func(string) bool) error {
 func (m *Mailbox) Compact() error { return nil }
 
 // Close releases the mailbox. The database handle is shared by the process.
-func (m *Mailbox) Close() error { return nil }
+func (m *Mailbox) Close() error { m.closed = true; return nil }
