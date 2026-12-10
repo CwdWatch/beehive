@@ -199,7 +199,7 @@ func (e *AgentSessionEngine) childPolicyIdentity() ParentIdentity {
 	cwd := e.CWD()
 	identity := e.children.Identity()
 	identity.RLMDepth = e.rlmDepth.Load()
-	identity.RLMMaxDepth = e.rlmMaxDepth.Load()
+	identity.RLMMaxDepth = e.rlmMaxDepthValue()
 	identity.Model = model
 	identity.CWD = &cwd
 	identity.SessionFile = e.SessionFile()

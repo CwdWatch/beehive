@@ -1234,10 +1234,7 @@ func (e *AgentSessionEngine) ConfigureRLMIdentity(identity RlmSessionIdentity) e
 	}
 	maxDepth, source := core.ResolveRlmMaxDepth(identity.SessionFile, identity.RLMMaxDepth, e.CWD(), e.config.AgentDir)
 	runtimeDepth := uint32(min(maxDepth, uint64(^uint32(0))))
-	e.stateMu.Lock()
-	e.rlmMaxDepth.Store(runtimeDepth)
-	e.rlmMaxDepthSource = source
-	e.stateMu.Unlock()
+	e.rlmMaxDepth.Store(&engineRLMMaxDepth{value: runtimeDepth, source: source})
 	if identity.SessionFile != nil {
 		e.SetSessionFile(identity.SessionFile)
 	}
@@ -1271,11 +1268,24 @@ func (e *AgentSessionEngine) ConfigureRLMIdentity(identity RlmSessionIdentity) e
 	return nil
 }
 
+type engineRLMMaxDepth struct {
+	value  uint32
+	source string
+}
+
+func (e *AgentSessionEngine) rlmMaxDepthValue() uint32 {
+	if depth := e.rlmMaxDepth.Load(); depth != nil {
+		return depth.value
+	}
+	return 0
+}
+
 // RLMMaxDepthStatus exposes the effective recursion budget and its source.
 func (e *AgentSessionEngine) RLMMaxDepthStatus() map[string]any {
-	e.stateMu.Lock()
-	defer e.stateMu.Unlock()
-	return map[string]any{"maxDepth": e.rlmMaxDepth.Load(), "source": e.rlmMaxDepthSource}
+	if depth := e.rlmMaxDepth.Load(); depth != nil {
+		return map[string]any{"maxDepth": depth.value, "source": depth.source}
+	}
+	return map[string]any{"maxDepth": uint32(0), "source": ""}
 }
 
 // SetRLMMaxDepth updates the live limit, persists session state, and optionally saves a global default.
@@ -1284,10 +1294,7 @@ func (e *AgentSessionEngine) SetRLMMaxDepth(maxDepth uint64, global bool) *strin
 	if maxDepth <= uint64(runtimeDepth) {
 		runtimeDepth = uint32(maxDepth)
 	}
-	e.stateMu.Lock()
-	e.rlmMaxDepth.Store(runtimeDepth)
-	e.rlmMaxDepthSource = "chat"
-	e.stateMu.Unlock()
+	e.rlmMaxDepth.Store(&engineRLMMaxDepth{value: runtimeDepth, source: "chat"})
 	e.PersistMaxDepthState(maxDepth)
 	if global {
 		return e.WriteGlobalRLMMaxDepth(maxDepth)

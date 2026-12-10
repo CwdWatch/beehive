@@ -425,7 +425,7 @@ func (e *AgentSessionEngine) BuildWiring() SessionBuildWiring {
 		script = &value
 	}
 	callbacks := e.workerCallbacks
-	wiring := SessionBuildWiring{CompactionSummarySink: e.compactionSummarySink, RLMUsageStore: e.rlmUsageStore, ProgressNoteEmit: e.progressNoteEmit, RLMProgressNoteEmit: e.rlmProgressNoteEmit, RLMDepth: e.rlmDepth.Load(), RLMMaxDepth: e.rlmMaxDepth.Load(), FactoryChild: e.factoryChild.Load(), ChildScript: script, SemanticEdges: semantic}
+	wiring := SessionBuildWiring{CompactionSummarySink: e.compactionSummarySink, RLMUsageStore: e.rlmUsageStore, ProgressNoteEmit: e.progressNoteEmit, RLMProgressNoteEmit: e.rlmProgressNoteEmit, RLMDepth: e.rlmDepth.Load(), RLMMaxDepth: e.rlmMaxDepthValue(), FactoryChild: e.factoryChild.Load(), ChildScript: script, SemanticEdges: semantic}
 	e.wiringMu.RUnlock()
 	wiring.Resources, wiring.StartupScope = e.CreateResources(), e.StartupScope()
 	wiring.HostRequestHandlers = e.extraHostHandlers(callbacks)

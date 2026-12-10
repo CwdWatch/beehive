@@ -108,9 +108,8 @@ type AgentSessionEngine struct {
 	childStateChanged       chan struct{}
 	manualCompactionAbort   *autoCompactionAbortController
 	rlmDepth                atomic.Uint32
-	rlmMaxDepth             atomic.Uint32
+	rlmMaxDepth             atomic.Pointer[engineRLMMaxDepth]
 	goalChildBusyRetry      atomic.Bool
-	rlmMaxDepthSource       string
 	factoryChild            atomic.Bool
 	childTurnReplied        atomic.Bool
 	semanticIdentity        *core.SemanticEdgeIdentity
@@ -163,8 +162,7 @@ func NewAgentSessionEngine(config AgentEngineConfig) (*AgentSessionEngine, error
 	engine.autonomousState = core.CreateAutonomousRuntimeState(nil, nil)
 	engine.autonomousDriverDefault.Store(true)
 	engine.autoCompactionEnabled.Store(true)
-	engine.rlmMaxDepth.Store(uint32(DefaultRLMMaxDepth))
-	engine.rlmMaxDepthSource = "default"
+	engine.rlmMaxDepth.Store(&engineRLMMaxDepth{value: uint32(DefaultRLMMaxDepth), source: "default"})
 	engine.sessionFile = config.SessionFile
 	socketPath := ""
 	if config.SupervisorLink != nil {

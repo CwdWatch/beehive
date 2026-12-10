@@ -7,9 +7,38 @@ import (
 	"path/filepath"
 	"reflect"
 	"testing"
+	"time"
 
 	"github.com/csmoke66/beehive/internal/types"
 )
+
+func TestRLMMaxDepthStatusDoesNotWaitForEngineStateLock(t *testing.T) {
+	engine := &AgentSessionEngine{}
+	engine.SetRLMMaxDepth(7, false)
+	done := make(chan map[string]any, 1)
+	engine.stateMu.Lock()
+	go func() { done <- engine.RLMMaxDepthStatus() }()
+	var got map[string]any
+	var ready bool
+	select {
+	case got = <-done:
+		ready = true
+	case <-time.After(2 * time.Second):
+	}
+	engine.stateMu.Unlock()
+	if !ready {
+		<-done
+		t.Fatal("max-depth status waited for stateMu")
+	}
+	want := map[string]any{"maxDepth": uint32(7), "source": "chat"}
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("status = %v, want %v", got, want)
+	}
+	got["source"] = "changed"
+	if next := engine.RLMMaxDepthStatus(); !reflect.DeepEqual(next, want) {
+		t.Fatalf("status aliases previous response: %v", next)
+	}
+}
 
 func TestRLMMaxDepthGlobalSettingsThroughCommand(t *testing.T) {
 	dir := t.TempDir()
