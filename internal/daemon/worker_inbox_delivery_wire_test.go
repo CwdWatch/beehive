@@ -1,9 +1,7 @@
 package daemon
 
 import (
-	"bytes"
 	"encoding/json"
-	"os"
 	"path/filepath"
 	"testing"
 
@@ -41,23 +39,24 @@ func TestDurableInboxDeliveryIncludesNamedTargetAndMetadata(t *testing.T) {
 	if receipt.Target.SessionName != "receiver" || receipt.Target.SessionID != store.Header.ID {
 		t.Fatalf("target: %+v", receipt.Target)
 	}
-	data, err := os.ReadFile(filepath.Join(dir, core.InboxJournalFile))
+	waiting := inbox.WaitingMessages()
+	if len(waiting) != 1 {
+		t.Fatalf("inbox: %+v", waiting)
+	}
+	data, err := json.Marshal(waiting[0].Meta)
 	if err != nil {
 		t.Fatal(err)
 	}
-	var row struct {
-		Meta struct {
-			ID           string         `json:"id"`
-			Priority     string         `json:"priority"`
-			Relationship string         `json:"relationship"`
-			From         map[string]any `json:"from"`
-		} `json:"meta"`
+	var meta struct {
+		ID           string         `json:"id"`
+		Priority     string         `json:"priority"`
+		Relationship string         `json:"relationship"`
+		From         map[string]any `json:"from"`
 	}
-	lines := bytes.Split(bytes.TrimSpace(data), []byte("\n"))
-	if err := json.Unmarshal(lines[len(lines)-1], &row); err != nil {
+	if err := json.Unmarshal(data, &meta); err != nil {
 		t.Fatal(err)
 	}
-	if row.Meta.ID != receipt.ID || row.Meta.Priority != "low" || row.Meta.Relationship != "child" || row.Meta.From["sessionName"] != "child" {
-		t.Fatalf("metadata: %+v", row.Meta)
+	if meta.ID != receipt.ID || meta.Priority != "low" || meta.Relationship != "child" || meta.From["sessionName"] != "child" {
+		t.Fatalf("metadata: %+v", meta)
 	}
 }

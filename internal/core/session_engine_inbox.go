@@ -5,28 +5,25 @@ import (
 	"encoding/json"
 	"fmt"
 	"math"
-	"os"
 	"path/filepath"
 	"sort"
 	"strconv"
 	"strings"
 	"sync"
-	"unicode/utf8"
 
 	"github.com/csmoke66/beehive/internal/types"
 )
 
 const (
-	InboxReadRequestType        = "rlm.inbox.read"
-	InboxCountRequestType       = "rlm.inbox.count"
-	InboxJournalFile            = "inbox.jsonl"
-	InboxPersistenceErrorClause = "(inbox persistence failed; messages are memory-only)"
-	InboxClassBashDone          = "bash-done"
-	InboxClassFactoryProgress   = "factory-progress"
-	InboxClassAgentMessage      = "agent-message"
-	InboxClassChildExited       = "child-exited"
-	InboxClassChildFailed       = "child-failed"
-	InboxClassHeartbeat         = "heartbeat"
+	InboxReadRequestType      = "rlm.inbox.read"
+	InboxCountRequestType     = "rlm.inbox.count"
+	InboxJournalFile          = "inbox.jsonl"
+	InboxClassBashDone        = "bash-done"
+	InboxClassFactoryProgress = "factory-progress"
+	InboxClassAgentMessage    = "agent-message"
+	InboxClassChildExited     = "child-exited"
+	InboxClassChildFailed     = "child-failed"
+	InboxClassHeartbeat       = "heartbeat"
 )
 
 type InboxMessage struct {
@@ -214,37 +211,16 @@ type inboxState struct {
 	NextID   uint64
 }
 type SessionInbox struct {
-	journal    string
-	mu         sync.Mutex
-	state      inboxState
-	persistErr string
-	readable   bool
-	readHook   func(*SessionInbox, string, []InboxMessage)
-}
-
-// ReadLegacySessionInbox reads the last unread messages without modifying the legacy journal.
-func ReadLegacySessionInbox(dir string) ([]InboxMessage, error) {
-	inbox := &SessionInbox{journal: filepath.Join(dir, InboxJournalFile), readable: true}
-	inbox.replay()
-	if !inbox.readable {
-		return nil, fmt.Errorf("legacy inbox journal %s is unreadable", inbox.journal)
-	}
-	return inbox.WaitingMessages(), nil
+	journal  string
+	mu       sync.Mutex
+	state    inboxState
+	readHook func(*SessionInbox, string, []InboxMessage)
 }
 
 func OpenSessionInbox(dir string) *SessionInbox {
 	x := &SessionInbox{}
-	if dir == "" {
-		return x
-	}
-	_ = os.MkdirAll(dir, 0700)
-	x.journal = filepath.Join(dir, InboxJournalFile)
-	x.readable = true
-	x.replay()
-	if x.readable {
-		x.compact()
-	} else {
-		x.persistErr = filepath.Join(dir, InboxJournalFile) + ": unreadable"
+	if dir != "" {
+		x.journal = filepath.Join(dir, InboxJournalFile)
 	}
 	return x
 }
@@ -272,45 +248,13 @@ func (s *SessionInbox) ReadHook() func(*SessionInbox, string, []InboxMessage) {
 	defer s.mu.Unlock()
 	return s.readHook
 }
-func (s *SessionInbox) PersistenceError() *string {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	if s.persistErr == "" {
-		return nil
-	}
-	v := s.persistErr
-	return &v
-}
-func (s *SessionInbox) WithPersistenceErrorClause(text string) string {
-	if s.PersistenceError() != nil {
-		return text + " " + InboxPersistenceErrorClause
-	}
-	return text
-}
 func (s *SessionInbox) Push(n InboxNotice, at uint64) InboxMessage {
-	m, _ := s.push(n, at, false)
-	return m
-}
-
-// PushDurable rejects a notice if its configured journal cannot record it.
-func (s *SessionInbox) PushDurable(n InboxNotice, at uint64) (InboxMessage, error) {
-	return s.push(n, at, true)
-}
-
-func (s *SessionInbox) push(n InboxNotice, at uint64, durable bool) (InboxMessage, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if durable && s.journal == "" && s.persistErr != "" {
-		return InboxMessage{}, fmt.Errorf("%s", s.persistErr)
-	}
 	s.state.NextID++
 	m := InboxMessage{MailboxID: n.MailboxID, ID: fmt.Sprintf("inbox-%d", s.state.NextID), Class: n.Class, ArrivedAtMS: at, Sender: n.Sender, Text: n.Text, Meta: n.Meta, metaRaw: n.metaRaw, metaSnapshot: n.metaSnapshot}
-	if err := s.append(inboxMessageRecord(m)); err != nil && durable {
-		s.state.NextID--
-		return InboxMessage{}, err
-	}
 	s.state.Messages = append(s.state.Messages, m)
-	return m, nil
+	return m
 }
 
 // WithdrawBashCompletion removes a matching notice only after beforeRemove succeeds.
@@ -339,9 +283,6 @@ func (s *SessionInbox) WithdrawBashCompletion(pid uint32, command string, before
 					return nil, err
 				}
 			}
-			if err := s.append(inboxWithdrawnRecord{Kind: "withdrawn", ID: m.ID}); err != nil {
-				return nil, err
-			}
 			s.state.Messages = append(s.state.Messages[:i], s.state.Messages[i+1:]...)
 			return &m, nil
 		}
@@ -351,7 +292,6 @@ func (s *SessionInbox) WithdrawBashCompletion(pid uint32, command string, before
 func (s *SessionInbox) Drain() []InboxMessage {
 	s.mu.Lock()
 	out := s.state.Messages
-	s.append(map[string]any{"kind": "drained"})
 	s.state.Messages = nil
 	s.mu.Unlock()
 	return out
@@ -369,44 +309,10 @@ func (s *SessionInbox) DrainMatching(f InboxReadFilter) []InboxMessage {
 			keep = append(keep, m)
 		}
 	}
-	if len(out) > 0 {
-		ids := []string{}
-		for _, m := range out {
-			ids = append(ids, m.ID)
-		}
-		s.append(inboxReadRecord{Kind: "read", IDs: ids})
-	}
+
 	s.state.Messages = keep
 	s.mu.Unlock()
 	return out
-}
-
-// DiscardMailboxInputIDs removes legacy inbox copies of already-read or withdrawn mailbox inputs.
-func (s *SessionInbox) DiscardMailboxInputIDs(ids map[string]bool) error {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	var removed []string
-	keep := make([]InboxMessage, 0, len(s.state.Messages))
-	for _, message := range s.state.Messages {
-		meta, _ := message.Meta.(map[string]any)
-		id, _ := meta["id"].(string)
-		if message.Class == InboxClassHeartbeat {
-			id, _ = meta["mailboxInputId"].(string)
-		}
-		if (message.Class == InboxClassAgentMessage || message.Class == InboxClassHeartbeat) && ids[id] {
-			removed = append(removed, message.ID)
-		} else {
-			keep = append(keep, message)
-		}
-	}
-	if len(removed) == 0 {
-		return nil
-	}
-	if err := s.append(inboxReadRecord{Kind: "read", IDs: removed}); err != nil {
-		return err
-	}
-	s.state.Messages = keep
-	return nil
 }
 
 func (s *SessionInbox) WithdrawClass(class string) []InboxMessage {
@@ -427,9 +333,6 @@ func (s *SessionInbox) withdraw(pred func(InboxMessage) bool) []InboxMessage {
 		} else {
 			keep = append(keep, m)
 		}
-	}
-	for _, m := range out {
-		s.append(inboxWithdrawnRecord{Kind: "withdrawn", ID: m.ID})
 	}
 	s.state.Messages = keep
 	return out
@@ -464,16 +367,6 @@ func (s *SessionInbox) Count() (int, *uint64, map[string]uint64) {
 	return len(s.state.Messages), oldest, classes
 }
 
-type inboxWithdrawnRecord struct {
-	Kind string `json:"kind"`
-	ID   string `json:"id"`
-}
-
-type inboxReadRecord struct {
-	Kind string   `json:"kind"`
-	IDs  []string `json:"ids"`
-}
-
 func (m InboxMessage) serializedMeta() any {
 	if m.metaRaw != nil {
 		current, err := json.Marshal(m.Meta)
@@ -493,257 +386,6 @@ func (m InboxMessage) MarshalJSON() ([]byte, error) {
 		Text        string  `json:"text"`
 		Meta        any     `json:"meta"`
 	}{m.ID, m.Class, m.ArrivedAtMS, m.Sender, m.Text, m.serializedMeta()})
-}
-
-func inboxMessageRecord(m InboxMessage) any {
-	return struct {
-		Kind        string  `json:"kind"`
-		ID          string  `json:"id"`
-		Class       string  `json:"class"`
-		ArrivedAtMS uint64  `json:"arrivedAtMs"`
-		Sender      *string `json:"sender,omitempty"`
-		Text        string  `json:"text"`
-		Meta        any     `json:"meta"`
-	}{"message", m.ID, m.Class, m.ArrivedAtMS, m.Sender, m.Text, m.serializedMeta()}
-}
-
-func (s *SessionInbox) append(v any) error {
-	if s.journal == "" {
-		return nil
-	}
-	if !s.readable {
-		return fmt.Errorf("%s", s.persistErr)
-	}
-	var encoded bytes.Buffer
-	encoder := json.NewEncoder(&encoded)
-	encoder.SetEscapeHTML(false)
-	e := encoder.Encode(v)
-	b := bytes.TrimSuffix(types.LiteralSerdeJSONEscapes(encoded.Bytes()), []byte{'\n'})
-	if e == nil {
-		f, er := os.OpenFile(s.journal, os.O_CREATE|os.O_APPEND|os.O_RDWR, 0600)
-		if er == nil {
-			start, _ := f.Seek(0, 2)
-			if start > 0 {
-				var last [1]byte
-				if _, x := f.ReadAt(last[:], start-1); x == nil && last[0] != '\n' {
-					_, er = f.Write([]byte{'\n'})
-				}
-			}
-			if er == nil {
-				line := append(b, '\n')
-				_, er = f.Write(line)
-			}
-			if er != nil && start >= 0 {
-				_ = f.Truncate(start)
-			}
-			closeErr := f.Close()
-			if er == nil {
-				er = closeErr
-			}
-		}
-		e = er
-	}
-	if e != nil {
-		s.persistErr = s.journal + ": " + e.Error()
-		return fmt.Errorf("%s", s.persistErr)
-	}
-	return nil
-}
-func (s *SessionInbox) replay() {
-	b, err := os.ReadFile(s.journal)
-	if err != nil {
-		if !os.IsNotExist(err) {
-			s.persistErr = s.journal + ": " + err.Error()
-			s.readable = false
-		}
-		return
-	}
-	for _, line := range bytes.Split(b, []byte{'\n'}) {
-		if len(bytes.TrimSpace(line)) == 0 {
-			continue
-		}
-		if !utf8.Valid(line) {
-			s.readable = false
-			continue
-		}
-		var fields map[string]json.RawMessage
-		if json.Unmarshal(line, &fields) != nil {
-			s.readable = false
-			continue
-		}
-		var kind string
-		if json.Unmarshal(fields["kind"], &kind) != nil {
-			s.readable = false
-			continue
-		}
-		required := []string{}
-		switch kind {
-		case "message":
-			required = []string{"id", "class", "arrivedAtMs", "text"}
-		case "withdrawn":
-			required = []string{"id"}
-		case "read":
-			required = []string{"ids"}
-		case "counter":
-			required = []string{"nextId"}
-		case "drained":
-		default:
-			s.readable = false
-			continue
-		}
-		valid := true
-		for _, field := range required {
-			if len(fields[field]) == 0 || string(fields[field]) == "null" {
-				valid = false
-			}
-		}
-		if !valid {
-			s.readable = false
-			continue
-		}
-		if kind == "read" {
-			var ids []json.RawMessage
-			if json.Unmarshal(fields["ids"], &ids) != nil {
-				s.readable = false
-				continue
-			}
-			for _, id := range ids {
-				if string(id) == "null" {
-					valid = false
-				}
-			}
-			if !valid {
-				s.readable = false
-				continue
-			}
-		}
-		switch kind {
-		case "message":
-			messageFields := map[string]json.RawMessage{}
-			for _, key := range []string{"id", "class", "arrivedAtMs", "sender", "text", "meta"} {
-				if value, ok := fields[key]; ok {
-					messageFields[key] = value
-				}
-			}
-			cleaned, err := json.Marshal(messageFields)
-			if err != nil {
-				s.readable = false
-				continue
-			}
-			var message InboxMessage
-			decoder := json.NewDecoder(bytes.NewReader(cleaned))
-			decoder.UseNumber()
-			if decoder.Decode(&message) != nil {
-				s.readable = false
-				continue
-			}
-			if raw, ok := fields["meta"]; ok {
-				message.metaRaw = raw
-				message.metaSnapshot, _ = json.Marshal(message.Meta)
-			}
-			s.state.Messages = append(s.state.Messages, message)
-			id := message.ID
-			if index := strings.LastIndexByte(id, '-'); index >= 0 {
-				id = id[index+1:]
-			}
-			if n, err := strconv.ParseUint(id, 10, 64); err == nil && n > s.state.NextID {
-				s.state.NextID = n
-			}
-		case "drained":
-			s.state.Messages = nil
-		case "withdrawn":
-			var id string
-			if json.Unmarshal(fields["id"], &id) == nil {
-				s.removeIDs(map[string]bool{id: true})
-			} else {
-				s.readable = false
-			}
-		case "read":
-			var values []string
-			if json.Unmarshal(fields["ids"], &values) != nil {
-				s.readable = false
-				continue
-			}
-			ids := make(map[string]bool, len(values))
-			for _, id := range values {
-				ids[id] = true
-			}
-			s.removeIDs(ids)
-		case "counter":
-			var nextID uint64
-			if json.Unmarshal(fields["nextId"], &nextID) != nil {
-				s.readable = false
-			} else if nextID > s.state.NextID {
-				s.state.NextID = nextID
-			}
-		}
-	}
-}
-
-func (s *SessionInbox) removeIDs(ids map[string]bool) {
-	keep := s.state.Messages[:0]
-	for _, m := range s.state.Messages {
-		if !ids[m.ID] {
-			keep = append(keep, m)
-		}
-	}
-	s.state.Messages = keep
-}
-func (s *SessionInbox) compact() {
-	if s.journal == "" {
-		return
-	}
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	tmp, err := os.CreateTemp(filepath.Dir(s.journal), "inbox-*.tmp")
-	if err != nil {
-		s.persistErr = s.journal + ": " + err.Error()
-		return
-	}
-	var encoded bytes.Buffer
-	encoder := json.NewEncoder(&encoded)
-	encoder.SetEscapeHTML(false)
-	writeRecord := func(record any) error {
-		encoded.Reset()
-		if err := encoder.Encode(record); err != nil {
-			return err
-		}
-		_, err := tmp.Write(types.LiteralSerdeJSONEscapes(encoded.Bytes()))
-		return err
-	}
-	err = writeRecord(map[string]any{"kind": "counter", "nextId": s.state.NextID})
-	for _, message := range s.state.Messages {
-		if err != nil {
-			break
-		}
-		err = writeRecord(inboxMessageRecord(message))
-	}
-	if err == nil {
-		err = tmp.Sync()
-	}
-	closeErr := tmp.Close()
-	if err == nil {
-		err = closeErr
-	}
-	if err == nil {
-		err = os.Rename(tmp.Name(), s.journal)
-	}
-	if err == nil {
-		var dir *os.File
-		dir, err = os.Open(filepath.Dir(s.journal))
-		if err == nil {
-			err = dir.Sync()
-			if closeErr := dir.Close(); err == nil {
-				err = closeErr
-			}
-		}
-	}
-	if err != nil {
-		_ = os.Remove(tmp.Name())
-		s.persistErr = s.journal + ": " + err.Error()
-		return
-	}
-	s.persistErr = ""
 }
 
 func UtcHHMM(ms uint64) string {
@@ -825,17 +467,11 @@ func RegisterInboxHostHandlers(inbox *SessionInbox, handlers *HostRequestHandler
 			hook(inbox, payload.ToolCallID, messages)
 		}
 		result := map[string]any{"messages": messages, "drainedCount": len(messages)}
-		if err := inbox.PersistenceError(); err != nil {
-			result["persistenceError"] = *err
-		}
 		return json.Marshal(result)
 	})
 	handlers.Register(InboxCountRequestType, func(HostRequestPayload) (json.RawMessage, error) {
 		count, oldest, classes := inbox.Count()
 		result := map[string]any{"count": count, "oldestArrivedAtMs": oldest, "classes": classes}
-		if err := inbox.PersistenceError(); err != nil {
-			result["persistenceError"] = *err
-		}
 		return json.Marshal(result)
 	})
 }

@@ -294,9 +294,7 @@ func restoreInboxMailbox(mailbox *core.Mailbox, engine *AgentSessionEngine, stor
 			if at == 0 {
 				at = core.NowMillis()
 			}
-			if _, err := inbox.PushDurable(saved.Notice, at); err != nil {
-				return nil, nil, fmt.Errorf("restore inbox input %s: %w", input.ID, err)
-			}
+			inbox.Push(saved.Notice, at)
 		}
 		if !queued[input.ID] && !mailbox.Notified(input.ID) && !saved.WithoutWake && saved.Notice.Priority() != core.InboxPriorityLow {
 			needWake = true
@@ -309,7 +307,7 @@ func restoreInboxMailbox(mailbox *core.Mailbox, engine *AgentSessionEngine, stor
 		batch := undeliveredInboxMessages(mailbox, inbox.WaitingMessages())
 		engine.setInboxArrivalBatch(inbox, batch)
 		preview, text := core.ArrivalNotice(batch, len(batch))
-		text = inbox.WithPersistenceErrorClause(core.AppendInboxPriorityDetails(text, batch))
+		text = core.AppendInboxPriorityDetails(text, batch)
 		custom, err := json.Marshal(core.CreateInboxNoticeRow(text, types.InboxNoticeClassArrival, core.NowMillis()))
 		if err != nil {
 			return nil, nil, err
