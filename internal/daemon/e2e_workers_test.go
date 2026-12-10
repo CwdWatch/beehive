@@ -437,6 +437,41 @@ print("PYGOAL" + "SUCCESS")
 		row := f.command(map[string]any{"type": "create", "sessionPath": path, "config": map[string]any{"provider": "openai", "model": "text"}})
 		return row["data"].(map[string]any)
 	}
+	t.Run("agent message remains in transcript after worker kill", func(t *testing.T) {
+		f.t = t
+		sender := create("agent-restart-sender", nil)
+		receiver := create("agent-restart-receiver", nil)
+		active := id(receiver)
+		path := receiver["sessionFile"].(string)
+		f.command(map[string]any{"type": "send_message", "fromActiveSessionId": id(sender), "targetActiveSessionId": active, "message": "AGENT_RESTART_MARKER"})
+		if nextRequestWith(t, requests, "AGENT_RESTART_MARKER") == "" {
+			t.Fatal("agent message did not reach the model")
+		}
+		f.command(map[string]any{"type": "prompt_and_wait", "activeSessionId": active, "message": "AGENT_RESTART_READY"})
+		raw, err := os.ReadFile(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !strings.Contains(string(raw), "AGENT_RESTART_MARKER") {
+			t.Fatal("agent message reached model but was not persisted")
+		}
+		worker, err := supervisor.registry.Resolve(active)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := syscall.Kill(int(worker.DescriptorSnapshot().PID), syscall.SIGKILL); err != nil {
+			t.Fatal(err)
+		}
+		restart(t)
+		receiver = reopen(path)
+		active = id(receiver)
+		f.command(map[string]any{"type": "prompt_and_wait", "activeSessionId": active, "message": "AGENT_RESTART_BARRIER"})
+		body := nextRequestWith(t, requests, "AGENT_RESTART_BARRIER")
+		if !strings.Contains(body, "AGENT_RESTART_MARKER") {
+			t.Fatalf("agent message missing from reopened model context: %s", body)
+		}
+	})
+	f.t = t
 	t.Run("mailbox follows session replacement", func(t *testing.T) {
 		f.t = t
 		session := create("mailbox-switch", nil)
