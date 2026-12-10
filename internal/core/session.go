@@ -352,10 +352,6 @@ func applyChildUsageAttributions(entries []types.FileEntry) {
 		}
 	}
 }
-func applySessionChildUsageAttributions(entries []types.FileEntry, metadata []string) {
-	applyWindowAttributions(entries, metadata)
-}
-func timeJsonRaw(ms uint64) json.RawMessage { b, _ := json.Marshal(ms); return b }
 
 // MigrateToCurrentVersion upgrades legacy session rows in place and reports whether they changed.
 func MigrateToCurrentVersion(entries []types.FileEntry) bool {
@@ -436,7 +432,4 @@ func migrateSessionV2ToV3(entries []types.FileEntry) {
 			entries[i].Fields.Set("version", mustMarshalObject(uint32(3)))
 		}
 	}
-}
-func LoadSessionEntriesFromContent(content string) []types.FileEntry {
-	return parseSessionEntries(content)
 }

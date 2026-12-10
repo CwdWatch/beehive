@@ -3,7 +3,6 @@ package core
 import (
 	"encoding/json"
 	"fmt"
-	"strings"
 
 	"github.com/csmoke66/beehive/internal/types"
 )
@@ -156,11 +155,6 @@ func billedFromFields(kind string, f billedFields) *BilledRow {
 		return nil
 	}
 	return makeBilledRow(*f.Usage, f.Provider, f.ModelID)
-}
-
-// IsModelUsageRow reports the special usage custom row type.
-func IsModelUsageRow(customType string) bool {
-	return strings.EqualFold(customType, ModelUsageCustomType)
 }
 
 // BilledFileEntry classifies a serialized session entry and reads its billing fields.

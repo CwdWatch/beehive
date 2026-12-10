@@ -138,9 +138,6 @@ func displayRole(entryType string, messageRole *string) *string {
 	}
 	return &role
 }
-func DisplayRole(entryType string, messageRole *string) *string {
-	return displayRole(entryType, messageRole)
-}
 func usageFromRaw(raw json.RawMessage) olderPathUsage {
 	var fields map[string]json.RawMessage
 	_ = json.Unmarshal(raw, &fields)

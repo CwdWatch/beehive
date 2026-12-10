@@ -8,7 +8,6 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
-	"strings"
 
 	"github.com/csmoke66/beehive/internal/types"
 )
@@ -154,13 +153,3 @@ func (m *SessionManager) IsPersisted() bool { return m.persist }
 
 func (m *SessionManager) OnBilledRow(sink BilledRowSink) { m.billedRowSink = sink }
 func (m *SessionManager) onBilledRow(sink BilledRowSink) { m.OnBilledRow(sink) }
-
-func nonemptyLineCount(data []byte) int {
-	count := 0
-	for _, line := range strings.Split(string(data), "\n") {
-		if strings.TrimSpace(line) != "" {
-			count++
-		}
-	}
-	return count
-}
