@@ -36,6 +36,14 @@ export function navigate(route: Route): void {
   location.hash = hrefFor(route);
 }
 
+export function watchRoute() {
+  const initialHash = location.hash;
+  let leftRoute = false;
+  const markDeparture = (event: HashChangeEvent) => { if (!event.newURL || new URL(event.newURL).hash !== initialHash) leftRoute = true; };
+  window.addEventListener("hashchange", markDeparture);
+  return { initialHash, current: () => !leftRoute && location.hash === initialHash, dispose: () => window.removeEventListener("hashchange", markDeparture) };
+}
+
 export function useRoute(): Route {
   const [route, setRoute] = useState(() => parseRoute(location.hash));
   useEffect(() => {
