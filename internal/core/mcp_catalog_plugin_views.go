@@ -103,15 +103,15 @@ func notConnectedCatalogView(s McpServiceDescriptor) McpPluginView {
 	if (s.Setup.Status == SetupStatus("requires-setup") || !http) && s.AuthStrategy != AuthStrategy("none") || s.AuthStrategy == AuthStrategy("api_key") {
 		status = McpStatusSetupRequired
 	}
-	v := McpPluginView{ServiceID: s.ServiceID, Label: s.Label, ConnectionStatus: status, Connectable: freshMcpLoginAllowed(s), AddAccountAllowed: boolptr(freshMcpLoginAllowed(s)), UsesOAuth: s.AuthStrategy == AuthStrategy("oauth") || s.AuthStrategy == AuthStrategy("unknown"), Source: "catalog", ConnectionIDs: []string{}, Description: s.Description, Category: s.Category, Publisher: s.Publisher, DocsURL: s.DocsURL, SetupHint: hint}
+	v := McpPluginView{ServiceID: s.ServiceID, Label: s.Label, ConnectionStatus: status, Connectable: freshMcpLoginAllowed(s), AddAccountAllowed: new(freshMcpLoginAllowed(s)), UsesOAuth: s.AuthStrategy == AuthStrategy("oauth") || s.AuthStrategy == AuthStrategy("unknown"), Source: "catalog", ConnectionIDs: []string{}, Description: s.Description, Category: s.Category, Publisher: s.Publisher, DocsURL: s.DocsURL, SetupHint: hint}
 	if len(s.Aliases) > 0 {
 		v.Aliases = s.Aliases
 	}
 	if !s.MetadataReviewed {
-		v.Unverified = boolptr(true)
+		v.Unverified = new(true)
 	}
 	if isPasteableTokenService(s) {
-		v.PasteToken = boolptr(true)
+		v.PasteToken = new(true)
 	}
 	return v
 }
@@ -172,15 +172,15 @@ func baseCatalogServiceView(s McpServiceDescriptor, creds SnapshotCredentials, r
 		ids = append(ids, a.ConnectionID)
 	}
 	connectable := !pending && (status == McpStatusError || status == McpStatusNotConnected) && mcpLoginEligibility(s.ServiceID, &s, nil, nil, recordPtr(records, s.ServiceID), creds.Get(key), false, false).Allowed
-	v := McpPluginView{ServiceID: s.ServiceID, Label: s.Label, ConnectionStatus: status, Connectable: connectable, AddAccountAllowed: boolptr(freshMcpLoginAllowed(s) && !pending), LoginPending: truthy(pending), UsesOAuth: s.AuthStrategy == AuthStrategy("oauth") || s.AuthStrategy == AuthStrategy("unknown"), Source: "catalog", ConnectionIDs: ids, Description: s.Description, Category: s.Category, Publisher: s.Publisher, DocsURL: s.DocsURL, SetupHint: hint}
+	v := McpPluginView{ServiceID: s.ServiceID, Label: s.Label, ConnectionStatus: status, Connectable: connectable, AddAccountAllowed: new(freshMcpLoginAllowed(s) && !pending), LoginPending: truthy(pending), UsesOAuth: s.AuthStrategy == AuthStrategy("oauth") || s.AuthStrategy == AuthStrategy("unknown"), Source: "catalog", ConnectionIDs: ids, Description: s.Description, Category: s.Category, Publisher: s.Publisher, DocsURL: s.DocsURL, SetupHint: hint}
 	if len(s.Aliases) > 0 {
 		v.Aliases = s.Aliases
 	}
 	if isPasteableTokenService(s) {
-		v.PasteToken = boolptr(true)
+		v.PasteToken = new(true)
 	}
 	if !s.MetadataReviewed {
-		v.Unverified = boolptr(true)
+		v.Unverified = new(true)
 	}
 	if newest != nil {
 		v.VerifiedAt = newest.VerifiedAt
@@ -196,12 +196,12 @@ func catalogServiceView(s McpServiceDescriptor, creds SnapshotCredentials, recor
 	case "disabled":
 		v.ConnectionStatus = McpStatusDisabled
 		v.Connectable = false
-		v.AddAccountAllowed = boolptr(false)
+		v.AddAccountAllowed = new(false)
 		v.SetupHint = strptr("Disabled in settings.")
 	case "conflict":
 		v.ConnectionStatus = McpStatusError
 		v.Connectable = false
-		v.AddAccountAllowed = boolptr(false)
+		v.AddAccountAllowed = new(false)
 		v.SetupHint = strptr(ownership.Hint)
 	}
 	return v
@@ -228,7 +228,7 @@ func userServerView(name string, config McpServerConfig, creds SnapshotCredentia
 	connectable := !state.LoginPending && mcpLoginEligibility(name, nil, &config, nil, recordPtr(records, name), creds.Get(key), false, false).Allowed && (state.Status == McpStatusNotConnected || state.Status == McpStatusError)
 	var add *bool
 	if !state.LoginPending && !disabled && oauth && config.BearerTokenEnvVar == nil && concreteOAuthEndpoint(config.URL) {
-		add = boolptr(true)
+		add = new(true)
 	}
 	ids := []string{name}
 	if !hasRecord && (disabled || state.Status == McpStatusError || state.Status == McpStatusNotConnected) {
@@ -438,10 +438,9 @@ func BuildConnectionViews(in McpBuildViewsInputs, acp []McpAcpServerRow) []McpCo
 	return out
 }
 
-func boolptr(v bool) *bool { return &v }
 func truthy(v bool) *bool {
 	if v {
-		return boolptr(true)
+		return new(true)
 	}
 	return nil
 }

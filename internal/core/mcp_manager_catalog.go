@@ -258,7 +258,7 @@ func (m *MCPManager) ResolveIntegrationsOverCatalog() { m.resolveIntegrationsOve
 func httpMcpConfig(url string, oauth bool) McpServerConfig {
 	var o *bool
 	if oauth {
-		o = strptrBool(true)
+		o = new(true)
 	}
 	return McpServerConfig{Type: "http", URL: url, OAuth: o}
 }
@@ -269,7 +269,6 @@ func disabledMcpConfig(config McpServerConfig) McpServerConfig {
 	disabled := false
 	return McpServerConfig{Type: "http", URL: config.URL, Enabled: &disabled}
 }
-func strptrBool(value bool) *bool { return &value }
 
 type McpConnectionHandles struct {
 	authStorage *AuthStorage

@@ -262,14 +262,14 @@ func (m *ReplKernelManager) executeInner(request Request, opts ExecuteOptions, s
 					i.guardedMu.Lock()
 					if i.guarded.activeExecution == execution {
 						execution.buffersMu.Lock()
-						execution.buffers.timedOutAfterMS = uint64Ptr(*timeoutMS)
+						execution.buffers.timedOutAfterMS = new(*timeoutMS)
 						execution.buffersMu.Unlock()
 					}
 					i.guardedMu.Unlock()
 				}
 			case <-cellTimeout:
 				execution.buffersMu.Lock()
-				execution.buffers.timedOutAfterMS = uint64Ptr(*opts.CellTimeoutMS)
+				execution.buffers.timedOutAfterMS = new(*opts.CellTimeoutMS)
 				execution.buffersMu.Unlock()
 			case <-execution.done:
 				return
