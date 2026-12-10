@@ -37,15 +37,14 @@ func (s *AuthStorage) GetAuthStatus(provider string) AuthStatus {
 			hasStale = true
 			continue
 		}
-		return AuthStatus{Configured: candidate.configured, Source: authSourcePointer(candidate.source), Label: cloneString(candidate.label)}
+		return AuthStatus{Configured: candidate.configured, Source: new(candidate.source), Label: cloneString(candidate.label)}
 	}
 	if hasStale {
-		return AuthStatus{Source: authSourcePointer(AuthSourceStale), Label: authStringPointer("expired")}
+		return AuthStatus{Source: new(AuthSourceStale), Label: new("expired")}
 	}
 	return AuthStatus{}
 }
 
-func authSourcePointer(source AuthSource) *AuthSource { return &source }
 func cloneString(value *string) *string {
 	if value == nil {
 		return nil
@@ -62,7 +61,7 @@ func (s *AuthStorage) GetAPIKeyWithSourceToken(provider string, includeFallback 
 	s.mu.Lock()
 	if candidate := s.runtimeCandidate(provider); candidate != nil && !s.isStale(provider, *candidate) {
 		if value, ok := s.runtime[provider]; ok {
-			result := AuthApiKeyResult{APIKey: authStringPointer(value), SourceToken: tokenFor(provider, *candidate), CredentialType: authStringPointer("api_key")}
+			result := AuthApiKeyResult{APIKey: new(value), SourceToken: tokenFor(provider, *candidate), CredentialType: new("api_key")}
 			s.mu.Unlock()
 			return result
 		}
@@ -90,7 +89,7 @@ func (s *AuthStorage) GetAPIKeyWithSourceToken(provider string, includeFallback 
 				} else {
 					resolvedCandidate.resolveValueFingerprint = nil
 				}
-				result := AuthApiKeyResult{APIKey: apiKey, SourceToken: tokenFor(provider, resolvedCandidate), CredentialType: authStringPointer("api_key")}
+				result := AuthApiKeyResult{APIKey: apiKey, SourceToken: tokenFor(provider, resolvedCandidate), CredentialType: new("api_key")}
 				s.mu.Unlock()
 				return result
 			case "oauth":
@@ -116,16 +115,16 @@ func (s *AuthStorage) GetAPIKeyWithSourceToken(provider string, includeFallback 
 					if refreshedCandidate != nil {
 						token = tokenFor(provider, *refreshedCandidate)
 					}
-					result := AuthApiKeyResult{APIKey: key, SourceToken: token, CredentialType: authStringPointer("oauth")}
+					result := AuthApiKeyResult{APIKey: key, SourceToken: token, CredentialType: new("oauth")}
 					s.mu.Unlock()
 					return result
 				}
 				key := s.oauth.APIKeyFor(provider, credential)
-				result := AuthApiKeyResult{APIKey: key, SourceToken: tokenFor(provider, *candidate), CredentialType: authStringPointer("oauth")}
+				result := AuthApiKeyResult{APIKey: key, SourceToken: tokenFor(provider, *candidate), CredentialType: new("oauth")}
 				s.mu.Unlock()
 				return result
 			case "mcp_static_token":
-				result := AuthApiKeyResult{APIKey: authStringPointer(credential.Bearer), SourceToken: tokenFor(provider, *candidate), CredentialType: authStringPointer("mcp_static_token")}
+				result := AuthApiKeyResult{APIKey: new(credential.Bearer), SourceToken: tokenFor(provider, *candidate), CredentialType: new("mcp_static_token")}
 				s.mu.Unlock()
 				return result
 			}
@@ -263,7 +262,7 @@ func (s *AuthStorage) rotateOAuth(provider string, original AuthCredential, trig
 		}
 		reason := err.Error()
 		if original.Type == "oauth" {
-			for _, secret := range []*string{authStringPointer(original.Access), original.Refresh} {
+			for _, secret := range []*string{new(original.Access), original.Refresh} {
 				if secret != nil && *secret != "" {
 					reason = strings.ReplaceAll(reason, *secret, "[redacted]")
 				}

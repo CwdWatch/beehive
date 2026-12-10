@@ -18,7 +18,7 @@ func (e testAuthEnv) apiKey(string) *string {
 	if e.key == "" {
 		return nil
 	}
-	return authStringPointer(e.key)
+	return new(e.key)
 }
 func (e testAuthEnv) ambientIdentityMaterial(provider string) string { return provider }
 
@@ -31,14 +31,14 @@ func (*testAuthOAuth) APIKeyFor(_ string, credential AuthCredential) *string {
 	if credential.Type != "oauth" {
 		return nil
 	}
-	return authStringPointer(credential.Access)
+	return new(credential.Access)
 }
 func (o *testAuthOAuth) Refresh(provider string, _ AuthStorageData) (AuthCredential, error) {
 	o.refreshes++
 	if o.fail {
 		return AuthCredential{}, fmt.Errorf("invalid access %s", "old-secret")
 	}
-	return AuthCredential{Type: "oauth", Access: "new-access", Refresh: authStringPointer("new-refresh"), Expires: time.Now().Add(time.Hour).UnixMilli()}, nil
+	return AuthCredential{Type: "oauth", Access: "new-access", Refresh: new("new-refresh"), Expires: time.Now().Add(time.Hour).UnixMilli()}, nil
 }
 
 type changingEnvOAuth struct {
@@ -46,7 +46,7 @@ type changingEnvOAuth struct {
 }
 
 func (*changingEnvOAuth) APIKeyFor(_ string, credential AuthCredential) *string {
-	return authStringPointer(credential.Access)
+	return new(credential.Access)
 }
 func (o *changingEnvOAuth) Refresh(string, AuthStorageData) (AuthCredential, error) {
 	o.store.envCredentials = testAuthEnv{key: "environment"}
@@ -82,7 +82,7 @@ func TestAuthResolutionPriorityAndStaleSources(t *testing.T) {
 	store := NewInMemoryAuthStorageWithoutEnv(AuthStorageData{}, nil)
 	store.envCredentials = testAuthEnv{key: "environment"}
 	store.Set("provider", AuthCredential{Type: "api_key", Key: "stored"})
-	store.SetFallbackResolver(func(string) *string { return authStringPointer("fallback") })
+	store.SetFallbackResolver(func(string) *string { return new("fallback") })
 	store.SetRuntimeAPIKey("provider", "runtime")
 	result := store.GetAPIKeyWithSourceToken("provider", true)
 	if result.APIKey == nil || *result.APIKey != "runtime" || result.SourceToken == nil || result.SourceToken.Source != AuthSourceRuntime {
@@ -113,7 +113,7 @@ func TestAuthResolutionPriorityAndStaleSources(t *testing.T) {
 
 func TestExpiredOAuthRefreshPersistsNewCredential(t *testing.T) {
 	oauth := &testAuthOAuth{}
-	old := AuthCredential{Type: "oauth", Access: "old-access", Refresh: authStringPointer("old-refresh"), Expires: time.Now().Add(-time.Hour).UnixMilli()}
+	old := AuthCredential{Type: "oauth", Access: "old-access", Refresh: new("old-refresh"), Expires: time.Now().Add(-time.Hour).UnixMilli()}
 	store := NewInMemoryAuthStorageWithoutEnv(AuthStorageData{}, oauth)
 	store.Set("provider", old)
 	result := store.GetAPIKeyWithSourceToken("provider", false)
@@ -145,7 +145,7 @@ func TestAuthPersistenceUsesLiteralHTMLCharacters(t *testing.T) {
 
 func TestFailedOAuthRefreshRedactsSecrets(t *testing.T) {
 	oauth := &testAuthOAuth{fail: true}
-	old := AuthCredential{Type: "oauth", Access: "old-secret", Refresh: authStringPointer("refresh-secret"), Expires: time.Now().Add(-time.Hour).UnixMilli()}
+	old := AuthCredential{Type: "oauth", Access: "old-secret", Refresh: new("refresh-secret"), Expires: time.Now().Add(-time.Hour).UnixMilli()}
 	store := NewInMemoryAuthStorageWithoutEnv(AuthStorageData{}, oauth)
 	store.Set("provider", old)
 	result := store.GetAPIKeyWithSourceToken("provider", false)

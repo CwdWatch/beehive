@@ -121,7 +121,7 @@ func forkedBranchEntries(entries []types.FileEntry) []types.FileEntry {
 func resolveDroppedAncestor(dropped map[string]*string, resolved map[string]*string, start string) *string {
 	path := make([]string, 0)
 	seen := make(map[string]bool)
-	current := sessionStringPointer(start)
+	current := new(start)
 	for current != nil {
 		id := *current
 		if answer, ok := resolved[id]; ok {
@@ -131,12 +131,12 @@ func resolveDroppedAncestor(dropped map[string]*string, resolved map[string]*str
 			return answer
 		}
 		if seen[id] {
-			return sessionStringPointer(id)
+			return new(id)
 		}
 		seen[id] = true
 		next, ok := dropped[id]
 		if !ok {
-			answer := sessionStringPointer(id)
+			answer := new(id)
 			for _, node := range path {
 				resolved[node] = answer
 			}

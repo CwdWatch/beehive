@@ -105,8 +105,7 @@ func authSourceLabel(source AuthSource) string {
 	return map[AuthSource]string{AuthSourceStored: "Stored", AuthSourceRuntime: "Runtime", AuthSourceEnvironment: "Environment", AuthSourceFallback: "Fallback", AuthSourceModelsJsonKey: "ModelsJsonKey", AuthSourceModelsJsonCommand: "ModelsJsonCommand", AuthSourceStale: "Stale"}[source]
 }
 
-func nowEpochMillis() int64                  { return time.Now().UnixMilli() }
-func authStringPointer(value string) *string { return &value }
+func nowEpochMillis() int64 { return time.Now().UnixMilli() }
 
 type AuthStorage struct {
 	mu             sync.Mutex
@@ -343,7 +342,7 @@ func (s *AuthStorage) environmentCandidate(provider string) *authSourceCandidate
 	memoKey := identityMaterial + "\x00" + *apiKey
 	candidate := s.reuseAuthSourceCandidate(AuthSourceEnvironment, provider, memoKey, func() authSourceCandidate {
 		l := label
-		return authSourceCandidate{source: AuthSourceEnvironment, configured: false, label: &l, identityFingerprint: fingerprint(AuthSourceEnvironment, "identity:"+identityMaterial), valueFingerprint: authStringPointer(fingerprint(AuthSourceEnvironment, "value:"+identityMaterial+"\x00"+*apiKey))}
+		return authSourceCandidate{source: AuthSourceEnvironment, configured: false, label: &l, identityFingerprint: fingerprint(AuthSourceEnvironment, "identity:"+identityMaterial), valueFingerprint: new(fingerprint(AuthSourceEnvironment, "value:"+identityMaterial+"\x00"+*apiKey))}
 	})
 	return &candidate
 }
@@ -359,7 +358,7 @@ func (s *AuthStorage) fallbackCandidate(provider string) *authSourceCandidate {
 	key := *apiKey
 	candidate := s.reuseAuthSourceCandidate(AuthSourceFallback, provider, key, func() authSourceCandidate {
 		label := "custom provider config"
-		return authSourceCandidate{source: AuthSourceFallback, configured: false, label: &label, identityFingerprint: fingerprint(AuthSourceFallback, "identity:"+provider), valueFingerprint: authStringPointer(fingerprint(AuthSourceFallback, "value:"+provider+"\x00"+key))}
+		return authSourceCandidate{source: AuthSourceFallback, configured: false, label: &label, identityFingerprint: fingerprint(AuthSourceFallback, "identity:"+provider), valueFingerprint: new(fingerprint(AuthSourceFallback, "value:"+provider+"\x00"+key))}
 	})
 	return &candidate
 }

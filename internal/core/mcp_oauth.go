@@ -46,7 +46,7 @@ func oauthCredential(token OAuthTokenResponse, tokenEndpoint, clientID string, e
 	return AuthCredential{
 		Type: "oauth", Access: token.AccessToken, Refresh: refresh,
 		Expires:  time.Now().UnixMilli() + expiresIn*1000 - tokenExpiryBufferMS,
-		Endpoint: endpoint, TokenEndpoint: stringPointer(tokenEndpoint),
+		Endpoint: endpoint, TokenEndpoint: new(tokenEndpoint),
 		ClientID: nonEmptyPointer(clientID), Resource: binding.resource,
 		Issuer: binding.issuer, AudienceMode: binding.audienceMode,
 	}
@@ -58,8 +58,6 @@ func nonEmptyPointer(value string) *string {
 	}
 	return &value
 }
-
-func stringPointer(value string) *string { return &value }
 
 func oauthAuthorizationURL(endpoint string, params [][2]string) (string, error) {
 	u, err := url.Parse(endpoint)
