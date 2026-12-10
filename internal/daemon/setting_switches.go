@@ -1,7 +1,9 @@
 package daemon
 
 import (
+	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 
 	"github.com/csmoke66/beehive/internal/core"
@@ -94,14 +96,25 @@ func (w *Worker) HandleSetScopedModels(payload json.RawMessage) DaemonResponse {
 			}
 		}
 	}
-	w.lockCore()
-	defer w.unlockCore()
-	if w.Core.Store != nil {
-		if _, err := w.Core.Store.PersistEntry("custom", sessionEntryFields(map[string]any{"customType": "scoped_models_setting", "data": value}), NowISO()); err != nil {
-			return responseFailure(nil, command, err.Error(), nil)
+	loop, release := w.acquireSessionLoop()
+	defer release()
+	if err := loop.Do(context.Background(), func(session *SessionCore) error {
+		if session == nil {
+			return errors.New("session core is unavailable")
 		}
+		if session.Store != nil {
+			if _, err := session.Store.PersistEntry("custom", sessionEntryFields(map[string]any{"customType": "scoped_models_setting", "data": value}), NowISO()); err != nil {
+				return err
+			}
+		}
+		session.ScopedModels = make([]json.RawMessage, len(input.ScopedModels))
+		for i, raw := range input.ScopedModels {
+			session.ScopedModels[i] = append(json.RawMessage(nil), raw...)
+		}
+		return nil
+	}); err != nil {
+		return responseFailure(nil, command, err.Error(), nil)
 	}
-	w.Core.ScopedModels = append([]json.RawMessage(nil), input.ScopedModels...)
 	return responseSuccess(nil, command, nil)
 }
 
@@ -200,28 +213,37 @@ func (w *Worker) HandleSetServiceTier(payload json.RawMessage) DaemonResponse {
 	}
 	var cwd string
 	preferenceChanged, effectiveChanged := false, false
-	w.lockCore()
-	if w.Core != nil {
-		preferenceChanged = w.Core.ServiceTier == nil || *w.Core.ServiceTier != string(*req.ServiceTier)
-		effectiveChanged = w.Core.ActiveServiceTier == nil || *w.Core.ActiveServiceTier != string(effective)
-		pref, active := string(*req.ServiceTier), string(effective)
-		w.Core.ServiceTier = &pref
-		w.Core.ActiveServiceTier = &active
-		cwd = w.Core.CWD
-		if preferenceChanged && w.Core.Store != nil {
-			_, _ = w.Core.Store.PersistEntry("service_tier_change", sessionEntryFields(map[string]any{"serviceTier": req.ServiceTier}), NowISO())
+	loop, release := w.acquireSessionLoop()
+	defer release()
+	if err := loop.Do(context.Background(), func(session *SessionCore) error {
+		if session == nil {
+			return errors.New("session core is unavailable")
 		}
+		preferenceChanged = session.ServiceTier == nil || *session.ServiceTier != string(*req.ServiceTier)
+		effectiveChanged = session.ActiveServiceTier == nil || *session.ActiveServiceTier != string(effective)
+		cwd = session.CWD
+		if preferenceChanged && session.Store != nil {
+			if _, err := session.Store.PersistEntry("service_tier_change", sessionEntryFields(map[string]any{"serviceTier": req.ServiceTier}), NowISO()); err != nil {
+				return err
+			}
+		}
+		pref, active := string(*req.ServiceTier), string(effective)
+		session.ServiceTier, session.ActiveServiceTier = &pref, &active
 		if e != nil {
 			e.ConfigureServiceTier(&effective)
 		}
+		return nil
+	}); err != nil {
+		return responseFailure(nil, command, err.Error(), nil)
 	}
-	w.unlockCore()
 	if effectiveChanged {
 		w.emitEngineWorkerEvent(map[string]any{"type": "service_tier_changed", "serviceTier": ServiceTierWireName(ServiceTier(effective))})
 	}
 	if preferenceChanged && supported {
 		settings := core.NewSettingsManager(core.NewFileSettingsStorage(cwd, w.Config.AgentDir))
-		_ = settings.SetDefaultServiceTierValue(*req.ServiceTier)
+		if err := settings.SetDefaultServiceTierValue(*req.ServiceTier); err != nil {
+			return responseFailure(nil, command, fmt.Sprintf("Service tier changed but could not persist default: %v", err), nil)
+		}
 	}
 	return responseSuccess(nil, command, map[string]any{"serviceTier": effective})
 }
@@ -249,9 +271,7 @@ func (w *Worker) HandleCycleModel(payload json.RawMessage) DaemonResponse {
 		return responseSuccess(nil, command, json.RawMessage("null"))
 	}
 	current, currentErr := e.SessionModel()
-	w.lockCore()
-	scoped := append([]json.RawMessage(nil), w.Core.ScopedModels...)
-	w.unlockCore()
+	scoped := w.coreSnapshot().ScopedModels
 	type scopedCandidate struct {
 		model    types.Model
 		thinking *string

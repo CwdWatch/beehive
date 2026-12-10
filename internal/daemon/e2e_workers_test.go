@@ -2123,6 +2123,34 @@ print("PYGOAL" + "SUCCESS")
 		}
 		f.command(map[string]any{"type": "get_context_tree", "activeSessionId": active})
 	})
+	run("goals-restart", "model settings persist through worker commands", func(t *testing.T) {
+		f.t = t
+		session := create("settings-actor", nil)
+		active, path := id(session), session["sessionFile"].(string)
+		scoped := []any{map[string]any{"model": map[string]any{"provider": "openai", "id": "text"}}}
+		f.command(map[string]any{"type": "set_scoped_models", "activeSessionId": active, "scopedModels": scoped})
+		f.command(map[string]any{"type": "set_service_tier", "activeSessionId": active, "serviceTier": "default"})
+		state := f.command(map[string]any{"type": "get_connection_state", "activeSessionId": active})["data"].(map[string]any)
+		if state["serviceTier"] != "default" || len(state["scopedModels"].([]any)) != 1 {
+			t.Fatalf("settings state: %+v", state)
+		}
+		store, err := OpenSessionFile(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		scopedRow, tierRow := false, false
+		for _, entry := range store.Entries {
+			if entry.Type == "custom" && rawStringValue(entry.Fields["customType"]) == "scoped_models_setting" {
+				scopedRow = true
+			}
+			if entry.Type == "service_tier_change" {
+				tierRow = true
+			}
+		}
+		if !scopedRow || !tierRow {
+			t.Fatalf("settings rows missing: scoped=%v tier=%v", scopedRow, tierRow)
+		}
+	})
 	run("goals-restart", "goal waits for child", func(t *testing.T) {
 		f.t = t
 		defer releaseGoal.Do(func() { close(releaseGoalChild) })

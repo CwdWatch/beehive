@@ -1,11 +1,71 @@
 package daemon
 
 import (
+	"context"
 	"encoding/json"
 	"os"
 	"path/filepath"
 	"testing"
+	"time"
 )
+
+func TestServiceTierReportsPersistenceFailure(t *testing.T) {
+	worker := NewWorker(WorkerConfig{}, nil)
+	store := NewSessionFile(t.TempDir(), nil, 0)
+	store.Path = t.TempDir()
+	worker.lockCore()
+	worker.Core.Store = store
+	worker.Core.Created = true
+	worker.unlockCore()
+	response := worker.HandleSetServiceTier(json.RawMessage(`{"serviceTier":"default"}`))
+	if response.Success {
+		t.Fatal("service tier swallowed transcript persistence failure")
+	}
+	if worker.coreSnapshot().ActiveServiceTier != nil {
+		t.Fatal("failed tier persistence changed active tier")
+	}
+}
+
+func TestScopedModelsMutationWaitsForSessionLoop(t *testing.T) {
+	worker := NewWorker(WorkerConfig{}, nil)
+	worker.Core.Store = NewSessionFile(t.TempDir(), nil, 0)
+	setCreatedForTest(worker)
+	ctx, cancel := context.WithCancel(context.Background())
+	loop := newSessionLoop(ctx, worker.Core)
+	worker.sessionMu.Lock()
+	worker.sessionLoop, worker.sessionRefs = loop, 1
+	worker.sessionMu.Unlock()
+	entered, unblock := make(chan struct{}), make(chan struct{})
+	barrier := make(chan error, 1)
+	go func() {
+		barrier <- loop.Do(context.Background(), func(*SessionCore) error { close(entered); <-unblock; return nil })
+	}()
+	<-entered
+	done := make(chan DaemonResponse, 1)
+	go func() { done <- worker.HandleSetScopedModels(json.RawMessage(`{"scopedModels":[]}`)) }()
+	var early bool
+	var response DaemonResponse
+	select {
+	case response = <-done:
+		early = true
+	case <-time.After(200 * time.Millisecond):
+	}
+	close(unblock)
+	if err := <-barrier; err != nil {
+		t.Fatal(err)
+	}
+	if !early {
+		response = <-done
+	}
+	cancel()
+	<-loop.stopped
+	if early {
+		t.Fatal("scoped model mutation bypassed session loop")
+	}
+	if !response.Success {
+		t.Fatal(responseError(response))
+	}
+}
 
 func TestSetScopedModelsRejectsNonArrays(t *testing.T) {
 	w := NewWorker(WorkerConfig{ActiveSessionID: "active"}, nil)
