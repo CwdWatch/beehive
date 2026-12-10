@@ -2,6 +2,7 @@ package daemon
 
 import (
 	"context"
+	"database/sql"
 	"encoding/json"
 	"fmt"
 	"os"
@@ -106,76 +107,38 @@ type TerminalCompactionRecord struct {
 	DeclaredAt      string  `json:"declaredAt"`
 }
 
-// TerminalCompactionJournal stores unresolved terminal declarations as JSONL.
+// TerminalCompactionJournal stores unresolved terminal declarations in the database.
 type TerminalCompactionJournal struct {
 	mu        sync.Mutex
-	owner     *JournalWriteOwner
+	owner     *struct{}
+	home      string
 	path      string
-	records   map[string]TerminalCompactionRecord
 	retryable map[string]TerminalCompactionRecord
 }
 
-// OpenTerminalCompactionJournal reads complete JSONL records and ignores a torn tail.
-func OpenTerminalCompactionJournal(path string) (_ *TerminalCompactionJournal, err error) {
-	owner, err := openJournalWriteOwner(path)
-	if err != nil {
+func OpenTerminalCompactionJournal(home, path string) (*TerminalCompactionJournal, error) {
+	if _, _, err := openJournalDB(home, path); err != nil {
 		return nil, err
 	}
-	defer func() {
-		if err != nil {
-			_ = owner.Close()
-		}
-	}()
-	j := &TerminalCompactionJournal{owner: owner, path: path, records: map[string]TerminalCompactionRecord{}, retryable: map[string]TerminalCompactionRecord{}}
-	b, err := os.ReadFile(path)
-	if os.IsNotExist(err) {
-		return j, nil
-	}
-	if err != nil {
-		return nil, err
-	}
-	lines, err := decodeJournalLines(b)
-	if err != nil {
-		return nil, fmt.Errorf("read terminal compaction journal %s: %w", path, err)
-	}
-	for _, line := range lines {
-		var record TerminalCompactionRecord
-		if json.Unmarshal(line, &record) == nil && record.ActiveSessionID != "" {
-			j.records[record.ActiveSessionID] = record
-		}
-	}
-	if len(b) > 0 && b[len(b)-1] != '\n' {
-		if err := j.rewriteLocked(""); err != nil {
-			return nil, err
-		}
-	}
-	return j, nil
+	return &TerminalCompactionJournal{owner: &struct{}{}, home: home, path: path, retryable: map[string]TerminalCompactionRecord{}}, nil
 }
 
-// Close releases the writer lock after any in-flight journal operation completes.
 func (j *TerminalCompactionJournal) Close() error {
 	j.mu.Lock()
 	defer j.mu.Unlock()
-	err := j.owner.Close()
 	j.owner = nil
-	return err
+	return nil
 }
-
-// Declare durably appends one declaration; manual aborts do not displace pending records.
 func (j *TerminalCompactionJournal) Declare(record TerminalCompactionRecord) error {
 	j.mu.Lock()
 	defer j.mu.Unlock()
 	return j.declareLocked(record)
 }
-
 func (j *TerminalCompactionJournal) declareLocked(record TerminalCompactionRecord) error {
 	if j.owner == nil {
 		return os.ErrClosed
 	}
 	if record.Reason == "manual" {
-		if _, ok := j.records[record.ActiveSessionID]; ok {
-			return nil
-		}
 		if _, ok := j.retryable[record.ActiveSessionID]; ok {
 			return nil
 		}
@@ -189,32 +152,31 @@ func (j *TerminalCompactionJournal) declareLocked(record TerminalCompactionRecor
 	if record.DeclaredAt == "" {
 		record.DeclaredAt = time.Now().UTC().Format(time.RFC3339Nano)
 	}
+	d, key, err := openJournalDB(j.home, j.path)
+	if err != nil {
+		j.retryable[record.ActiveSessionID] = record
+		return err
+	}
 	b, err := json.Marshal(record)
 	if err != nil {
 		return err
 	}
-	f, err := os.OpenFile(j.path, os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0600)
+	err = d.Tx(context.Background(), func(tx *sql.Tx) error {
+		query := "INSERT INTO journals_compaction VALUES(?,?,?) ON CONFLICT(journal,active_id) DO UPDATE SET payload=excluded.payload"
+		if record.Reason == "manual" {
+			query = "INSERT OR IGNORE INTO journals_compaction VALUES(?,?,?)"
+		}
+		_, err := tx.Exec(query, key, record.ActiveSessionID, string(b))
+		return err
+	})
 	if err != nil {
 		j.retryable[record.ActiveSessionID] = record
 		return err
 	}
-	if _, err = f.Write(append(b, '\n')); err == nil {
-		err = f.Sync()
-	}
-	closeErr := f.Close()
-	if err == nil {
-		err = closeErr
-	}
-	if err != nil {
-		j.retryable[record.ActiveSessionID] = record
-		return err
-	}
-	j.records[record.ActiveSessionID] = record
 	delete(j.retryable, record.ActiveSessionID)
 	return nil
 }
 
-// Pending returns the outstanding declaration, retrying a prior failed append.
 func (j *TerminalCompactionJournal) Pending(activeSessionID string) (TerminalCompactionRecord, bool) {
 	j.mu.Lock()
 	defer j.mu.Unlock()
@@ -222,60 +184,47 @@ func (j *TerminalCompactionJournal) Pending(activeSessionID string) (TerminalCom
 		return TerminalCompactionRecord{}, false
 	}
 	if record, ok := j.retryable[activeSessionID]; ok {
-		b, err := json.Marshal(record)
-		if err == nil {
-			var f *os.File
-			f, err = os.OpenFile(j.path, os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0600)
-			if err == nil {
-				_, err = f.Write(append(b, '\n'))
-				if err == nil {
-					err = f.Sync()
-				}
-				closeErr := f.Close()
-				if err == nil {
-					err = closeErr
-				}
-			}
-		}
-		if err == nil {
-			j.records[activeSessionID] = record
-			delete(j.retryable, activeSessionID)
+		delete(j.retryable, activeSessionID)
+		if err := j.declareLocked(record); err != nil {
+			return TerminalCompactionRecord{}, false
 		}
 	}
-	r, ok := j.records[activeSessionID]
-	return r, ok
+	d, key, err := openJournalDB(j.home, j.path)
+	if err != nil {
+		return TerminalCompactionRecord{}, false
+	}
+	var payload string
+	if err = d.QueryRow("SELECT payload FROM journals_compaction WHERE journal=? AND active_id=?", key, activeSessionID).Scan(&payload); err != nil {
+		return TerminalCompactionRecord{}, false
+	}
+	var record TerminalCompactionRecord
+	if json.Unmarshal([]byte(payload), &record) != nil {
+		return TerminalCompactionRecord{}, false
+	}
+	return record, true
 }
 
-// Consume removes a declaration by atomically rewriting the remaining JSONL records.
 func (j *TerminalCompactionJournal) Consume(activeSessionID string) error {
 	j.mu.Lock()
 	defer j.mu.Unlock()
 	return j.consumeLocked(activeSessionID)
 }
-
 func (j *TerminalCompactionJournal) consumeLocked(activeSessionID string) error {
 	if j.owner == nil {
 		return os.ErrClosed
 	}
-	delete(j.retryable, activeSessionID)
-	if _, ok := j.records[activeSessionID]; !ok {
-		return nil
-	}
-	if err := j.rewriteLocked(activeSessionID); err != nil {
+	d, key, err := openJournalDB(j.home, j.path)
+	if err != nil {
 		return err
 	}
-	delete(j.records, activeSessionID)
-	return nil
-}
-
-func (j *TerminalCompactionJournal) rewriteLocked(excludedID string) error {
-	records := make([]any, 0, len(j.records))
-	for id, record := range j.records {
-		if id != excludedID {
-			records = append(records, record)
-		}
+	err = d.Tx(context.Background(), func(tx *sql.Tx) error {
+		_, err := tx.Exec("DELETE FROM journals_compaction WHERE journal=? AND active_id=?", key, activeSessionID)
+		return err
+	})
+	if err == nil {
+		delete(j.retryable, activeSessionID)
 	}
-	return rewriteRecords(j.path, records)
+	return err
 }
 
 // declareCompactionTerminal takes the run under the journal lock, so a real end

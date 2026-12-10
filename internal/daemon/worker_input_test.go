@@ -1244,7 +1244,7 @@ func TestShutdownRecoveryFailureCanRetryWithoutLosingQueue(t *testing.T) {
 		t.Fatal(err)
 	}
 	path := filepath.Join(dir, "recovery.jsonl")
-	w := NewWorker(WorkerConfig{ActiveSessionID: "active", RecoveryJournalPath: path}, nil)
+	w := NewWorker(WorkerConfig{ActiveSessionID: "active", AgentDir: dir, RecoveryJournalPath: path}, nil)
 	setCreatedForTest(w)
 	w.Core.Busy = true
 	w.Core.setQueue(LaneSteering, []QueuedItem{{Message: "pending steering", QueueVisible: true}})
@@ -1269,7 +1269,7 @@ func TestShutdownRecoveryFailureCanRetryWithoutLosingQueue(t *testing.T) {
 	if response := w.HandleShutdown(context.Background(), request); !response.Success {
 		t.Fatalf("shutdown retry: %+v", response)
 	}
-	journal, err := OpenWorkerRecoveryJournal(path)
+	journal, err := OpenWorkerRecoveryJournal(dir, path)
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -8,6 +8,7 @@ import (
 	"net"
 	"os"
 
+	"github.com/csmoke66/beehive/internal/db"
 	"github.com/csmoke66/beehive/internal/types"
 	"path/filepath"
 	"strings"
@@ -236,7 +237,7 @@ func TestAdoptionChecksArchiveStateOfRepairedIdentity(t *testing.T) {
 		t.Fatal(err)
 	}
 	journalPath := filepath.Join(dir, "recovery.jsonl")
-	journal, err := OpenWorkerRecoveryJournal(journalPath)
+	journal, err := OpenWorkerRecoveryJournal(dir, journalPath)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -279,6 +280,13 @@ func TestAdoptionReportsUnreadableRecoveryJournal(t *testing.T) {
 		WorkerID: "worker", PID: uint64(os.Getpid()), ProcessStartID: new("not-the-current-process"), SocketPath: filepath.Join(dir, "missing.sock"),
 		RecoveryJournalPath: dir,
 	}
+	d, key, err := openJournalDB(dir, descriptor.RecoveryJournalPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err = d.Exec("INSERT INTO journals_recovery VALUES(?,?,?)", key, "active", "not json"); err != nil {
+		t.Fatal(err)
+	}
 	if got := supervisor.adoptPersistedWorker(t.Context(), filepath.Join(dir, "worker.json"), descriptor); got != AdoptionFailed {
 		t.Fatalf("adoption = %v, want failure for an unreadable recovery journal", got)
 	}
@@ -290,7 +298,7 @@ func TestAdoptionReportsUnreadableRecoveryJournal(t *testing.T) {
 func TestAdoptionReadsBusyJournalWhileWriterLockIsHeld(t *testing.T) {
 	dir := t.TempDir()
 	journalPath := filepath.Join(dir, "worker.recovery.jsonl")
-	journal, err := OpenWorkerRecoveryJournal(journalPath)
+	journal, err := OpenWorkerRecoveryJournal(dir, journalPath)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -317,7 +325,7 @@ func TestAdoptionReadsBusyJournalWhileWriterLockIsHeld(t *testing.T) {
 
 func TestRevivalInputIncludesBusyEvidenceAndLifecycle(t *testing.T) {
 	journalPath := filepath.Join(t.TempDir(), "worker.recovery.jsonl")
-	journal, err := OpenWorkerRecoveryJournal(journalPath)
+	journal, err := OpenWorkerRecoveryJournal(testJournalHome(t), journalPath)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -346,12 +354,25 @@ func TestRevivalGateMatchesRustBusyTimestampPresence(t *testing.T) {
 		{name: "invalid timestamp", record: `{"activeSessionId":"s","sessionId":"s","busy":true,"operation":"prompt","recordedAt":"invalid"}`, wantVeto: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			journalPath := filepath.Join(t.TempDir(), "worker.recovery.jsonl")
+			home := t.TempDir()
+			t.Setenv("BEEHIVE_CODING_AGENT_DIR", home)
+			dir := filepath.Join(home, "daemon-workers")
+			if err := os.MkdirAll(dir, 0700); err != nil {
+				t.Fatal(err)
+			}
+			journalPath := filepath.Join(dir, "worker.recovery.jsonl")
 			if err := os.WriteFile(journalPath, []byte(tc.record+"\n"), 0o600); err != nil {
 				t.Fatal(err)
 			}
+			d, err := db.OpenHome(home)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := importJournals(context.Background(), home, d); err != nil {
+				t.Fatal(err)
+			}
 			supervisor := &Supervisor{options: SupervisorOptions{AgentDir: t.TempDir()}}
-			records, err := ReadLatestWorkerRecords(journalPath)
+			records, err := ReadLatestWorkerRecords(testJournalHome(t), journalPath)
 			if err != nil {
 				t.Fatal(err)
 			}
