@@ -252,12 +252,6 @@ func (s *AgentCronJobStore) DeferNextRun(id string, until uint64) (*AgentCronJob
 	})
 	return updated, err
 }
-func derefString(v *string) string {
-	if v == nil {
-		return ""
-	}
-	return *v
-}
 func (s *AgentCronJobStore) claimDue(dueAt, claimedAt uint64) ([]AgentCronDispatch, error) {
 	return s.mutateStates(func(state *CronJobsState) []AgentCronDispatch { return claimDueInState(state, dueAt, claimedAt) })
 }
@@ -273,7 +267,7 @@ func claimDueInState(state *CronJobsState, dueAt, claimedAt uint64) []AgentCronD
 		if !IsDueJob(*job, dueAt) {
 			continue
 		}
-		scheduled := derefString(job.NextRunAt)
+		scheduled := valueOrEmpty(job.NextRunAt)
 		next, _ := NextRunAtForSchedule(job.Schedule, claimedAt)
 		job.NextRunAt = nil
 		if next != nil {

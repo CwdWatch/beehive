@@ -327,7 +327,7 @@ func SearchPluginViews(v []McpPluginView, q string, limit int) []McpPluginView {
 }
 
 func pluginViewContains(v McpPluginView, q string) bool {
-	fields := []string{v.ServiceID, v.Label, pointerValue(v.Category), pointerValue(v.Description), pointerValue(v.Publisher), pointerValue(v.DocsURL)}
+	fields := []string{v.ServiceID, v.Label, valueOrEmpty(v.Category), valueOrEmpty(v.Description), valueOrEmpty(v.Publisher), valueOrEmpty(v.DocsURL)}
 	fields = append(fields, v.Aliases...)
 	fields = append(fields, v.ConnectionIDs...)
 	for _, f := range fields {
@@ -444,12 +444,6 @@ func truthy(v bool) *bool {
 		return boolptr(true)
 	}
 	return nil
-}
-func pointerValue(v *string) string {
-	if v == nil {
-		return ""
-	}
-	return *v
 }
 func recordPtr(m map[string]McpConnectionRecord, id string) *McpConnectionRecord {
 	v, ok := m[id]
