@@ -284,13 +284,6 @@ func gatherDeliveryBatch(core *SessionCore, lane Lane) []QueuedItem {
 	return batch
 }
 
-// QueueLanes is the durable projection of pending work; completion channels and
-// transient admission IDs are intentionally excluded from recovery records.
-type QueueLanes struct {
-	Steering []WorkerQueueItemRecord
-	FollowUp []WorkerQueueItemRecord
-}
-
 func queueLaneRecords(items []QueuedItem) []WorkerQueueItemRecord {
 	records := make([]WorkerQueueItemRecord, 0, len(items))
 	for _, item := range items {
@@ -309,11 +302,6 @@ func queueLaneRecords(items []QueuedItem) []WorkerQueueItemRecord {
 		})
 	}
 	return records
-}
-
-// QueueLanes snapshots both lanes without changing their admission order.
-func queueLanes(core *SessionCore) QueueLanes {
-	return QueueLanes{Steering: queueLaneRecords(core.steeringItems()), FollowUp: queueLaneRecords(core.followUpItems())}
 }
 
 func mustMarshalPriority(priority QueuePriority) json.RawMessage {

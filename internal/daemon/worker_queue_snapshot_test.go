@@ -10,6 +10,18 @@ import (
 	"github.com/csmoke66/beehive/internal/core"
 )
 
+// QueueLanes is the durable projection of pending work; completion channels and
+// transient admission IDs are intentionally excluded from recovery records.
+type QueueLanes struct {
+	Steering []WorkerQueueItemRecord
+	FollowUp []WorkerQueueItemRecord
+}
+
+// QueueLanes snapshots both lanes without changing their admission order.
+func queueLanes(core *SessionCore) QueueLanes {
+	return QueueLanes{Steering: queueLaneRecords(core.steeringItems()), FollowUp: queueLaneRecords(core.followUpItems())}
+}
+
 func TestInboxWakeRecoveryKeepsUnreadBody(t *testing.T) {
 	t.Setenv("BEEHIVE_CODING_AGENT_DIR", t.TempDir())
 	store := NewSessionFile(t.TempDir(), nil, 0)
