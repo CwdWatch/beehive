@@ -69,7 +69,7 @@ func (w *Worker) HandleGetAvailableModels() DaemonResponse {
 	if err := w.requireCreated(c); err != nil {
 		return responseFailure(nil, c, err.Error(), nil)
 	}
-	policy := LoadModelAllowlist(w.Snapshot().CWD, w.Config.AgentDir)
+	policy := LoadModelAllowlist(w.coreSnapshot().CWD, w.Config.AgentDir)
 	available := workerModelRegistry(w.Config.AgentDir).GetAvailable()
 	models := make([]types.Model, 0, len(available))
 	for _, model := range available {
@@ -96,7 +96,7 @@ func (w *Worker) workerModelSwitch(e *AgentSessionEngine) *ModelSwitchController
 		return w.Core.CWD
 	}
 	settings := func() *core.SettingsManager {
-		return core.NewSettingsManager(core.NewFileSettingsStorage(w.Snapshot().CWD, w.Config.AgentDir))
+		return core.NewSettingsManager(core.NewFileSettingsStorage(w.coreSnapshot().CWD, w.Config.AgentDir))
 	}
 	var resolvedRegistry *core.ModelRegistry
 	return &ModelSwitchController{
