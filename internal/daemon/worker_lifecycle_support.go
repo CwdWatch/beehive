@@ -152,13 +152,22 @@ func (w *Worker) PrewarmReplacementSession() {
 }
 
 // RebindWorkerCWD updates both the worker snapshot and engine cwd resolver.
-func (w *Worker) RebindWorkerCWD(cwd string) {
-	w.lockCore()
-	w.Core.CWD = cwd
-	w.unlockCore()
+func (w *Worker) RebindWorkerCWD(cwd string) error {
+	loop, releaseLoop := w.acquireSessionLoop()
+	defer releaseLoop()
+	if err := loop.Do(context.Background(), func(core *SessionCore) error {
+		if core == nil {
+			return errors.New("session core is unavailable")
+		}
+		core.CWD = cwd
+		return nil
+	}); err != nil {
+		return err
+	}
 	if engine, ok := w.Engine.(interface{ SetCWD(string) }); ok {
 		engine.SetCWD(cwd)
 	}
+	return nil
 }
 
 // OutstandingBackgroundJobs counts live kernel bash handles and completion
