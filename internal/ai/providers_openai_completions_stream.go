@@ -352,7 +352,7 @@ func StreamOpenAICompletions(model *Model, ctxInput *Context, options *OpenAICom
 			output.StopReason = types.StopReasonToolUse
 		case CompletionsError:
 			output.StopReason = types.StopReasonError
-			output.ErrorMessage = stringPointer(message)
+			output.ErrorMessage = new(message)
 		default:
 			output.StopReason = types.StopReasonStop
 		}
@@ -374,10 +374,10 @@ func processOpenAICompletionSSE(writer *AssistantMessageEventWriter, state *Open
 	}
 	output.Content = completionOutputContent(state)
 	if state.ResponseID != "" {
-		output.ResponseID = stringPointer(state.ResponseID)
+		output.ResponseID = new(state.ResponseID)
 	}
 	if state.ResponseModel != "" && state.ResponseModel != model.ID && output.ResponseModel == nil {
-		output.ResponseModel = stringPointer(state.ResponseModel)
+		output.ResponseModel = new(state.ResponseModel)
 	}
 	if len(state.Usage) > 0 {
 		output.Usage = ParseOpenAICompletionUsage(state.Usage, model, nil)
@@ -391,7 +391,7 @@ func processOpenAICompletionSSE(writer *AssistantMessageEventWriter, state *Open
 			output.StopReason = types.StopReasonToolUse
 		case CompletionsError:
 			output.StopReason = types.StopReasonError
-			output.ErrorMessage = stringPointer(message)
+			output.ErrorMessage = new(message)
 		default:
 			output.StopReason = types.StopReasonStop
 		}
@@ -428,7 +428,7 @@ func processOpenAICompletionSSE(writer *AssistantMessageEventWriter, state *Open
 			output.StopReason = types.StopReasonToolUse
 		case CompletionsError:
 			output.StopReason = types.StopReasonError
-			output.ErrorMessage = stringPointer(message)
+			output.ErrorMessage = new(message)
 		default:
 			output.StopReason = types.StopReasonStop
 		}
@@ -497,7 +497,7 @@ func completionOutputContent(state *OpenAICompletionStreamState) []types.Assista
 			}
 			var signature *string
 			if state.ThinkingField != "" {
-				signature = stringPointer(state.ThinkingField)
+				signature = new(state.ThinkingField)
 			}
 			content = append(content, types.AssistantContentBlock{Type: "thinking", Thinking: &types.ThinkingContent{Thinking: state.Thinking, ThinkingSignature: signature, Rest: types.NewOrderedObject()}})
 		case "tool_call":
@@ -517,7 +517,7 @@ func completionOutputContent(state *OpenAICompletionStreamState) []types.Assista
 				}
 				var thoughtSignature *string
 				if call.ThoughtSignature != "" {
-					thoughtSignature = stringPointer(call.ThoughtSignature)
+					thoughtSignature = new(call.ThoughtSignature)
 				}
 				content = append(content, types.AssistantContentBlock{Type: "toolCall", ToolCall: &types.ToolCall{ID: call.ID, Name: call.Name, Arguments: args, ThoughtSignature: thoughtSignature, Rest: types.NewOrderedObject()}})
 			}
@@ -559,7 +559,7 @@ func failOpenAICompletionStream(writer *AssistantMessageEventWriter, output *typ
 	} else {
 		output.StopReason = types.StopReasonError
 	}
-	output.ErrorMessage = stringPointer(cause.Error())
+	output.ErrorMessage = new(cause.Error())
 	var providerError *ProviderError
 	var httpError *openAICompletionHTTPError
 	if errors.As(cause, &httpError) {

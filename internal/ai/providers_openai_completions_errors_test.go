@@ -48,9 +48,9 @@ func TestOpenRouterRawMetadataMatchesJavaScriptTruthyStringification(t *testing.
 		body string
 		want *string
 	}{
-		{`{"error":{"metadata":{"raw":"extra context"}}}`, stringPointer("extra context")},
-		{`{"error":{"metadata":{"raw":{"detail":"bad"}}}}`, stringPointer("[object Object]")},
-		{`{"error":{"metadata":{"raw":[1,null,"x"]}}}`, stringPointer("1,,x")},
+		{`{"error":{"metadata":{"raw":"extra context"}}}`, new("extra context")},
+		{`{"error":{"metadata":{"raw":{"detail":"bad"}}}}`, new("[object Object]")},
+		{`{"error":{"metadata":{"raw":[1,null,"x"]}}}`, new("1,,x")},
 		{`{"error":{"metadata":{"raw":""}}}`, nil},
 		{`{"error":{"metadata":{"raw":0}}}`, nil},
 		{`{"error":{"metadata":{"raw":false}}}`, nil},

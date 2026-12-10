@@ -362,7 +362,7 @@ func (p *ResponsesStreamProcessor) HandleEvent(event map[string]any) error {
 	case "response.created":
 		if resp, ok := event["response"].(map[string]any); ok {
 			if id, ok := resp["id"].(string); ok {
-				p.output.ResponseID = stringPointer(id)
+				p.output.ResponseID = new(id)
 			}
 		}
 	case "response.output_item.added":

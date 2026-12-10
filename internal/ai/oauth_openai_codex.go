@@ -58,7 +58,7 @@ func LoginOpenAICodex(ctx context.Context, client CodexHttp, ui OAuthLoginUi, or
 	state := hex.EncodeToString(stateBytes)
 	callback := StartCodexCallbackServer(state)
 	defer callback.Close()
-	ui.OnAuth(openAICodexAuthorizationURL(challenge, state, originator), stringPointer(openAICodexInstructions))
+	ui.OnAuth(openAICodexAuthorizationURL(challenge, state, originator), new(openAICodexInstructions))
 	code, err := waitForOpenAICodexCode(ctx, callback, ui, state)
 	if err != nil {
 		return OpenAICodexCredentials{}, err
