@@ -87,9 +87,6 @@ func startInteractiveSession(socket string, options *RunOptions) (string, error)
 			return "", errors.New("fork did not report a saved session path")
 		}
 		path = *file
-		if !filepath.IsAbs(path) {
-			path = filepath.Join(cwd, path)
-		}
 	} else if options.Session.Resume != nil {
 		selector := *options.Session.Resume
 		selected, err := core.ResolveSessionPath(ExpandTildePath(selector), cwd, options.Config.AgentDir)
