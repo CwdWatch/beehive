@@ -65,7 +65,9 @@ func (w *Worker) handleHeartbeatsList() map[string]any {
 		return RPCError(nil, false, "heartbeats_list", err.Error())
 	}
 	summary := w.summaryInputsAndSnapshot()
-	w.bindStoreArtifact(summary.Core)
+	if w.scheduled != nil && summary.StoreSummary.SessionFile != nil {
+		RegisterSessionJobArtifact(w.scheduled.Store(), *summary.StoreSummary.SessionFile, summary.StoreSummary.SessionID)
+	}
 	jobs, err := w.scheduled.Store().List()
 	if err != nil {
 		return RPCError(nil, false, "heartbeats_list", err.Error())
