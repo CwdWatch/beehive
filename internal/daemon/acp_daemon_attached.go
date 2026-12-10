@@ -306,11 +306,6 @@ func attachedMap(value any) (map[string]any, bool) {
 	return m, ok
 }
 
-func attachedString(value any) string {
-	text, _ := value.(string)
-	return text
-}
-
 func attachedUint(value any) uint64 {
 	switch n := value.(type) {
 	case float64:
@@ -372,8 +367,8 @@ func attachedCommandMap(value any) (map[string]any, error) {
 	if nested, ok := attachedMap(command["command"]); ok {
 		command = nested
 	}
-	if commandType := attachedString(command["type"]); commandType == "" {
-		commandType = attachedString(command["Type"])
+	if commandType := strValue(command["type"]); commandType == "" {
+		commandType = strValue(command["Type"])
 		if commandType != "" {
 			payload, ok := command["payload"]
 			if !ok {
@@ -389,10 +384,10 @@ func attachedCommandMap(value any) (map[string]any, error) {
 			}
 		}
 	}
-	if attachedString(command["type"]) == "" {
+	if strValue(command["type"]) == "" {
 		command["type"] = "create"
 	}
-	if attachedString(command["type"]) != "create" {
+	if strValue(command["type"]) != "create" {
 		return nil, fmt.Errorf("daemon create command has type %q", command["type"])
 	}
 	delete(command, "Type")
@@ -538,7 +533,7 @@ func (b *attachedAcpBackend) AcquireInputPause(activeSessionID, leaseKey string)
 	if err != nil {
 		return "", err
 	}
-	pauseID := attachedString(response["pauseId"])
+	pauseID := strValue(response["pauseId"])
 	if pauseID == "" {
 		return "", errors.New("daemon returned an empty input-pause id")
 	}
@@ -584,8 +579,8 @@ func (b *attachedAcpBackend) OpenSavedSession(selected map[string]any, createCom
 	b.state.mu.Lock()
 	bound := b.state.Binding
 	b.state.mu.Unlock()
-	sessionID := attachedString(selected["id"])
-	savedCwd := attachedString(selected["cwd"])
+	sessionID := strValue(selected["id"])
+	savedCwd := strValue(selected["cwd"])
 	commandValue := createCommand
 	if commandValue == nil {
 		commandValue = b.options.CreateCommand
@@ -604,7 +599,7 @@ func (b *attachedAcpBackend) OpenSavedSession(selected map[string]any, createCom
 	if err != nil {
 		return AcpDaemonBinding{}, nil, err
 	}
-	activeSessionID := attachedString(created["activeSessionId"])
+	activeSessionID := strValue(created["activeSessionId"])
 	if activeSessionID == "" {
 		return AcpDaemonBinding{}, nil, errors.New("daemon create response has no active session id")
 	}
@@ -614,8 +609,8 @@ func (b *attachedAcpBackend) OpenSavedSession(selected map[string]any, createCom
 	}
 	binding := AcpDaemonBinding{
 		ActiveSessionID: activeSessionID,
-		SessionID:       attachedString(created["sessionId"]),
-		Cwd:             attachedString(created["cwd"]),
+		SessionID:       strValue(created["sessionId"]),
+		Cwd:             strValue(created["cwd"]),
 		MCPOwnerID:      bound.MCPOwnerID,
 	}
 	if binding.SessionID == "" {
@@ -780,7 +775,7 @@ func (l *attachedAcpEventLoop) holdPending(frame map[string]any) bool {
 		return true
 	}
 	if frame["type"] == "session_event" {
-		activeSessionID := attachedString(frame["activeSessionId"])
+		activeSessionID := strValue(frame["activeSessionId"])
 		if l.state.Binding.ActiveSessionID != "" && activeSessionID != l.state.Binding.ActiveSessionID {
 			return false
 		}
@@ -791,7 +786,7 @@ func (l *attachedAcpEventLoop) holdPending(frame map[string]any) bool {
 func (l *attachedAcpEventLoop) apply(frame map[string]any) bool {
 	switch frame["type"] {
 	case "session_event":
-		activeSessionID := attachedString(frame["activeSessionId"])
+		activeSessionID := strValue(frame["activeSessionId"])
 		l.state.mu.Lock()
 		hosted := l.state.Session
 		if hosted == nil || hosted.DaemonActiveSessionID != activeSessionID {
@@ -805,7 +800,7 @@ func (l *attachedAcpEventLoop) apply(frame map[string]any) bool {
 		}
 		if event["type"] == "message_end" && eventRole(event) == "assistant" {
 			message, _ := attachedMap(event["message"])
-			hosted.AssistantStopReason = attachedString(message["stopReason"])
+			hosted.AssistantStopReason = strValue(message["stopReason"])
 		}
 		updates := AcpWireUpdates(event, &hosted.Mapping)
 		producer := hosted.Producer
@@ -818,7 +813,7 @@ func (l *attachedAcpEventLoop) apply(frame map[string]any) bool {
 				producer.Publish(update.ToBareValue(), turn, BeehiveEvent, nil)
 			}
 		}
-		if eventType := attachedString(event["type"]); l.refreshEnabled && (eventType == "agent_end" || eventType == "auto_retry_start" || eventType == "auto_retry_end") {
+		if eventType := strValue(event["type"]); l.refreshEnabled && (eventType == "agent_end" || eventType == "auto_retry_start" || eventType == "auto_retry_end") {
 			if producer != nil && config != nil {
 				l.refreshWG.Add(1)
 				go func(sessionID string, hostedConfig *AcpHostedConfig, currentProducer *AcpUpdateProducer, currentTurn uint64) {

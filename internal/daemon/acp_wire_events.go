@@ -103,7 +103,7 @@ func AcpWireUpdates(event map[string]any, state *AcpWireMappingState) []AcpSessi
 		state.hasActiveBashRunID = has
 		return []AcpSessionUpdate{AcpUpdate("tool_call", map[string]any{"toolCallId": AcpBashToolCallID(id, has), "title": command, "kind": AcpToolExecute, "status": AcpToolInProgress, "rawInput": map[string]any{"command": command}})}
 	case "bash_output":
-		return []AcpSessionUpdate{AcpToolCallUpdate(AcpBashToolCallID(state.ActiveBashRunID, state.hasActiveBashRunID), ptrAcpStatus(AcpToolInProgress), []AcpToolCallContent{NewAcpToolCallContent(strValue(event["chunk"]))}, nil)}
+		return []AcpSessionUpdate{AcpToolCallUpdate(AcpBashToolCallID(state.ActiveBashRunID, state.hasActiveBashRunID), new(AcpToolInProgress), []AcpToolCallContent{NewAcpToolCallContent(strValue(event["chunk"]))}, nil)}
 	case "bash_end":
 		id, has := event["runId"].(string)
 		if state.hasActiveBashRunID == has && state.ActiveBashRunID == id {
@@ -116,7 +116,7 @@ func AcpWireUpdates(event map[string]any, state *AcpWireMappingState) []AcpSessi
 				status = AcpToolCompleted
 			}
 		}
-		return []AcpSessionUpdate{AcpToolCallUpdate(AcpBashToolCallID(id, has), ptrAcpStatus(status), nil, nil)}
+		return []AcpSessionUpdate{AcpToolCallUpdate(AcpBashToolCallID(id, has), new(status), nil, nil)}
 	}
 	return nil
 }
@@ -125,8 +125,7 @@ func eventRole(event map[string]any) string {
 	r, _ := m["role"].(string)
 	return r
 }
-func strValue(v any) string                       { s, _ := v.(string); return s }
-func ptrAcpStatus(s AcpToolStatus) *AcpToolStatus { return &s }
+func strValue(v any) string { s, _ := v.(string); return s }
 func AcpBashToolCallID(id string, hasID bool) string {
 	if !hasID {
 		return "beehive-bash"

@@ -6,8 +6,8 @@ import (
 	"github.com/csmoke66/beehive/internal/core"
 )
 
-// isTransportCommand reports whether this command belongs to this routing stage.
-func isTransportCommand(commandType string) bool {
+// TransportCommand identifies worker transport and persistent-shell operations.
+func TransportCommand(commandType string) bool {
 	switch commandType {
 	case "get_direct_worker_transport", "get_worker_peer_transport", "list_persistent_shells", "get_provider_status", "tail_persistent_shell", "kill_persistent_shell":
 		return true
@@ -16,18 +16,10 @@ func isTransportCommand(commandType string) bool {
 	}
 }
 
-// TransportCommand identifies worker transport and persistent-shell operations.
-func TransportCommand(commandType string) bool { return isTransportCommand(commandType) }
-
 // executeTransportClientCommand handles direct-transport ticket and persistent-shell commands.
 func (s *Supervisor) executeTransportClientCommand(request clientCommandContext) (ClientDispatchResult, bool) {
 	id, commandType := request.envelope.ID, request.envelope.Type
-	respond := func(data any, err error) ClientDispatchResult {
-		if err != nil {
-			return ClientDispatchResult{Frames: [][]byte{marshalClientFailure(id, commandType, err.Error())}}
-		}
-		return ClientDispatchResult{Frames: [][]byte{marshalClientResponse(id, commandType, true, data, "")}}
-	}
+	respond := request.respond
 	switch request.command.Type {
 	case "get_direct_worker_transport":
 		var args struct {

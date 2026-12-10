@@ -10,15 +10,6 @@ import (
 )
 
 // isLiveSessionCommand reports whether this command belongs to this routing stage.
-func isLiveSessionCommand(commandType string) bool {
-	switch commandType {
-	case "create", "send_message", "prompt", "prompt_and_wait", "cancel_prompt_admission", "complete_owned_session", "promote_owned_session", "retry_worker", "abort_compaction":
-		return true
-	default:
-		return false
-	}
-}
-
 // LiveSessionCommand reports whether a command is routed through the live-session handler.
 func LiveSessionCommand(commandType string) bool {
 	switch commandType {
@@ -34,12 +25,7 @@ func LiveSessionCommand(commandType string) bool {
 // need this stage so their cancellation token can be rewritten and tracked.
 func (s *Supervisor) executeLiveSessionClientCommand(request clientCommandContext) (ClientDispatchResult, bool) {
 	id, commandType := request.envelope.ID, request.envelope.Type
-	respond := func(data any, err error) ClientDispatchResult {
-		if err != nil {
-			return ClientDispatchResult{Frames: [][]byte{marshalClientFailure(id, commandType, err.Error())}}
-		}
-		return ClientDispatchResult{Frames: [][]byte{marshalClientResponse(id, commandType, true, data, "")}}
-	}
+	respond := request.respond
 	switch request.command.Type {
 	case "create":
 		data, err := s.HandleCreate(request.ctx, request.command, request.clientID, s.liveReuseOperations())

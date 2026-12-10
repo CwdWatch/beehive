@@ -399,7 +399,7 @@ type rpcSessionStats struct {
 	ContextUsage      *rpcStatsContextUsage `json:"contextUsage,omitempty"`
 }
 
-// rpcLiveSessionStats mirrors Rust's get_session_stats: role counts come from the
+// rpcLiveSessionStats counts roles from the
 // current agent context, while token/cost totals come from the active persisted branch.
 func rpcLiveSessionStats(manager *core.SessionManager, messages []json.RawMessage, contextWindow uint64) rpcSessionStats {
 	counts := map[string]uint64{"userMessages": 0, "assistantMessages": 0, "toolCalls": 0, "toolResults": 0}

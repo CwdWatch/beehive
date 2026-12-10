@@ -198,8 +198,8 @@ func acpRunPromptAdmitted(id any, params map[string]any, admissionID string, sta
 	}
 	initialChildren := AcpOutstandingSubagents(initialRoster)
 	boundary := AcpUpdate("session_info_update", map[string]any{"_meta": map[string]any{BeehiveMetaNamespace: map[string]any{"terminalQuiescenceExpected": true}}})
-	boundaryPublished := producer.Publish(boundary, turnID, BeehiveResponseBoundary, ptrOutcome(BeehiveResult))
-	initialMeta := BeehiveSessionMeta{Quiescence: ptrQuiescence(AcpPromptQuiescence(initialStatus, initialChildren, initialJobs))}
+	boundaryPublished := producer.Publish(boundary, turnID, BeehiveResponseBoundary, new(BeehiveResult))
+	initialMeta := BeehiveSessionMeta{Quiescence: new(AcpPromptQuiescence(initialStatus, initialChildren, initialJobs))}
 	if initialStatus != nil && initialStatus.Enabled {
 		meta := AutonomousMeta(initialStatus)
 		initialMeta.Autonomous = &meta
@@ -239,7 +239,7 @@ func acpRunPromptAdmitted(id any, params map[string]any, admissionID string, sta
 		}
 	}
 	producer.FinishPrompt(turnID)
-	terminalMeta := BeehiveSessionMeta{Quiescence: ptrQuiescence(AcpPromptQuiescence(settledStatus, settledChildren, settledJobs))}
+	terminalMeta := BeehiveSessionMeta{Quiescence: new(AcpPromptQuiescence(settledStatus, settledChildren, settledJobs))}
 	if settledStatus != nil && settledStatus.Enabled {
 		meta := AutonomousMeta(settledStatus)
 		terminalMeta.Autonomous = &meta
@@ -260,8 +260,6 @@ func acpRunPromptAdmitted(id any, params map[string]any, admissionID string, sta
 	stop := AcpStopReasonForStatus(cancelled, settledStatus, assistantStop)
 	return AcpJSONRPCResponse(id, map[string]any{"stopReason": stop})
 }
-func ptrQuiescence(v BeehiveQuiescenceMeta) *BeehiveQuiescenceMeta { return &v }
-func ptrOutcome(v BeehiveOutcome) *BeehiveOutcome                  { return &v }
 
 // AcpHandleSessionPrompt replies after prompt completion updates are queued.
 func AcpHandleSessionPrompt(id any, params map[string]any, admissionID string, state *AcpDaemonState, backend AcpPromptBackend, sink AcpFrameSink) {

@@ -10,7 +10,7 @@ import (
 	"github.com/csmoke66/beehive/internal/types"
 )
 
-// marshalSavedCatalogFrame preserves the insertion order of the Rust catalog frames.
+// marshalSavedCatalogFrame preserves catalog frame field order.
 func marshalSavedCatalogFrame(frame map[string]any) ([]byte, error) {
 	base := struct {
 		ID      any `json:"id"`

@@ -56,8 +56,7 @@ func rpcQueueModeWireName(mode agent.QueueMode) (string, bool) {
 	}
 }
 
-// RPCCompactionFrame builds the requested-compaction event, omitting optional
-// fields when their Rust RPC counterparts would omit them.
+// RPCCompactionFrame builds the requested-compaction event.
 func RPCCompactionFrame(kind string, instructions *string, result any) map[string]any {
 	frame := map[string]any{"type": kind, "reason": "requested"}
 	if kind == "compaction_start" {
@@ -166,8 +165,7 @@ func rpcGetState(state *RPCState, command RPCCommand) map[string]any {
 	mode, _ := rpcQueueModeWireName(instance.SteeringMode())
 	followMode, _ := rpcQueueModeWireName(instance.FollowUpMode())
 	data := map[string]any{"thinkingLevel": stateSnapshot.ThinkingLevel, "isStreaming": stateSnapshot.IsStreaming, "isCompacting": state.Compacting.Load() > 0, "steeringMode": mode, "followUpMode": followMode, "sessionId": manager.GetSessionID(), "autoCompactionEnabled": engine.Session.AutoCompactionEnabled(), "messageCount": len(stateSnapshot.Messages), "sessionActions": rpcSessionActionsSnapshot(instance, stateSnapshot), "goal": engine.GoalDriver.StateWithCreationElapsed()}
-	// bh-agent's Rust Model serializes this field as base_url, unlike the
-	// provider model's baseUrl wire field.
+	// RPC model fields use base_url rather than the provider model's baseUrl.
 	model := stateSnapshot.Model
 	data["model"] = struct {
 		ID                string       `json:"id"`

@@ -103,23 +103,23 @@ func ClientCommandDomain(command json.RawMessage) string {
 	switch {
 	case isDaemonCommand(kind):
 		return "daemon"
-	case isTransportCommand(kind):
+	case TransportCommand(kind):
 		return "transport"
 	case isSavedSessionCommand(kind):
 		return "saved-session"
-	case isLiveSessionCommand(kind):
+	case LiveSessionCommand(kind):
 		return "live-session"
 	case isAttachCommand(kind):
 		return "attach"
-	case isScheduleCommand(kind):
+	case ScheduleCommand(kind):
 		return "schedule"
 	default:
 		return "worker-route"
 	}
 }
 
-// hasNoActiveSessionSelector matches the Rust Option semantics: absent and null
-// selectors are catalog operations; an empty string is a present selector.
+// hasNoActiveSessionSelector reports whether the selector is absent or null;
+// an empty string is a present selector.
 func hasNoActiveSessionSelector(command json.RawMessage) bool {
 	fields := clientCommandFields(command)
 	selector, ok := fields["activeSessionId"]
@@ -152,6 +152,13 @@ type clientCommandContext struct {
 	command    DaemonCommand
 	connection *clientConnection
 	clientID   string
+}
+
+func (r clientCommandContext) respond(data any, err error) ClientDispatchResult {
+	if err != nil {
+		return ClientDispatchResult{Frames: [][]byte{marshalClientFailure(r.envelope.ID, r.envelope.Type, err.Error())}}
+	}
+	return ClientDispatchResult{Frames: [][]byte{marshalClientResponse(r.envelope.ID, r.envelope.Type, true, data, "")}}
 }
 
 type clientConnection struct {

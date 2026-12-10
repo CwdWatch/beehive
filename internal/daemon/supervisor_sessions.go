@@ -63,7 +63,7 @@ func OfflineSessionSummary(workerID string) json.RawMessage {
 	return json.RawMessage(`{"id":` + string(id) + `,"lifecycle":"recovering","activity":"idle","isSessionActive":false,"sessionId":"","cwd":"","isStreaming":false,"isCompacting":false,"attachedClients":0,"messageCount":0,"sessionActions":{"queuedCount":0,"steering":[],"followUps":[]}}`)
 }
 
-// savedSessionRowJSON preserves Rust's catalog key order without changing map access.
+// savedSessionRowJSON preserves catalog key order without changing map access.
 type savedSessionRowJSON map[string]any
 
 func orderedSessionFields(fields map[string]any, keys []string) (types.OrderedObject, error) {
