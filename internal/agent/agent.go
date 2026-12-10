@@ -107,8 +107,6 @@ type AgentPromptInput struct {
 	Images   []ImageContent
 }
 
-func PromptText(text string) AgentPromptInput { return AgentPromptInput{Text: &text} }
-
 type AgentEventListener func(AgentEvent, AbortSignal) error
 type Subscription struct {
 	agent *Agent
