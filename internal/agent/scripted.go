@@ -26,11 +26,6 @@ type ScriptedTurn struct {
 	Steps   []ScriptStep
 	Failure string
 }
-type ScriptToolCall struct {
-	ID        string
-	Name      string
-	Arguments any
-}
 type ScriptedProvider struct {
 	mu    sync.Mutex
 	model Model
@@ -46,9 +41,6 @@ func (p *ScriptedProvider) PushTurn(turn ScriptedTurn) {
 }
 func (p *ScriptedProvider) PushTextTurn(text string) {
 	p.PushTurn(ScriptedTurn{Kind: ScriptedEvents, Steps: TextTurnSteps(p.model, text)})
-}
-func (p *ScriptedProvider) PushToolCallTurn(text *string, calls []ScriptToolCall) {
-	p.PushTurn(ScriptedTurn{Kind: ScriptedEvents, Steps: ToolCallTurnSteps(p.model, text, calls)})
 }
 func (p *ScriptedProvider) PushStreamFailureTurn(partialText, errorMessage string) {
 	p.PushTurn(ScriptedTurn{Kind: ScriptedEvents, Steps: StreamFailureSteps(p.model, partialText, errorMessage)})
@@ -245,30 +237,6 @@ func TextTurnSteps(model Model, text string) []ScriptStep {
 	steps = append(steps, ScriptStep{Event: &AssistantMessageEvent{Kind: "done", Reason: StopReasonStop, Message: &final}})
 	return steps
 }
-func ToolCallTurnSteps(model Model, text *string, calls []ScriptToolCall) []ScriptStep {
-	base := emptyPartial(model)
-	steps := []ScriptStep{{Event: &AssistantMessageEvent{Kind: "start", Partial: cloneAssistantPtr(base)}}}
-	partial := cloneAssistantMessage(base)
-	index := 0
-	if text != nil {
-		steps = append(steps, textDeltaSteps(partial, 0, *text)...)
-		partial.Content = append(partial.Content, AssistantContent{Type: "text", Text: &TextContent{Text: *text}})
-		index = 1
-	}
-	for _, call := range calls {
-		arguments, err := json.Marshal(call.Arguments)
-		if err != nil {
-			arguments = []byte("{}")
-		}
-		toolCall := ToolCall{ID: call.ID, Name: call.Name, Arguments: arguments}
-		steps = append(steps, ScriptStep{Event: &AssistantMessageEvent{Kind: "toolCallStart", ContentIndex: index, Partial: cloneAssistantPtr(partial)}}, ScriptStep{Event: &AssistantMessageEvent{Kind: "toolCallDelta", ContentIndex: index, Delta: string(arguments), Partial: cloneAssistantPtr(partial)}})
-		partial.Content = append(partial.Content, AssistantContent{Type: "toolCall", ToolCall: &toolCall})
-		steps = append(steps, ScriptStep{Event: &AssistantMessageEvent{Kind: "toolCallEnd", ContentIndex: index, ToolCall: cloneToolCallPtr(toolCall), Partial: cloneAssistantPtr(partial)}})
-		index++
-	}
-	steps = append(steps, ScriptStep{Event: &AssistantMessageEvent{Kind: "done", Reason: StopReasonToolUse, Message: &partial}})
-	return steps
-}
 func StreamFailureSteps(model Model, partialText, errorMessage string) []ScriptStep {
 	base := emptyPartial(model)
 	steps := []ScriptStep{{Event: &AssistantMessageEvent{Kind: "start", Partial: cloneAssistantPtr(base)}}}
@@ -282,10 +250,5 @@ func StreamFailureSteps(model Model, partialText, errorMessage string) []ScriptS
 }
 func cloneAssistantPtr(message AssistantMessage) *AssistantMessage {
 	copy := cloneAssistantMessage(message)
-	return &copy
-}
-func cloneToolCallPtr(call ToolCall) *ToolCall {
-	copy := call
-	copy.Arguments = append(json.RawMessage(nil), call.Arguments...)
 	return &copy
 }
