@@ -361,9 +361,6 @@ func sortDaemons(infos []DaemonInfo) {
 		return a.SocketPath < b.SocketPath
 	})
 }
-func evaluateShutdownQuietPeriod(nowMS uint64, quietSinceMS *uint64) bool {
-	return quietSinceMS != nil && nowMS >= *quietSinceMS && nowMS-*quietSinceMS >= 1000
-}
 func DiscoverDaemonInfos(app, root, defaultSocket string) []DaemonInfo {
 	state := DaemonStateRoot{Path: root, AgentDir: root, DefaultSocketPath: defaultSocket}
 	return discoverDaemonsWithApp(state, false, app)

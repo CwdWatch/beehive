@@ -87,9 +87,3 @@ func TestDaemonTableIsPlainWhenStdoutIsPiped(t *testing.T) {
 		t.Fatalf("table = %q, want %q", got, want)
 	}
 }
-func TestShutdownQuietPeriodRequiresFullInterval(t *testing.T) {
-	since := uint64(1000)
-	if evaluateShutdownQuietPeriod(1999, &since) || !evaluateShutdownQuietPeriod(2000, &since) || evaluateShutdownQuietPeriod(999, &since) {
-		t.Fatal("incorrect quiet-period decision")
-	}
-}
