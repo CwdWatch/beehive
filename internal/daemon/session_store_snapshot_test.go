@@ -353,6 +353,7 @@ func TestPublishedTranscriptViewSurvivesAttributionAndAppend(t *testing.T) {
 }
 
 func TestPublishedTranscriptViewWaitsForPersistence(t *testing.T) {
+	t.Setenv("BEEHIVE_CODING_AGENT_DIR", t.TempDir())
 	s := NewSessionFile("/work", nil, 0)
 	s.Path = filepath.Join(t.TempDir(), "session.jsonl")
 	if err := s.Rewrite(); err != nil {
@@ -368,17 +369,7 @@ func TestPublishedTranscriptViewWaitsForPersistence(t *testing.T) {
 	if got := len(s.publishedSnapshot().entries); got != 1 {
 		t.Fatalf("published %d entries after persistence", got)
 	}
-	s.childUsageRecovery.pending = &UnconfirmedChildRow{}
-	s.pushChildUsageEntry(SessionStoreEntry{Type: "child_usage_attributed", ID: "unconfirmed", ParentID: s.ActiveLeafID()})
-	s.publishStoreState()
-	if got := len(s.publishedSnapshot().entries); got != 1 {
-		t.Fatalf("published %d entries before attribution confirmation", got)
-	}
-	s.childUsageRecovery.pending = nil
-	s.publishStoreState()
-	if got := len(s.publishedSnapshot().entries); got != 2 {
-		t.Fatalf("published %d entries after attribution confirmation", got)
-	}
+
 }
 
 func TestPublishedTranscriptViewWaitsForBranchRewrite(t *testing.T) {

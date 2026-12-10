@@ -1,17 +1,18 @@
 package daemon
 
 import (
+	"context"
 	"encoding/json"
-	"os"
-	"os/exec"
-	"os/signal"
+	"strings"
+
+	"github.com/csmoke66/beehive/internal/core"
 	"path/filepath"
-	"syscall"
 	"testing"
 )
 
 func TestChildUsageBootstrapsMissingSessionAndReloads(t *testing.T) {
 	dir := t.TempDir()
+	t.Setenv("BEEHIVE_CODING_AGENT_DIR", dir)
 	store := NewSessionFile(dir, nil, 0)
 	store.Path = filepath.Join(dir, "new", "session.jsonl")
 	target := store.AppendMessage(json.RawMessage(`{"role":"assistant","usage":{"input":5,"output":2,"cacheRead":0,"cacheWrite":0,"totalTokens":7,"cost":{"input":0,"output":0,"cacheRead":0,"cacheWrite":0,"total":0}}}`), "t")
@@ -42,6 +43,7 @@ func TestChildUsageBootstrapsMissingSessionAndReloads(t *testing.T) {
 }
 
 func TestChildUsageDurableAppendPreservesEmptyAndClearedLeaf(t *testing.T) {
+	t.Setenv("BEEHIVE_CODING_AGENT_DIR", t.TempDir())
 	for _, cleared := range []bool{false, true} {
 		name := "empty parent"
 		if cleared {
@@ -51,7 +53,12 @@ func TestChildUsageDurableAppendPreservesEmptyAndClearedLeaf(t *testing.T) {
 			path := filepath.Join(t.TempDir(), "session.jsonl")
 			data := `{"type":"session","id":"history","timestamp":"t","cwd":"/work"}` + "\n" +
 				`{"type":"message","id":"","timestamp":"t","message":{"role":"assistant","usage":{"input":5,"totalTokens":5}}}` + "\n"
-			if err := os.WriteFile(path, []byte(data), 0600); err != nil {
+			transcripts, err := core.DefaultTranscripts()
+			if err != nil {
+				t.Fatal(err)
+			}
+			lines := strings.Split(strings.TrimSpace(data), "\n")
+			if err := transcripts.Replace(context.Background(), core.SessionIDFromRef(path), lines[0], lines[1:]); err != nil {
 				t.Fatal(err)
 			}
 			store, err := OpenSessionFile(path)
@@ -94,59 +101,28 @@ func TestChildUsageInMemoryRetry(t *testing.T) {
 	}
 }
 
-// Limit writes to a local fixture so the initial journal fits without the
-// attribution but not with it. A failed bootstrap must not publish a prefix.
-func TestChildUsageBootstrapFailureDoesNotPublishPrefix(t *testing.T) {
-	if os.Getenv("BEEHIVE_TEST_CHILD_USAGE_LIMIT") == "1" {
-		dir := os.Getenv("BEEHIVE_TEST_CHILD_USAGE_DIR")
-		store := NewSessionFile(dir, nil, 0)
-		store.Path = filepath.Join(dir, "session.jsonl")
-		target := store.AppendMessage(json.RawMessage(`{"role":"assistant","usage":{"input":5,"totalTokens":5}}`), "t")
-		header, err := SessionHeaderLine(store.Header)
-		if err != nil {
-			t.Fatal(err)
-		}
-		line, err := marshalSessionLine(store.Entries[0])
-		if err != nil {
-			t.Fatal(err)
-		}
-		var limit syscall.Rlimit
-		if err := syscall.Getrlimit(syscall.RLIMIT_FSIZE, &limit); err != nil {
-			t.Fatal(err)
-		}
-		original := limit
-		limit.Cur = uint64(len(header) + len(line) + 2)
-		signal.Ignore(syscall.SIGXFSZ)
-		if err := syscall.Setrlimit(syscall.RLIMIT_FSIZE, &limit); err != nil {
-			t.Fatal(err)
-		}
-		child := Usage{Input: 3, TotalTokens: 3}
-		_, err = store.AppendChildUsageOnce("report", target, child, nil)
-		if err == nil {
-			t.Fatal("expected fixture write failure")
-		}
-		if _, statErr := os.Stat(store.Path); !os.IsNotExist(statErr) {
-			t.Fatalf("partial bootstrap published: %v", statErr)
-		}
-		if len(store.Entries) != 1 {
-			t.Fatalf("failed bootstrap mutated entries: %d", len(store.Entries))
-		}
-		if err := syscall.Setrlimit(syscall.RLIMIT_FSIZE, &original); err != nil {
-			t.Fatal(err)
-		}
-		result, err := store.AppendChildUsageOnce("report", target, child, nil)
-		if err != nil || !result.Created {
-			t.Fatalf("retry: %+v, %v", result, err)
-		}
-		loaded, err := OpenSessionFile(store.Path)
-		if err != nil || len(loaded.Entries) != 2 {
-			t.Fatalf("reload: %+v, %v", loaded, err)
-		}
-		return
+// A stale session view must not insert a duplicate attribution row.
+func TestChildUsageStaleViewDoesNotDuplicate(t *testing.T) {
+	t.Setenv("BEEHIVE_CODING_AGENT_DIR", t.TempDir())
+	s := NewSessionFile("/work", nil, 0)
+	s.Path = "history"
+	target := s.AppendMessage(json.RawMessage(`{"role":"assistant","usage":{"input":5,"totalTokens":5}}`), "t")
+	if err := s.Rewrite(); err != nil {
+		t.Fatal(err)
 	}
-	cmd := exec.Command(os.Args[0], "-test.run=^TestChildUsageBootstrapFailureDoesNotPublishPrefix$")
-	cmd.Env = append(os.Environ(), "BEEHIVE_TEST_CHILD_USAGE_LIMIT=1", "BEEHIVE_TEST_CHILD_USAGE_DIR="+t.TempDir())
-	if output, err := cmd.CombinedOutput(); err != nil {
-		t.Fatalf("fixture: %v\n%s", err, output)
+	stale, err := OpenSessionFile(s.Path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	child := Usage{Input: 3, TotalTokens: 3}
+	if _, err := s.AppendChildUsageOnce("report", target, child, nil); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := stale.AppendChildUsageOnce("report", target, child, nil); err == nil {
+		t.Fatal("stale duplicate accepted")
+	}
+	loaded, err := OpenSessionFile(s.Path)
+	if err != nil || len(loaded.Entries) != 2 {
+		t.Fatalf("reloaded %v, %v", loaded, err)
 	}
 }

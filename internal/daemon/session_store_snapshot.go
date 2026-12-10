@@ -105,7 +105,7 @@ func (s *SessionFile) publishedSnapshot() *sessionFileSnapshot { return s.publis
 
 // publishStoreState is used after hydration or branch changes, not on the append path.
 func (s *SessionFile) publishStoreState() {
-	if s.hasPending || s.childUsageRecovery.pending != nil {
+	if s.hasPending {
 		return
 	}
 	if len(s.chain) != len(s.Entries) {
@@ -184,7 +184,7 @@ func (s *SessionFile) publishStoreAppend(e SessionStoreEntry) {
 // publishStoreAppends folds only rows confirmed durable, then publishes one view.
 func (s *SessionFile) publishStoreAppends(entries []SessionStoreEntry) {
 	old := s.published.Load()
-	if s.hasPending || s.childUsageRecovery.pending != nil {
+	if s.hasPending {
 		return
 	}
 	if old == nil {
@@ -274,5 +274,5 @@ func (s *SessionFile) publishStoreAppends(entries []SessionStoreEntry) {
 
 // cloneSessionFile makes a detached shallow copy without copying atomic state.
 func cloneSessionFile(s *SessionFile) *SessionFile {
-	return &SessionFile{Path: s.Path, Header: s.Header, Entries: s.Entries, byID: s.byID, chain: s.chain, LeafID: s.LeafID, leafCleared: s.leafCleared, pendingStart: s.pendingStart, hasPending: s.hasPending, pendingRewrite: s.pendingRewrite, childUsageRecovery: s.childUsageRecovery}
+	return &SessionFile{Path: s.Path, Header: s.Header, Entries: s.Entries, byID: s.byID, chain: s.chain, LeafID: s.LeafID, leafCleared: s.leafCleared, pendingStart: s.pendingStart, hasPending: s.hasPending, pendingRewrite: s.pendingRewrite}
 }

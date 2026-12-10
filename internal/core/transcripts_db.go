@@ -90,6 +90,21 @@ func (t *Transcripts) Append(ctx context.Context, sessionID string, lines ...str
 	return t.d.Tx(ctx, func(tx *sql.Tx) error { return appendLines(ctx, tx, sessionID, lines) })
 }
 
+// AppendUnique appends a line only if its entry ID is not already present.
+func (t *Transcripts) AppendUnique(ctx context.Context, sessionID, entryID, line string) error {
+	return t.d.Tx(ctx, func(tx *sql.Tx) error {
+		var existing int
+		err := tx.QueryRowContext(ctx, `SELECT 1 FROM session_entries WHERE session_id = ? AND entry_id = ? LIMIT 1`, sessionID, entryID).Scan(&existing)
+		if err == nil {
+			return errors.New("transcript entry ID already exists")
+		}
+		if !errors.Is(err, sql.ErrNoRows) {
+			return err
+		}
+		return appendLines(ctx, tx, sessionID, []string{line})
+	})
+}
+
 // Replace swaps all entry lines of a session in one transaction (the old
 // whole-file rewrite).
 func (t *Transcripts) Replace(ctx context.Context, sessionID, header string, lines []string) error {

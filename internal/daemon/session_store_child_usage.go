@@ -2,9 +2,12 @@ package daemon
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
-	"os"
+
+	"github.com/csmoke66/beehive/internal/core"
 )
 
 type childUsageWire struct {
@@ -27,26 +30,6 @@ type ChildUsageAppendResult struct {
 	Created bool
 	Usage   Usage
 }
-type ChildUsageRecovery struct {
-	pending *UnconfirmedChildRow
-	created map[string]struct{}
-}
-type UnconfirmedChildRow struct {
-	path       string
-	header     []byte
-	identity   os.FileInfo
-	start      int64
-	prefixEnd  int64
-	prefixTail []byte
-	entry      SessionStoreEntry
-	bytes      []byte
-}
-type childUsageRecoveryMode uint8
-
-const (
-	childUsageObserve childUsageRecoveryMode = iota
-	childUsageConfirm
-)
 
 func childUsageToWire(usage Usage) childUsageWire {
 	return childUsageWire{Input: usage.Input, Output: usage.Output, CacheRead: usage.CacheRead, CacheWrite: usage.CacheWrite,
@@ -69,17 +52,13 @@ func addChildUsage(target, child Usage) Usage {
 }
 
 // AppendChildUsageOnce records a child usage row under its stable report ID.
-// A retry is idempotent, and an ambiguous failed write is resolved only against
-// the frozen row and file prefix captured before the append.
+// A retry is idempotent.
 func (s *SessionFile) AppendChildUsageOnce(rowID, targetID string, child Usage, origin *ChildUsageOrigin) (ChildUsageAppendResult, error) {
 	if s.pendingRewrite {
 		return ChildUsageAppendResult{}, fmt.Errorf("session branch replacement requires rewrite")
 	}
 	if rowID == "" {
 		return ChildUsageAppendResult{}, fmt.Errorf("attribution ID must not be empty")
-	}
-	if err := s.confirmChildUsageWrite(); err != nil {
-		return ChildUsageAppendResult{}, err
 	}
 	if existing, ok := s.Entry(rowID); ok {
 		if existing.Type != "child_usage_attributed" {
@@ -108,12 +87,7 @@ func (s *SessionFile) AppendChildUsageOnce(rowID, targetID string, child Usage, 
 		if err != nil {
 			return ChildUsageAppendResult{}, err
 		}
-		created := false
-		if _, ok := s.childUsageRecovery.created[rowID]; ok {
-			delete(s.childUsageRecovery.created, rowID)
-			created = true
-		}
-		return ChildUsageAppendResult{Created: created, Usage: current}, nil
+		return ChildUsageAppendResult{Usage: current}, nil
 	}
 	current, err := s.childUsageTarget(targetID)
 	if err != nil {
@@ -141,7 +115,15 @@ func (s *SessionFile) AppendChildUsageOnce(rowID, targetID string, child Usage, 
 		s.publishStoreAppend(entry)
 		return ChildUsageAppendResult{Created: true, Usage: aggregate}, nil
 	}
-	if _, err := os.Stat(s.Path); os.IsNotExist(err) {
+	store, err := core.DefaultTranscripts()
+	if err != nil {
+		return ChildUsageAppendResult{}, err
+	}
+	sessionID := core.SessionIDFromRef(s.Path)
+	if _, err := store.Header(context.Background(), sessionID); err != nil {
+		if !errors.Is(err, core.ErrNoTranscript) {
+			return ChildUsageAppendResult{}, err
+		}
 		if err := s.rewriteWithEntry(&entry); err != nil {
 			return ChildUsageAppendResult{}, err
 		}
@@ -149,21 +131,15 @@ func (s *SessionFile) AppendChildUsageOnce(rowID, targetID string, child Usage, 
 		s.hasPending = false
 		s.publishStoreState()
 		return ChildUsageAppendResult{Created: true, Usage: aggregate}, nil
-	} else if err != nil {
-		return ChildUsageAppendResult{}, err
 	}
-	receipt, err := s.newChildUsageReceipt(entry)
+	line, err := marshalSessionLine(entry)
 	if err != nil {
 		return ChildUsageAppendResult{}, err
 	}
-	s.childUsageRecovery.pending = receipt
-	if err = s.persistFixedEntry(receipt); err != nil {
-		if recoveryErr := s.recoverChildUsageWrite(childUsageObserve); recoveryErr != nil {
-			return ChildUsageAppendResult{}, fmt.Errorf("attribution remains unresolved: %w (append: %v)", recoveryErr, err)
-		}
+	if err := store.AppendUnique(context.Background(), sessionID, rowID, string(line)); err != nil {
 		return ChildUsageAppendResult{}, err
 	}
-	s.childUsageRecovery.pending = nil
+	s.pushChildUsageEntry(entry)
 	s.publishStoreAppend(entry)
 	return ChildUsageAppendResult{Created: true, Usage: aggregate}, nil
 }
@@ -183,190 +159,6 @@ func (s *SessionFile) childUsageTarget(targetID string) (Usage, error) {
 	return childUsageFromWire(message.Usage), nil
 }
 
-func (s *SessionFile) newChildUsageReceipt(entry SessionStoreEntry) (*UnconfirmedChildRow, error) {
-	if s.Path == "" {
-		return nil, fmt.Errorf("session path is empty")
-	}
-	f, err := os.Open(s.Path)
-	if err != nil {
-		return nil, fmt.Errorf("open session for attribution: %w", err)
-	}
-	defer f.Close()
-	info, err := f.Stat()
-	if err != nil {
-		return nil, err
-	}
-	header, err := SessionHeaderLine(s.Header)
-	if err != nil {
-		return nil, err
-	}
-	encoded, err := marshalSessionLine(entry)
-	if err != nil {
-		return nil, err
-	}
-	encoded = append(encoded, '\n')
-	receipt := &UnconfirmedChildRow{path: s.Path, header: header, identity: info, prefixEnd: info.Size(), entry: entry, bytes: encoded}
-	tailLen := min(info.Size(), int64(16))
-	receipt.prefixTail = make([]byte, tailLen)
-	if tailLen > 0 {
-		if _, err = f.ReadAt(receipt.prefixTail, info.Size()-tailLen); err != nil {
-			return nil, err
-		}
-	}
-	receipt.start = info.Size()
-	if info.Size() > 0 && receipt.prefixTail[len(receipt.prefixTail)-1] != '\n' {
-		receipt.start++
-	}
-	return receipt, nil
-}
-
-func (s *SessionFile) persistFixedEntry(receipt *UnconfirmedChildRow) error {
-	if receipt.path != s.Path {
-		return fmt.Errorf("attribution session changed")
-	}
-	file, err := os.OpenFile(receipt.path, os.O_RDWR|os.O_APPEND, 0600)
-	if err != nil {
-		return err
-	}
-	defer file.Close()
-	info, err := file.Stat()
-	if err != nil {
-		return err
-	}
-	if !os.SameFile(receipt.identity, info) || info.Size() != receipt.prefixEnd {
-		return fmt.Errorf("attribution append prefix changed")
-	}
-	if receipt.start > receipt.prefixEnd {
-		if _, err = file.Write([]byte{'\n'}); err != nil {
-			return err
-		}
-	}
-	if _, err = file.Write(receipt.bytes); err != nil {
-		return err
-	}
-	if err = file.Sync(); err != nil {
-		return fmt.Errorf("persist child usage attribution: %w", err)
-	}
-	s.pushChildUsageEntry(receipt.entry)
-	return nil
-}
-
-func (s *SessionFile) recoverChildUsageWrite(mode childUsageRecoveryMode) error {
-	receipt := s.childUsageRecovery.pending
-	if receipt == nil {
-		return nil
-	}
-	if s.Path != receipt.path {
-		return fmt.Errorf("attribution recovery session changed")
-	}
-	file, err := os.OpenFile(receipt.path, os.O_RDWR|os.O_APPEND, 0600)
-	if os.IsNotExist(err) {
-		s.childUsageRecovery.pending = nil
-		return nil
-	}
-	if err != nil {
-		return err
-	}
-	defer file.Close()
-	info, err := file.Stat()
-	if err != nil {
-		return err
-	}
-	if !os.SameFile(receipt.identity, info) {
-		return fmt.Errorf("attribution recovery file replaced")
-	}
-	actualHeader, ok := ReadSessionHeader(receipt.path)
-	if !ok {
-		return fmt.Errorf("attribution recovery header unreadable")
-	}
-	actualHeaderLine, err := SessionHeaderLine(actualHeader)
-	if err != nil {
-		return err
-	}
-	if !bytes.Equal(actualHeaderLine, receipt.header) {
-		return fmt.Errorf("attribution recovery header changed")
-	}
-	if info.Size() < receipt.prefixEnd {
-		return fmt.Errorf("attribution recovery prefix shrank")
-	}
-	if len(receipt.prefixTail) > 0 {
-		tail := make([]byte, len(receipt.prefixTail))
-		if _, err = file.ReadAt(tail, receipt.prefixEnd-int64(len(tail))); err != nil {
-			return err
-		}
-		if !bytes.Equal(tail, receipt.prefixTail) {
-			return fmt.Errorf("attribution recovery prefix changed")
-		}
-	}
-	if info.Size() == receipt.prefixEnd || info.Size() == receipt.start {
-		s.childUsageRecovery.pending = nil
-		return nil
-	}
-	end := receipt.start + int64(len(receipt.bytes))
-	if info.Size() < end {
-		present := info.Size() - receipt.start
-		if present <= 0 || present > int64(len(receipt.bytes)) {
-			return fmt.Errorf("attribution recovery row incomplete")
-		}
-		partial := make([]byte, present)
-		if _, err = file.ReadAt(partial, receipt.start); err != nil {
-			return err
-		}
-		if !bytes.Equal(partial, receipt.bytes[:present]) {
-			return fmt.Errorf("attribution recovery owned prefix conflicts")
-		}
-		if _, err = file.Write(receipt.bytes[present:]); err != nil {
-			return err
-		}
-		if err = file.Sync(); err != nil {
-			return err
-		}
-		info, err = file.Stat()
-		if err != nil {
-			return err
-		}
-		if info.Size() != end {
-			return fmt.Errorf("attribution recovery tail changed during completion")
-		}
-	}
-	actual := make([]byte, len(receipt.bytes))
-	if _, err = file.ReadAt(actual, receipt.start); err != nil {
-		return err
-	}
-	if !bytes.Equal(actual, receipt.bytes) {
-		return fmt.Errorf("attribution recovery row conflicts")
-	}
-	if _, ok := s.Entry(receipt.entry.ID); !ok {
-		s.pushChildUsageEntry(receipt.entry)
-		if s.childUsageRecovery.created == nil {
-			s.childUsageRecovery.created = make(map[string]struct{})
-		}
-		s.childUsageRecovery.created[receipt.entry.ID] = struct{}{}
-	}
-	if mode == childUsageConfirm {
-		if err = file.Sync(); err != nil {
-			return err
-		}
-		after, statErr := file.Stat()
-		if statErr != nil {
-			return statErr
-		}
-		current, statErr := os.Stat(receipt.path)
-		if statErr != nil {
-			return statErr
-		}
-		if !os.SameFile(after, current) {
-			return fmt.Errorf("attribution confirmation file changed")
-		}
-		s.childUsageRecovery.pending = nil
-		s.publishStoreState()
-	}
-	return nil
-}
-
-func (s *SessionFile) confirmChildUsageWrite() error {
-	return s.recoverChildUsageWrite(childUsageConfirm)
-}
 func (s *SessionFile) pushChildUsageEntry(entry SessionStoreEntry) {
 	s.appendIndexedEntry(entry)
 	s.LeafID = entry.ID
