@@ -107,20 +107,3 @@ func ComputeIncidentAnomalies(events []IncidentEvent) []IncidentEvent {
 func anomalyEvent(ms int64, s IncidentSeverity, subject, summary string) IncidentEvent {
 	return IncidentEvent{TimeMs: ms, Severity: s, Category: IncidentCategoryAnomaly, EventClass: "anomaly", Subject: subject, Summary: summary}
 }
-func LatestIncidentStallTimeoutBySubject(events []IncidentEvent) map[string]int64 {
-	g := map[string][]IncidentEvent{}
-	for _, e := range events {
-		if e.EventClass == "timeout" {
-			g[e.Subject] = append(g[e.Subject], e)
-		}
-	}
-	out := map[string]int64{}
-	for subject, es := range g {
-		sort.SliceStable(es, func(i, j int) bool { return es[i].TimeMs < es[j].TimeMs })
-		i, n := densestRun(es, TimeoutStallWindowMs)
-		if n >= 2 {
-			out[subject] = es[i+n-1].TimeMs
-		}
-	}
-	return out
-}

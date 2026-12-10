@@ -7,7 +7,7 @@ import (
 
 func TestIncidentWorkerClassificationAndDedup(t *testing.T) {
 	sock := `\\.\pipe\worker-abc-def012345678.sock`
-	wid := WorkerIDFromSocketPath(&sock)
+	wid := workerIdFromSocket(&sock)
 	if wid == nil || *wid != "def012345678" {
 		t.Fatalf("worker id: %v", wid)
 	}
@@ -43,9 +43,7 @@ func TestIncidentAnomalyBurstAndDuration(t *testing.T) {
 	if len(got) != 1 || got[0].Category != IncidentCategoryAnomaly {
 		t.Fatalf("%#v", got)
 	}
-	if !reflect.DeepEqual(LatestIncidentStallTimeoutBySubject(events), map[string]int64{"session s": 2}) {
-		t.Fatal("latest timeout map")
-	}
+
 }
 
 func TestPortedRustClassifierFixtures(t *testing.T) {

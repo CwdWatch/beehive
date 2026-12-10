@@ -4,9 +4,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"sort"
-	"strconv"
 	"strings"
-	"time"
 	"unicode"
 )
 
@@ -16,7 +14,6 @@ type WorkerPidSighting struct {
 }
 type WorkerPidMap map[int64][]WorkerPidSighting
 
-func WorkerIDFromSocketPath(path *string) *string { return workerIdFromSocket(path) }
 func CollectWorkerPidMap(entries []IncidentLogEntry) WorkerPidMap {
 	m := WorkerPidMap{}
 	for _, e := range entries {
@@ -356,8 +353,6 @@ func CollectIncidentEvents(entries []IncidentLogEntry, pids WorkerPidMap) []Inci
 	}
 	return out
 }
-func incidentSummaryTime(ms int64) string { return time.UnixMilli(ms).Format(time.RFC3339) }
-func parseIncidentStatus(s string) int64  { n, _ := strconv.ParseInt(s, 10, 64); return n }
 
 func recoveryBreakdown(raw string) (int, string) {
 	names := []string{}
