@@ -3,7 +3,6 @@ package agent
 import (
 	"context"
 	"encoding/json"
-	"errors"
 )
 
 type PostTurnResult[T any] struct {
@@ -45,19 +44,6 @@ func settlePostTurnQueue(ctx context.Context, signal *AbortSignal, poll func(con
 	return settlePostTurnCallback(ctx, signal, poll)
 }
 
-// PollMessagesUnlessAborted avoids calling the poller after cancellation and
-// suppresses cancellation errors only when the signal actually fired.
-func PollMessagesUnlessAborted[T any](signal *AbortSignal, poll func() ([]T, error)) ([]T, error) {
-	if poll == nil || (signal != nil && signal.IsAborted()) {
-		return []T{}, nil
-	}
-	values, err := poll()
-	if err != nil && signal != nil && signal.IsAborted() && (IsAbortError(err) || errors.Is(err, context.Canceled)) {
-		return []T{}, nil
-	}
-	return values, err
-}
-
 // CreateAbortedAssistantMessage keeps the useful partial response while
 // replacing its terminal state with the canonical abort metadata.
 func CreateAbortedAssistantMessage(config AgentLoopConfig, partial *AssistantMessage) AssistantMessage {
@@ -73,43 +59,6 @@ func CreateAbortedAssistantMessage(config AgentLoopConfig, partial *AssistantMes
 	return message
 }
 func stringPointer(value string) *string { return &value }
-
-// PollMessagesUnlessAbortedContext races an asynchronous queue read against the
-// abort signal; the poller should honor ctx so cancellation releases its work.
-func PollMessagesUnlessAbortedContext[T any](ctx context.Context, signal *AbortSignal, poll func(context.Context) ([]T, error)) ([]T, error) {
-	if poll == nil || signal != nil && signal.IsAborted() {
-		return []T{}, nil
-	}
-	opctx, cancel := context.WithCancel(ctx)
-	defer cancel()
-	type response struct {
-		values []T
-		err    error
-	}
-	done := make(chan response, 1)
-	go func() { v, e := poll(opctx); done <- response{v, e} }()
-	if signal == nil {
-		select {
-		case r := <-done:
-			return r.values, r.err
-		case <-ctx.Done():
-			return nil, ctx.Err()
-		}
-	}
-	select {
-	case r := <-done:
-		if r.err != nil && signal.IsAborted() && (IsAbortError(r.err) || errors.Is(r.err, context.Canceled)) {
-			return []T{}, nil
-		}
-		return r.values, r.err
-	case <-signal.Aborted():
-		cancel()
-		return []T{}, AbortedError{}
-	case <-ctx.Done():
-		cancel()
-		return nil, ctx.Err()
-	}
-}
 
 func cloneAssistantContent(content []AssistantContent) []AssistantContent {
 	out := make([]AssistantContent, len(content))
