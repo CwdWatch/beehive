@@ -5,64 +5,49 @@ import (
 	"testing"
 )
 
-func TestTurnStreamCoalescerUsesCanonicalMetadataAndMergedDeltas(t *testing.T) {
-	pump := NewEventPump()
-	events, _, unsubscribe := pump.SubscribeFrom()
-	defer unsubscribe()
-	coalescer := NewTurnStreamCoalescer("session-a", "generation-b")
+func TestTurnStreamCoalescerMergesDeltas(t *testing.T) {
+	coalescer := NewTurnStreamCoalescer("generation-b")
 	message := AssistantSnapshot{Wire: json.RawMessage(`{"role":"assistant","text":"latest"}`)}
-	if !coalescer.ParkUpdate(message, "text_delta", "hel", 5) || !coalescer.ParkUpdate(message, "text_delta", "lo", 6) {
+	if !coalescer.ParkUpdate(message, "text_delta", "hel") || !coalescer.ParkUpdate(message, "text_delta", "lo") {
 		t.Fatal("park rejected")
 	}
-	if !coalescer.FlushPending(pump) {
-		t.Fatal("flush rejected")
+	frame, open, err := coalescer.takePending()
+	if err != nil || !open {
+		t.Fatalf("flush: %v, %v", open, err)
 	}
-	frame := <-events
-	var envelope map[string]any
-	if err := json.Unmarshal(frame.Payload, &envelope); err != nil {
+	var event map[string]any
+	if err := json.Unmarshal(frame, &event); err != nil {
 		t.Fatal(err)
 	}
-	meta := envelope["meta"].(map[string]any)
-	cursor := meta["cursor"].(map[string]any)
-	event := envelope["event"].(map[string]any)
 	stream := event["assistantMessageEvent"].(map[string]any)
-	if meta["id"] != "session-a:6" || meta["activeSessionId"] != "session-a" || meta["sequence"] != float64(6) || cursor["generation"] != "generation-b" || cursor["sequence"] != float64(6) || meta["protocol"] == nil || meta["emittedAt"] == nil || stream["delta"] != "hello" {
-		t.Fatalf("envelope=%#v", envelope)
+	if event["type"] != "message_update" || stream["delta"] != "hello" {
+		t.Fatalf("event: %#v", event)
 	}
-	if coalescer.FlushPending(pump) != true {
-		t.Fatal("open coalescer rejected empty flush")
+	if frame, open, err = coalescer.takePending(); err != nil || !open || frame != nil {
+		t.Fatalf("empty flush: %s %v %v", frame, open, err)
 	}
 	coalescer.Close()
-	if coalescer.FlushPending(pump) {
+	if _, open, _ = coalescer.takePending(); open {
 		t.Fatal("closed coalescer accepted flush")
 	}
 }
 
-func TestTurnStreamCoalescerFlushesBeforeDirectFramesAndReplacesOnKindSwitch(t *testing.T) {
-	pump := NewEventPump()
-	events, _, unsubscribe := pump.SubscribeFrom()
-	defer unsubscribe()
-	coalescer := NewTurnStreamCoalescer("session-a", "generation-b")
-	if !coalescer.ParkUpdate(AssistantSnapshot{Wire: json.RawMessage(`{"text":"think"}`)}, "thinking_delta", "think", 1) ||
-		!coalescer.ParkUpdate(AssistantSnapshot{Wire: json.RawMessage(`{"text":"answer"}`)}, "text_delta", "answer", 2) {
+func TestTurnStreamCoalescerReplacesOnKindSwitch(t *testing.T) {
+	coalescer := NewTurnStreamCoalescer("generation-b")
+	if !coalescer.ParkUpdate(AssistantSnapshot{Wire: json.RawMessage(`{"text":"think"}`)}, "thinking_delta", "think") ||
+		!coalescer.ParkUpdate(AssistantSnapshot{Wire: json.RawMessage(`{"text":"answer"}`)}, "text_delta", "answer") {
 		t.Fatal("park rejected")
 	}
-	coalescer.SendDirect([][]byte{[]byte(`{"event":{"type":"turn_end"}}`)}, pump)
-	for i, want := range []string{"message_update", "turn_end"} {
-		frame := <-events
-		var envelope map[string]any
-		if err := json.Unmarshal(frame.Payload, &envelope); err != nil {
-			t.Fatal(err)
-		}
-		event := envelope["event"].(map[string]any)
-		if event["type"] != want {
-			t.Fatalf("frame %d event type = %v, want %s", i, event["type"], want)
-		}
-		if i == 0 {
-			stream := event["assistantMessageEvent"].(map[string]any)
-			if stream["type"] != "text_delta" || stream["delta"] != "answer" {
-				t.Fatalf("stream = %#v", stream)
-			}
-		}
+	frame, open, err := coalescer.takePending()
+	if err != nil || !open {
+		t.Fatalf("flush: %v, %v", open, err)
+	}
+	var event map[string]any
+	if err := json.Unmarshal(frame, &event); err != nil {
+		t.Fatal(err)
+	}
+	stream := event["assistantMessageEvent"].(map[string]any)
+	if stream["type"] != "text_delta" || stream["delta"] != "answer" {
+		t.Fatalf("stream: %#v", stream)
 	}
 }

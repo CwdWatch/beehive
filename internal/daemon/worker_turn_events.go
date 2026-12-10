@@ -31,7 +31,7 @@ type WorkerTurnEventSink struct {
 
 func newWorkerTurnEventSink(w *Worker, batch []QueuedItem, lane Lane) *WorkerTurnEventSink {
 	snapshot := w.coreSnapshot()
-	return &WorkerTurnEventSink{worker: w, batch: append([]QueuedItem(nil), batch...), lane: lane, coalescer: NewTurnStreamCoalescer(snapshot.ActiveSessionID, snapshot.Generation), runOpen: true}
+	return &WorkerTurnEventSink{worker: w, batch: append([]QueuedItem(nil), batch...), lane: lane, coalescer: NewTurnStreamCoalescer(snapshot.Generation), runOpen: true}
 }
 
 // Emit applies one engine event atomically with its persistence and ordered wire frames.
@@ -159,6 +159,12 @@ func (s *WorkerTurnEventSink) Emit(event EngineEvent) bool {
 		if c == nil || w.Events == nil || c.Generation != s.coalescer.generation {
 			accepted = false
 			return nil
+		}
+		if w.activeCoalescer != s.coalescer {
+			if _, err := w.flushSessionStreamLocked(c); err != nil {
+				return err
+			}
+			w.activeCoalescer = s.coalescer
 		}
 		if event.Type == "done" || event.Type == "done_aborted" {
 			turnDone, _ = w.Engine.(interface{ OnTurnDone() })
@@ -303,9 +309,8 @@ func (s *WorkerTurnEventSink) Emit(event EngineEvent) bool {
 			settles := kind == "text_end" || kind == "thinking_end" || kind == "toolcall_end"
 			if kind != "start" && !settles {
 				snapshot := AssistantSnapshot{Wire: projected.Message}
-				seq := c.NextEventSequence()
 				delta := rawStringValue(rawObject(stream)["delta"])
-				if !s.coalescer.ParkUpdate(snapshot, kind, delta, seq) {
+				if !s.coalescer.ParkUpdate(snapshot, kind, delta) {
 					accepted = false
 					return nil
 				}
@@ -337,22 +342,17 @@ func (s *WorkerTurnEventSink) Emit(event EngineEvent) bool {
 			}
 		}
 		appendEventLog(frames)
-		var direct [][]byte
 		for _, frame := range frames {
-			wrapped, err := c.SessionEventPayload(frame)
-			if err == nil {
-				direct = append(direct, wrapped)
+			if err := w.enqueueSessionEventLocked(c, frame); err != nil {
+				return err
 			}
-		}
-		if len(direct) > 0 {
-			s.coalescer.SendDirect(direct, w.Events)
 		}
 		return nil
 	})
 	if mailboxEvent {
 		w.recoveryMu.Unlock()
 	}
-	if loopErr != nil || !accepted {
+	if loopErr != nil {
 		return false
 	}
 	if turnDone != nil {
@@ -362,6 +362,9 @@ func (s *WorkerTurnEventSink) Emit(event EngineEvent) bool {
 		if engine, ok := w.Engine.(interface{ ClearProgressNote() }); ok {
 			engine.ClearProgressNote()
 		}
+	}
+	if !accepted {
+		return false
 	}
 	switch reportKind {
 	case "start":
@@ -380,7 +383,6 @@ func (s *WorkerTurnEventSink) Finish(runErr error) TurnSettle {
 	loop, release := w.acquireSessionLoop()
 	defer release()
 	var result TurnSettle
-	var wrapped [][]byte
 	if err := loop.Do(context.Background(), func(session *SessionCore) error {
 		if runErr != nil && s.outcome == nil {
 			value := TurnSettle{Kind: TurnFailed, Text: runErr.Error()}
@@ -406,19 +408,19 @@ func (s *WorkerTurnEventSink) Finish(runErr error) TurnSettle {
 				frame = mustJSON(map[string]any{"type": "turn_end"})
 			}
 		}
-		if len(frame) > 0 {
-			if payload, err := session.SessionEventPayload(frame); err == nil {
-				wrapped = append(wrapped, payload)
+		if w.activeCoalescer != s.coalescer {
+			if _, err := w.flushSessionStreamLocked(session); err != nil {
+				return err
 			}
+			w.activeCoalescer = s.coalescer
 		}
-		return nil
+		if len(frame) > 0 {
+			return w.enqueueSessionEventLocked(session, frame)
+		}
+		_, err := w.flushSessionStreamLocked(session)
+		return err
 	}); err != nil {
 		return TurnSettle{Kind: TurnFailed, Text: err.Error()}
-	}
-	if len(wrapped) > 0 {
-		s.coalescer.SendDirect(wrapped, w.Events)
-	} else {
-		s.coalescer.FlushPending(w.Events)
 	}
 	return result
 }
@@ -430,25 +432,24 @@ func (s *WorkerTurnEventSink) CloseRunBoundary(settle TurnSettle, moreQueued boo
 	}
 	loop, release := w.acquireSessionLoop()
 	defer release()
-	var wrapped [][]byte
 	var needRunEnd bool
 	if err := loop.Do(context.Background(), func(session *SessionCore) error {
+		var eventErr error
 		if s.runOpen && session != nil && w.Events != nil {
-			if payload, err := session.SessionEventPayload(mustJSON(map[string]any{"type": "agent_end"})); err == nil {
-				wrapped = append(wrapped, payload)
-			}
+			eventErr = w.enqueueSessionEventLocked(session, mustJSON(map[string]any{"type": "agent_end"}))
 			s.runOpen = false
+		} else if w.activeCoalescer == s.coalescer {
+			_, eventErr = w.flushSessionStreamLocked(session)
 		}
+		if w.activeCoalescer == s.coalescer {
+			w.activeCoalescer = nil
+		}
+		s.coalescer.Close()
 		needRunEnd = !s.herdrRunEnd
 		s.herdrRunEnd = true
-		return nil
+		return eventErr
 	}); err != nil {
 		slogDaemonError("close turn boundary", err)
-	}
-	if len(wrapped) > 0 {
-		s.coalescer.SendDirect(wrapped, w.Events)
-	} else {
-		s.coalescer.FlushPending(w.Events)
 	}
 	if needRunEnd {
 		var hold *string
@@ -457,7 +458,31 @@ func (s *WorkerTurnEventSink) CloseRunBoundary(settle TurnSettle, moreQueued boo
 		}
 		w.herdr.RunEnded(hold, moreQueued)
 	}
-	s.coalescer.Close()
+}
+
+// flushPending sequences a parked stream update on the session loop.
+func (s *WorkerTurnEventSink) flushPending() bool {
+	w := s.worker
+	loop, release := w.acquireSessionLoop()
+	defer release()
+	open := true
+	err := loop.Do(context.Background(), func(session *SessionCore) error {
+		if session == nil || session.Generation != s.coalescer.generation {
+			open = false
+			return nil
+		}
+		if w.activeCoalescer != s.coalescer {
+			return nil
+		}
+		var err error
+		open, err = w.flushSessionStreamLocked(session)
+		return err
+	})
+	if err != nil {
+		slogDaemonError("flush session stream", err)
+		return false
+	}
+	return open
 }
 
 func projectEngineEvent(kind string, p map[string]json.RawMessage) engineEventProjection {

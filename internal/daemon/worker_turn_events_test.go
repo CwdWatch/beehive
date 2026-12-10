@@ -270,7 +270,7 @@ func TestTurnEventsPublishActionPhasesWithRows(t *testing.T) {
 			if envelope.Event.Type != expected.kind || phase != expected.phase {
 				t.Fatalf("got %s phase %q; want %s phase %q", envelope.Event.Type, phase, expected.kind, expected.phase)
 			}
-		default:
+		case <-time.After(time.Second):
 			t.Fatalf("missing %s", expected.kind)
 		}
 	}
@@ -448,7 +448,7 @@ func TestWorkerTurnEventSinkAbortGateAndTurnSettle(t *testing.T) {
 		if len(frame.Payload) == 0 {
 			t.Fatal("empty event payload")
 		}
-	default:
+	case <-time.After(time.Second):
 		t.Fatal("expected terminal session event")
 	}
 }

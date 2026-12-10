@@ -124,6 +124,8 @@ type Worker struct {
 	agentMessages           *AgentMessageIngest
 	contextTree             *ContextTreeCache
 	acpMCP                  *core.MCPManager
+	eventOutbox             *sessionEventOutbox
+	activeCoalescer         *TurnStreamCoalescer
 	herdr                   HerdrReporter
 	herdrGeneration         atomic.Uint64
 }
@@ -419,7 +421,7 @@ func (w *Worker) executeTurn(ctx context.Context, lane Lane, batch []QueuedItem,
 			case <-turnCtx.Done():
 				return
 			case <-ticker.C:
-				if !sink.coalescer.FlushPending(w.Events) {
+				if !sink.flushPending() {
 					return
 				}
 			}

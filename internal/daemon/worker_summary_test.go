@@ -11,6 +11,45 @@ import (
 	"github.com/csmoke66/beehive/internal/types"
 )
 
+func TestActionUpdatesWaitForSessionLoop(t *testing.T) {
+	for name, emit := range map[string]func(*Worker){"fresh": func(w *Worker) { w.emitActionUpdateFresh() }, "raw": func(w *Worker) { w.emitActionUpdateRaw(&SessionActionSnapshot{}) }} {
+		t.Run(name, func(t *testing.T) {
+			worker := NewWorker(WorkerConfig{}, nil)
+			ctx, cancel := context.WithCancel(context.Background())
+			loop := newSessionLoop(ctx, worker.Core)
+			worker.sessionMu.Lock()
+			worker.sessionLoop, worker.sessionRefs = loop, 1
+			worker.sessionMu.Unlock()
+			entered, unblock := make(chan struct{}), make(chan struct{})
+			barrier := make(chan error, 1)
+			go func() {
+				barrier <- loop.Do(context.Background(), func(*SessionCore) error { close(entered); <-unblock; return nil })
+			}()
+			<-entered
+			done := make(chan struct{})
+			go func() { emit(worker); close(done) }()
+			var early bool
+			select {
+			case <-done:
+				early = true
+			case <-time.After(200 * time.Millisecond):
+			}
+			close(unblock)
+			if err := <-barrier; err != nil {
+				t.Fatal(err)
+			}
+			if !early {
+				<-done
+			}
+			cancel()
+			<-loop.stopped
+			if early {
+				t.Fatal("action update bypassed session loop")
+			}
+		})
+	}
+}
+
 func TestConnectionStateDefaultsThinkingLevel(t *testing.T) {
 	got := (connectionModelDetails{}).capture(nil, nil)
 	if got.thinkingLevel != "default" {

@@ -465,22 +465,15 @@ func (w *Worker) emitEngineWorkerEvent(value any) {
 	}
 	loop, release := w.acquireSessionLoop()
 	defer release()
-	var events *EventPump
-	var sequenced []byte
 	err = loop.Do(context.Background(), func(session *SessionCore) error {
 		if session == nil || w.Events == nil {
 			return errors.New("session event pump unavailable")
 		}
-		events = w.Events
-		var err error
-		sequenced, err = session.SessionEventPayload(frame)
-		return err
+		return w.enqueueSessionEventLocked(session, frame)
 	})
 	if err != nil {
 		log.Printf("sequence worker engine event: %v", err)
-		return
 	}
-	events.Send(SessionEventFrame(sequenced))
 }
 
 func (w *Worker) EmitRefinementRow(ctx context.Context, sessionID, generation string, row json.RawMessage) {
@@ -530,25 +523,17 @@ func (w *Worker) EmitRefinementEvent(ctx context.Context, sessionID, generation 
 	}
 	loop, release := w.acquireSessionLoop()
 	defer release()
-	var events *EventPump
-	var sequenced []byte
 	err = loop.Do(ctx, func(session *SessionCore) error {
 		if session == nil || session.Store == nil || session.Store.Header.ID != sessionID || session.Generation != generation || w.Events == nil {
 			return nil
 		}
-		events = w.Events
-		var err error
-		sequenced, err = session.SessionEventPayload(frame)
-		return err
+		return w.enqueueSessionEventLocked(session, frame)
 	})
 	if err != nil {
 		if !errors.Is(err, context.Canceled) {
 			log.Printf("sequence refinement event for session %s: %v", sessionID, err)
 		}
 		return
-	}
-	if events != nil {
-		events.Send(SessionEventFrame(sequenced))
 	}
 }
 

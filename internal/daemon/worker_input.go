@@ -1299,16 +1299,20 @@ func (w *Worker) HandleRename(command string, payload json.RawMessage) DaemonRes
 		}
 	}
 	if event, err := json.Marshal(map[string]any{"type": "session_info_changed", "name": name}); err == nil {
-		if framed, err := w.Core.SessionEventPayload(event); err == nil && w.Events != nil {
-			w.Events.Send(OutboundFrame{Payload: framed, OutboundType: "session_event"})
+		if err := w.enqueueSessionEventLocked(w.Core, event); err != nil {
+			slogDaemonError("queue session info event", err)
 		}
+	} else {
+		slogDaemonError("encode session info event", err)
 	}
 	if notice != nil {
 		for _, eventType := range []string{"message_start", "message_end"} {
 			if event, err := json.Marshal(map[string]any{"type": eventType, "message": notice}); err == nil {
-				if framed, err := w.Core.SessionEventPayload(event); err == nil && w.Events != nil {
-					w.Events.Send(OutboundFrame{Payload: framed, OutboundType: "session_event"})
+				if err := w.enqueueSessionEventLocked(w.Core, event); err != nil {
+					slogDaemonError("queue session rename event", err)
 				}
+			} else {
+				slogDaemonError("encode session rename event", err)
 			}
 		}
 	}

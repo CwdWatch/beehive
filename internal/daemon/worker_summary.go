@@ -2,6 +2,7 @@ package daemon
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"path/filepath"
 	"strings"
@@ -222,39 +223,51 @@ func (w *Worker) emitActionUpdate(snapshot *SessionActionSnapshot) {
 }
 
 func (w *Worker) emitActionUpdateRaw(snapshot *SessionActionSnapshot) {
-	w.lockCore()
-	defer w.unlockCore()
-	w.emitActionUpdateLocked(snapshot)
+	loop, release := w.acquireSessionLoop()
+	defer release()
+	err := loop.Do(context.Background(), func(session *SessionCore) error {
+		if session == nil {
+			return nil
+		}
+		if snapshot == nil {
+			fresh := sessionSnapshot(session)
+			snapshot = &fresh
+		}
+		return w.prepareActionUpdateLocked(session, snapshot)
+	})
+	if err != nil {
+		slogDaemonError("prepare session action update", err)
+	}
 }
 
+// emitActionUpdateLocked is used by legacy lock-held queue transitions.
 func (w *Worker) emitActionUpdateLocked(snapshot *SessionActionSnapshot) {
-	if w.Core == nil || w.Events == nil {
-		return
+	if err := w.prepareActionUpdateLocked(w.Core, snapshot); err != nil {
+		slogDaemonError("prepare session action update", err)
+	}
+}
+
+func (w *Worker) prepareActionUpdateLocked(session *SessionCore, snapshot *SessionActionSnapshot) error {
+	if session == nil || w.Events == nil {
+		return nil
+	}
+	encoded, err := json.Marshal(snapshot)
+	if err != nil {
+		return err
 	}
 	var previous SessionActionSnapshot
-	if json.Unmarshal(w.Core.LastActionSnapshot, &previous) == nil && bytes.Equal(mustJSON(previous), mustJSON(*snapshot)) {
-		return
+	if json.Unmarshal(session.LastActionSnapshot, &previous) == nil && bytes.Equal(mustJSON(previous), encoded) {
+		return nil
 	}
-	w.Core.LastActionSnapshot = mustJSON(*snapshot)
+	session.LastActionSnapshot = encoded
 	event, err := json.Marshal(map[string]any{"type": "session_action_update", "actions": snapshot})
 	if err != nil {
-		return
+		return err
 	}
-	payload, err := w.Core.SessionEventPayload(event)
-	if err == nil {
-		w.Events.Send(SessionEventFrame(payload))
-	}
+	return w.enqueueSessionEventLocked(session, event)
 }
 
-func (w *Worker) emitActionUpdateFresh() {
-	w.lockCore()
-	defer w.unlockCore()
-	if w.Core == nil {
-		return
-	}
-	snapshot := sessionSnapshot(w.Core)
-	w.emitActionUpdateLocked(&snapshot)
-}
+func (w *Worker) emitActionUpdateFresh() { w.emitActionUpdateRaw(nil) }
 
 func mustJSON(value any) []byte {
 	encoded, _ := json.Marshal(value)

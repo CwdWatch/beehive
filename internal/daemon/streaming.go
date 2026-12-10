@@ -11,22 +11,21 @@ const UpdateFlushInterval = 50 * time.Millisecond
 type pendingStreamUpdate struct {
 	message     json.RawMessage
 	kind, delta string
-	sequence    uint64
 }
 
-// TurnStreamCoalescer preserves event ordering while collapsing streamed snapshots.
+// TurnStreamCoalescer collapses streamed snapshots before they are sequenced.
 type TurnStreamCoalescer struct {
-	mu                          sync.Mutex
-	activeSessionID, generation string
-	pending                     *pendingStreamUpdate
-	closed                      bool
+	mu         sync.Mutex
+	generation string
+	pending    *pendingStreamUpdate
+	closed     bool
 }
 
-func NewTurnStreamCoalescer(activeSessionID, generation string) *TurnStreamCoalescer {
-	return &TurnStreamCoalescer{activeSessionID: activeSessionID, generation: generation}
+func NewTurnStreamCoalescer(generation string) *TurnStreamCoalescer {
+	return &TurnStreamCoalescer{generation: generation}
 }
 
-func (c *TurnStreamCoalescer) ParkUpdate(message AssistantSnapshot, kind, delta string, sequence uint64) bool {
+func (c *TurnStreamCoalescer) ParkUpdate(message AssistantSnapshot, kind, delta string) bool {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	if c.closed {
@@ -39,45 +38,26 @@ func (c *TurnStreamCoalescer) ParkUpdate(message AssistantSnapshot, kind, delta 
 	if c.pending != nil && c.pending.kind == kind {
 		c.pending.delta += delta
 		c.pending.message = wire
-		c.pending.sequence = sequence
 	} else {
-		c.pending = &pendingStreamUpdate{wire, kind, delta, sequence}
+		c.pending = &pendingStreamUpdate{message: wire, kind: kind, delta: delta}
 	}
 	return true
 }
 
-func (c *TurnStreamCoalescer) SendDirect(payloads [][]byte, events *EventPump) {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	c.flushLocked(events)
-	for _, payload := range payloads {
-		events.Send(SessionEventFrame(payload))
-	}
-}
-func (c *TurnStreamCoalescer) FlushPending(events *EventPump) bool {
+func (c *TurnStreamCoalescer) takePending() (json.RawMessage, bool, error) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	if c.closed {
-		return false
+		return nil, false, nil
 	}
-	c.flushLocked(events)
-	return true
-}
-func (c *TurnStreamCoalescer) Close() {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	c.closed = true
-	c.pending = nil
-}
-func (c *TurnStreamCoalescer) flushLocked(events *EventPump) {
 	p := c.pending
 	if p == nil {
-		return
+		return nil, true, nil
 	}
 	c.pending = nil
 	var message any
-	if json.Unmarshal(p.message, &message) != nil {
-		return
+	if err := json.Unmarshal(p.message, &message); err != nil {
+		return nil, true, err
 	}
 	event := map[string]any{"type": "message_update", "message": message}
 	if p.kind != "" {
@@ -87,11 +67,13 @@ func (c *TurnStreamCoalescer) flushLocked(events *EventPump) {
 		}
 		event["assistantMessageEvent"] = stream
 	}
-	seq := p.sequence
-	generation := c.generation
-	meta := CreateDaemonEventMeta(c.activeSessionID, seq, nil, &generation)
-	payload, err := json.Marshal(map[string]any{"type": "session_event", "activeSessionId": c.activeSessionID, "event": event, "meta": meta})
-	if err == nil {
-		events.Send(SessionEventFrame(payload))
-	}
+	payload, err := json.Marshal(event)
+	return payload, true, err
+}
+
+func (c *TurnStreamCoalescer) Close() {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.closed = true
+	c.pending = nil
 }

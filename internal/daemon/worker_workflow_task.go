@@ -460,10 +460,13 @@ func (t workflowTask) complete(value any, runErr error) {
 		}
 		if persisted {
 			for _, eventType := range []string{"message_start", "message_end"} {
-				if event, err := json.Marshal(map[string]any{"type": eventType, "message": row}); err == nil {
-					if payload, err := session.SessionEventPayload(event); err == nil && w.Events != nil {
-						w.Events.Send(OutboundFrame{Payload: payload, OutboundType: "session_event"})
-					}
+				event, err := json.Marshal(map[string]any{"type": eventType, "message": row})
+				if err == nil {
+					err = w.enqueueSessionEventLocked(session, event)
+				}
+				if err != nil {
+					runErr = errors.Join(runErr, fmt.Errorf("queue workflow result event: %w", err))
+					break
 				}
 			}
 		}
