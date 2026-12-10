@@ -32,3 +32,4 @@
 - Fixed saved worker records and other daemon files occasionally being written as corrupt JSON when two saves of the same file overlapped.
 - Prompts, steering, and follow-ups are saved before acknowledgement and recover without replaying inputs already recorded in the transcript after a worker restart. Input pause leases now hold the turn runner as intended.
 - Agent and inbox messages remain in model context when a session is reopened after a worker restart.
+- Fixed agent messages and inbox notices disappearing from a session's history after its worker restarted, even though the model had already seen them.
