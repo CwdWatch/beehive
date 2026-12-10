@@ -70,7 +70,7 @@ func (w *Worker) handleHeartbeatsList() map[string]any {
 		return RPCError(nil, false, "heartbeats_list", "Session store snapshot is not available")
 	}
 	if w.scheduled != nil && store != nil {
-		RegisterSessionJobArtifact(w.scheduled.Store(), store.Path, store.SessionID)
+		RegisterSessionJobArtifact(w.scheduled.Store(), store.Path, store.SessionID, w.Config.AgentDir)
 	}
 	jobs, err := w.scheduled.Store().List()
 	if err != nil {

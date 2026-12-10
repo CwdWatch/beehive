@@ -49,7 +49,7 @@ func (s *workerScheduledJobs) RemoveQueuedHeartbeatFollowUp(job core.AgentCronJo
 
 func (w *Worker) sessionJobBinding() SessionJobBinding {
 	snapshot := w.coreSnapshot()
-	return SessionJobBinding{ActiveSessionID: snapshot.ActiveSessionID, Cwd: snapshot.CWD, SessionID: snapshot.SessionID, SessionFile: snapshot.SessionFilePath}
+	return SessionJobBinding{AgentDir: w.Config.AgentDir, ActiveSessionID: snapshot.ActiveSessionID, Cwd: snapshot.CWD, SessionID: snapshot.SessionID, SessionFile: snapshot.SessionFilePath}
 }
 
 func (w *Worker) bindCurrentStoreArtifact() bool {
@@ -60,7 +60,7 @@ func (w *Worker) bindCurrentStoreArtifact() bool {
 	if snapshot.storeSlot == nil {
 		return false
 	}
-	return RegisterSessionJobArtifact(w.scheduled.Store(), snapshot.SessionFilePath, snapshot.SessionID)
+	return RegisterSessionJobArtifact(w.scheduled.Store(), snapshot.SessionFilePath, snapshot.SessionID, w.Config.AgentDir)
 }
 
 func (w *Worker) runtimeKind() string { return w.coreSnapshot().RuntimeKind }

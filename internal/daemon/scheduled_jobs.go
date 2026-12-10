@@ -28,13 +28,13 @@ func SessionArtifactDir(sessionFile, sessionID string) (string, bool) {
 
 // RegisterSessionJobArtifact connects a persisted session to its isolated job catalog.
 // In-memory sessions have no session file and therefore no durable artifact partition.
-func RegisterSessionJobArtifact(store ScheduledJobStore, sessionFile, sessionID string) bool {
+func RegisterSessionJobArtifact(store ScheduledJobStore, sessionFile, sessionID, agentDir string) bool {
 	if store == nil || sessionFile == "" || sessionID == "" {
 		return false
 	}
 	dir, ok := SessionArtifactDir(sessionFile, sessionID)
 	if !ok {
-		artifact := core.SessionArtifactDirForLog(sessionID)
+		artifact := core.SessionArtifactDirForHome(agentDir, sessionID)
 		if artifact == nil {
 			return false
 		}
@@ -46,6 +46,7 @@ func RegisterSessionJobArtifact(store ScheduledJobStore, sessionFile, sessionID 
 // SessionJobBinding records the live worker identity used when reattaching scheduled jobs.
 type SessionJobBinding struct {
 	ActiveSessionID string
+	AgentDir        string
 	SessionID       string
 	SessionFile     string
 	Cwd             string
@@ -57,7 +58,10 @@ func BindSessionJobArtifact(store ScheduledJobStore, binding SessionJobBinding) 
 	if store == nil || binding.SessionFile == "" || binding.SessionID == "" {
 		return core.SessionBinding{}, false
 	}
-	RegisterSessionJobArtifact(store, binding.SessionFile, binding.SessionID)
+	RegisterSessionJobArtifact(store, binding.SessionFile, binding.SessionID, binding.AgentDir)
+	if _, ok := store.SessionArtifacts()[binding.SessionID]; !ok {
+		return core.SessionBinding{}, false
+	}
 	return core.SessionBinding{
 		ActiveSessionID: binding.ActiveSessionID,
 		SessionID:       binding.SessionID,

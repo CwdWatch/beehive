@@ -449,7 +449,7 @@ func (w *Worker) HandleCreate(ctx context.Context, payload json.RawMessage) Daem
 	}
 	interruptedCompactionRequested, interruptedCompactionPersisted = persistInterruptedCompaction(store, fields["interruptedCompaction"])
 	if engine, ok := w.Engine.(*AgentSessionEngine); ok && store.Path != "" {
-		binding := SessionJobBinding{ActiveSessionID: w.Config.ActiveSessionID, SessionID: store.SessionID(), SessionFile: store.Path, Cwd: request.CWD}
+		binding := SessionJobBinding{AgentDir: w.Config.AgentDir, ActiveSessionID: w.Config.ActiveSessionID, SessionID: store.SessionID(), SessionFile: store.Path, Cwd: request.CWD}
 		if err := bindCreateScheduledJobs(ctx, engine.config.CronStore, binding); err != nil {
 			return responseFailure(nil, command, err.Error(), nil)
 		}
