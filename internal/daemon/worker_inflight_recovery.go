@@ -23,37 +23,46 @@ func recoverInFlightTurn(journal *WorkerRecoveryJournal, active string, store *S
 	if turn == nil {
 		return steering, followUp, nil
 	}
-	full, err := OpenSessionFile(store.Path)
-	if err != nil {
-		return nil, nil, err
-	}
 	inputIDs := make(map[string]bool, len(turn.InputIDs))
 	for _, id := range turn.InputIDs {
 		inputIDs[id] = true
 	}
 	reached, completed := false, false
-	for _, row := range full.Branch() {
-		var id string
-		_ = json.Unmarshal(row.Fields["inputId"], &id)
-		if inputIDs[id] {
-			reached, completed = true, false
-		}
-		var ids []string
-		if json.Unmarshal(row.Fields["inputIds"], &ids) == nil {
-			for _, id := range ids {
-				if inputIDs[id] {
-					reached, completed = true, false
+	// The active window contains the recent in-flight batch in the usual case.
+	// Only hydrate the whole transcript if that batch is outside the window.
+	candidate := store
+	for {
+		for _, row := range candidate.Branch() {
+			var id string
+			_ = json.Unmarshal(row.Fields["inputId"], &id)
+			if inputIDs[id] {
+				reached, completed = true, false
+			}
+			var ids []string
+			if json.Unmarshal(row.Fields["inputIds"], &ids) == nil {
+				for _, id := range ids {
+					if inputIDs[id] {
+						reached, completed = true, false
+					}
+				}
+			}
+			if reached && row.Type == "message" {
+				var message struct {
+					Role       string `json:"role"`
+					StopReason string `json:"stopReason"`
+				}
+				if json.Unmarshal(row.Fields["message"], &message) == nil && message.Role == "assistant" && message.StopReason == "stop" {
+					completed = true
 				}
 			}
 		}
-		if reached && row.Type == "message" {
-			var message struct {
-				Role       string `json:"role"`
-				StopReason string `json:"stopReason"`
-			}
-			if json.Unmarshal(row.Fields["message"], &message) == nil && message.Role == "assistant" && message.StopReason == "stop" {
-				completed = true
-			}
+		if reached || candidate != store {
+			break
+		}
+		var err error
+		candidate, err = OpenSessionFile(store.Path)
+		if err != nil {
+			return nil, nil, err
 		}
 	}
 	if reached && !completed {
