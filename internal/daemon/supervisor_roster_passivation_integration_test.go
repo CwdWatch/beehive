@@ -7,18 +7,21 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+
+	"github.com/csmoke66/beehive/internal/core"
 )
 
 func newPassivationFixture(t testing.TB) (*Supervisor, *ResidentWorker, string, string, string, string, string) {
 	t.Helper()
 	supervisor, root, dir := newDeltaTestSupervisor(t, "root-active", "root-persisted")
 	agentDir := filepath.Join(dir, "agent")
+	t.Setenv("BEEHIVE_CODING_AGENT_DIR", agentDir)
 	sessionsDir := filepath.Join(agentDir, "sessions")
 	if err := os.MkdirAll(sessionsDir, 0o700); err != nil {
 		t.Fatal(err)
 	}
-	rootFile := filepath.Join(sessionsDir, "root-1.jsonl")
-	childFile := filepath.Join(sessionsDir, "sub-9.jsonl")
+	rootFile := filepath.Join(sessionsDir, "root-persisted.jsonl")
+	childFile := filepath.Join(sessionsDir, "child-persisted.jsonl")
 	writePassivationTranscript(t, rootFile, "root-persisted", "/the/root/cwd", nil, 0)
 	writePassivationTranscript(t, childFile, "child-persisted", "/the/child/cwd", &rootFile, 1)
 	root.mu.Lock()
@@ -42,16 +45,27 @@ func writePassivationTranscript(t testing.TB, path, id, cwd string, parent *stri
 		map[string]any{"type": "model_change", "id": "model-1", "parentId": nil, "timestamp": "2026-09-29T00:00:00.100Z", "provider": "live", "modelId": "mock-1"},
 		map[string]any{"type": "thinking_level_change", "id": "thinking-1", "parentId": "model-1", "timestamp": "2026-09-29T00:00:00.200Z", "thinkingLevel": "low"},
 	}
-	var data []byte
+	home, err := AgentDir()
+	if err != nil {
+		t.Fatal(err)
+	}
+	transcripts, err := core.TranscriptsForHome(home)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var lines []string
 	for _, row := range rows {
 		encoded, err := json.Marshal(row)
 		if err != nil {
 			t.Fatal(err)
 		}
-		data = append(data, encoded...)
-		data = append(data, '\n')
+		lines = append(lines, string(encoded))
 	}
-	if err := os.WriteFile(path, data, 0o600); err != nil {
+	ref := core.SessionIDFromRef(path)
+	if err := transcripts.Create(context.Background(), ref, lines[0]); err != nil {
+		t.Fatal(err)
+	}
+	if err := transcripts.Append(context.Background(), ref, lines[1:]...); err != nil {
 		t.Fatal(err)
 	}
 }
@@ -136,15 +150,15 @@ func appendPassivationUsage(t testing.TB, path string) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	f, err := os.OpenFile(path, os.O_APPEND|os.O_WRONLY, 0)
+	home, err := AgentDir()
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err = f.Write(append(encoded, '\n')); err != nil {
-		f.Close()
+	transcripts, err := core.TranscriptsForHome(home)
+	if err != nil {
 		t.Fatal(err)
 	}
-	if err = f.Close(); err != nil {
+	if err := transcripts.Append(context.Background(), core.SessionIDFromRef(path), string(encoded)); err != nil {
 		t.Fatal(err)
 	}
 }
