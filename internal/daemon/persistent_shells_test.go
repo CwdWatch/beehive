@@ -25,6 +25,7 @@ func TestPersistentShellOutputTailAndUnknownShell(t *testing.T) {
 	if err = os.WriteFile(persistentShellFile(dir, id, "out"), []byte("one\ntwo\nthree\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
+	importShellFixture(t, dir)
 	tail, err := PersistentShellOutputTail(dir, id, 2)
 	if err != nil {
 		t.Fatal(err)
@@ -49,6 +50,7 @@ func TestPersistentShellOutputTailRequiresOutputFile(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(home, "s.json"), data, 0o600); err != nil {
 		t.Fatal(err)
 	}
+	importShellFixture(t, dir)
 	if _, err := PersistentShellOutputTail(dir, "s", 1); err == nil {
 		t.Fatal("missing output file must be an error")
 	}
