@@ -339,20 +339,6 @@ func ExtractStreamFailureInfo(e *ProviderError) StreamFailureInfo {
 		return UnknownStreamFailureInfo()
 	}
 }
-func FormatStreamFailureMessage(e *ProviderError) string {
-	switch e.Kind {
-	case "stream_failure":
-		return e.Failure.Message
-	case "http":
-		i, d := extractHTTP(e.HTTP)
-		if i.Kind == StreamFailureUnknown {
-			return e.HTTP.Message
-		}
-		return StreamFailureMessage(&i, d)
-	default:
-		return e.Error()
-	}
-}
 func (e *ProviderConnectionError) ErrorCode() *string {
 	if e.Profile.Kind == "raw_fetch" {
 		return ptr("ConnectionRefused")

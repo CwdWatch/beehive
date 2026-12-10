@@ -85,7 +85,8 @@ func TestHTTPFailureExtraction(t *testing.T) {
 	if info.Kind != StreamFailureRateLimit || info.RequestID == nil || *info.RequestID != "req" {
 		t.Fatalf("unexpected info %#v", info)
 	}
-	if got := FormatStreamFailureMessage(p); got != "Provider rate limit exceeded (rate_limit_error, 429): slow [request_id: req]" {
+	info, detail := extractHTTP(p.HTTP)
+	if got := StreamFailureMessage(&info, detail); got != "Provider rate limit exceeded (rate_limit_error, 429): slow [request_id: req]" {
 		t.Fatal(got)
 	}
 }
@@ -93,7 +94,7 @@ func TestHTTPFailureExtraction(t *testing.T) {
 func TestProviderErrorFromStatusAndRecordRedaction(t *testing.T) {
 	status := uint16(400)
 	err := ProviderErrorFromHTTPStatusBody(status, `{"error":{"type":"invalid_request_error","message":"bad input"}}`, nil)
-	if got := FormatStreamFailureMessage(&err); got != "Provider rejected the request (invalid_request_error, 400): bad input" {
+	if got := err.Error(); got != "Provider rejected the request (invalid_request_error, 400): bad input" {
 		t.Fatalf("message %q", got)
 	}
 	reason := "refusal"
