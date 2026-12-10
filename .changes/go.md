@@ -34,3 +34,4 @@
 - Agent and inbox messages remain in model context when a session is reopened after a worker restart.
 - Fixed agent messages and inbox notices disappearing from a session's history after its worker restarted, even though the model had already seen them.
 - Agent messages use durable IDs across worker restarts, including inbox delivery, reads, and withdrawals.
+- Stopped an unused background catalog refresh from writing auth files after a worker closes.

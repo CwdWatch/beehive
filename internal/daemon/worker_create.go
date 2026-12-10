@@ -537,7 +537,6 @@ func (w *Worker) HandleCreate(ctx context.Context, payload json.RawMessage) Daem
 	default:
 	}
 	if engine != nil {
-		go refreshCreateModelCatalog(w.Config.AgentDir)
 		if opened {
 			reseedCreateRLMChildren(engine, store.Path)
 		}
@@ -670,12 +669,6 @@ func effectiveCreateServiceTier(configured types.ServiceTier, restored, requeste
 		return *restored
 	}
 	return configured
-}
-
-func refreshCreateModelCatalog(agentDir string) {
-	auth := core.NewFileAuthStorage(agentDir, nil)
-	registry := core.NewFileModelRegistry(auth, filepath.Join(agentDir, "models.json"))
-	_ = registry.RefreshAvailableModels()
 }
 
 func reseedCreateRLMChildren(engine *AgentSessionEngine, parentFile string) {
