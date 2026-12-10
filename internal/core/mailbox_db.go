@@ -68,123 +68,129 @@ type legacyMailboxLine struct {
 }
 
 func importMailboxes(ctx context.Context, home string, d *db.DB) error {
-	root := filepath.Join(home, "sessions")
-	return filepath.WalkDir(root, func(path string, entry os.DirEntry, walkErr error) error {
-		if errors.Is(walkErr, os.ErrNotExist) && path == root {
-			return nil
-		}
-		if walkErr != nil {
-			return walkErr
-		}
-		if entry.IsDir() || !strings.HasSuffix(entry.Name(), ".jsonl.mailbox") {
-			return nil
-		}
-		sessionFile, err := os.Open(strings.TrimSuffix(path, ".mailbox"))
-		if errors.Is(err, os.ErrNotExist) {
-			rel, relErr := filepath.Rel(root, path)
-			if relErr != nil {
-				return relErr
+	for _, name := range []string{"sessions", "session-artifacts"} {
+		root := filepath.Join(home, name)
+		err := filepath.WalkDir(root, func(path string, entry os.DirEntry, walkErr error) error {
+			if errors.Is(walkErr, os.ErrNotExist) && path == root {
+				return nil
 			}
-			dest := filepath.Join(db.LegacyDir(home, "mailbox"), "orphans", rel)
+			if walkErr != nil {
+				return walkErr
+			}
+			if entry.IsDir() || !strings.HasSuffix(entry.Name(), ".jsonl.mailbox") {
+				return nil
+			}
+			sessionFile, err := os.Open(strings.TrimSuffix(path, ".mailbox"))
+			if errors.Is(err, os.ErrNotExist) {
+				rel, relErr := filepath.Rel(home, path)
+				if relErr != nil {
+					return relErr
+				}
+				dest := filepath.Join(db.LegacyDir(home, "mailbox"), "orphans", rel)
+				if err := os.MkdirAll(filepath.Dir(dest), 0700); err != nil {
+					return err
+				}
+				if err := os.Rename(path, dest); err != nil {
+					return err
+				}
+				fmt.Fprintf(os.Stderr, "beehive: archived orphan mailbox %s (session log missing)\n", path)
+				return nil
+			}
+			if err != nil {
+				return err
+			}
+			headerLine, err := bufio.NewReader(sessionFile).ReadBytes('\n')
+			closeErr := sessionFile.Close()
+			if err != nil {
+				return err
+			}
+			if closeErr != nil {
+				return closeErr
+			}
+			var header struct {
+				ID string `json:"id"`
+			}
+			if err := json.Unmarshal(headerLine, &header); err != nil {
+				return fmt.Errorf("session header %s: %w", path, err)
+			}
+			if header.ID == "" {
+				return fmt.Errorf("session header %s has no id", path)
+			}
+			sessionID := header.ID
+			f, err := os.Open(path)
+			if err != nil {
+				return err
+			}
+			var records []mailboxRecord
+			m := &Mailbox{pending: map[string]Input{}, seen: map[string]string{}, imports: map[string]bool{}, notified: map[string]bool{}}
+			reader := bufio.NewReader(f)
+			for lineNo := 1; ; lineNo++ {
+				line, err := reader.ReadBytes('\n')
+				if err == io.EOF {
+					break
+				}
+				if err != nil {
+					f.Close()
+					return err
+				}
+				var envelope legacyMailboxLine
+				if err := json.Unmarshal(line, &envelope); err != nil {
+					f.Close()
+					return fmt.Errorf("%s:%d: %w", path, lineNo, err)
+				}
+				sum := sha256.Sum256(envelope.Record)
+				if hex.EncodeToString(sum[:]) != envelope.Checksum {
+					f.Close()
+					return fmt.Errorf("%s:%d: checksum mismatch", path, lineNo)
+				}
+				var record mailboxRecord
+				if err := json.Unmarshal(envelope.Record, &record); err != nil {
+					f.Close()
+					return err
+				}
+				if err := m.apply(record); err != nil {
+					f.Close()
+					return fmt.Errorf("%s:%d: %w", path, lineNo, err)
+				}
+				records = append(records, record)
+			}
+			if err := f.Close(); err != nil {
+				return err
+			}
+			if err := d.Tx(ctx, func(tx *sql.Tx) error {
+				res, err := tx.Exec(`INSERT OR IGNORE INTO mailbox_imports(session_id) VALUES (?)`, sessionID)
+				if err != nil {
+					return err
+				}
+				n, err := res.RowsAffected()
+				if err != nil {
+					return err
+				}
+				if n == 0 {
+					return nil
+				}
+				for _, record := range records {
+					if err := insertMailboxRecord(tx, sessionID, record); err != nil {
+						return err
+					}
+				}
+				return nil
+			}); err != nil {
+				return err
+			}
+			rel, err := filepath.Rel(home, path)
+			if err != nil {
+				return err
+			}
+			dest := filepath.Join(db.LegacyDir(home, "mailbox"), rel)
 			if err := os.MkdirAll(filepath.Dir(dest), 0700); err != nil {
 				return err
 			}
-			if err := os.Rename(path, dest); err != nil {
-				return err
-			}
-			fmt.Fprintf(os.Stderr, "beehive: archived orphan mailbox %s (session log missing)\n", path)
-			return nil
-		}
+			return os.Rename(path, dest)
+		})
 		if err != nil {
 			return err
 		}
-		headerLine, err := bufio.NewReader(sessionFile).ReadBytes('\n')
-		closeErr := sessionFile.Close()
-		if err != nil {
-			return err
-		}
-		if closeErr != nil {
-			return closeErr
-		}
-		var header struct {
-			ID string `json:"id"`
-		}
-		if err := json.Unmarshal(headerLine, &header); err != nil {
-			return fmt.Errorf("session header %s: %w", path, err)
-		}
-		if header.ID == "" {
-			return fmt.Errorf("session header %s has no id", path)
-		}
-		sessionID := header.ID
-		f, err := os.Open(path)
-		if err != nil {
-			return err
-		}
-		var records []mailboxRecord
-		m := &Mailbox{pending: map[string]Input{}, seen: map[string]string{}, imports: map[string]bool{}, notified: map[string]bool{}}
-		reader := bufio.NewReader(f)
-		for lineNo := 1; ; lineNo++ {
-			line, err := reader.ReadBytes('\n')
-			if err == io.EOF {
-				break
-			}
-			if err != nil {
-				f.Close()
-				return err
-			}
-			var envelope legacyMailboxLine
-			if err := json.Unmarshal(line, &envelope); err != nil {
-				f.Close()
-				return fmt.Errorf("%s:%d: %w", path, lineNo, err)
-			}
-			sum := sha256.Sum256(envelope.Record)
-			if hex.EncodeToString(sum[:]) != envelope.Checksum {
-				f.Close()
-				return fmt.Errorf("%s:%d: checksum mismatch", path, lineNo)
-			}
-			var record mailboxRecord
-			if err := json.Unmarshal(envelope.Record, &record); err != nil {
-				f.Close()
-				return err
-			}
-			if err := m.apply(record); err != nil {
-				f.Close()
-				return fmt.Errorf("%s:%d: %w", path, lineNo, err)
-			}
-			records = append(records, record)
-		}
-		if err := f.Close(); err != nil {
-			return err
-		}
-		if err := d.Tx(ctx, func(tx *sql.Tx) error {
-			res, err := tx.Exec(`INSERT OR IGNORE INTO mailbox_imports(session_id) VALUES (?)`, sessionID)
-			if err != nil {
-				return err
-			}
-			n, err := res.RowsAffected()
-			if err != nil {
-				return err
-			}
-			if n == 0 {
-				return nil
-			}
-			for _, record := range records {
-				if err := insertMailboxRecord(tx, sessionID, record); err != nil {
-					return err
-				}
-			}
-			return nil
-		}); err != nil {
-			return err
-		}
-		rel, err := filepath.Rel(home, path)
-		if err != nil {
-			return err
-		}
-		dest := filepath.Join(db.LegacyDir(home, "mailbox"), rel)
-		if err := os.MkdirAll(filepath.Dir(dest), 0700); err != nil {
-			return err
-		}
-		return os.Rename(path, dest)
-	})
+	}
+	return nil
 }

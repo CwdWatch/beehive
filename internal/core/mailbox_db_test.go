@@ -78,6 +78,16 @@ func TestMailboxImporterIdempotent(t *testing.T) {
 	if err := os.WriteFile(path+".mailbox", append(line, '\n'), 0600); err != nil {
 		t.Fatal(err)
 	}
+	nested := filepath.Join(home, "session-artifacts", "parent", "sub-child", "child.jsonl")
+	if err := os.MkdirAll(filepath.Dir(nested), 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(nested, []byte("{\"id\":\"child-id\"}\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(nested+".mailbox", append(line, '\n'), 0600); err != nil {
+		t.Fatal(err)
+	}
 	d, err := db.OpenHome(home)
 	if err != nil {
 		t.Fatal(err)
@@ -93,6 +103,16 @@ func TestMailboxImporterIdempotent(t *testing.T) {
 	}
 	if got := m.Pending(); !reflect.DeepEqual(got, []Input{input}) {
 		t.Fatalf("got %v", got)
+	}
+	child, err := OpenMailboxDB(d, "child-id")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := child.Pending(); !reflect.DeepEqual(got, []Input{input}) {
+		t.Fatalf("child got %v", got)
+	}
+	if _, err := os.Stat(filepath.Join(db.LegacyDir(home, "mailbox"), "session-artifacts", "parent", "sub-child", "child.jsonl.mailbox")); err != nil {
+		t.Fatal(err)
 	}
 	if _, err := os.Stat(filepath.Join(db.LegacyDir(home, "mailbox"), "sessions", "different-name.jsonl.mailbox")); err != nil {
 		t.Fatal(err)
