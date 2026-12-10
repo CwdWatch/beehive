@@ -5,7 +5,6 @@ import (
 	"errors"
 	"fmt"
 	"os"
-	"path/filepath"
 	"strings"
 	"syscall"
 
@@ -203,15 +202,4 @@ func nodeStyleError(err error, operation, from, to string) string {
 
 func isTerminal(f *os.File) bool {
 	return term.IsTerminal(int(f.Fd()))
-}
-func resolveCLIResourcePaths(paths []string, cwd string) []string {
-	out := make([]string, len(paths))
-	for i, v := range paths {
-		if filepath.IsAbs(v) {
-			out[i] = v
-		} else {
-			out[i] = filepath.Join(cwd, v)
-		}
-	}
-	return out
 }

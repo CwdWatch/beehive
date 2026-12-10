@@ -224,4 +224,3 @@ func openBrowser(url string) {
 	}
 	_ = c.Start()
 }
-func currentDirectory() (string, error) { return os.Getwd() }

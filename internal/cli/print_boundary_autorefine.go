@@ -130,6 +130,3 @@ func (b *TurnBoundary) consumeCompactAutoRefine(ctx context.Context, engine *cor
 		return result, err
 	}, emit, false)
 }
-func (b *TurnBoundary) startRefinementReport(ctx context.Context, engine *core.SessionEngine, model types.Model, apiKey *string, failsRun bool, run func(context.Context, *core.SessionEngine, types.Model, *string) (*core.RefinementResult, error)) {
-	b.reportBackgroundRefinement(func() (*core.RefinementResult, error) { return run(ctx, engine, model, apiKey) }, failsRun)
-}

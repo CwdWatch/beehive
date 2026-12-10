@@ -179,24 +179,3 @@ func formatUsageTokens(n uint64) string {
 func formatSessionFixed(value float64, digits int) string {
 	return new(big.Rat).SetFloat64(math.Abs(value)).FloatString(digits)
 }
-func sessionRelativeTime(v any, nowMS int64) string {
-	s, ok := v.(string)
-	if !ok {
-		return ""
-	}
-	n, ok := ParseISOMs(s)
-	if !ok {
-		return ""
-	}
-	d := time.Duration(nowMS-n) * time.Millisecond
-	if d < time.Minute {
-		return "now"
-	}
-	if d < time.Hour {
-		return fmt.Sprintf("%dm", int(d/time.Minute))
-	}
-	if d < 24*time.Hour {
-		return fmt.Sprintf("%dh", int(d/time.Hour))
-	}
-	return fmt.Sprintf("%dd", int(d/(24*time.Hour)))
-}
