@@ -1420,12 +1420,8 @@ func (e *AgentSessionEngine) ControlGoal(_ context.Context, request GoalControlR
 // take the goal lock before the worker lock. While a goal change is in flight it reports the
 // last goal it read.
 func (e *AgentSessionEngine) GoalStateValue() any {
-	if state, ok := goalSnapshot(e.LiveHandles(), false); ok {
-		e.lastGoalState.Store(&state)
-		return state
-	}
-	if last := e.lastGoalState.Load(); last != nil {
-		return *last
+	if driver := e.goalDriver.Load(); driver != nil {
+		return driver.PublishedState()
 	}
 	return types.GoalState{Status: types.GoalStatusIdle}
 }

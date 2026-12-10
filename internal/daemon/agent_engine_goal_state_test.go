@@ -2,6 +2,7 @@ package daemon
 
 import (
 	"testing"
+	"time"
 
 	"github.com/csmoke66/beehive/internal/agent"
 	"github.com/csmoke66/beehive/internal/core"
@@ -21,5 +22,37 @@ func TestGoalStateValueReportsTheLiveGoal(t *testing.T) {
 	goal, ok := engine.GoalStateValue().(types.GoalState)
 	if !ok || goal.Status != types.GoalStatusActive || goal.Objective == nil || *goal.Objective != "ship it" {
 		t.Fatalf("goal = %#v", engine.GoalStateValue())
+	}
+}
+
+func TestGoalStateValueDoesNotWaitForEngineLock(t *testing.T) {
+	dir := t.TempDir()
+	session := &core.SessionEngine{Session: core.NewAgentSession(agent.NewAgent(agent.AgentOptions{}), core.Persisted(dir, dir), nil), GoalDriver: core.NewGoalDriver()}
+	if _, err := session.GoalDriver.Start(session.Session.Session, "work", nil); err != nil {
+		t.Fatal(err)
+	}
+	engine := &AgentSessionEngine{lifecycle: NewEngineLifecycle(dir), autonomousContinuation: &AutonomousContinuationGate{}}
+	engine.AdoptHandles(session)
+	engine.stateMu.Lock()
+	done := make(chan types.GoalState, 1)
+	go func() { done <- engine.GoalStateValue().(types.GoalState) }()
+	select {
+	case state := <-done:
+		if state.Status != types.GoalStatusActive {
+			engine.stateMu.Unlock()
+			t.Fatal(state)
+		}
+	case <-time.After(5 * time.Second):
+		engine.stateMu.Unlock()
+		t.Fatal("goal reader blocked on engine lock")
+	}
+	engine.stateMu.Unlock()
+	engine.MarkSessionClosed()
+	if engine.CurrentGoalState() != nil {
+		t.Fatal("closed engine exposed its goal")
+	}
+	engine.ClearSessionClosed()
+	if state := engine.CurrentGoalState(); state == nil || state.Status != types.GoalStatusActive {
+		t.Fatalf("reopened goal: %+v", state)
 	}
 }
