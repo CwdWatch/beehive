@@ -200,7 +200,7 @@ func (w *Worker) connectionStateCapture() (SessionCore, capturedConnectionState)
 		}
 		core := *w.Core
 		inputs := details.capture(w.Engine, w.userBash)
-		inputs.sessionActions = sessionSnapshot(w.Core)
+		inputs.sessionActions = w.coreSnapshot().sessionActions()
 		stable := details.identity == workerModelIdentity(w.Engine)
 		w.unlockCore()
 		if stable {

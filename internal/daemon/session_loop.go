@@ -2,6 +2,7 @@ package daemon
 
 import (
 	"context"
+	"encoding/json"
 	"sync"
 	"sync/atomic"
 )
@@ -19,6 +20,8 @@ type SessionSnapshot struct {
 	ShutdownRequested    bool
 	SessionFilePath      string
 	storeSlot            *atomic.Pointer[sessionFileSnapshot]
+	queueView            *SessionActionSnapshot
+	activeAction         *SessionActionActive
 }
 
 type sessionCommand struct {
@@ -29,11 +32,12 @@ type sessionCommand struct {
 
 // sessionLoop owns its core; its caller must not access the core after construction.
 type sessionLoop struct {
-	commands chan sessionCommand
-	stopped  chan struct{}
-	snapshot atomic.Pointer[SessionSnapshot]
-	mu       sync.Mutex
-	changed  chan struct{}
+	commands   chan sessionCommand
+	stopped    chan struct{}
+	snapshot   atomic.Pointer[SessionSnapshot]
+	mu         sync.Mutex
+	changed    chan struct{}
+	queueCache sessionQueueCache
 }
 
 func newSessionLoop(ctx context.Context, core *SessionCore) *sessionLoop {
@@ -66,12 +70,61 @@ func snapshotSessionCore(core *SessionCore) *SessionSnapshot {
 		return &SessionSnapshot{}
 	}
 	s := &SessionSnapshot{ActiveSessionID: core.ActiveSessionID, CWD: core.CWD, Busy: core.Busy, Created: core.Created, Compacting: core.Compacting, SteeringCount: len(core.steeringItems()), FollowUpCount: len(core.followUpItems()), QueuedInputSuspended: core.QueuedInputSuspended, ShutdownRequested: core.ShutdownRequested}
+	if len(core.ActiveAction) > 0 {
+		_ = json.Unmarshal(core.ActiveAction, &s.activeAction)
+	}
 	if core.Store != nil {
 		s.SessionFilePath = core.Store.Path
 		// The core snapshot holds only the store's independent atomic publisher.
 		s.storeSlot = &core.Store.published
 	}
 	return s
+}
+
+// sessionQueueCache belongs to the core's single writer. The immutable view is
+// rebuilt only after a queue mutation or a core replacement.
+type sessionQueueCache struct {
+	owner    *SessionCore
+	revision uint64
+	view     *SessionActionSnapshot
+}
+
+func (cache *sessionQueueCache) viewFor(core *SessionCore) *SessionActionSnapshot {
+	if core == nil {
+		cache.owner, cache.view = nil, nil
+		return nil
+	}
+	if cache.view == nil || cache.owner != core || cache.revision != core.queueRevision {
+		view := sessionSnapshot(core)
+		view.Active = nil
+		cache.owner, cache.revision, cache.view = core, core.queueRevision, &view
+	}
+	return cache.view
+}
+
+// sessionActions returns detached wire data, leaving the cached queue view immutable.
+func (s *SessionSnapshot) sessionActions() SessionActionSnapshot {
+	result := SessionActionSnapshot{Steering: []string{}, FollowUps: []string{}}
+	if s == nil {
+		return result
+	}
+	if s.queueView != nil {
+		result = *s.queueView
+		result.Steering = append([]string{}, s.queueView.Steering...)
+		result.FollowUps = append([]string{}, s.queueView.FollowUps...)
+		result.RlmChildStatus.Steering = append([]int(nil), s.queueView.RlmChildStatus.Steering...)
+		result.RlmChildStatus.FollowUp = append([]int(nil), s.queueView.RlmChildStatus.FollowUp...)
+		result.InjectedPrompts.Steering = append([]int(nil), s.queueView.InjectedPrompts.Steering...)
+		result.InjectedPrompts.FollowUp = append([]int(nil), s.queueView.InjectedPrompts.FollowUp...)
+		result.InboxNotice.Steering = append([]int(nil), s.queueView.InboxNotice.Steering...)
+		result.InboxNotice.FollowUp = append([]int(nil), s.queueView.InboxNotice.FollowUp...)
+	}
+	if s.activeAction != nil {
+		active := *s.activeAction
+		active.Label = cloneString(s.activeAction.Label)
+		result.Active = &active
+	}
+	return result
 }
 
 func (s *SessionSnapshot) storeSnapshot() *sessionFileSnapshot {
@@ -83,6 +136,7 @@ func (s *SessionSnapshot) storeSnapshot() *sessionFileSnapshot {
 
 func (l *sessionLoop) publish(core *SessionCore) {
 	snapshot := snapshotSessionCore(core)
+	snapshot.queueView = l.queueCache.viewFor(core)
 	l.mu.Lock()
 	l.snapshot.Store(snapshot)
 	close(l.changed)

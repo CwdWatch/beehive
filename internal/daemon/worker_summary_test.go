@@ -80,7 +80,9 @@ func TestSessionSnapshotIncludesTypedQueueMetadataAndActiveAction(t *testing.T) 
 
 func TestConnectionStateCaptureKeepsQueueProjectionAtCapture(t *testing.T) {
 	worker := NewWorker(WorkerConfig{ActiveSessionID: "active"}, nil)
+	worker.lockCore()
 	worker.Core.setQueue(LaneSteering, []QueuedItem{{Message: "first"}, {Message: "second"}})
+	worker.unlockCore()
 	_, captured := worker.connectionStateCapture()
 	worker.lockCore()
 	worker.Core.mutateQueue(LaneSteering, func(items []QueuedItem) {

@@ -2,6 +2,7 @@ package daemon
 
 import (
 	"context"
+	"reflect"
 	"testing"
 	"time"
 )
@@ -180,5 +181,46 @@ func TestWorkerSnapshotPublishesMatchingStoreSlot(t *testing.T) {
 			return
 		default:
 		}
+	}
+}
+
+func TestPublishedQueueViewTracksMutationsWithoutAliasing(t *testing.T) {
+	w := NewWorker(WorkerConfig{ActiveSessionID: "session"}, nil)
+	label := "first"
+	w.lockCore()
+	w.Core.Enqueue(LaneSteering, QueuedItem{Message: "body", Preview: &label})
+	w.Core.Enqueue(LaneFollowUp, QueuedItem{Message: "injected", Policy: TurnInjected})
+	w.Core.ActiveAction = rawJSON(SessionActionActive{Kind: "tool", Phase: "running", Label: &label})
+	want := sessionSnapshot(w.Core)
+	w.unlockCore()
+	first := w.coreSnapshot()
+	if got := first.sessionActions(); !reflect.DeepEqual(got, want) {
+		t.Fatalf("initial actions = %+v, want %+v", got, want)
+	}
+	w.lockCore()
+	w.Core.Busy = true
+	w.Core.ActiveAction = nil
+	w.unlockCore()
+	second := w.coreSnapshot()
+	if first.queueView != second.queueView {
+		t.Fatal("unchanged queue was rebuilt")
+	}
+	if second.sessionActions().Active != nil || first.sessionActions().Active == nil {
+		t.Fatal("active action was not captured independently")
+	}
+	w.lockCore()
+	w.Core.mutateQueue(LaneSteering, func(items []QueuedItem) { items[0].Message = "updated"; items[0].Preview = nil })
+	w.unlockCore()
+	third := w.coreSnapshot()
+	if third.queueView == second.queueView {
+		t.Fatal("queue mutation did not rebuild view")
+	}
+	if got := third.sessionActions().Steering; !reflect.DeepEqual(got, []string{"updated"}) {
+		t.Fatalf("updated steering: %v", got)
+	}
+	exposed := first.sessionActions()
+	exposed.Steering[0] = "caller mutation"
+	if got := first.sessionActions().Steering; !reflect.DeepEqual(got, []string{"first"}) {
+		t.Fatalf("held snapshot changed: %v", got)
 	}
 }

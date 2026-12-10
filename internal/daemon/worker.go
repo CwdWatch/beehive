@@ -65,6 +65,7 @@ type Worker struct {
 	Config                  WorkerConfig
 	Core                    *SessionCore
 	publishedCore           atomic.Pointer[SessionSnapshot]
+	queueCache              sessionQueueCache
 	Mu                      sync.Mutex
 	Events                  *EventPump
 	Work                    chan struct{}
@@ -163,14 +164,20 @@ func NewWorker(config WorkerConfig, engine SessionEngine) *Worker {
 		}
 		w.scheduled = &workerScheduledJobs{jobs: jobs, store: store, hooks: hooks}
 	}
-	w.publishedCore.Store(snapshotSessionCore(w.Core))
+	w.publishLocked()
 	return w
 }
 
 func (w *Worker) lockCore() { w.Mu.Lock() }
 
+func (w *Worker) publishLocked() {
+	snapshot := snapshotSessionCore(w.Core)
+	snapshot.queueView = w.queueCache.viewFor(w.Core)
+	w.publishedCore.Store(snapshot)
+}
+
 func (w *Worker) unlockCore() {
-	w.publishedCore.Store(snapshotSessionCore(w.Core))
+	w.publishLocked()
 	w.Mu.Unlock()
 }
 
