@@ -2,7 +2,6 @@ package ai
 
 import (
 	"context"
-	"fmt"
 	"io"
 	"net/http"
 	"strings"
@@ -50,14 +49,8 @@ func (e *ProviderHttpError) Error() string {
 	return e.Message
 }
 
-type ProviderHttp interface {
-	Request(context.Context, ProviderHttpRequest, uint64) (ProviderHttpResponse, error)
-}
 type ReqwestProviderHttp struct{ Client *http.Client }
 
-func NewReqwestProviderHttp() *ReqwestProviderHttp {
-	return &ReqwestProviderHttp{Client: NewHTTPClient()}
-}
 func (h *ReqwestProviderHttp) Request(parent context.Context, r ProviderHttpRequest, timeout uint64) (ProviderHttpResponse, error) {
 	ctx, cancel := context.WithTimeout(parent, time.Duration(timeout)*time.Millisecond)
 	defer cancel()
@@ -96,7 +89,4 @@ func (h *ReqwestProviderHttp) Request(parent context.Context, r ProviderHttpRequ
 		return ProviderHttpResponse{}, &ProviderHttpError{Kind: ProviderHttpDecode, Message: e.Error()}
 	}
 	return ProviderHttpResponse{Status: uint16(resp.StatusCode), Body: string(data)}, nil
-}
-func ProviderHttpErrorf(kind ProviderHttpErrorKind, format string, args ...any) error {
-	return &ProviderHttpError{Kind: kind, Message: fmt.Sprintf(format, args...)}
 }
