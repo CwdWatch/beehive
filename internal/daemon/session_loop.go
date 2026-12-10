@@ -45,29 +45,24 @@ type sessionCommand struct {
 	done  chan error
 }
 
-// sessionLoop serializes core commands. Guarded mode coordinates with legacy
-// worker writers until they are moved into the loop.
+// sessionLoop serializes core commands and publishes their results.
 type sessionLoop struct {
-	commands   chan sessionCommand
-	guard      func(func())
-	stopped    chan struct{}
-	snapshot   atomic.Pointer[SessionSnapshot]
-	mu         sync.Mutex
-	changed    chan struct{}
-	queueCache sessionQueueCache
+	commands     chan sessionCommand
+	afterCommand func()
+	stopped      chan struct{}
+	snapshot     atomic.Pointer[SessionSnapshot]
+	mu           sync.Mutex
+	changed      chan struct{}
+	queueCache   sessionQueueCache
 }
 
 func newSessionLoop(ctx context.Context, core *SessionCore) *sessionLoop {
-	return newGuardedSessionLoop(ctx, core, nil)
+	return newSessionLoopWithPublisher(ctx, core, nil)
 }
 
-func newGuardedSessionLoop(ctx context.Context, core *SessionCore, guard func(func())) *sessionLoop {
-	l := &sessionLoop{commands: make(chan sessionCommand), stopped: make(chan struct{}), changed: make(chan struct{}), guard: guard}
-	if guard != nil {
-		guard(func() { l.publish(core) })
-	} else {
-		l.publish(core)
-	}
+func newSessionLoopWithPublisher(ctx context.Context, core *SessionCore, afterCommand func()) *sessionLoop {
+	l := &sessionLoop{commands: make(chan sessionCommand), stopped: make(chan struct{}), changed: make(chan struct{}), afterCommand: afterCommand}
+	l.publish(core)
 	go l.run(ctx, core)
 	return l
 }
@@ -83,12 +78,10 @@ func (l *sessionLoop) run(ctx context.Context, core *SessionCore) {
 				cmd.done <- err
 				continue
 			}
-			var err error
-			execute := func() { err = cmd.apply(core); l.publish(core) }
-			if l.guard != nil {
-				l.guard(execute)
-			} else {
-				execute()
+			err := cmd.apply(core)
+			l.publish(core)
+			if l.afterCommand != nil {
+				l.afterCommand()
 			}
 			cmd.done <- err
 		}

@@ -69,7 +69,6 @@ type Worker struct {
 	Core                    *SessionCore
 	publishedCore           atomic.Pointer[SessionSnapshot]
 	queueCache              sessionQueueCache
-	Mu                      sync.Mutex
 	Events                  *EventPump
 	Work                    chan struct{}
 	Engine                  SessionEngine
@@ -186,13 +185,11 @@ func NewWorker(config WorkerConfig, engine SessionEngine) *Worker {
 		}
 		w.scheduled = &workerScheduledJobs{jobs: jobs, store: store, hooks: hooks}
 	}
-	w.publishLocked()
+	w.publishCore()
 	return w
 }
 
-func (w *Worker) lockCore() { w.Mu.Lock() }
-
-func (w *Worker) publishLocked() {
+func (w *Worker) publishCore() {
 	previous := w.publishedCore.Load()
 	snapshot := snapshotSessionCore(w.Core)
 	snapshot.userBash = w.userBash
@@ -210,11 +207,6 @@ func (w *Worker) publishLocked() {
 	}
 }
 
-func (w *Worker) unlockCore() {
-	w.publishLocked()
-	w.Mu.Unlock()
-}
-
 func (w *Worker) coreSnapshot() *SessionSnapshot {
 	if snapshot := w.publishedCore.Load(); snapshot != nil {
 		return snapshot
@@ -227,7 +219,7 @@ func (w *Worker) acquireSessionLoop() (*sessionLoop, func()) {
 	w.sessionMu.Lock()
 	if w.sessionLoop == nil {
 		ctx, cancel := context.WithCancel(context.Background())
-		w.sessionLoop = newGuardedSessionLoop(ctx, w.Core, func(fn func()) { w.lockCore(); defer w.unlockCore(); fn() })
+		w.sessionLoop = newSessionLoopWithPublisher(ctx, w.Core, w.publishCore)
 		w.sessionCancel = cancel
 	}
 	loop := w.sessionLoop
