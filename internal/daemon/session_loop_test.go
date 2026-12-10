@@ -7,6 +7,10 @@ import (
 	"time"
 )
 
+func newSessionLoop(ctx context.Context, core *SessionCore) *sessionLoop {
+	return newSessionLoopWithPublisher(ctx, core, nil)
+}
+
 func TestSessionLoopSnapshotsAndWait(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()

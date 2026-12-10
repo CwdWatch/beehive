@@ -56,10 +56,6 @@ type sessionLoop struct {
 	queueCache   sessionQueueCache
 }
 
-func newSessionLoop(ctx context.Context, core *SessionCore) *sessionLoop {
-	return newSessionLoopWithPublisher(ctx, core, nil)
-}
-
 func newSessionLoopWithPublisher(ctx context.Context, core *SessionCore, afterCommand func()) *sessionLoop {
 	l := &sessionLoop{commands: make(chan sessionCommand), stopped: make(chan struct{}), changed: make(chan struct{}), afterCommand: afterCommand}
 	l.publish(core)
