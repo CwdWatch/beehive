@@ -1,12 +1,14 @@
 package daemon
 
 import (
+	"context"
+
 	"bufio"
 	"bytes"
 	"encoding/json"
 	"fmt"
+	"github.com/csmoke66/beehive/internal/core"
 	"os"
-	"strings"
 	"unicode/utf8"
 )
 
@@ -35,34 +37,25 @@ func (row *sessionRowLinks) UnmarshalJSON(data []byte) error {
 }
 
 func forEachSessionRow[T any](path string, visit func(T) error) error {
-	f, err := os.Open(path)
+	store, err := core.DefaultTranscripts()
 	if err != nil {
-		return fmt.Errorf("read session file %s: %w", path, err)
+		return err
 	}
-	defer f.Close()
-	scan := bufio.NewScanner(f)
-	scan.Buffer(make([]byte, 64*1024), 64*1024*1024)
-	headerSkipped := false
-	for scan.Scan() {
-		if !headerSkipped {
-			if strings.TrimSpace(scan.Text()) != "" {
-				headerSkipped = true
-			}
-			continue
-		}
-		line := strings.TrimSpace(scan.Text())
-		if line == "" {
-			continue
-		}
+	id := core.SessionIDFromRef(path)
+	if _, err := store.Header(context.Background(), id); err != nil {
+		return err
+	}
+	lines, _, err := store.Lines(context.Background(), id, 0)
+	if err != nil {
+		return err
+	}
+	for _, line := range lines {
 		var row T
 		if json.Unmarshal([]byte(line), &row) == nil {
 			if err := visit(row); err != nil {
 				return err
 			}
 		}
-	}
-	if err := scan.Err(); err != nil {
-		return fmt.Errorf("read session file %s: %w", path, err)
 	}
 	return nil
 }

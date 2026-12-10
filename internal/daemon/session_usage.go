@@ -1,12 +1,9 @@
 package daemon
 
 import (
-	"bufio"
-	"bytes"
+	"context"
 	"encoding/json"
-	"io"
 	"math"
-	"os"
 
 	"github.com/csmoke66/beehive/internal/core"
 	"github.com/csmoke66/beehive/internal/types"
@@ -236,35 +233,32 @@ func billedCoreUsage(row *core.BilledRow) Usage {
 }
 
 func scanFile(path string) (*UsageScan, error) {
-	f, err := os.Open(path)
+	store, err := core.DefaultTranscripts()
 	if err != nil {
 		return nil, err
 	}
-	defer f.Close()
-	s := &UsageScan{}
-	reader := bufio.NewReader(f)
-	for {
-		line, readErr := reader.ReadBytes('\n')
-		line = bytes.TrimSpace(line)
-		if len(line) > 0 {
-			var e scanEntry
-			if json.Unmarshal(line, &e) == nil {
-				var billed *billedRow
-				if row := core.BilledLine(e.Type, string(line)); row != nil {
-					billed = &billedRow{billedCoreUsage(row)}
-				}
-				e.foldInto(s, billed)
+	id := core.SessionIDFromRef(path)
+	if _, err := store.Header(context.Background(), id); err != nil {
+		return nil, err
+	}
+	lines, _, err := store.Lines(context.Background(), id, 0)
+	if err != nil {
+		return nil, err
+	}
+	scan := &UsageScan{}
+	for _, line := range lines {
+		var e scanEntry
+		if json.Unmarshal([]byte(line), &e) == nil {
+			var billed *billedRow
+			if row := core.BilledLine(e.Type, line); row != nil {
+				billed = &billedRow{billedCoreUsage(row)}
 			}
-		}
-		if readErr == io.EOF {
-			break
-		}
-		if readErr != nil {
-			return nil, readErr
+			e.foldInto(scan, billed)
 		}
 	}
-	return s, nil
+	return scan, nil
 }
+
 func readOwnUsageSummary(path string) *SessionUsageSummary {
 	s, err := scanFile(path)
 	if err != nil {
