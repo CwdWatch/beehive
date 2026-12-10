@@ -93,11 +93,11 @@ func writeFileAtomic(path string, content []byte, syncMode TempSync) error {
 	if err := os.MkdirAll(parent, 0700); err != nil {
 		return err
 	}
-	temp := strings.TrimSuffix(path, filepath.Ext(path)) + fmt.Sprintf(".tmp-%d", os.Getpid())
-	f, err := os.OpenFile(temp, os.O_CREATE|os.O_TRUNC|os.O_WRONLY, 0600)
+	f, err := os.CreateTemp(parent, filepath.Base(path)+".tmp-*")
 	if err != nil {
-		return fmt.Errorf("create %s: %w", temp, err)
+		return fmt.Errorf("create temporary file for %s: %w", path, err)
 	}
+	temp := f.Name()
 	_, err = f.Write(content)
 	if err == nil && syncMode == TempSynced {
 		err = f.Sync()
@@ -110,7 +110,6 @@ func writeFileAtomic(path string, content []byte, syncMode TempSync) error {
 		_ = os.Remove(temp)
 		return err
 	}
-	_ = os.Chmod(temp, 0600)
 	if err = os.Rename(temp, path); err != nil {
 		_ = os.Remove(temp)
 		return fmt.Errorf("persist %s: %w", path, err)
