@@ -65,7 +65,14 @@ func DeleteSessionFileAfterRemoved(path string, afterRemoved func(string)) Saved
 	if err != nil {
 		return SavedDeleteResult{Error: err.Error()}
 	}
-	if err := transcripts.Delete(context.Background(), core.SessionIDFromRef(path)); err != nil {
+	id := core.SessionIDFromRef(path)
+	if _, err := transcripts.Header(context.Background(), id); err != nil {
+		if errors.Is(err, core.ErrNoTranscript) {
+			err = &os.PathError{Op: "remove", Path: path, Err: os.ErrNotExist}
+		}
+		return SavedDeleteResult{Error: err.Error()}
+	}
+	if err := transcripts.Delete(context.Background(), id); err != nil {
 		return SavedDeleteResult{Error: err.Error()}
 	}
 	if afterRemoved != nil {
