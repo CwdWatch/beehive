@@ -257,35 +257,7 @@ func SessionArtifactDirForLog(log string) *string {
 		if !ok {
 			return nil
 		}
-		id := SessionIDFromRef(log)
-		store, err := TranscriptsForHome(home)
-		if err != nil {
-			return nil
-		}
-		ancestry := []string{id}
-		seen := map[string]bool{id: true}
-		for {
-			var parent *string
-			err := store.Database().QueryRow(`SELECT parent_id FROM sessions WHERE id = ?`, id).Scan(&parent)
-			if err != nil || parent == nil || *parent == "" {
-				break
-			}
-			id = *parent
-			if seen[id] {
-				return nil
-			}
-			seen[id] = true
-			ancestry = append(ancestry, id)
-		}
-		path := filepath.Join(home, "session-artifacts", ancestry[len(ancestry)-1])
-		for i := len(ancestry) - 2; i >= 0; i-- {
-			matches, err := filepath.Glob(filepath.Join(path, "*", ancestry[i]))
-			if err != nil || len(matches) != 1 {
-				return nil
-			}
-			path = matches[0]
-		}
-		return &path
+		return SessionArtifactDirForHome(home, log)
 	}
 	if log == "" || base == "." || base == ".." || base == string(filepath.Separator) || (parent != "." && filepath.Dir(parent) == parent) {
 		return nil
@@ -296,6 +268,39 @@ func SessionArtifactDirForLog(log string) *string {
 	}
 	id := strings.TrimSuffix(base, ext)
 	path := filepath.Join(filepath.Dir(parent), "session-artifacts", id)
+	return &path
+}
+
+// SessionArtifactDirForHome resolves a stored session's artifact directory within home.
+func SessionArtifactDirForHome(home, ref string) *string {
+	id := SessionIDFromRef(ref)
+	store, err := TranscriptsForHome(home)
+	if err != nil {
+		return nil
+	}
+	ancestry := []string{id}
+	seen := map[string]bool{id: true}
+	for {
+		var parent *string
+		err := store.Database().QueryRow(`SELECT parent_id FROM sessions WHERE id = ?`, id).Scan(&parent)
+		if err != nil || parent == nil || *parent == "" {
+			break
+		}
+		id = *parent
+		if seen[id] {
+			return nil
+		}
+		seen[id] = true
+		ancestry = append(ancestry, id)
+	}
+	path := filepath.Join(home, "session-artifacts", ancestry[len(ancestry)-1])
+	for i := len(ancestry) - 2; i >= 0; i-- {
+		matches, err := filepath.Glob(filepath.Join(path, "*", ancestry[i]))
+		if err != nil || len(matches) != 1 {
+			return nil
+		}
+		path = matches[0]
+	}
 	return &path
 }
 
