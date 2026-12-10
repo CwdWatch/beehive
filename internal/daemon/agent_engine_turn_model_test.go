@@ -101,7 +101,7 @@ func checkPluginEpisodeOverflow(t *testing.T, priorOverflow bool) {
 			handles.Session.Provisioner.KillAndWait()
 		}
 	}()
-	target := types.Model{Provider: "local", ID: "resolved", Name: "Resolved", Api: "openai-completions", BaseURL: provider.URL + "/v1", Input: []types.ModelInput{"text"}, ContextWindow: 100000, MaxTokens: 1000}
+	target := types.Model{Provider: "openai", ID: "resolved", Name: "Resolved", Api: "openai-completions", BaseURL: provider.URL + "/v1", Input: []types.ModelInput{"text"}, ContextWindow: 100000, MaxTokens: 1000}
 	router := target
 	router.Provider, router.ID, router.BaseURL = PluginProvider, "router", "http://127.0.0.1:9/v1"
 	engine.SetModelRegistry(core.NewModelRegistryWithAuth([]types.Model{router, target}, engine.requestAuthStore()))
@@ -169,13 +169,13 @@ func TestProductionPromptRefreshesRejectedUnexpiredOAuth(t *testing.T) {
 	dir := t.TempDir()
 	modelPath := filepath.Join(dir, "models.json")
 	t.Setenv("BEEHIVE_TEST_REJECTED_AUTH_KEY", "")
-	models := fmt.Sprintf(`{"providers":{"local":{"api":"openai-completions","baseUrl":%q,"apiKey":"BEEHIVE_TEST_REJECTED_AUTH_KEY","models":[{"id":"shared","name":"Shared"}]}}}`, provider.URL+"/v1")
+	models := fmt.Sprintf(`{"providers":{"openai":{"api":"openai-completions","baseUrl":%q,"apiKey":"BEEHIVE_TEST_REJECTED_AUTH_KEY","models":[{"id":"shared","name":"Shared"}]}}}`, provider.URL+"/v1")
 	for path, body := range map[string]string{modelPath: models, filepath.Join(dir, "settings.json"): `{"retry":{"maxRetries":1,"baseDelayMs":1}}`} {
 		if err := os.WriteFile(path, []byte(body), 0600); err != nil {
 			t.Fatal(err)
 		}
 	}
-	engine, err := NewAgentSessionEngine(AgentEngineConfig{CWD: dir, AgentDir: dir, Provider: new("local"), Model: new("shared")})
+	engine, err := NewAgentSessionEngine(AgentEngineConfig{CWD: dir, AgentDir: dir, Provider: new("openai"), Model: new("shared")})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -187,7 +187,7 @@ func TestProductionPromptRefreshesRejectedUnexpiredOAuth(t *testing.T) {
 	}()
 	oauth := &rejectedTestOAuth{}
 	auth := core.NewInMemoryAuthStorageWithoutEnv(core.AuthStorageData{}, oauth)
-	auth.Set("local", core.AuthCredential{Type: "oauth", Access: "old", Refresh: new("fixture-refresh"), Expires: time.Now().Add(time.Hour).UnixMilli()})
+	auth.Set("openai", core.AuthCredential{Type: "oauth", Access: "old", Refresh: new("fixture-refresh"), Expires: time.Now().Add(time.Hour).UnixMilli()})
 	engine.requestAuth = auth
 	engine.SetModelRegistry(core.NewFileModelRegistry(auth, modelPath))
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
@@ -215,7 +215,7 @@ func TestProductionPromptParksOnOverCapRateLimit(t *testing.T) {
 	defer provider.Close()
 	dir := t.TempDir()
 	path := filepath.Join(dir, "session.jsonl")
-	models := fmt.Sprintf(`{"providers":{"local":{"api":"openai-completions","baseUrl":%q,"apiKey":"fixture","models":[{"id":"shared","name":"Shared"}]}}}`, provider.URL+"/v1")
+	models := fmt.Sprintf(`{"providers":{"openai":{"api":"openai-completions","baseUrl":%q,"apiKey":"fixture","models":[{"id":"shared","name":"Shared"}]}}}`, provider.URL+"/v1")
 	for name, body := range map[string]string{
 		"models.json":   models,
 		"settings.json": `{"retry":{"maxRetries":1,"provider":{"maxRetryDelayMs":10,"waitForUsage":{"pauseUntilReset":true,"maxParks":1}}}}`,
@@ -227,7 +227,7 @@ func TestProductionPromptParksOnOverCapRateLimit(t *testing.T) {
 	}
 	jobsPath := filepath.Join(dir, "jobs.json")
 	openWorker := func(store *core.AgentCronJobStore) (*Worker, *AgentSessionEngine) {
-		engine, err := NewAgentSessionEngine(AgentEngineConfig{CWD: dir, AgentDir: dir, Provider: new("local"), Model: new("shared"),
+		engine, err := NewAgentSessionEngine(AgentEngineConfig{CWD: dir, AgentDir: dir, Provider: new("openai"), Model: new("shared"),
 			SupervisorLink: &SupervisorLinkConfig{ActiveSessionID: "active-1"}, CronStore: &KernelCronWiring{Store: store}})
 		if err != nil {
 			t.Fatal(err)
@@ -309,13 +309,13 @@ func TestProductionPromptFailsOverAndRestoresPrimary(t *testing.T) {
 	}))
 	defer backup.Close()
 	dir := t.TempDir()
-	models := fmt.Sprintf(`{"providers":{"primary":{"api":"openai-completions","baseUrl":%q,"apiKey":"fixture","models":[{"id":"shared","name":"Shared"}]},"backup":{"api":"openai-completions","baseUrl":%q,"apiKey":"fixture","models":[{"id":"shared","name":"Shared"}]}}}`, primary.URL+"/v1", backup.URL+"/v1")
+	models := fmt.Sprintf(`{"providers":{"openai":{"api":"openai-completions","baseUrl":%q,"apiKey":"fixture","models":[{"id":"shared","name":"Shared"}]},"deepseek":{"api":"openai-completions","baseUrl":%q,"apiKey":"fixture","models":[{"id":"shared","name":"Shared"}]}}}`, primary.URL+"/v1", backup.URL+"/v1")
 	for name, body := range map[string]string{"models.json": models, "settings.json": `{"retry":{"maxRetries":0,"failover":{"enabled":true,"maxRetries":0}}}`} {
 		if err := os.WriteFile(filepath.Join(dir, name), []byte(body), 0600); err != nil {
 			t.Fatal(err)
 		}
 	}
-	engine, err := NewAgentSessionEngine(AgentEngineConfig{CWD: dir, AgentDir: dir, Provider: new("primary"), Model: new("shared")})
+	engine, err := NewAgentSessionEngine(AgentEngineConfig{CWD: dir, AgentDir: dir, Provider: new("openai"), Model: new("shared")})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -337,7 +337,7 @@ func TestProductionPromptFailsOverAndRestoresPrimary(t *testing.T) {
 	})
 	model, modelErr := engine.SessionModel()
 	last := engine.lastLoopAssistantMessage()
-	if err != nil || modelErr != nil || primaryRequests.Load() != 1 || backupRequests.Load() != 1 || last == nil || last.StopReason != agent.StopReasonStop || model.Provider != "primary" || !reflect.DeepEqual(events, []string{"user_message", "auto_retry_start", "auto_retry_end"}) {
+	if err != nil || modelErr != nil || primaryRequests.Load() != 1 || backupRequests.Load() != 1 || last == nil || last.StopReason != agent.StopReasonStop || model.Provider != "openai" || !reflect.DeepEqual(events, []string{"user_message", "auto_retry_start", "auto_retry_end"}) {
 		t.Fatalf("events=%v, primary calls=%d, backup calls=%d, assistant=%+v, model=%s, errors=%v/%v", events, primaryRequests.Load(), backupRequests.Load(), last, model.Provider, err, modelErr)
 	}
 }
@@ -484,7 +484,7 @@ func TestRequestedCompactionContinuesTurnWithoutGoal(t *testing.T) {
 	}))
 	defer provider.Close()
 	dir := t.TempDir()
-	engine, err := NewAgentSessionEngine(AgentEngineConfig{CWD: dir, AgentDir: dir, Provider: new("local"), Model: new("text"), APIKey: new("fixture")})
+	engine, err := NewAgentSessionEngine(AgentEngineConfig{CWD: dir, AgentDir: dir, Provider: new("openai"), Model: new("text"), APIKey: new("fixture")})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -494,7 +494,7 @@ func TestRequestedCompactionContinuesTurnWithoutGoal(t *testing.T) {
 			handles.Session.Provisioner.KillAndWait()
 		}
 	}()
-	model := types.Model{Provider: "local", ID: "text", Name: "Text", Api: "openai-completions", BaseURL: provider.URL, Input: []types.ModelInput{"text"}, ContextWindow: 100000, MaxTokens: 1000}
+	model := types.Model{Provider: "openai", ID: "text", Name: "Text", Api: "openai-completions", BaseURL: provider.URL, Input: []types.ModelInput{"text"}, ContextWindow: 100000, MaxTokens: 1000}
 	engine.SetModelRegistry(core.NewModelRegistryWithAuth([]types.Model{model}, engine.requestAuthStore()))
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()

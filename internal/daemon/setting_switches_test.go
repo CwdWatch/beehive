@@ -40,12 +40,12 @@ func TestSetTransportAcceptsSerdeCachedWireName(t *testing.T) {
 func TestSetModelUsesFreshCatalogForLiveSwitch(t *testing.T) {
 	dir := t.TempDir()
 	path := filepath.Join(dir, "models.json")
-	before := `{"providers":{"local":{"api":"openai-completions","baseUrl":"http://127.0.0.1:9/v1","apiKey":"test-key","models":[{"id":"first","name":"First"}]}}}`
-	after := `{"providers":{"local":{"api":"openai-completions","baseUrl":"http://127.0.0.1:9/v1","apiKey":"test-key","models":[{"id":"first","name":"First"},{"id":"next","name":"Fresh","contextWindow":12345}]}}}`
+	before := `{"providers":{"openai":{"api":"openai-completions","baseUrl":"http://127.0.0.1:9/v1","apiKey":"test-key","models":[{"id":"first","name":"First"}]}}}`
+	after := `{"providers":{"openai":{"api":"openai-completions","baseUrl":"http://127.0.0.1:9/v1","apiKey":"test-key","models":[{"id":"first","name":"First"},{"id":"next","name":"Fresh","contextWindow":12345}]}}}`
 	if err := os.WriteFile(path, []byte(before), 0600); err != nil {
 		t.Fatal(err)
 	}
-	engine, err := NewAgentSessionEngine(AgentEngineConfig{CWD: dir, AgentDir: dir, Provider: new("local"), Model: new("first")})
+	engine, err := NewAgentSessionEngine(AgentEngineConfig{CWD: dir, AgentDir: dir, Provider: new("openai"), Model: new("first")})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -55,7 +55,7 @@ func TestSetModelUsesFreshCatalogForLiveSwitch(t *testing.T) {
 	if err := os.WriteFile(path, []byte(after), 0600); err != nil {
 		t.Fatal(err)
 	}
-	response := worker.HandleSetModel(json.RawMessage(`{"provider":"local","modelId":"next"}`))
+	response := worker.HandleSetModel(json.RawMessage(`{"provider":"openai","modelId":"next"}`))
 	if !response.Success {
 		t.Fatal(responseError(response))
 	}
@@ -68,14 +68,14 @@ func TestSetModelUsesFreshCatalogForLiveSwitch(t *testing.T) {
 func TestCycleScopedModelDoesNotPersistItsPinnedThinkingSeparately(t *testing.T) {
 	dir := t.TempDir()
 	for name, body := range map[string]string{
-		"models.json":   `{"providers":{"local":{"api":"openai-completions","baseUrl":"http://127.0.0.1:9/v1","apiKey":"test-key","models":[{"id":"first","name":"First","reasoning":true},{"id":"next","name":"Next","reasoning":true}]}}}`,
+		"models.json":   `{"providers":{"openai":{"api":"openai-completions","baseUrl":"http://127.0.0.1:9/v1","apiKey":"test-key","models":[{"id":"first","name":"First","reasoning":true},{"id":"next","name":"Next","reasoning":true}]}}}`,
 		"settings.json": `{"defaultThinkingLevel":"low"}`,
 	} {
 		if err := os.WriteFile(filepath.Join(dir, name), []byte(body), 0600); err != nil {
 			t.Fatal(err)
 		}
 	}
-	engine, err := NewAgentSessionEngine(AgentEngineConfig{CWD: dir, AgentDir: dir, Provider: new("local"), Model: new("first"), Thinking: new("low")})
+	engine, err := NewAgentSessionEngine(AgentEngineConfig{CWD: dir, AgentDir: dir, Provider: new("openai"), Model: new("first"), Thinking: new("low")})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -84,8 +84,8 @@ func TestCycleScopedModelDoesNotPersistItsPinnedThinkingSeparately(t *testing.T)
 	worker.Core.Created, worker.Core.CWD = true, dir
 	worker.Core.Store = NewSessionFile(dir, nil, 0)
 	worker.Core.ScopedModels = []json.RawMessage{
-		json.RawMessage(`{"model":{"provider":"local","id":"first"}}`),
-		json.RawMessage(`{"model":{"provider":"local","id":"next"},"thinkingLevel":"high"}`),
+		json.RawMessage(`{"model":{"provider":"openai","id":"first"}}`),
+		json.RawMessage(`{"model":{"provider":"openai","id":"next"},"thinkingLevel":"high"}`),
 	}
 	response := worker.HandleCycleModel(json.RawMessage(`{}`))
 	if !response.Success {
@@ -122,11 +122,11 @@ func TestCycleScopedModelDoesNotPersistItsPinnedThinkingSeparately(t *testing.T)
 
 func TestCycleThinkingLevelReturnsJSONLevel(t *testing.T) {
 	dir := t.TempDir()
-	models := `{"providers":{"local":{"api":"openai-completions","baseUrl":"http://127.0.0.1:9/v1","apiKey":"test-key","models":[{"id":"reasoner","name":"Reasoner","reasoning":true}]}}}`
+	models := `{"providers":{"openai":{"api":"openai-completions","baseUrl":"http://127.0.0.1:9/v1","apiKey":"test-key","models":[{"id":"reasoner","name":"Reasoner","reasoning":true}]}}}`
 	if err := os.WriteFile(filepath.Join(dir, "models.json"), []byte(models), 0600); err != nil {
 		t.Fatal(err)
 	}
-	engine, err := NewAgentSessionEngine(AgentEngineConfig{CWD: dir, AgentDir: dir, Provider: new("local"), Model: new("reasoner"), Thinking: new("low")})
+	engine, err := NewAgentSessionEngine(AgentEngineConfig{CWD: dir, AgentDir: dir, Provider: new("openai"), Model: new("reasoner"), Thinking: new("low")})
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -19,8 +19,8 @@ func TestWorkerAvailableModelsUsesGlobalPolicyAndWireEnvelope(t *testing.T) {
 	worker.Core.Created = true
 	worker.Core.CWD = dir
 	files := map[string]string{
-		"settings.json": `{"allowedModels":["local/allowed"]}`,
-		"models.json":   `{"providers":{"local":{"api":"openai-completions","baseUrl":"http://127.0.0.1:9/v1","apiKey":"test-key","models":[{"id":"allowed","name":"Allowed"},{"id":"hidden","name":"Hidden"}]}}}`,
+		"settings.json": `{"allowedModels":["openai/allowed"]}`,
+		"models.json":   `{"providers":{"openai":{"api":"openai-completions","baseUrl":"http://127.0.0.1:9/v1","apiKey":"test-key","models":[{"id":"allowed","name":"Allowed"},{"id":"hidden","name":"Hidden"}]}}}`,
 	}
 	for name, contents := range files {
 		if err := os.WriteFile(filepath.Join(dir, name), []byte(contents), 0600); err != nil {
@@ -55,7 +55,7 @@ func TestWorkerModelCatalogReadsModelsAddedAfterStartup(t *testing.T) {
 	worker := NewWorker(WorkerConfig{AgentDir: dir}, engine)
 	worker.Core.Created = true
 	worker.Core.CWD = dir
-	config := `{"providers":{"local":{"api":"openai-completions","baseUrl":"http://127.0.0.1:9/v1","apiKey":"test-key","models":[{"id":"added","name":"Added"}]}}}`
+	config := `{"providers":{"openai":{"api":"openai-completions","baseUrl":"http://127.0.0.1:9/v1","apiKey":"test-key","models":[{"id":"added","name":"Added"}]}}}`
 	if err := os.WriteFile(filepath.Join(dir, "models.json"), []byte(config), 0600); err != nil {
 		t.Fatal(err)
 	}
@@ -73,7 +73,7 @@ func TestWorkerModelCatalogReadsModelsAddedAfterStartup(t *testing.T) {
 	if err := json.Unmarshal(data, &catalog); err != nil {
 		t.Fatal(err)
 	}
-	if !slices.Contains(catalog.ConfiguredProviders, "local") {
+	if !slices.Contains(catalog.ConfiguredProviders, "openai") {
 		t.Fatalf("newly configured provider not in picker: %v", catalog.ConfiguredProviders)
 	}
 }

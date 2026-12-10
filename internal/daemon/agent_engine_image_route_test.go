@@ -22,11 +22,11 @@ func TestLiveTurnRoutesImagesWithoutChangingSessionModel(t *testing.T) {
 		settings  string
 		wantModel string
 	}{
-		{name: "direct", request: PromptRequest{Message: "describe", Images: []json.RawMessage{image}}, settings: `{"imageModel":"local/vision"}`, wantModel: "vision"},
-		{name: "batch", request: PromptRequest{Message: "describe", Batch: []PromptBatchRow{{Text: "attachment", Images: []json.RawMessage{image}}}}, settings: `{"imageModel":"local/vision"}`, wantModel: "vision"},
-		{name: "custom", request: PromptRequest{CustomMessage: json.RawMessage(`{"customType":"fixture","content":[{"type":"image","data":"YQ==","mimeType":"image/png"}],"display":true,"timestamp":1}`)}, settings: `{"imageModel":"local/vision"}`, wantModel: "vision"},
+		{name: "direct", request: PromptRequest{Message: "describe", Images: []json.RawMessage{image}}, settings: `{"imageModel":"openai/vision"}`, wantModel: "vision"},
+		{name: "batch", request: PromptRequest{Message: "describe", Batch: []PromptBatchRow{{Text: "attachment", Images: []json.RawMessage{image}}}}, settings: `{"imageModel":"openai/vision"}`, wantModel: "vision"},
+		{name: "custom", request: PromptRequest{CustomMessage: json.RawMessage(`{"customType":"fixture","content":[{"type":"image","data":"YQ==","mimeType":"image/png"}],"display":true,"timestamp":1}`)}, settings: `{"imageModel":"openai/vision"}`, wantModel: "vision"},
 		{name: "missing route", request: PromptRequest{Message: "describe", Images: []json.RawMessage{image}}, settings: `{}`},
-		{name: "disallowed route", request: PromptRequest{Message: "describe", Images: []json.RawMessage{image}}, settings: `{"imageModel":"local/vision","allowedModels":["local/text"]}`},
+		{name: "disallowed route", request: PromptRequest{Message: "describe", Images: []json.RawMessage{image}}, settings: `{"imageModel":"openai/vision","allowedModels":["openai/text"]}`},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			trace := make(chan []byte, 2)
@@ -38,13 +38,13 @@ func TestLiveTurnRoutesImagesWithoutChangingSessionModel(t *testing.T) {
 			}))
 			defer provider.Close()
 			dir := t.TempDir()
-			models := fmt.Sprintf(`{"providers":{"local":{"api":"openai-completions","baseUrl":%q,"apiKey":"fixture","models":[{"id":"text","name":"Text","input":["text"]},{"id":"vision","name":"Vision","input":["text","image"]}]}}}`, provider.URL+"/v1")
+			models := fmt.Sprintf(`{"providers":{"openai":{"api":"openai-completions","baseUrl":%q,"apiKey":"fixture","models":[{"id":"text","name":"Text","input":["text"]},{"id":"vision","name":"Vision","input":["text","image"]}]}}}`, provider.URL+"/v1")
 			for name, body := range map[string]string{"models.json": models, "settings.json": tc.settings} {
 				if err := os.WriteFile(filepath.Join(dir, name), []byte(body), 0600); err != nil {
 					t.Fatal(err)
 				}
 			}
-			engine, err := NewAgentSessionEngine(AgentEngineConfig{CWD: dir, AgentDir: dir, Provider: new("local"), Model: new("text")})
+			engine, err := NewAgentSessionEngine(AgentEngineConfig{CWD: dir, AgentDir: dir, Provider: new("openai"), Model: new("text")})
 			if err != nil {
 				t.Fatal(err)
 			}
