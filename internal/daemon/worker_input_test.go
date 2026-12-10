@@ -14,13 +14,13 @@ import (
 	"time"
 )
 
-func TestPublishedInputReadCommandsDoNotWaitForWorkerLock(t *testing.T) {
+func TestPublishedInputReadCommandsDoNotWaitForSessionLoop(t *testing.T) {
 	worker := NewWorker(WorkerConfig{}, nil)
-	worker.lockCore()
-	worker.Core.Created = true
-	worker.Core.Store = NewSessionFile(t.TempDir(), nil, 0)
-	worker.Core.setQueue(LaneSteering, []QueuedItem{{Message: "queued"}})
-	worker.unlockCore()
+	worker.mutateCoreForTest(t, func(core *SessionCore) {
+		core.Created = true
+		core.Store = NewSessionFile(t.TempDir(), nil, 0)
+		core.setQueue(LaneSteering, []QueuedItem{{Message: "queued"}})
+	})
 	for name, read := range map[string]func() DaemonResponse{
 		"queue":     worker.HandleGetQueue,
 		"header":    worker.HandleGetSessionHeader,
@@ -28,7 +28,7 @@ func TestPublishedInputReadCommandsDoNotWaitForWorkerLock(t *testing.T) {
 		"stats":     worker.HandleGetSessionStats,
 	} {
 		t.Run(name, func(t *testing.T) {
-			worker.lockCore()
+			release := worker.holdSessionLoopForTest(t)
 			done := make(chan DaemonResponse, 1)
 			go func() { done <- read() }()
 			var early bool
@@ -38,12 +38,12 @@ func TestPublishedInputReadCommandsDoNotWaitForWorkerLock(t *testing.T) {
 				early = true
 			case <-time.After(200 * time.Millisecond):
 			}
-			worker.unlockCore()
+			release()
 			if !early {
 				response = <-done
 			}
 			if !early {
-				t.Fatal("read waited for worker lock")
+				t.Fatal("read waited for busy session loop")
 			}
 			if !response.Success {
 				t.Fatal(responseError(response))
@@ -57,10 +57,10 @@ func TestPublishedSessionStatsRetainsWindowSummary(t *testing.T) {
 	store.SetWindowView(SessionWindowView{OlderPathStats: json.RawMessage(`{"total_messages":3,"user_messages":2,"input":8,"cost":0}`)})
 	want := SessionStats(store, nil)
 	worker := NewWorker(WorkerConfig{}, nil)
-	worker.lockCore()
-	worker.Core.Created = true
-	worker.Core.Store = store
-	worker.unlockCore()
+	worker.mutateCoreForTest(t, func(core *SessionCore) {
+		core.Created = true
+		core.Store = store
+	})
 	response := worker.HandleGetSessionStats()
 	if !response.Success {
 		t.Fatal(responseError(response))
@@ -83,11 +83,11 @@ func TestInputSettingMutationsWaitForSessionLoop(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			dir := t.TempDir()
 			worker := NewWorker(WorkerConfig{AgentDir: dir}, nil)
-			worker.lockCore()
-			worker.Core.Created = true
-			worker.Core.CWD = dir
-			worker.Core.Store = NewSessionFile(dir, nil, 0)
-			worker.unlockCore()
+			worker.mutateCoreForTest(t, func(core *SessionCore) {
+				core.Created = true
+				core.CWD = dir
+				core.Store = NewSessionFile(dir, nil, 0)
+			})
 			ctx, cancel := context.WithCancel(context.Background())
 			loop := newSessionLoop(ctx, worker.Core)
 			worker.sessionMu.Lock()
@@ -129,11 +129,11 @@ func TestInputSettingMutationsWaitForSessionLoop(t *testing.T) {
 
 func TestResumeQueueWaitsForSessionLoop(t *testing.T) {
 	worker := NewWorker(WorkerConfig{}, nil)
-	worker.lockCore()
-	worker.Core.Created = true
-	worker.Core.QueuedInputSuspended = true
-	worker.Core.setQueue(LaneSteering, []QueuedItem{{Message: "queued"}})
-	worker.unlockCore()
+	worker.mutateCoreForTest(t, func(core *SessionCore) {
+		core.Created = true
+		core.QueuedInputSuspended = true
+		core.setQueue(LaneSteering, []QueuedItem{{Message: "queued"}})
+	})
 	ctx, cancel := context.WithCancel(context.Background())
 	loop := newSessionLoop(ctx, worker.Core)
 	worker.sessionMu.Lock()
@@ -173,10 +173,10 @@ func TestResumeQueueWaitsForSessionLoop(t *testing.T) {
 
 func TestRenameWaitsForSessionLoop(t *testing.T) {
 	worker := NewWorker(WorkerConfig{}, nil)
-	worker.lockCore()
-	worker.Core.Created = true
-	worker.Core.Store = NewSessionFile(t.TempDir(), nil, 0)
-	worker.unlockCore()
+	worker.mutateCoreForTest(t, func(core *SessionCore) {
+		core.Created = true
+		core.Store = NewSessionFile(t.TempDir(), nil, 0)
+	})
 	ctx, cancel := context.WithCancel(context.Background())
 	loop := newSessionLoop(ctx, worker.Core)
 	worker.sessionMu.Lock()
@@ -216,10 +216,10 @@ func TestRenameWaitsForSessionLoop(t *testing.T) {
 
 func TestClearQueueWaitsForSessionLoop(t *testing.T) {
 	worker := NewWorker(WorkerConfig{}, nil)
-	worker.lockCore()
-	worker.Core.Created = true
-	worker.Core.setQueue(LaneSteering, []QueuedItem{{Message: "queued"}})
-	worker.unlockCore()
+	worker.mutateCoreForTest(t, func(core *SessionCore) {
+		core.Created = true
+		core.setQueue(LaneSteering, []QueuedItem{{Message: "queued"}})
+	})
 	ctx, cancel := context.WithCancel(context.Background())
 	loop := newSessionLoop(ctx, worker.Core)
 	worker.sessionMu.Lock()
@@ -434,28 +434,20 @@ func TestAgentDeliveryQueueMutationWaitsForSessionLoop(t *testing.T) {
 	go func() {
 		done <- worker.HandleWorkerDeliverMessage(json.RawMessage(`{"message":"hello","sender":{"activeSessionId":"sender"}}`))
 	}()
-	deadline := time.After(200 * time.Millisecond)
+	var response DaemonResponse
 	early := false
-probe:
-	for {
-		worker.lockCore()
-		early = len(worker.Core.steeringItems()) > 0
-		worker.unlockCore()
-		if early {
-			break
-		}
-		select {
-		case <-deadline:
-			break probe
-		default:
-			runtime.Gosched()
-		}
+	select {
+	case response = <-done:
+		early = true
+	case <-time.After(200 * time.Millisecond):
 	}
 	close(unblock)
 	if err := <-barrier; err != nil {
 		t.Fatal(err)
 	}
-	response := <-done
+	if !early {
+		response = <-done
+	}
 	cancel()
 	<-loop.stopped
 	if early {
@@ -466,14 +458,14 @@ probe:
 	}
 }
 
-func TestTranscriptReadCommandsDoNotWaitForWorkerLock(t *testing.T) {
+func TestTranscriptReadCommandsDoNotWaitForSessionLoop(t *testing.T) {
 	worker := NewWorker(WorkerConfig{}, nil)
 	store := NewSessionFile(t.TempDir(), nil, 0)
 	store.AppendMessage(json.RawMessage(`{"role":"user","content":"hello"}`), "")
-	worker.lockCore()
-	worker.Core.Created = true
-	worker.Core.Store = store
-	worker.unlockCore()
+	worker.mutateCoreForTest(t, func(core *SessionCore) {
+		core.Created = true
+		core.Store = store
+	})
 	for name, read := range map[string]func() DaemonResponse{
 		"messages": func() DaemonResponse { return worker.HandleGetMessages(json.RawMessage(`{}`)) },
 		"session messages": func() DaemonResponse {
@@ -481,7 +473,7 @@ func TestTranscriptReadCommandsDoNotWaitForWorkerLock(t *testing.T) {
 		},
 	} {
 		t.Run(name, func(t *testing.T) {
-			worker.lockCore()
+			release := worker.holdSessionLoopForTest(t)
 			done := make(chan DaemonResponse, 1)
 			go func() { done <- read() }()
 			var early bool
@@ -491,12 +483,12 @@ func TestTranscriptReadCommandsDoNotWaitForWorkerLock(t *testing.T) {
 				early = true
 			case <-time.After(200 * time.Millisecond):
 			}
-			worker.unlockCore()
+			release()
 			if !early {
 				response = <-done
 			}
 			if !early {
-				t.Fatal("transcript read waited for worker lock")
+				t.Fatal("transcript read waited for busy session loop")
 			}
 			if !response.Success {
 				t.Fatal(responseError(response))
@@ -509,11 +501,11 @@ func TestSessionMessagesUsePublishedRunningToolCalls(t *testing.T) {
 	store := NewSessionFile(t.TempDir(), nil, 0)
 	store.AppendMessage(json.RawMessage(`{"role":"assistant","content":[{"type":"toolCall","id":"running","name":"test"}]}`), "")
 	worker := NewWorker(WorkerConfig{}, nil)
-	worker.lockCore()
-	worker.Core.Created = true
-	worker.Core.Store = store
-	worker.Core.RunningToolCalls["running"] = struct{}{}
-	worker.unlockCore()
+	worker.mutateCoreForTest(t, func(core *SessionCore) {
+		core.Created = true
+		core.Store = store
+		core.RunningToolCalls["running"] = struct{}{}
+	})
 	captured := worker.coreSnapshot()
 	response := worker.HandleGetSessionMessages(json.RawMessage(`{"start":0,"limit":10}`))
 	if !response.Success {
@@ -528,9 +520,9 @@ func TestSessionMessagesUsePublishedRunningToolCalls(t *testing.T) {
 	if result.Total != 0 {
 		t.Fatalf("running assistant row exposed: %s", response.Data)
 	}
-	worker.lockCore()
-	delete(worker.Core.RunningToolCalls, "running")
-	worker.unlockCore()
+	worker.mutateCoreForTest(t, func(core *SessionCore) {
+		delete(core.RunningToolCalls, "running")
+	})
 	if _, ok := captured.runningToolCalls["running"]; !ok {
 		t.Fatal("published running-tool set aliased mutable core")
 	}
@@ -726,11 +718,16 @@ func TestClearQueueBouncesAgentMessageAndUpdatesActions(t *testing.T) {
 	}()
 	worker := NewWorker(WorkerConfig{ActiveSessionID: "receiver", SupervisorSocketPath: socket}, nil)
 	setCreatedForTest(worker)
+	events := worker.Events.Subscribe()
 	delivery := worker.HandleWorkerDeliverMessage(json.RawMessage(`{"message":"hello","sender":{"activeSessionId":"sender"}}`))
 	if !delivery.Success {
 		t.Fatalf("delivery: %+v", delivery)
 	}
-	events := worker.Events.Subscribe()
+	select {
+	case <-events:
+	case <-time.After(5 * time.Second):
+		t.Fatal("no delivery action update")
+	}
 	if response := worker.HandleClearQueue(); !response.Success {
 		t.Fatalf("clear: %+v", response)
 	}
@@ -770,8 +767,10 @@ func TestClearQueueBouncesAgentMessageAndUpdatesActions(t *testing.T) {
 func TestStoppedSessionStartsAgentMessages(t *testing.T) {
 	worker := NewWorker(WorkerConfig{ActiveSessionID: "stopped"}, nil)
 	setCreatedForTest(worker)
-	worker.Core.QueuedInputSuspended = true
-	worker.Core.IgnoredBackgroundWakes = ignoredWakeLimit
+	worker.mutateCoreForTest(t, func(core *SessionCore) {
+		core.QueuedInputSuspended = true
+		core.IgnoredBackgroundWakes = ignoredWakeLimit
+	})
 	response := worker.HandleWorkerDeliverMessage(json.RawMessage(`{"message":"report","sender":{"activeSessionId":"child"}}`))
 	if !response.Success {
 		t.Fatalf("delivery refused: %+v", response)
@@ -783,11 +782,11 @@ func TestStoppedSessionStartsAgentMessages(t *testing.T) {
 	if receipt["deliveryStatus"] != "delivered" {
 		t.Fatalf("idle delivery receipt = %v, want delivered", receipt)
 	}
-	worker.lockCore()
-	defer worker.unlockCore()
-	if len(worker.Core.steeringItems()) != 1 || worker.Core.QueuedInputSuspended || worker.Core.BackgroundWakesPaused() {
-		t.Fatalf("steering=%d suspended=%v wakePaused=%v", len(worker.Core.steeringItems()), worker.Core.QueuedInputSuspended, worker.Core.BackgroundWakesPaused())
-	}
+	worker.mutateCoreForTest(t, func(core *SessionCore) {
+		if len(core.steeringItems()) != 1 || core.QueuedInputSuspended || core.BackgroundWakesPaused() {
+			t.Errorf("steering=%d suspended=%v wakePaused=%v", len(core.steeringItems()), core.QueuedInputSuspended, core.BackgroundWakesPaused())
+		}
+	})
 }
 
 func TestPromptQueuedBehindBusyTurnPublishesQueue(t *testing.T) {
@@ -1175,11 +1174,11 @@ func TestWorkerDispatchRoutesQueueCommands(t *testing.T) {
 func TestWorkerGetQueueAndResumeQueue(t *testing.T) {
 	worker := NewWorker(WorkerConfig{ActiveSessionID: "s1"}, nil)
 	setCreatedForTest(worker)
-	worker.lockCore()
-	worker.Core.QueuedInputSuspended = true
-	preview := "shown"
-	worker.Core.setQueue(LaneSteering, []QueuedItem{{Message: "raw", Preview: &preview}})
-	worker.unlockCore()
+	worker.mutateCoreForTest(t, func(core *SessionCore) {
+		core.QueuedInputSuspended = true
+		preview := "shown"
+		core.setQueue(LaneSteering, []QueuedItem{{Message: "raw", Preview: &preview}})
+	})
 	response := worker.DispatchCommand(context.Background(), "get_queue", nil)
 	if !response.Success {
 		t.Fatalf("get queue: %+v", response)
@@ -1251,11 +1250,11 @@ func TestShutdownRecoveryFailureCanRetryWithoutLosingQueue(t *testing.T) {
 	w.Core.setQueue(LaneSteering, []QueuedItem{{Message: "pending steering", QueueVisible: true}})
 	w.Core.setQueue(LaneFollowUp, []QueuedItem{{Message: "pending follow-up", QueueVisible: true}})
 	w.turnCancel = func() {
-		w.lockCore()
-		w.Core.Busy = false
-		close(w.stateChanged)
-		w.stateChanged = make(chan struct{})
-		w.unlockCore()
+		w.mutateCoreForTest(t, func(core *SessionCore) {
+			core.Busy = false
+			close(w.stateChanged)
+			w.stateChanged = make(chan struct{})
+		})
 	}
 	request := json.RawMessage(`{"daemonShutdown":true}`)
 	if response := w.HandleShutdown(context.Background(), request); response.Success {
@@ -1320,10 +1319,10 @@ func TestWorkerGetLastAssistantTextSkipsNewerEmptyRows(t *testing.T) {
 		}
 	}
 	worker := NewWorker(WorkerConfig{ActiveSessionID: "s1"}, nil)
-	worker.lockCore()
-	worker.Core.Created = true
-	worker.Core.Store = store
-	worker.unlockCore()
+	worker.mutateCoreForTest(t, func(core *SessionCore) {
+		core.Created = true
+		core.Store = store
+	})
 	response := worker.DispatchCommand(context.Background(), "get_last_assistant_text", nil)
 	if !response.Success || response.Data.(map[string]any)["text"] != "first answer" {
 		t.Fatalf("assistant text: %+v", response)
@@ -1336,10 +1335,10 @@ func TestWorkerGetSessionHeaderAndStats(t *testing.T) {
 		t.Fatal(err)
 	}
 	worker := NewWorker(WorkerConfig{ActiveSessionID: "active"}, nil)
-	worker.lockCore()
-	worker.Core.Created = true
-	worker.Core.Store = store
-	worker.unlockCore()
+	worker.mutateCoreForTest(t, func(core *SessionCore) {
+		core.Created = true
+		core.Store = store
+	})
 	header := worker.DispatchCommand(context.Background(), "get_session_header", nil)
 	if !header.Success {
 		t.Fatalf("session header: %+v", header)
@@ -1370,10 +1369,10 @@ func TestWorkerSessionStatsWireOrderAndCost(t *testing.T) {
 		t.Fatal(err)
 	}
 	worker := NewWorker(WorkerConfig{ActiveSessionID: "active"}, nil)
-	worker.lockCore()
-	worker.Core.Created = true
-	worker.Core.Store = store
-	worker.unlockCore()
+	worker.mutateCoreForTest(t, func(core *SessionCore) {
+		core.Created = true
+		core.Store = store
+	})
 	response := worker.DispatchCommand(context.Background(), "get_session_stats", nil)
 	if !response.Success {
 		t.Fatalf("stats: %+v", response)
@@ -1400,10 +1399,10 @@ func TestWorkerGetMessagesSupportsTranscriptPages(t *testing.T) {
 		}
 	}
 	worker := NewWorker(WorkerConfig{ActiveSessionID: "s1"}, nil)
-	worker.lockCore()
-	worker.Core.Created = true
-	worker.Core.Store = store
-	worker.unlockCore()
+	worker.mutateCoreForTest(t, func(core *SessionCore) {
+		core.Created = true
+		core.Store = store
+	})
 	response := worker.DispatchCommand(context.Background(), "get_messages", json.RawMessage(`{"page":{"from":"start","limit":1}}`))
 	if !response.Success {
 		t.Fatalf("messages: %+v", response)
@@ -1495,18 +1494,18 @@ func TestWorkerTranscriptReadsDuringAppends(t *testing.T) {
 	worker := NewWorker(WorkerConfig{ActiveSessionID: "s1"}, nil)
 	setCreatedForTest(worker)
 	store := NewSessionFile(t.TempDir(), nil, 0)
-	worker.lockCore()
-	worker.Core.Store = store
-	worker.unlockCore()
+	worker.mutateCoreForTest(t, func(core *SessionCore) {
+		core.Store = store
+	})
 	message := json.RawMessage(`{"role":"user","content":"entry"}`)
 	start, done := make(chan struct{}), make(chan struct{})
 	go func() {
 		defer close(done)
 		<-start
 		for range 100 {
-			worker.lockCore()
-			store.AppendMessage(message, "")
-			worker.unlockCore()
+			worker.mutateCoreForTest(t, func(core *SessionCore) {
+				store.AppendMessage(message, "")
+			})
 			runtime.Gosched()
 		}
 	}()
@@ -1535,10 +1534,10 @@ func TestWorkerGetSessionMessagesAppliesRoleFilter(t *testing.T) {
 		}
 	}
 	worker := NewWorker(WorkerConfig{ActiveSessionID: "s1"}, nil)
-	worker.lockCore()
-	worker.Core.Created = true
-	worker.Core.Store = store
-	worker.unlockCore()
+	worker.mutateCoreForTest(t, func(core *SessionCore) {
+		core.Created = true
+		core.Store = store
+	})
 	response := worker.DispatchCommand(context.Background(), "get_session_messages", json.RawMessage(`{"start":0,"limit":10,"roles":["user"]}`))
 	if !response.Success {
 		t.Fatalf("session messages: %+v", response)
@@ -1564,10 +1563,10 @@ func TestWorkerGetStateProjectsRustSessionSummary(t *testing.T) {
 	worker := NewWorker(WorkerConfig{ActiveSessionID: "active", WorkerInstanceID: "worker-instance"}, engine)
 	worker.rosterDeltaSequence.Store(4)
 	setCreatedForTest(worker)
-	worker.lockCore()
-	worker.Core.Store = store
-	worker.Core.setQueue(LaneSteering, []QueuedItem{{Message: "next"}})
-	worker.unlockCore()
+	worker.mutateCoreForTest(t, func(core *SessionCore) {
+		core.Store = store
+		core.setQueue(LaneSteering, []QueuedItem{{Message: "next"}})
+	})
 	response := worker.DispatchCommand(context.Background(), "get_state", nil)
 	if !response.Success {
 		t.Fatalf("get state: %+v", response)
@@ -1611,9 +1610,9 @@ func TestWorkerGetStateProjectsRustSessionSummary(t *testing.T) {
 
 	empty := NewWorker(WorkerConfig{ActiveSessionID: "empty"}, nil)
 	setCreatedForTest(empty)
-	empty.lockCore()
-	empty.Core.Store = NewSessionFile("", nil, 0)
-	empty.unlockCore()
+	empty.mutateCoreForTest(t, func(core *SessionCore) {
+		core.Store = NewSessionFile("", nil, 0)
+	})
 	response = empty.DispatchCommand(context.Background(), "get_state", nil)
 	if !response.Success {
 		t.Fatalf("empty get state: %+v", response)

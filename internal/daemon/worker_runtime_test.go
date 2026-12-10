@@ -88,10 +88,10 @@ func TestWorkerCapturesPromptContextBoundaryOnlyForFileBackedStore(t *testing.T)
 			}
 			worker := NewWorker(WorkerConfig{ActiveSessionID: "active"}, engine)
 			done := make(chan TurnSettle, 1)
-			worker.lockCore()
-			worker.Core.Store = &SessionFile{Path: test.path, LeafID: test.leaf, byID: make(map[string]int)}
-			worker.Core.setQueue(LaneSteering, []QueuedItem{{Message: "prompt", Priority: PriorityHuman, Policy: TurnQueued, Done: done}})
-			worker.unlockCore()
+			worker.mutateCoreForTest(t, func(core *SessionCore) {
+				core.Store = &SessionFile{Path: test.path, LeafID: test.leaf, byID: make(map[string]int)}
+				core.setQueue(LaneSteering, []QueuedItem{{Message: "prompt", Priority: PriorityHuman, Policy: TurnQueued, Done: done}})
+			})
 			if err := worker.Start(context.Background()); err != nil {
 				t.Fatal(err)
 			}
@@ -129,13 +129,13 @@ func TestWorkerPromptBatchDoesNotRepeatAnchor(t *testing.T) {
 	worker := NewWorker(WorkerConfig{ActiveSessionID: "active", AgentDir: agentDir}, engine)
 	firstDone := make(chan TurnSettle, 1)
 	secondDone := make(chan TurnSettle, 1)
-	worker.lockCore()
-	worker.Core.SteeringMode = "all"
-	worker.Core.setQueue(LaneSteering, []QueuedItem{
-		{Message: "anchor", Priority: PriorityHuman, Policy: TurnQueued, Done: firstDone},
-		{Message: "co-delivered", Priority: PriorityHuman, Policy: TurnQueued, Done: secondDone},
+	worker.mutateCoreForTest(t, func(core *SessionCore) {
+		core.SteeringMode = "all"
+		core.setQueue(LaneSteering, []QueuedItem{
+			{Message: "anchor", Priority: PriorityHuman, Policy: TurnQueued, Done: firstDone},
+			{Message: "co-delivered", Priority: PriorityHuman, Policy: TurnQueued, Done: secondDone},
+		})
 	})
-	worker.unlockCore()
 	if err := worker.Start(context.Background()); err != nil {
 		t.Fatal(err)
 	}
