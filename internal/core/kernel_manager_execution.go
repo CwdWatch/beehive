@@ -276,7 +276,7 @@ func (i *Inner) dispatchLateSentAgentMessage(requestID *string, data json.RawMes
 	if !ok {
 		return false
 	}
-	message, ok := parseSentAgentMessage(payload)
+	message, ok := ParseSentAgentMessage(payload)
 	if !ok {
 		return false
 	}
