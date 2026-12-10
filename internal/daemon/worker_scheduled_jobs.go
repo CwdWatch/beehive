@@ -276,9 +276,12 @@ func (w *Worker) withdrawScheduledItem(matches func(QueuedItem) bool) (bool, err
 	}
 	w.Core.setQueue(LaneSteering, remove(w.Core.steeringItems()))
 	w.Core.setQueue(LaneFollowUp, remove(w.Core.followUpItems()))
-	w.clearWithdrawnProgressNoteLocked()
+	clearProgress := shouldClearWithdrawnProgressNote(w.Core)
 	w.unlockCore()
 	w.recoveryMu.Unlock()
+	if clearProgress {
+		w.clearWithdrawnProgressNoteAfterTransition()
+	}
 	if removed {
 		w.signalStateChanged()
 		if err := w.checkpointQueueRecovery(QueueCheckpoint{Operation: "withdraw_scheduled_job"}); err != nil {

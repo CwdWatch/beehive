@@ -208,7 +208,7 @@ func (w *Worker) HandleCancelPromptAdmission(payload json.RawMessage) DaemonResp
 	w.recoveryMu.Lock()
 	loop, release := w.acquireSessionLoop()
 	defer release()
-	var wasQueued, abortRunning bool
+	var wasQueued, abortRunning, clearProgress bool
 	status := "unknown"
 	var completions []chan TurnSettle
 	err := loop.Do(context.Background(), func(session *SessionCore) error {
@@ -273,7 +273,7 @@ func (w *Worker) HandleCancelPromptAdmission(payload json.RawMessage) DaemonResp
 			}
 		}
 		if wasQueued {
-			w.clearWithdrawnProgressNoteLocked()
+			clearProgress = shouldClearWithdrawnProgressNote(session)
 			close(w.stateChanged)
 			w.stateChanged = make(chan struct{})
 		}
@@ -282,6 +282,9 @@ func (w *Worker) HandleCancelPromptAdmission(payload json.RawMessage) DaemonResp
 	w.recoveryMu.Unlock()
 	if err != nil {
 		return responseFailure(nil, "cancel_prompt_admission", err.Error(), nil)
+	}
+	if clearProgress {
+		w.clearWithdrawnProgressNoteAfterTransition()
 	}
 	for _, done := range completions {
 		select {
@@ -754,7 +757,7 @@ func (w *Worker) requestAbort(sendQueued bool) error {
 	loop, release := w.acquireSessionLoop()
 	defer release()
 	var cancel context.CancelFunc
-	var resume, present bool
+	var resume, present, clearProgress bool
 	var completions []chan TurnSettle
 	err := loop.Do(context.Background(), func(session *SessionCore) error {
 		if session == nil {
@@ -835,7 +838,7 @@ func (w *Worker) requestAbort(sendQueued bool) error {
 		if resume {
 			session.QueuedInputSuspended = false
 		}
-		w.clearWithdrawnProgressNoteLocked()
+		clearProgress = shouldClearWithdrawnProgressNote(session)
 		close(w.stateChanged)
 		w.stateChanged = make(chan struct{})
 		return nil
@@ -846,6 +849,9 @@ func (w *Worker) requestAbort(sendQueued bool) error {
 	}
 	if !present {
 		return nil
+	}
+	if clearProgress {
+		w.clearWithdrawnProgressNoteAfterTransition()
 	}
 	for _, done := range completions {
 		select {
@@ -886,6 +892,7 @@ func (w *Worker) HandleClearQueue() DaemonResponse {
 	var steeringText, followText []string
 	var receiver string
 	var eventErr error
+	var clearProgress bool
 	err := loop.Do(context.Background(), func(session *SessionCore) error {
 		if session == nil || !session.Created {
 			return fmt.Errorf("Session is still initializing")
@@ -930,7 +937,7 @@ func (w *Worker) HandleClearQueue() DaemonResponse {
 		}
 		snapshot := sessionSnapshot(session)
 		eventErr = w.prepareActionUpdateLocked(session, &snapshot)
-		w.clearWithdrawnProgressNoteLocked()
+		clearProgress = shouldClearWithdrawnProgressNote(session)
 		close(w.stateChanged)
 		w.stateChanged = make(chan struct{})
 		return nil
@@ -938,6 +945,9 @@ func (w *Worker) HandleClearQueue() DaemonResponse {
 	w.recoveryMu.Unlock()
 	if err != nil {
 		return fail(err.Error())
+	}
+	if clearProgress {
+		w.clearWithdrawnProgressNoteAfterTransition()
 	}
 	for _, done := range completions {
 		select {

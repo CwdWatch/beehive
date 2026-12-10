@@ -28,18 +28,18 @@ func (w *Worker) withdrawHeartbeat(jobID string, scope heartbeatWithdrawal) (boo
 	}
 	engine, _ := w.Engine.(*AgentSessionEngine)
 	w.recoveryMu.Lock()
-	defer w.recoveryMu.Unlock()
 	journal := w.recoveryJournal
 	if w.recoveryJournalReady {
 		var err error
 		journal, err = w.recoveryJournalLocked()
 		if err != nil {
+			w.recoveryMu.Unlock()
 			return false, fmt.Errorf("open recovery journal: %w", err)
 		}
 	}
 	loop, release := w.acquireSessionLoop()
 	defer release()
-	var removed, changed bool
+	var removed, changed, clearProgress bool
 	var checkpointErr error
 	var completions []chan TurnSettle
 	if err := loop.Do(context.Background(), func(session *SessionCore) error {
@@ -112,7 +112,7 @@ func (w *Worker) withdrawHeartbeat(jobID string, scope heartbeatWithdrawal) (boo
 			session.setQueue(LaneFollowUp, remove(session.followUpItems()))
 		}
 		if removed {
-			w.clearWithdrawnProgressNoteLocked()
+			clearProgress = shouldClearWithdrawnProgressNote(session)
 			if journal != nil {
 				busy := session.Busy || len(session.steeringItems()) != 0 || len(session.followUpItems()) != 0
 				checkpointErr = w.recordInboxQueue(journal, "queue_purged", busy, session.steeringItems(), session.followUpItems())
@@ -125,7 +125,12 @@ func (w *Worker) withdrawHeartbeat(jobID string, scope heartbeatWithdrawal) (boo
 		}
 		return nil
 	}); err != nil {
+		w.recoveryMu.Unlock()
 		return false, err
+	}
+	w.recoveryMu.Unlock()
+	if clearProgress {
+		w.clearWithdrawnProgressNoteAfterTransition()
 	}
 	for _, done := range completions {
 		done <- TurnSettle{Kind: TurnWithdrawn, Text: QueuedPromptDeleted}
