@@ -1162,13 +1162,20 @@ func (w *Worker) HandleShutdown(ctx context.Context, payload json.RawMessage) (r
 		wasInterrupted := w.shutdownInterrupted
 		w.shutdownMu.Unlock()
 		var continueTurn bool
-		if err := loop.Do(context.Background(), func(core *SessionCore) error {
-			continueTurn = wasInterrupted && !core.TurnCancelled && !core.TurnCompleted
+		w.recoveryMu.Lock()
+		err := loop.Do(context.Background(), func(core *SessionCore) error {
+			continueTurn = wasInterrupted && !core.TurnCompleted
 			if continueTurn {
-				core.setQueue(LaneSteering, append([]QueuedItem{{Message: restartContinuationPrompt, Priority: PriorityHuman, Policy: TurnDirect}}, core.steeringItems()...))
+				item := QueuedItem{Message: restartContinuationPrompt, Priority: PriorityHuman, Policy: TurnDirect}
+				if _, err := w.acceptQueueInputLocked(&item, LaneSteering); err != nil {
+					return fmt.Errorf("persist restart continuation: %w", err)
+				}
+				core.setQueue(LaneSteering, append([]QueuedItem{item}, core.steeringItems()...))
 			}
 			return nil
-		}); err != nil {
+		})
+		w.recoveryMu.Unlock()
+		if err != nil {
 			return fail(err.Error())
 		}
 		w.shutdownMu.Lock()

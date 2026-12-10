@@ -99,7 +99,8 @@ func runE2EWorkers(t *testing.T, group string) {
 	requests := make(chan string, 32)
 	stopProvider := make(chan struct{})
 	var spawnOnce, blockOnce, goalOnce, slashBusyOnce, goalAPIOnce, deleteOnce, nestedOnce, nestedChildOnce, siblingSetupOnce, siblingSendOnce, siblingPromptOnce, siblingAliasOnce atomic.Bool
-	var goalMailboxSetupOnce, goalMailboxBlockOnce atomic.Bool
+	var goalMailboxSetupOnce, goalMailboxBlockOnce, shutdownBlockOnce atomic.Bool
+	shutdownBlocked := make(chan struct{}, 1)
 	goalMailboxBlocked := make(chan struct{}, 1)
 	goalMailboxRelease := make(chan struct{})
 	var releaseGoalMailbox sync.Once
@@ -184,6 +185,11 @@ func runE2EWorkers(t *testing.T, group string) {
 			case <-r.Context().Done():
 				return
 			}
+		}
+		if strings.Contains(string(body), "SHUTDOWN_MAILBOX_BLOCK") && shutdownBlockOnce.CompareAndSwap(false, true) {
+			shutdownBlocked <- struct{}{}
+			<-r.Context().Done()
+			return
 		}
 		if strings.Contains(string(body), "GOAL_MAILBOX_SETUP") && goalMailboxSetupOnce.CompareAndSwap(false, true) {
 			args, _ := json.Marshal(map[string]any{"code": `await goal.create("GOAL_MAILBOX_OBJECTIVE")`})
@@ -465,6 +471,55 @@ print("PYGOAL" + "SUCCESS")
 		row := f.command(map[string]any{"type": "create", "sessionPath": path, "config": map[string]any{"provider": "openai", "model": "text"}})
 		return row["data"].(map[string]any)
 	}
+	f.t = t
+	run("mailbox", "shutdown continuation survives without queue snapshot", func(t *testing.T) {
+		f.t = t
+		session := create("shutdown-mailbox", nil)
+		active, path := id(session), session["sessionFile"].(string)
+		f.command(map[string]any{"type": "prompt", "activeSessionId": active, "message": "SHUTDOWN_MAILBOX_BLOCK"})
+		select {
+		case <-shutdownBlocked:
+		case <-time.After(20 * time.Second):
+			t.Fatal("turn did not start")
+		}
+		worker, err := supervisor.registry.Resolve(active)
+		if err != nil {
+			t.Fatal(err)
+		}
+		descriptor := worker.DescriptorSnapshot()
+		response, err := supervisor.routeCommandTyped(context.Background(), worker, "shutdown", json.RawMessage(`{"daemonShutdown":true}`), 30*time.Second, SupervisorInternal)
+		if err != nil || !response.Success {
+			t.Fatalf("shutdown response=%+v err=%v", response, err)
+		}
+		mailbox, err := core.OpenMailbox(path + ".mailbox")
+		if err != nil {
+			t.Fatal(err)
+		}
+		var pendingRestart bool
+		for _, input := range mailbox.Pending() {
+			if strings.Contains(string(input.Message), restartContinuationPrompt) {
+				pendingRestart = true
+			}
+		}
+		if !pendingRestart {
+			t.Fatalf("shutdown did not save restart continuation: %+v", mailbox.Pending())
+		}
+		if err := mailbox.Close(); err != nil {
+			t.Fatal(err)
+		}
+		for len(requests) > 0 {
+			<-requests
+		}
+		restartAfterPrepared(t, stop, func(*Supervisor) {
+			if err := os.Remove(descriptor.RecoveryJournalPath); err != nil && !os.IsNotExist(err) {
+				t.Fatal(err)
+			}
+		})
+		reopen(path)
+		if nextRequestWith(t, requests, restartContinuationPrompt) == "" {
+			t.Fatal("restart continuation did not reach model without the queue snapshot")
+		}
+	})
 	f.t = t
 	run("mailbox", "goal continuation survives worker kill", func(t *testing.T) {
 		f.t = t
