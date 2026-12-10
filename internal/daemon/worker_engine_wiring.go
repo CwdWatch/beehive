@@ -170,8 +170,7 @@ func (w *Worker) workerEngineWiring(engine *AgentSessionEngine) EngineWiring {
 			}
 			worker.lockCore()
 			if worker.Core != nil {
-				worker.Core.Steering = removeQueueKey(worker.Core.Steering, AutonomousQueueKey)
-				worker.Core.FollowUp = removeQueueKey(worker.Core.FollowUp, AutonomousQueueKey)
+				worker.Core.setQueues(removeQueueKey(worker.Core.Steering, AutonomousQueueKey), removeQueueKey(worker.Core.FollowUp, AutonomousQueueKey))
 			}
 			worker.unlockCore()
 			worker.clearWithdrawnProgressNote()
@@ -207,8 +206,7 @@ func (w *Worker) workerEngineWiring(engine *AgentSessionEngine) EngineWiring {
 			}
 			worker.lockCore()
 			if worker.Core != nil {
-				worker.Core.Steering = removeGoalContextItems(worker.Core.Steering)
-				worker.Core.FollowUp = removeGoalContextItems(worker.Core.FollowUp)
+				worker.Core.setQueues(removeGoalContextItems(worker.Core.Steering), removeGoalContextItems(worker.Core.FollowUp))
 			}
 			worker.unlockCore()
 			worker.clearWithdrawnProgressNote()

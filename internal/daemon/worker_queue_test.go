@@ -212,3 +212,22 @@ func TestQueuePriorityWireUsesSnakeCaseAndUnknownBackground(t *testing.T) {
 		t.Fatalf("encoded %s %v", encoded, err)
 	}
 }
+
+func TestQueueMutationMethodsAdvanceRevision(t *testing.T) {
+	c := NewSessionCore("session")
+	before := c.queueRevision
+	c.Enqueue(LaneSteering, QueuedItem{Message: "first"})
+	if c.queueRevision == before || len(c.Steering) != 1 || c.Steering[0].Message != "first" {
+		t.Fatalf("enqueue: %+v", c)
+	}
+	before = c.queueRevision
+	batch := gatherDeliveryBatch(c, LaneSteering)
+	if c.queueRevision == before || len(batch) != 1 || batch[0].Message != "first" || len(c.Steering) != 0 {
+		t.Fatalf("pickup: %+v / %+v", batch, c)
+	}
+	before = c.queueRevision
+	c.setQueues([]QueuedItem{{Message: "steer"}}, []QueuedItem{{Message: "follow"}})
+	if c.queueRevision == before || len(c.Steering) != 1 || len(c.FollowUp) != 1 || c.Steering[0].Message != "steer" || c.FollowUp[0].Message != "follow" {
+		t.Fatalf("replacement: %+v", c)
+	}
+}

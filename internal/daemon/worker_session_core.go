@@ -17,6 +17,7 @@ type SessionCore struct {
 	CWD                                                                                 string
 	Steering                                                                            []QueuedItem
 	FollowUp                                                                            []QueuedItem
+	queueRevision                                                                       uint64
 	Busy, Created                                                                       bool
 	AttachedClientIDs                                                                   []string
 	AbortRequested, TurnCancelled, TurnCompleted, SuppressAbortedRow, ShutdownRequested bool
@@ -66,12 +67,26 @@ func NewSessionCore(activeSessionID string) *SessionCore {
 		PendingNextTurn:       []json.RawMessage{},
 	}
 }
+func (c *SessionCore) setQueue(lane Lane, items []QueuedItem) {
+	if lane == LaneFollowUp {
+		c.FollowUp = items
+	} else {
+		c.Steering = items
+	}
+	c.queueRevision++
+}
+
+func (c *SessionCore) setQueues(steering, followUp []QueuedItem) {
+	c.Steering, c.FollowUp = steering, followUp
+	c.queueRevision++
+}
+
 func (c *SessionCore) Enqueue(lane Lane, item QueuedItem) {
 	item = cloneQueuedItem(item)
 	if lane == LaneFollowUp {
-		c.FollowUp = EnqueuePriority(c.FollowUp, item)
+		c.setQueue(lane, EnqueuePriority(c.FollowUp, item))
 	} else {
-		c.Steering = EnqueuePriority(c.Steering, item)
+		c.setQueue(lane, EnqueuePriority(c.Steering, item))
 	}
 }
 func (c *SessionCore) BackgroundWakesPaused() bool {

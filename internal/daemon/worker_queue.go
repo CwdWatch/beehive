@@ -248,6 +248,7 @@ func gatherDeliveryBatch(core *SessionCore, lane Lane) []QueuedItem {
 	if len(*items) == 0 {
 		return nil
 	}
+	defer func() { core.setQueue(lane, *items) }()
 	first := (*items)[0]
 	forced := lane == LaneSteering && core.ForcedAllSteering && first.ForcedBatch
 	core.TurnCancelled = false

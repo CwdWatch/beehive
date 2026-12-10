@@ -43,7 +43,7 @@ func (w *Worker) TeardownForReplacement(ctx context.Context) error {
 		engine.MarkSessionClosed()
 	}
 	w.lockCore()
-	w.Core.Steering, w.Core.FollowUp = nil, nil
+	w.Core.setQueues(nil, nil)
 	w.Core.AbortRequested, w.Core.TurnCancelled = true, true
 	close(w.stateChanged)
 	w.stateChanged = make(chan struct{})
@@ -343,7 +343,7 @@ func (w *Worker) HandleKill(ctx context.Context, payload json.RawMessage) Daemon
 	}
 	w.Core.Created = false
 	w.Core.AbortRequested, w.Core.TurnCancelled = true, true
-	w.Core.Steering, w.Core.FollowUp = nil, nil
+	w.Core.setQueues(nil, nil)
 	w.Core.QueuedInputSuspended = false
 	close(w.stateChanged)
 	w.stateChanged = make(chan struct{})
