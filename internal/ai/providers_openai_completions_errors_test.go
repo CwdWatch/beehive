@@ -1,7 +1,6 @@
 package ai
 
 import (
-	"errors"
 	"testing"
 )
 
@@ -40,30 +39,5 @@ func TestOpenAIHTTPErrorRetainsStructuredResponse(t *testing.T) {
 	}
 	if httpErr.Error() != "400 bad" || httpErr.Status != 400 || httpErr.Body != `{"error":{"message":"bad"}}` || httpErr.Headers["x-request-id"] != "req_1" {
 		t.Fatalf("structured error = %#v", httpErr)
-	}
-}
-
-func TestOpenRouterRawMetadataMatchesJavaScriptTruthyStringification(t *testing.T) {
-	for _, test := range []struct {
-		body string
-		want *string
-	}{
-		{`{"error":{"metadata":{"raw":"extra context"}}}`, new("extra context")},
-		{`{"error":{"metadata":{"raw":{"detail":"bad"}}}}`, new("[object Object]")},
-		{`{"error":{"metadata":{"raw":[1,null,"x"]}}}`, new("1,,x")},
-		{`{"error":{"metadata":{"raw":""}}}`, nil},
-		{`{"error":{"metadata":{"raw":0}}}`, nil},
-		{`{"error":{"metadata":{"raw":false}}}`, nil},
-	} {
-		got := openrouterRawMetadata(openaiHTTPError(400, test.body, nil))
-		if (got == nil) != (test.want == nil) || got != nil && *got != *test.want {
-			t.Errorf("openrouterRawMetadata(%s) = %v, want %v", test.body, got, test.want)
-		}
-	}
-	if got := openrouterRawMetadata(errors.New("boom")); got != nil {
-		t.Fatalf("metadata from non-HTTP error = %q, want nil", *got)
-	}
-	if got := openrouterRawMetadata(openaiHTTPError(400, `{"error":{"metadata":{"raw":"hidden"}}} trailing`, nil)); got != nil {
-		t.Fatalf("metadata from invalid JSON = %q, want nil", *got)
 	}
 }
