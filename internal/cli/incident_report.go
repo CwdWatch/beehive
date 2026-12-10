@@ -185,7 +185,3 @@ func incidentPaint(code, text string) string {
 	}
 	return "\x1b[" + code + "m" + text + "\x1b[0m"
 }
-
-func IncidentReportText(options IncidentCommandOptions, window IncidentWindow, entries []IncidentLogEntry) string {
-	return BuildIncidentReport(entries, IncidentReportOptions{SinceMS: window.SinceMS, UntilMS: window.UntilMS, Session: options.Session})
-}
