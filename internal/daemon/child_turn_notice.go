@@ -60,26 +60,33 @@ func (w *Worker) queueChildTurnNotice(ctx context.Context, recovery bool) {
 	if !ok || engine.link == nil {
 		return
 	}
-	w.lockCore()
-	if w.Core.RLMChildID == nil || w.Core.Store == nil {
-		w.unlockCore()
+	var store *SessionFile
+	var from, parent, turnID, answer, noticeID, generation string
+	var pending bool
+	loop, release := w.acquireSessionLoop()
+	err := loop.Do(context.Background(), func(session *SessionCore) error {
+		if session == nil || session.RLMChildID == nil || session.Store == nil {
+			return nil
+		}
+		parent = valueOr(session.ParentSessionID, "")
+		if parent == "" {
+			parent = valueOr(session.ParentActiveSessionID, "")
+		}
+		if parent == "" {
+			return nil
+		}
+		store, from, generation = session.Store, session.ActiveSessionID, session.Generation
+		turnID, answer, pending = pendingChildTurnNotice(store.Branch())
+		noticeID = "child-turn:" + store.Header.ID + ":" + turnID
+		if turnID == "" {
+			noticeID = fmt.Sprintf("%s:%x", noticeID, sha256.Sum256([]byte(answer)))
+		}
+		return nil
+	})
+	release()
+	if err != nil || store == nil {
 		return
 	}
-	parent := valueOr(w.Core.ParentSessionID, "")
-	if parent == "" {
-		parent = valueOr(w.Core.ParentActiveSessionID, "")
-	}
-	if parent == "" {
-		w.unlockCore()
-		return
-	}
-	store, from := w.Core.Store, w.Core.ActiveSessionID
-	turnID, answer, pending := pendingChildTurnNotice(store.Branch())
-	noticeID := "child-turn:" + store.Header.ID + ":" + turnID
-	if turnID == "" {
-		noticeID = fmt.Sprintf("%s:%x", noticeID, sha256.Sum256([]byte(answer)))
-	}
-	w.unlockCore()
 	if !pending && (recovery || strings.TrimSpace(answer) == "") {
 		return
 	}
@@ -97,16 +104,17 @@ func (w *Worker) queueChildTurnNotice(ctx context.Context, recovery bool) {
 				if turnID == "" {
 					return
 				}
-				w.lockCore()
-				if w.Core.Store != store {
-					w.unlockCore()
-					return
-				}
-				start := len(store.Entries)
-				data, _ := json.Marshal(map[string]string{"turnId": turnID})
-				store.AppendEntry("custom", map[string]json.RawMessage{"customType": json.RawMessage(`"rlm_turn_end_notice"`), "data": data}, time.Now().UTC().Format(time.RFC3339Nano))
-				err := store.PersistAppended(start)
-				w.unlockCore()
+				loop, release := w.acquireSessionLoop()
+				err := loop.Do(context.Background(), func(session *SessionCore) error {
+					if session == nil || session.Store != store || session.Generation != generation {
+						return nil
+					}
+					start := len(store.Entries)
+					data, _ := json.Marshal(map[string]string{"turnId": turnID})
+					store.AppendEntry("custom", map[string]json.RawMessage{"customType": json.RawMessage(`"rlm_turn_end_notice"`), "data": data}, time.Now().UTC().Format(time.RFC3339Nano))
+					return store.PersistAppended(start)
+				})
+				release()
 				if err == nil {
 					return
 				}

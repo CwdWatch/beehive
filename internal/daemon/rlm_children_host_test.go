@@ -384,6 +384,75 @@ func TestChildTurnNoticeReachesSupervisor(t *testing.T) {
 	}
 }
 
+func TestChildTurnNoticeDoesNotWaitForWorkerLock(t *testing.T) {
+	listener, err := net.Listen("unix", filepath.Join(t.TempDir(), "supervisor.sock"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer listener.Close()
+	go func() {
+		conn, err := listener.Accept()
+		if err != nil {
+			return
+		}
+		defer conn.Close()
+		fmt.Fprintln(conn, `{"type":"daemon_hello"}`)
+		_, _ = bufio.NewReader(conn).ReadString('\n')
+		fmt.Fprintln(conn, `{"id":"link-1","success":true}`)
+	}()
+	path := filepath.Join(t.TempDir(), "child.jsonl")
+	if err := os.WriteFile(path, nil, 0600); err != nil {
+		t.Fatal(err)
+	}
+	engine := &AgentSessionEngine{link: NewSupervisorLink(listener.Addr().String())}
+	worker := NewWorker(WorkerConfig{ActiveSessionID: "child-active"}, engine)
+	child, parent := "child", "parent"
+	worker.Core.RLMChildID, worker.Core.ParentSessionID = &child, &parent
+	worker.Core.Store = &SessionFile{Path: path}
+	worker.Core.Store.AppendMessage(json.RawMessage(`{"role":"assistant","stopReason":"stop","content":[{"type":"text","text":"answer"}]}`), "")
+	if err := worker.Core.Store.Rewrite(); err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	defer cancel()
+	loopCtx, stopLoop := context.WithCancel(context.Background())
+	loop := newSessionLoop(loopCtx, worker.Core)
+	worker.sessionMu.Lock()
+	worker.sessionLoop, worker.sessionRefs = loop, 1
+	worker.sessionMu.Unlock()
+	defer func() { stopLoop(); <-loop.stopped }()
+	worker.Mu.Lock()
+	locked := true
+	defer func() {
+		if locked {
+			worker.Mu.Unlock()
+		}
+	}()
+	done := make(chan struct{})
+	go func() { worker.queueChildTurnNotice(ctx, false); close(done) }()
+	select {
+	case <-done:
+	case <-ctx.Done():
+		t.Fatal("notice capture waited for worker lock")
+	}
+	if err := loop.WaitFor(ctx, func(snapshot *SessionSnapshot) bool {
+		store := snapshot.storeSnapshot()
+		if store == nil {
+			return false
+		}
+		for _, row := range store.entries {
+			if row.Type == "custom" && string(row.Fields["customType"]) == `"rlm_turn_end_notice"` {
+				return true
+			}
+		}
+		return false
+	}); err != nil {
+		t.Fatal("notice marker waited for worker lock")
+	}
+	worker.Mu.Unlock()
+	locked = false
+}
+
 func TestChildFollowUpWithoutReplySendsAnswer(t *testing.T) {
 	listener, err := net.Listen("unix", filepath.Join(t.TempDir(), "supervisor.sock"))
 	if err != nil {
