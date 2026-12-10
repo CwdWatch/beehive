@@ -89,6 +89,7 @@ type Worker struct {
 	shutdownAttempt         chan struct{}
 	shutdownComplete        bool
 	branchSummaryCancel     context.CancelFunc
+	branchSummarySequence   uint64
 	stateChanged            chan struct{}
 	settledMu               sync.Mutex
 	settledChanged          chan struct{}

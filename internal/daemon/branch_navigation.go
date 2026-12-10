@@ -200,13 +200,20 @@ func PrepareSessionFork(source *SessionFile, entryID, position, sessionDir strin
 }
 
 // AbortBranchSummary cancels the current summary without disturbing ordinary turns.
-func (w *Worker) AbortBranchSummary() {
-	w.lockCore()
-	cancel := w.branchSummaryCancel
-	w.unlockCore()
+func (w *Worker) AbortBranchSummary() error {
+	loop, release := w.acquireSessionLoop()
+	defer release()
+	var cancel context.CancelFunc
+	if err := loop.Do(context.Background(), func(*SessionCore) error {
+		cancel = w.branchSummaryCancel
+		return nil
+	}); err != nil {
+		return err
+	}
 	if cancel != nil {
 		cancel()
 	}
+	return nil
 }
 
 // HandleGetSessionTree returns all stored nodes and the current leaf.
@@ -345,6 +352,7 @@ func (w *Worker) HandleNavigateTree(ctx context.Context, payload json.RawMessage
 	var store *SessionFile
 	var target SessionStoreEntry
 	var oldLeaf, sessionID string
+	var fileEntries []types.FileEntry
 	var wasSuspended, busy, unchanged bool
 	err := loop.Do(ctx, func(session *SessionCore) error {
 		if session == nil || session.Store == nil {
@@ -397,6 +405,14 @@ func (w *Worker) HandleNavigateTree(ctx context.Context, payload json.RawMessage
 			return fmt.Errorf("Session changed during navigation")
 		}
 		session.SuppressAbortedRow = false
+		if request.Summarize {
+			fileEntries = make([]types.FileEntry, 0, len(store.Entries))
+			for _, entry := range store.Entries {
+				if fileEntry, ok := EntryAsFileEntry(entry); ok {
+					fileEntries = append(fileEntries, fileEntry)
+				}
+			}
+		}
 		return nil
 	}); err != nil {
 		return responseFailure(nil, "navigate_tree", err.Error(), nil)
@@ -405,12 +421,6 @@ func (w *Worker) HandleNavigateTree(ctx context.Context, payload json.RawMessage
 	newLeaf, editorText := SessionNavigationPoint(target)
 	var pending *BranchSummaryResult
 	if request.Summarize {
-		fileEntries := make([]types.FileEntry, 0, len(store.Entries))
-		for _, entry := range store.Entries {
-			if fileEntry, ok := EntryAsFileEntry(entry); ok {
-				fileEntries = append(fileEntries, fileEntry)
-			}
-		}
 		var oldLeafID *string
 		if oldLeaf != "" {
 			oldLeafID = &oldLeaf
@@ -421,24 +431,38 @@ func (w *Worker) HandleNavigateTree(ctx context.Context, payload json.RawMessage
 			if !ok {
 				return responseFailure(nil, "navigate_tree", "Branch summaries are not available in this session", nil)
 			}
-			summaryCtx, cancel := context.WithCancel(ctx)
-			w.lockCore()
-			w.branchSummaryCancel = cancel
-			w.unlockCore()
 			summaryEntries := make([]json.RawMessage, 0, len(collected.Entries))
 			for _, entry := range collected.Entries {
 				encoded, err := json.Marshal(entry)
 				if err != nil {
-					cancel()
 					return responseFailure(nil, "navigate_tree", fmt.Sprintf("Could not encode branch-summary entry: %v", err), nil)
 				}
 				summaryEntries = append(summaryEntries, encoded)
 			}
+			summaryCtx, cancel := context.WithCancel(ctx)
+			var sequence uint64
+			if err := loop.Do(context.Background(), func(session *SessionCore) error {
+				if session == nil || session.Store != store {
+					return fmt.Errorf("Session changed during navigation")
+				}
+				w.branchSummarySequence++
+				sequence = w.branchSummarySequence
+				w.branchSummaryCancel = cancel
+				return nil
+			}); err != nil {
+				cancel()
+				return responseFailure(nil, "navigate_tree", err.Error(), nil)
+			}
 			outcome := engine.RunBranchSummary(summaryCtx, BranchSummaryRequest{Entries: summaryEntries, CustomInstructions: request.CustomInstructions, ReplaceInstructions: request.ReplaceInstructions, SessionID: sessionID})
 			cancel()
-			w.lockCore()
-			w.branchSummaryCancel = nil
-			w.unlockCore()
+			if err := loop.Do(context.Background(), func(session *SessionCore) error {
+				if session != nil && session.Store == store && w.branchSummarySequence == sequence {
+					w.branchSummaryCancel = nil
+				}
+				return nil
+			}); err != nil {
+				return responseFailure(nil, "navigate_tree", err.Error(), nil)
+			}
 			switch outcome.Kind {
 			case "complete":
 				if outcome.Run != nil {

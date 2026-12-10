@@ -153,6 +153,124 @@ func TestBranchSummaryDoesNotBlockSessionLoop(t *testing.T) {
 	}
 }
 
+func TestBranchSummaryCancellationDoesNotWaitForWorkerLock(t *testing.T) {
+	store := NewSessionFile(t.TempDir(), nil, 0)
+	target := store.AppendMessage(json.RawMessage(`{"role":"user","content":"first"}`), NowISO())
+	store.AppendMessage(json.RawMessage(`{"role":"user","content":"second"}`), NowISO())
+	engine := &blockedBranchSummaryEngine{entered: make(chan struct{})}
+	w := NewWorker(WorkerConfig{}, engine)
+	w.Core.Store = store
+	w.publishLocked()
+	installNavigationLoop(t, w)
+	payload, _ := json.Marshal(map[string]any{"targetId": target, "summarize": true})
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	done := make(chan DaemonResponse, 1)
+	w.Mu.Lock()
+	go func() { done <- w.HandleNavigateTree(ctx, payload) }()
+	started := false
+	select {
+	case <-engine.entered:
+		started = true
+	case <-time.After(2 * time.Second):
+	}
+	aborted := make(chan struct{})
+	go func() { w.AbortBranchSummary(); close(aborted) }()
+	cancelled := false
+	select {
+	case <-aborted:
+		cancelled = true
+	case <-time.After(2 * time.Second):
+	}
+	w.Mu.Unlock()
+	if !started || !cancelled {
+		cancel()
+		<-aborted
+		<-done
+		t.Fatalf("summary start=%v, abort=%v while lock held", started, cancelled)
+	}
+	response := <-done
+	if !response.Success {
+		t.Fatalf("navigation: %v", responseError(response))
+	}
+}
+
+type replacementSummaryEngine struct {
+	SessionEngine
+	calls chan chan struct{}
+}
+
+func (e *replacementSummaryEngine) RunBranchSummary(ctx context.Context, _ BranchSummaryRequest) BranchSummaryOutcome {
+	release := make(chan struct{})
+	e.calls <- release
+	select {
+	case <-release:
+	case <-ctx.Done():
+	}
+	return BranchSummaryOutcome{Kind: "aborted"}
+}
+
+func TestOldBranchSummaryDoesNotClearReplacementCancellation(t *testing.T) {
+	newStore := func() (*SessionFile, string) {
+		store := NewSessionFile(t.TempDir(), nil, 0)
+		target := store.AppendMessage(json.RawMessage(`{"role":"user","content":"first"}`), NowISO())
+		store.AppendMessage(json.RawMessage(`{"role":"user","content":"second"}`), NowISO())
+		return store, target
+	}
+	store, target := newStore()
+	engine := &replacementSummaryEngine{calls: make(chan chan struct{}, 2)}
+	w := NewWorker(WorkerConfig{}, engine)
+	w.Core.Store = store
+	w.publishLocked()
+	loop := installNavigationLoop(t, w)
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	start := func(target string) <-chan DaemonResponse {
+		done := make(chan DaemonResponse, 1)
+		payload, _ := json.Marshal(map[string]any{"targetId": target, "summarize": true})
+		go func() { done <- w.HandleNavigateTree(ctx, payload) }()
+		return done
+	}
+	oldDone := start(target)
+	oldRelease := <-engine.calls
+	replacement, nextTarget := newStore()
+	if err := loop.Do(ctx, func(session *SessionCore) error { session.Store = replacement; return nil }); err != nil {
+		t.Fatal(err)
+	}
+	newDone := start(nextTarget)
+	<-engine.calls
+	close(oldRelease)
+	if response := <-oldDone; !response.Success {
+		t.Fatalf("old summary: %v", responseError(response))
+	}
+	aborted := make(chan struct{})
+	w.Mu.Lock()
+	go func() { w.AbortBranchSummary(); close(aborted) }()
+	var ready bool
+	select {
+	case <-aborted:
+		ready = true
+	case <-time.After(2 * time.Second):
+	}
+	w.Mu.Unlock()
+	if !ready {
+		<-aborted
+		cancel()
+		<-newDone
+		t.Fatal("abort waited for worker lock")
+	}
+	select {
+	case response := <-newDone:
+		if !response.Success {
+			t.Fatalf("replacement summary: %v", responseError(response))
+		}
+	case <-time.After(2 * time.Second):
+		cancel()
+		<-newDone
+		t.Fatal("old summary cleared replacement cancellation")
+	}
+}
+
 func TestNavigateEmptyAnchorAfterClearingLeaf(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "history.jsonl")
 	data := `{"type":"session","id":"history","timestamp":"t","cwd":"/work"}` + "\n" + `{"type":"message","id":"","timestamp":"t","message":{"role":"assistant","content":"root"}}` + "\n"
