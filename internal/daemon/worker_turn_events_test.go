@@ -455,3 +455,69 @@ func TestPersistCompactionFallbackAndClockReset(t *testing.T) {
 		t.Fatalf("missing store did not clear compaction clock: %#v", noStore)
 	}
 }
+
+type turnDoneLockProbe struct {
+	SessionEngine
+	worker   *Worker
+	unlocked chan bool
+}
+
+func (e *turnDoneLockProbe) OnTurnDone() {
+	ok := e.worker.Mu.TryLock()
+	if ok {
+		e.worker.Mu.Unlock()
+	}
+	e.unlocked <- ok
+}
+
+func TestTurnDoneCallbackRunsOutsideWorkerCoreLock(t *testing.T) {
+	w := NewWorker(WorkerConfig{}, nil)
+	engine := &turnDoneLockProbe{worker: w, unlocked: make(chan bool, 1)}
+	w.Engine = engine
+	sink := newWorkerTurnEventSink(w, nil, LaneSteering)
+	if !sink.Emit(EngineEvent{Type: "done", Payload: json.RawMessage(`{}`)}) {
+		t.Fatal("done event rejected")
+	}
+	if !<-engine.unlocked {
+		t.Fatal("turn-done callback ran under worker core lock")
+	}
+}
+
+func TestTurnEventWaitsForSessionLoop(t *testing.T) {
+	w := NewWorker(WorkerConfig{}, nil)
+	ctx, cancel := context.WithCancel(context.Background())
+	loop := newSessionLoop(ctx, w.Core)
+	w.sessionMu.Lock()
+	w.sessionLoop, w.sessionRefs = loop, 1
+	w.sessionMu.Unlock()
+	entered, unblock := make(chan struct{}), make(chan struct{})
+	barrier := make(chan error, 1)
+	go func() {
+		barrier <- loop.Do(context.Background(), func(*SessionCore) error { close(entered); <-unblock; return nil })
+	}()
+	<-entered
+	sink := newWorkerTurnEventSink(w, nil, LaneSteering)
+	done := make(chan bool, 1)
+	go func() { done <- sink.Emit(EngineEvent{Type: "agent_start", Payload: json.RawMessage(`{}`)}) }()
+	var early, accepted bool
+	select {
+	case accepted = <-done:
+		early = true
+	case <-time.After(200 * time.Millisecond):
+	}
+	close(unblock)
+	if err := <-barrier; err != nil {
+		t.Fatal(err)
+	}
+	if !early {
+		accepted = <-done
+	}
+	cancel()
+	<-loop.stopped
+	if early {
+		t.Fatal("turn event bypassed the session loop")
+	}
+	if !accepted {
+		t.Fatal("turn event rejected")
+	}
+}

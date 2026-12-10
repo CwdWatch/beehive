@@ -2,6 +2,7 @@ package daemon
 
 import (
 	"bufio"
+	"context"
 	"encoding/json"
 	"os"
 	"time"
@@ -27,7 +28,8 @@ type WorkerTurnEventSink struct {
 }
 
 func newWorkerTurnEventSink(w *Worker, batch []QueuedItem, lane Lane) *WorkerTurnEventSink {
-	return &WorkerTurnEventSink{worker: w, batch: append([]QueuedItem(nil), batch...), lane: lane, coalescer: NewTurnStreamCoalescer(w.Core.ActiveSessionID, w.Core.Generation), runOpen: true}
+	snapshot := w.coreSnapshot()
+	return &WorkerTurnEventSink{worker: w, batch: append([]QueuedItem(nil), batch...), lane: lane, coalescer: NewTurnStreamCoalescer(snapshot.ActiveSessionID, snapshot.Generation), runOpen: true}
 }
 
 // Emit applies one engine event atomically with its persistence and ordered wire frames.
@@ -36,33 +38,26 @@ func (s *WorkerTurnEventSink) routeProviderBlock(target *string, diagnostic stri
 	if w == nil {
 		return
 	}
-	w.lockCore()
-	if w.Core == nil {
-		w.unlockCore()
-		return
-	}
-	generation := w.Core.Generation
-	source := w.Core.ActiveSessionID
+	snapshot := w.coreSnapshot()
+	generation, source := snapshot.Generation, snapshot.ActiveSessionID
 	var sessionID, sessionName, sessionFile any
-	if store := w.Core.Store; store != nil {
-		sessionID = store.SessionID()
-		if name := store.SessionName(); name != nil {
-			sessionName = *name
+	if snapshot.storeSlot != nil {
+		if store := snapshot.storeSlot.Load(); store != nil {
+			sessionID, sessionFile = store.SessionID, store.Path
+			if store.HasName {
+				sessionName = store.Name
+			}
 		}
-		sessionFile = store.Path
 	}
 	sourceSession := map[string]any{
-		"activeSessionId": source,
-		"sessionId":       sessionID,
-		"sessionName":     sessionName,
-		"sessionFile":     sessionFile,
-		"cwd":             w.Core.CWD,
+		"activeSessionId": source, "sessionId": sessionID, "sessionName": sessionName,
+		"sessionFile": sessionFile, "cwd": snapshot.CWD,
 	}
 	var link *SupervisorLink
 	if engine, ok := w.Engine.(*AgentSessionEngine); ok {
 		link = engine.link
 	}
-	w.unlockCore()
+
 	go func() {
 		var targetSession any
 		if target != nil {
@@ -114,12 +109,16 @@ func (s *WorkerTurnEventSink) routeProviderBlock(target *string, diagnostic stri
 			"timestamp":  currentUnixMillis(),
 			"details":    map[string]any{"severity": severity, "targetSession": targetSession},
 		}
-		w.lockCore()
-		defer w.unlockCore()
-		if w.Core == nil || w.Core.Generation != generation {
-			return
+		loop, release := w.acquireSessionLoop()
+		defer release()
+		if err := loop.Do(context.Background(), func(session *SessionCore) error {
+			if session != nil && session.Generation == generation {
+				w.emitCustomRowLocked(row)
+			}
+			return nil
+		}); err != nil {
+			slogDaemonError("emit provider rejection report", err)
 		}
-		w.emitCustomRowLocked(row)
 	}()
 }
 
@@ -141,175 +140,195 @@ func (s *WorkerTurnEventSink) Emit(event EngineEvent) bool {
 		payload = map[string]json.RawMessage{}
 	}
 	projected := projectEngineEvent(event.Type, payload)
-	w.lockCore()
-	c := w.Core
-	if c == nil || w.Events == nil {
-		w.unlockCore()
-		return false
-	}
-	if event.Type == "turn_end" {
-		s.engineTurnEnded = true
-	}
-	compactionEmission := event.Type == "compaction" || c.Compacting && (event.Type == "compaction_start" || event.Type == "compaction_end" || event.Type == "custom_message")
-	moreQueued := event.Type == "agent_end" && (len(c.steeringItems()) > 0 || len(c.followUpItems()) > 0)
-	if event.Type == "agent_end" && !moreQueued {
-		if engine, ok := w.Engine.(interface{ ClearProgressNote() }); ok {
-			engine.ClearProgressNote()
-		}
-	}
+	loop, release := w.acquireSessionLoop()
+	defer release()
 	if event.Type == "done" || event.Type == "done_aborted" {
 		if engine, ok := w.Engine.(interface{ OnTurnDone() }); ok {
 			engine.OnTurnDone()
 		}
 	}
-	if c.AbortRequested && event.Type != "model_change" && !compactionEmission && (c.SuppressAbortedRow || !(isAbortSettleProjection(projected) || isAbortedProjectedRow(projected))) {
-		w.unlockCore()
-		return false
-	}
-	switch event.Type {
-	case "agent_start":
-		w.herdr.RunStarted()
-		s.herdrRunEnd = false
-		s.runOpen = true
-	case "agent_end":
-		s.runOpen = false
-		var errText *string
-		if m := errorHoldMessage(projected.Messages); m != "" {
-			errText = &m
-		}
-		w.herdr.RunEnded(errText, moreQueued)
-		s.herdrRunEnd = true
-	case "auto_retry_start":
-		w.herdr.RetryStarted()
-		s.herdrRunEnd = false
-	}
-	if event.Type == "agent_start" {
-		c.TurnCompleted = false
-	}
-	if event.Type == "agent_end" { /* boundary intentionally persisted only as wire frame */
-	}
 	var inputIDs []string
-	if s.accepted < len(s.batch) && !s.prefixRows && (event.Type == "user_message" || event.Type == "custom_message") {
-		item := s.batch[s.accepted]
-		inputIDs = append(inputIDs, item.InputIDs...)
-		if item.InputID != "" {
-			inputIDs = append(inputIDs, item.InputID)
-			projected.Fields["inputId"] = mustJSON(item.InputID)
+	var reportKind string
+	var reportError *string
+	var reportMore, clearProgress bool
+	accepted := true
+	loopErr := loop.Do(context.Background(), func(c *SessionCore) error {
+		if c == nil || w.Events == nil {
+			accepted = false
+			return nil
 		}
-		if len(item.InputIDs) > 0 {
-			projected.Fields["inputIds"] = mustJSON(item.InputIDs)
+
+		if event.Type == "turn_end" {
+			s.engineTurnEnded = true
 		}
-	}
-	if event.Type == "tool_result_message" {
-		toolCallID := rawStringValue(rawObject(payload["message"])["toolCallId"])
-		for id, readerCallID := range w.inboxReadIDs {
-			if toolCallID != "" && readerCallID == toolCallID {
-				inputIDs = append(inputIDs, id)
+		compactionEmission := event.Type == "compaction" || c.Compacting && (event.Type == "compaction_start" || event.Type == "compaction_end" || event.Type == "custom_message")
+		moreQueued := event.Type == "agent_end" && (len(c.steeringItems()) > 0 || len(c.followUpItems()) > 0)
+		clearProgress = event.Type == "agent_end" && !moreQueued
+		if c.AbortRequested && event.Type != "model_change" && !compactionEmission && (c.SuppressAbortedRow || !(isAbortSettleProjection(projected) || isAbortedProjectedRow(projected))) {
+			accepted = false
+			return nil
+		}
+		switch event.Type {
+		case "agent_start":
+			reportKind = "start"
+			s.herdrRunEnd = false
+			s.runOpen = true
+		case "agent_end":
+			s.runOpen = false
+			var errText *string
+			if m := errorHoldMessage(projected.Messages); m != "" {
+				errText = &m
+			}
+			reportKind, reportError, reportMore = "end", errText, moreQueued
+			s.herdrRunEnd = true
+		case "auto_retry_start":
+			reportKind = "retry"
+			s.herdrRunEnd = false
+		}
+		if event.Type == "agent_start" {
+			c.TurnCompleted = false
+		}
+		if event.Type == "agent_end" { /* boundary intentionally persisted only as wire frame */
+		}
+		if s.accepted < len(s.batch) && !s.prefixRows && (event.Type == "user_message" || event.Type == "custom_message") {
+			item := s.batch[s.accepted]
+			inputIDs = append(inputIDs, item.InputIDs...)
+			if item.InputID != "" {
+				inputIDs = append(inputIDs, item.InputID)
+				projected.Fields["inputId"] = mustJSON(item.InputID)
+			}
+			if len(item.InputIDs) > 0 {
+				projected.Fields["inputIds"] = mustJSON(item.InputIDs)
 			}
 		}
-		if len(inputIDs) > 0 {
-			projected.Fields["inputIds"] = mustJSON(inputIDs)
+		if event.Type == "tool_result_message" {
+			toolCallID := rawStringValue(rawObject(payload["message"])["toolCallId"])
+			for id, readerCallID := range w.inboxReadIDs {
+				if toolCallID != "" && readerCallID == toolCallID {
+					inputIDs = append(inputIDs, id)
+				}
+			}
+			if len(inputIDs) > 0 {
+				projected.Fields["inputIds"] = mustJSON(inputIDs)
+			}
 		}
-	}
-	if err := persistProjectedEvent(c, projected, w.Config.AgentDir); err != nil {
-		s.outcome = &TurnSettle{Kind: TurnFailed, Text: "Could not persist turn event: " + err.Error()}
-		w.unlockCore()
-		return false
-	}
-	action := false
-	if s.accepted < len(s.batch) && !s.prefixRows && (event.Type == "user_message" || event.Type == "custom_message") {
-		s.accepted++
-		if s.accepted == 1 {
+		if err := persistProjectedEvent(c, projected, w.Config.AgentDir); err != nil {
+			s.outcome = &TurnSettle{Kind: TurnFailed, Text: "Could not persist turn event: " + err.Error()}
+			accepted = false
+			return nil
+		}
+		action := false
+		if s.accepted < len(s.batch) && !s.prefixRows && (event.Type == "user_message" || event.Type == "custom_message") {
+			s.accepted++
+			if s.accepted == 1 {
+				if c.ActiveAction != nil {
+					active := rawObject(c.ActiveAction)
+					active["phase"] = mustJSON("committing")
+					c.ActiveAction = mustJSON(active)
+				}
+				action = true
+			}
+		} else if !s.activeRunning && (event.Type == "assistant_update" || event.Type == "assistant_message") {
+			s.activeRunning = true
 			if c.ActiveAction != nil {
 				active := rawObject(c.ActiveAction)
-				active["phase"] = mustJSON("committing")
+				active["phase"] = mustJSON("running")
 				c.ActiveAction = mustJSON(active)
 			}
 			action = true
 		}
-	} else if !s.activeRunning && (event.Type == "assistant_update" || event.Type == "assistant_message") {
-		s.activeRunning = true
-		if c.ActiveAction != nil {
-			active := rawObject(c.ActiveAction)
-			active["phase"] = mustJSON("running")
-			c.ActiveAction = mustJSON(active)
-		}
-		action = true
-	}
-	if event.Type == "done" || event.Type == "done_aborted" {
-		result := TurnSettle{Kind: TurnCompleted}
-		if event.Type == "done_aborted" {
-			result = TurnSettle{Kind: TurnAborted, Text: AbortedTurnSettleError}
-		} else {
-			var done struct {
-				Error *string `json:"error"`
-				OK    *bool   `json:"ok"`
+		if event.Type == "done" || event.Type == "done_aborted" {
+			result := TurnSettle{Kind: TurnCompleted}
+			if event.Type == "done_aborted" {
+				result = TurnSettle{Kind: TurnAborted, Text: AbortedTurnSettleError}
+			} else {
+				var done struct {
+					Error *string `json:"error"`
+					OK    *bool   `json:"ok"`
+				}
+				_ = json.Unmarshal(event.Payload, &done)
+				if done.Error != nil {
+					result = TurnSettle{Kind: TurnFailed, Text: *done.Error}
+				}
 			}
-			_ = json.Unmarshal(event.Payload, &done)
-			if done.Error != nil {
-				result = TurnSettle{Kind: TurnFailed, Text: *done.Error}
+			s.outcome = &result
+			if result.Kind == TurnCompleted {
+				c.TurnCompleted = true
 			}
 		}
-		s.outcome = &result
-		if result.Kind == TurnCompleted {
-			c.TurnCompleted = true
-		}
-	}
-	parked := false
-	if event.Type == "assistant_update" {
-		stream := payload["streamEvent"]
-		if len(stream) == 0 {
-			stream = payload["stream_event"]
-		}
-		kind := rawStringValue(rawObject(stream)["type"])
-		settles := kind == "text_end" || kind == "thinking_end" || kind == "toolcall_end"
-		if kind != "start" && !settles {
-			snapshot := AssistantSnapshot{Wire: projected.Message}
-			seq := c.NextEventSequence()
-			delta := rawStringValue(rawObject(stream)["delta"])
-			if !s.coalescer.ParkUpdate(snapshot, kind, delta, seq) {
-				w.unlockCore()
-				return false
+		parked := false
+		if event.Type == "assistant_update" {
+			stream := payload["streamEvent"]
+			if len(stream) == 0 {
+				stream = payload["stream_event"]
 			}
-			parked = true
-		}
-	}
-	var frames []json.RawMessage
-	if !parked {
-		frames = framesForEvent(projected)
-	}
-	if action {
-		snap := sessionSnapshot(c)
-		if !jsonEqual(c.LastActionSnapshot, mustJSON(snap)) {
-			c.LastActionSnapshot = mustJSON(snap)
-			frames = append(frames, mustJSON(map[string]any{"type": "session_action_update", "actions": snap}))
-		}
-	}
-	if len(frames) > 0 && len(s.heldRunEnd) > 0 {
-		frames = append(frames, s.heldRunEnd)
-		s.heldRunEnd = nil
-	}
-	if event.Type == "agent_end" && hasErrorMessage(projected.Messages) {
-		for i, f := range frames {
-			if rawStringValue(rawObject(f)["type"]) == "agent_end" {
-				s.heldRunEnd = f
-				frames = append(frames[:i], frames[i+1:]...)
-				break
+			kind := rawStringValue(rawObject(stream)["type"])
+			settles := kind == "text_end" || kind == "thinking_end" || kind == "toolcall_end"
+			if kind != "start" && !settles {
+				snapshot := AssistantSnapshot{Wire: projected.Message}
+				seq := c.NextEventSequence()
+				delta := rawStringValue(rawObject(stream)["delta"])
+				if !s.coalescer.ParkUpdate(snapshot, kind, delta, seq) {
+					accepted = false
+					return nil
+				}
+				parked = true
 			}
 		}
-	}
-	appendEventLog(frames)
-	var direct [][]byte
-	for _, frame := range frames {
-		wrapped, err := c.SessionEventPayload(frame)
-		if err == nil {
-			direct = append(direct, wrapped)
+		var frames []json.RawMessage
+		if !parked {
+			frames = framesForEvent(projected)
+		}
+		if action {
+			snap := sessionSnapshot(c)
+			if !jsonEqual(c.LastActionSnapshot, mustJSON(snap)) {
+				c.LastActionSnapshot = mustJSON(snap)
+				frames = append(frames, mustJSON(map[string]any{"type": "session_action_update", "actions": snap}))
+			}
+		}
+		if len(frames) > 0 && len(s.heldRunEnd) > 0 {
+			frames = append(frames, s.heldRunEnd)
+			s.heldRunEnd = nil
+		}
+		if event.Type == "agent_end" && hasErrorMessage(projected.Messages) {
+			for i, f := range frames {
+				if rawStringValue(rawObject(f)["type"]) == "agent_end" {
+					s.heldRunEnd = f
+					frames = append(frames[:i], frames[i+1:]...)
+					break
+				}
+			}
+		}
+		appendEventLog(frames)
+		var direct [][]byte
+		for _, frame := range frames {
+			wrapped, err := c.SessionEventPayload(frame)
+			if err == nil {
+				direct = append(direct, wrapped)
+			}
+		}
+		if len(direct) > 0 {
+			s.coalescer.SendDirect(direct, w.Events)
+		}
+		return nil
+	})
+	if clearProgress {
+		if engine, ok := w.Engine.(interface{ ClearProgressNote() }); ok {
+			engine.ClearProgressNote()
 		}
 	}
-	if len(direct) > 0 {
-		s.coalescer.SendDirect(direct, w.Events)
+	switch reportKind {
+	case "start":
+		w.herdr.RunStarted()
+	case "end":
+		w.herdr.RunEnded(reportError, reportMore)
+	case "retry":
+		w.herdr.RetryStarted()
 	}
-	w.unlockCore()
+	if loopErr != nil || !accepted {
+		return false
+	}
+
 	if len(inputIDs) > 0 {
 		w.recoveryMu.Lock()
 		var err error
@@ -322,54 +341,66 @@ func (s *WorkerTurnEventSink) Emit(event EngineEvent) bool {
 		}
 		w.recoveryMu.Unlock()
 		if err != nil {
-			w.lockCore()
-			s.outcome = &TurnSettle{Kind: TurnFailed, Text: "Could not mark input delivered: " + err.Error()}
-			w.unlockCore()
+			if loopErr := loop.Do(context.Background(), func(*SessionCore) error {
+				s.outcome = &TurnSettle{Kind: TurnFailed, Text: "Could not mark input delivered: " + err.Error()}
+				return nil
+			}); loopErr != nil {
+				return false
+			}
 			return false
 		}
-		w.lockCore()
-		for _, id := range inputIDs {
-			delete(w.inboxReadIDs, id)
+		if err := loop.Do(context.Background(), func(*SessionCore) error {
+			for _, id := range inputIDs {
+				delete(w.inboxReadIDs, id)
+			}
+			return nil
+		}); err != nil {
+			return false
 		}
-		w.unlockCore()
 	}
 	return true
 }
 
 func (s *WorkerTurnEventSink) Finish(runErr error) TurnSettle {
 	w := s.worker
-	w.lockCore()
-	if runErr != nil && s.outcome == nil {
-		result := TurnSettle{Kind: TurnFailed, Text: runErr.Error()}
-		s.outcome = &result
-	}
-	if s.outcome == nil && w.Core.TurnCancelled {
-		result := TurnSettle{Kind: TurnAborted, Text: AbortedTurnSettleError}
-		s.outcome = &result
-	}
-	if s.outcome == nil {
-		result := TurnSettle{Kind: TurnCompleted}
-		s.outcome = &result
-	}
-	result := *s.outcome
-	result.acceptedRows = s.accepted
-	var frame json.RawMessage
-	if !s.engineTurnEnded {
-		if result.Kind == TurnFailed {
-			frame = mustJSON(map[string]any{"type": "turn_end", "error": result.Text})
-		} else if result.Kind == TurnAborted {
-			frame = mustJSON(map[string]any{"type": "turn_end", "error": AbortedTurnSettleError, "aborted": true})
-		} else {
-			frame = mustJSON(map[string]any{"type": "turn_end"})
-		}
-	}
+	loop, release := w.acquireSessionLoop()
+	defer release()
+	var result TurnSettle
 	var wrapped [][]byte
-	if len(frame) > 0 {
-		if payload, err := w.Core.SessionEventPayload(frame); err == nil {
-			wrapped = append(wrapped, payload)
+	if err := loop.Do(context.Background(), func(session *SessionCore) error {
+		if runErr != nil && s.outcome == nil {
+			value := TurnSettle{Kind: TurnFailed, Text: runErr.Error()}
+			s.outcome = &value
 		}
+		if s.outcome == nil && session.TurnCancelled {
+			value := TurnSettle{Kind: TurnAborted, Text: AbortedTurnSettleError}
+			s.outcome = &value
+		}
+		if s.outcome == nil {
+			value := TurnSettle{Kind: TurnCompleted}
+			s.outcome = &value
+		}
+		result = *s.outcome
+		result.acceptedRows = s.accepted
+		var frame json.RawMessage
+		if !s.engineTurnEnded {
+			if result.Kind == TurnFailed {
+				frame = mustJSON(map[string]any{"type": "turn_end", "error": result.Text})
+			} else if result.Kind == TurnAborted {
+				frame = mustJSON(map[string]any{"type": "turn_end", "error": AbortedTurnSettleError, "aborted": true})
+			} else {
+				frame = mustJSON(map[string]any{"type": "turn_end"})
+			}
+		}
+		if len(frame) > 0 {
+			if payload, err := session.SessionEventPayload(frame); err == nil {
+				wrapped = append(wrapped, payload)
+			}
+		}
+		return nil
+	}); err != nil {
+		return TurnSettle{Kind: TurnFailed, Text: err.Error()}
 	}
-	w.unlockCore()
 	if len(wrapped) > 0 {
 		s.coalescer.SendDirect(wrapped, w.Events)
 	} else {
@@ -383,17 +414,23 @@ func (s *WorkerTurnEventSink) CloseRunBoundary(settle TurnSettle, moreQueued boo
 	if w == nil {
 		return
 	}
-	w.lockCore()
+	loop, release := w.acquireSessionLoop()
+	defer release()
 	var wrapped [][]byte
-	if s.runOpen && w.Core != nil && w.Events != nil {
-		if payload, err := w.Core.SessionEventPayload(mustJSON(map[string]any{"type": "agent_end"})); err == nil {
-			wrapped = append(wrapped, payload)
+	var needRunEnd bool
+	if err := loop.Do(context.Background(), func(session *SessionCore) error {
+		if s.runOpen && session != nil && w.Events != nil {
+			if payload, err := session.SessionEventPayload(mustJSON(map[string]any{"type": "agent_end"})); err == nil {
+				wrapped = append(wrapped, payload)
+			}
+			s.runOpen = false
 		}
-		s.runOpen = false
+		needRunEnd = !s.herdrRunEnd
+		s.herdrRunEnd = true
+		return nil
+	}); err != nil {
+		slogDaemonError("close turn boundary", err)
 	}
-	needRunEnd := !s.herdrRunEnd
-	s.herdrRunEnd = true
-	w.unlockCore()
 	if len(wrapped) > 0 {
 		s.coalescer.SendDirect(wrapped, w.Events)
 	} else {
