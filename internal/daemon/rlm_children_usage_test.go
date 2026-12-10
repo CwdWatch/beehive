@@ -35,7 +35,7 @@ func TestCollectArmsUsageWatchForBusySettledChild(t *testing.T) {
 	}()
 	children := NewSupervisorChildSessions(NewSupervisorLink(listener.Addr().String()), "", "", "")
 	children.Register(ChildRecord{ChildID: "child", ActiveSessionID: "active", State: ReseededRunState(RunVerdict{Kind: "done"}), rlmChildRecordExtra: rlmChildRecordExtra{promptAdmitted: true}})
-	if _, err := children.Collect([]string{"child"}, 0); err != nil {
+	if _, err := children.Collect([]string{"child"}, 5000); err != nil {
 		t.Fatal(err)
 	}
 	if err := <-served; err != nil {
