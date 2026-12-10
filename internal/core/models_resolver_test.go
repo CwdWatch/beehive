@@ -45,19 +45,6 @@ func TestResolveCLIModelProviderAndCustomID(t *testing.T) {
 	}
 }
 
-func TestScopePatternsSelectReferenceOnlyWhenSelected(t *testing.T) {
-	all := []types.Model{
-		resolverTestModel("anthropic", "claude-sonnet-4-5", "Sonnet"),
-		resolverTestModel("anthropic", "claude-opus-4-7", "Opus"),
-	}
-	if !ScopePatternsSelectReference([]string{"anthropic/claude-sonnet*"}, "anthropic", "claude-sonnet-4-5", nil, all) {
-		t.Fatal("matching reference was not selected")
-	}
-	if ScopePatternsSelectReference([]string{"anthropic/claude-sonnet*"}, "anthropic", "claude-opus-4-7", nil, all) {
-		t.Fatal("unrelated reference was selected")
-	}
-}
-
 func TestFailoverCandidatesRotateByCatalogOrder(t *testing.T) {
 	available := []types.Model{
 		resolverTestModel("a", "model", "A"),
@@ -88,35 +75,5 @@ func TestFailoverCandidatesFilterAndRankAvailableProviders(t *testing.T) {
 	want := []types.Model{models[5], models[4]}
 	if !reflect.DeepEqual(got, want) {
 		t.Fatalf("candidates = %+v, want %+v", got, want)
-	}
-}
-
-func TestFindInitialModelUsesScopedSavedDefault(t *testing.T) {
-	models := []types.Model{
-		resolverTestModel("anthropic", "sonnet", "Sonnet"),
-		resolverTestModel("openai", "gpt", "GPT"),
-	}
-	provider, id := "openai", "gpt"
-	got := FindInitialModel(InitialModelOptions{
-		DefaultProvider: &provider, DefaultModelID: &id,
-		ScopedModels:    []ScopedModel{{Model: models[0]}, {Model: models[1]}},
-		AvailableModels: models,
-	})
-	if got == nil || got.Provider != "openai" {
-		t.Fatalf("saved in-scope default was not selected: %+v", got)
-	}
-}
-
-func TestFindInitialModelSkipsUnknownProviderTemplate(t *testing.T) {
-	models := []types.Model{
-		resolverTestModel("custom", "listed", "Listed"),
-		resolverTestModel("openai", "gpt-5.4", "GPT"),
-	}
-	provider, id := "custom", "missing"
-	got := FindInitialModel(InitialModelOptions{
-		DefaultProvider: &provider, DefaultModelID: &id, AvailableModels: models,
-	})
-	if got == nil || got.Provider != models[1].Provider || got.ID != models[1].ID {
-		t.Fatalf("expected preferred catalog default, got %+v", got)
 	}
 }

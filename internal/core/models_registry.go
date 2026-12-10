@@ -69,11 +69,6 @@ func NewModelRegistryWithAuth(models []types.Model, auth *AuthStorage) *ModelReg
 	return registry
 }
 
-// NewInMemoryModelRegistry builds a registry from the compiled model catalog.
-func NewInMemoryModelRegistry(auth *AuthStorage) *ModelRegistry {
-	return NewModelRegistryWithAuth(Catalog().Models(), auth)
-}
-
 // NewFileModelRegistry builds a registry from the compiled catalog and models.json.
 func NewFileModelRegistry(auth *AuthStorage, path string) *ModelRegistry {
 	registry := NewModelRegistryWithAuth(nil, auth)

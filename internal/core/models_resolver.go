@@ -42,17 +42,6 @@ type ResolveCLIModelResult struct {
 	Error         *string
 }
 
-type InitialModelOptions struct {
-	CLIProvider     *string
-	CLIModel        *string
-	ScopedModels    []ScopedModel
-	IsContinuing    bool
-	DefaultProvider *string
-	DefaultModelID  *string
-	AllModels       []types.Model
-	AvailableModels []types.Model
-}
-
 type parsedModelPattern struct {
 	model         *types.Model
 	thinkingLevel *types.ModelThinkingLevel
@@ -222,40 +211,6 @@ func ResolveModelScopeFromModels(patterns []string, available []types.Model) []S
 	return scoped
 }
 
-func ScopePatternsSelectReference(patterns []string, provider, modelID string, available, all []types.Model) bool {
-	candidates := append([]types.Model(nil), available...)
-	found := false
-	for i := range candidates {
-		if candidates[i].Provider == provider && candidates[i].ID == modelID {
-			found = true
-			break
-		}
-	}
-	if !found {
-		var reference *types.Model
-		for i := range all {
-			if all[i].Provider == provider && all[i].ID == modelID {
-				model := cloneModel(all[i])
-				reference = &model
-				break
-			}
-		}
-		if reference == nil {
-			reference = BuildFallbackModel(provider, modelID, all)
-		}
-		if reference == nil {
-			return false
-		}
-		candidates = append(candidates, *reference)
-	}
-	for _, scoped := range ResolveModelScopeFromModels(patterns, candidates) {
-		if scoped.Model.Provider == provider && scoped.Model.ID == modelID {
-			return true
-		}
-	}
-	return false
-}
-
 func ResolveCLIModel(cliProvider *string, cliModel string, all []types.Model) ResolveCLIModelResult {
 	result := ResolveCLIModelResult{}
 	if len(all) == 0 {
@@ -404,44 +359,4 @@ func FailoverCandidates(current *types.Model, available []types.Model) []types.M
 		candidates[i] = cloneModel(candidates[i])
 	}
 	return candidates
-}
-
-func FindInitialModel(options InitialModelOptions) *types.Model {
-	if options.CLIProvider != nil && options.CLIModel != nil {
-		return ResolveCLIModel(options.CLIProvider, *options.CLIModel, options.AllModels).Model
-	}
-	if len(options.ScopedModels) > 0 && !options.IsContinuing {
-		if options.DefaultProvider != nil && options.DefaultModelID != nil {
-			for i := range options.ScopedModels {
-				scoped := &options.ScopedModels[i]
-				if scoped.Model.Provider == *options.DefaultProvider && scoped.Model.ID == *options.DefaultModelID {
-					model := cloneModel(scoped.Model)
-					return &model
-				}
-			}
-		}
-		model := cloneModel(options.ScopedModels[0].Model)
-		return &model
-	}
-	if options.DefaultProvider != nil && options.DefaultModelID != nil {
-		for i := range options.AvailableModels {
-			model := &options.AvailableModels[i]
-			if model.Provider == *options.DefaultProvider && model.ID == *options.DefaultModelID {
-				cloned := cloneModel(*model)
-				return &cloned
-			}
-		}
-		if model := BuildFallbackModel(*options.DefaultProvider, *options.DefaultModelID, options.AvailableModels); model != nil {
-			return model
-		}
-	}
-	if model := FindPreferredDefaultModel(options.AvailableModels); model != nil {
-		cloned := cloneModel(*model)
-		return &cloned
-	}
-	if len(options.AvailableModels) > 0 {
-		model := cloneModel(options.AvailableModels[0])
-		return &model
-	}
-	return nil
 }
