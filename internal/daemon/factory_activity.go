@@ -136,12 +136,12 @@ func factoryActivityResultMap(result any) (map[string]any, error) {
 }
 
 func (w *Worker) storedFactorySpecCount() int {
-	w.Mu.Lock()
+	w.lockCore()
 	var sessionLog string
 	if w.Core != nil && w.Core.Store != nil {
 		sessionLog = w.Core.Store.Path
 	}
-	w.Mu.Unlock()
+	w.unlockCore()
 	if sessionLog == "" {
 		return 0
 	}

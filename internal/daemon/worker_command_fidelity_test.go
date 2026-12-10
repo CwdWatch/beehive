@@ -111,9 +111,9 @@ func TestWorkerReplaceAcpMcpServersOwnerAndBusySemantics(t *testing.T) {
 		t.Fatalf("installed ACP servers = %+v", got)
 	}
 
-	worker.Mu.Lock()
+	worker.lockCore()
 	worker.Core.Busy = true
-	worker.Mu.Unlock()
+	worker.unlockCore()
 	busy := worker.DispatchCommand(context.Background(), "replace_acp_mcp_servers", servers)
 	if busy.Success || busy.Error == nil || *busy.Error != "Cannot replace ACP MCP servers while the agent is running" {
 		t.Fatalf("busy replacement = %+v", busy)

@@ -289,8 +289,8 @@ func (w *Worker) recordBashResult(command string, r bashOutcome, exclude bool) {
 	if w == nil || w.Core == nil {
 		return
 	}
-	w.Mu.Lock()
-	defer w.Mu.Unlock()
+	w.lockCore()
+	defer w.unlockCore()
 	if w.Core.Store == nil {
 		return
 	}
@@ -311,8 +311,8 @@ func (w *Worker) recordBashResult(command string, r bashOutcome, exclude bool) {
 // Admission shares the shutdown lock with close: an accepted cancellation token
 // is either visible to AbortAndSettle or rejected after shutdown begins.
 func (w *Worker) admitStreamedBash() (context.Context, error) {
-	w.Mu.Lock()
-	defer w.Mu.Unlock()
+	w.lockCore()
+	defer w.unlockCore()
 	if w.Core == nil || !w.Core.Created {
 		return nil, fmt.Errorf("Session is still initializing")
 	}
@@ -329,8 +329,8 @@ func (w *Worker) admitStreamedBash() (context.Context, error) {
 	return ctx, nil
 }
 func (w *Worker) admitAwaitedBash() (*AwaitedBashRun, error) {
-	w.Mu.Lock()
-	defer w.Mu.Unlock()
+	w.lockCore()
+	defer w.unlockCore()
 	if w.Core == nil || !w.Core.Created {
 		return nil, fmt.Errorf("Session is still initializing")
 	}

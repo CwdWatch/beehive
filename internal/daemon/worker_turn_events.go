@@ -35,9 +35,9 @@ func (s *WorkerTurnEventSink) routeProviderBlock(target *string, diagnostic stri
 	if w == nil {
 		return
 	}
-	w.Mu.Lock()
+	w.lockCore()
 	if w.Core == nil {
-		w.Mu.Unlock()
+		w.unlockCore()
 		return
 	}
 	generation := w.Core.Generation
@@ -61,7 +61,7 @@ func (s *WorkerTurnEventSink) routeProviderBlock(target *string, diagnostic stri
 	if engine, ok := w.Engine.(*AgentSessionEngine); ok {
 		link = engine.link
 	}
-	w.Mu.Unlock()
+	w.unlockCore()
 	go func() {
 		var targetSession any
 		if target != nil {
@@ -113,8 +113,8 @@ func (s *WorkerTurnEventSink) routeProviderBlock(target *string, diagnostic stri
 			"timestamp":  currentUnixMillis(),
 			"details":    map[string]any{"severity": severity, "targetSession": targetSession},
 		}
-		w.Mu.Lock()
-		defer w.Mu.Unlock()
+		w.lockCore()
+		defer w.unlockCore()
 		if w.Core == nil || w.Core.Generation != generation {
 			return
 		}
@@ -140,10 +140,10 @@ func (s *WorkerTurnEventSink) Emit(event EngineEvent) bool {
 		payload = map[string]json.RawMessage{}
 	}
 	projected := projectEngineEvent(event.Type, payload)
-	w.Mu.Lock()
+	w.lockCore()
 	c := w.Core
 	if c == nil || w.Events == nil {
-		w.Mu.Unlock()
+		w.unlockCore()
 		return false
 	}
 	if event.Type == "turn_end" {
@@ -162,7 +162,7 @@ func (s *WorkerTurnEventSink) Emit(event EngineEvent) bool {
 		}
 	}
 	if c.AbortRequested && event.Type != "model_change" && !compactionEmission && (c.SuppressAbortedRow || !(isAbortSettleProjection(projected) || isAbortedProjectedRow(projected))) {
-		w.Mu.Unlock()
+		w.unlockCore()
 		return false
 	}
 	switch event.Type {
@@ -189,7 +189,7 @@ func (s *WorkerTurnEventSink) Emit(event EngineEvent) bool {
 	}
 	if err := persistProjectedEvent(c, projected, w.Config.AgentDir); err != nil {
 		s.outcome = &TurnSettle{Kind: TurnFailed, Text: "Could not persist turn event: " + err.Error()}
-		w.Mu.Unlock()
+		w.unlockCore()
 		return false
 	}
 	action := false
@@ -244,7 +244,7 @@ func (s *WorkerTurnEventSink) Emit(event EngineEvent) bool {
 			seq := c.NextEventSequence()
 			delta := rawStringValue(rawObject(stream)["delta"])
 			if !s.coalescer.ParkUpdate(snapshot, kind, delta, seq) {
-				w.Mu.Unlock()
+				w.unlockCore()
 				return false
 			}
 			parked = true
@@ -285,13 +285,13 @@ func (s *WorkerTurnEventSink) Emit(event EngineEvent) bool {
 	if len(direct) > 0 {
 		s.coalescer.SendDirect(direct, w.Events)
 	}
-	w.Mu.Unlock()
+	w.unlockCore()
 	return true
 }
 
 func (s *WorkerTurnEventSink) Finish(runErr error) TurnSettle {
 	w := s.worker
-	w.Mu.Lock()
+	w.lockCore()
 	if runErr != nil && s.outcome == nil {
 		result := TurnSettle{Kind: TurnFailed, Text: runErr.Error()}
 		s.outcome = &result
@@ -322,7 +322,7 @@ func (s *WorkerTurnEventSink) Finish(runErr error) TurnSettle {
 			wrapped = append(wrapped, payload)
 		}
 	}
-	w.Mu.Unlock()
+	w.unlockCore()
 	if len(wrapped) > 0 {
 		s.coalescer.SendDirect(wrapped, w.Events)
 	} else {
@@ -336,7 +336,7 @@ func (s *WorkerTurnEventSink) CloseRunBoundary(settle TurnSettle, moreQueued boo
 	if w == nil {
 		return
 	}
-	w.Mu.Lock()
+	w.lockCore()
 	var wrapped [][]byte
 	if s.runOpen && w.Core != nil && w.Events != nil {
 		if payload, err := w.Core.SessionEventPayload(mustJSON(map[string]any{"type": "agent_end"})); err == nil {
@@ -346,7 +346,7 @@ func (s *WorkerTurnEventSink) CloseRunBoundary(settle TurnSettle, moreQueued boo
 	}
 	needRunEnd := !s.herdrRunEnd
 	s.herdrRunEnd = true
-	w.Mu.Unlock()
+	w.unlockCore()
 	if len(wrapped) > 0 {
 		s.coalescer.SendDirect(wrapped, w.Events)
 	} else {

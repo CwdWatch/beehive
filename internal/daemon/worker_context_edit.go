@@ -42,14 +42,14 @@ func (w *Worker) HandleSetSessionContext(payload json.RawMessage) DaemonResponse
 		return responseFailure(nil, command, err.Error(), nil)
 	}
 
-	w.Mu.Lock()
+	w.lockCore()
 	if err := ContextEditUnavailableError(w.Core.Busy, w.Core.Compacting); err != nil {
-		w.Mu.Unlock()
+		w.unlockCore()
 		return responseFailure(nil, command, err.Error(), nil)
 	}
 	store := w.Core.Store
 	if store == nil {
-		w.Mu.Unlock()
+		w.unlockCore()
 		return responseFailure(nil, command, "Session is still initializing", nil)
 	}
 	current := core.BuildSessionContext(store.BranchFileEntries(), store.ActiveLeafID())
@@ -57,23 +57,23 @@ func (w *Worker) HandleSetSessionContext(payload json.RawMessage) DaemonResponse
 	for _, message := range current.Messages {
 		encoded, err := json.Marshal(message)
 		if err != nil {
-			w.Mu.Unlock()
+			w.unlockCore()
 			return responseFailure(nil, command, fmt.Sprintf("Could not encode current context: %v", err), nil)
 		}
 		currentMessages = append(currentMessages, encoded)
 	}
 	changed, err := applyEditedContext(store, messages, parsed, currentMessages, time.Now(), nil)
 	if err != nil {
-		w.Mu.Unlock()
+		w.unlockCore()
 		return responseFailure(nil, command, err.Error(), nil)
 	}
 	if !changed {
-		w.Mu.Unlock()
+		w.unlockCore()
 		return responseSuccess(nil, command, map[string]any{"changed": false})
 	}
 	w.Core.Compacting = true
 	entries := store.BranchFileEntries()
-	w.Mu.Unlock()
+	w.unlockCore()
 	w.signalStateChanged()
 
 	engine, ok := w.Engine.(interface {
@@ -84,9 +84,9 @@ func (w *Worker) HandleSetSessionContext(payload json.RawMessage) DaemonResponse
 	} else {
 		err = engine.RebuildSessionContext(entries, core.GoalBranchReloadSameTimeline)
 	}
-	w.Mu.Lock()
+	w.lockCore()
 	w.Core.Compacting = false
-	w.Mu.Unlock()
+	w.unlockCore()
 	w.signalStateChanged()
 	if err != nil {
 		return responseFailure(nil, command, fmt.Sprintf("Context saved, but the live session could not rebuild it: %v", err), nil)

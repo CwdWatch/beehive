@@ -26,9 +26,9 @@ type attachInputSnapshot struct {
 func (w *Worker) attachInputsCapture(clientCaps []string) attachInputSnapshot {
 	for {
 		details := readConnectionModelDetails(w.Engine)
-		w.Mu.Lock()
+		w.lockCore()
 		if details.identity != workerModelIdentity(w.Engine) {
-			w.Mu.Unlock()
+			w.unlockCore()
 			continue
 		}
 		var core SessionCore
@@ -76,7 +76,7 @@ func (w *Worker) attachInputsCapture(clientCaps []string) attachInputSnapshot {
 			summary.RetainedToolOutput = engine.RetainedToolOutput()
 		}
 		stable := details.identity == workerModelIdentity(w.Engine)
-		w.Mu.Unlock()
+		w.unlockCore()
 		if stable {
 			return attachInputSnapshot{
 				core: core, summary: summary, connection: connection,
@@ -129,11 +129,11 @@ func (w *Worker) HandleAttach(payload json.RawMessage) DaemonResponse {
 	if token := attachString(request.ConnectionToken); token != nil {
 		w.RetainSessionClients(*token, []string{clientID})
 	} else {
-		w.Mu.Lock()
+		w.lockCore()
 		if w.Core != nil && !containsString(w.Core.AttachedClientIDs, clientID) {
 			w.Core.AttachedClientIDs = append(w.Core.AttachedClientIDs, clientID)
 		}
-		w.Mu.Unlock()
+		w.unlockCore()
 	}
 	captured := w.attachInputsCapture(clientCaps)
 	core := captured.core
@@ -264,7 +264,7 @@ func (w *Worker) HandleDetach(payload json.RawMessage) DaemonResponse {
 	if token := attachString(request.ConnectionToken); token != nil {
 		w.ReleaseSessionClients(*token)
 	}
-	w.Mu.Lock()
+	w.lockCore()
 	if w.Core != nil {
 		stillHeld := false
 		for _, ids := range w.attachments {
@@ -277,7 +277,7 @@ func (w *Worker) HandleDetach(payload json.RawMessage) DaemonResponse {
 			w.Core.AttachedClientIDs = removeString(w.Core.AttachedClientIDs, clientID)
 		}
 	}
-	w.Mu.Unlock()
+	w.unlockCore()
 	select {
 	case w.Work <- struct{}{}:
 	default:

@@ -59,9 +59,9 @@ func (w *Worker) queueChildTurnNotice(ctx context.Context, recovery bool) {
 	if !ok || engine.link == nil {
 		return
 	}
-	w.Mu.Lock()
+	w.lockCore()
 	if w.Core.RLMChildID == nil || w.Core.Store == nil {
-		w.Mu.Unlock()
+		w.unlockCore()
 		return
 	}
 	parent := valueOr(w.Core.ParentSessionID, "")
@@ -69,12 +69,12 @@ func (w *Worker) queueChildTurnNotice(ctx context.Context, recovery bool) {
 		parent = valueOr(w.Core.ParentActiveSessionID, "")
 	}
 	if parent == "" {
-		w.Mu.Unlock()
+		w.unlockCore()
 		return
 	}
 	store, from := w.Core.Store, w.Core.ActiveSessionID
 	turnID, answer, pending := pendingChildTurnNotice(store.Branch())
-	w.Mu.Unlock()
+	w.unlockCore()
 	if !pending && (recovery || strings.TrimSpace(answer) == "") {
 		return
 	}
@@ -92,16 +92,16 @@ func (w *Worker) queueChildTurnNotice(ctx context.Context, recovery bool) {
 				if turnID == "" {
 					return
 				}
-				w.Mu.Lock()
+				w.lockCore()
 				if w.Core.Store != store {
-					w.Mu.Unlock()
+					w.unlockCore()
 					return
 				}
 				start := len(store.Entries)
 				data, _ := json.Marshal(map[string]string{"turnId": turnID})
 				store.AppendEntry("custom", map[string]json.RawMessage{"customType": json.RawMessage(`"rlm_turn_end_notice"`), "data": data}, time.Now().UTC().Format(time.RFC3339Nano))
 				err := store.PersistAppended(start)
-				w.Mu.Unlock()
+				w.unlockCore()
 				if err == nil {
 					return
 				}

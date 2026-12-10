@@ -125,9 +125,9 @@ type summaryInputSnapshot struct {
 func (w *Worker) summaryInputsAndSnapshot() summaryInputSnapshot {
 	for {
 		details := readConnectionModelDetails(w.Engine)
-		w.Mu.Lock()
+		w.lockCore()
 		if details.identity != workerModelIdentity(w.Engine) {
-			w.Mu.Unlock()
+			w.unlockCore()
 			continue
 		}
 		var snapshot summaryInputSnapshot
@@ -155,7 +155,7 @@ func (w *Worker) summaryInputsAndSnapshot() summaryInputSnapshot {
 			snapshot.RetainedToolOutput = engine.RetainedToolOutput()
 		}
 		stable := details.identity == workerModelIdentity(w.Engine)
-		w.Mu.Unlock()
+		w.unlockCore()
 		if stable {
 			return snapshot
 		}
@@ -168,15 +168,15 @@ func (w *Worker) connectionStateCapture() (SessionCore, capturedConnectionState)
 		// they still describe the selected model after taking the lock and
 		// again after capturing the engine's live values.
 		details := readConnectionModelDetails(w.Engine)
-		w.Mu.Lock()
+		w.lockCore()
 		if details.identity != workerModelIdentity(w.Engine) {
-			w.Mu.Unlock()
+			w.unlockCore()
 			continue
 		}
 		if w.Core == nil {
 			inputs := details.capture(w.Engine, w.userBash)
 			stable := details.identity == workerModelIdentity(w.Engine)
-			w.Mu.Unlock()
+			w.unlockCore()
 			if stable {
 				return SessionCore{}, inputs
 			}
@@ -186,7 +186,7 @@ func (w *Worker) connectionStateCapture() (SessionCore, capturedConnectionState)
 		inputs := details.capture(w.Engine, w.userBash)
 		inputs.sessionActions = sessionSnapshot(w.Core)
 		stable := details.identity == workerModelIdentity(w.Engine)
-		w.Mu.Unlock()
+		w.unlockCore()
 		if stable {
 			return core, inputs
 		}
@@ -276,8 +276,8 @@ func (w *Worker) emitActionUpdate(snapshot *SessionActionSnapshot) {
 }
 
 func (w *Worker) emitActionUpdateRaw(snapshot *SessionActionSnapshot) {
-	w.Mu.Lock()
-	defer w.Mu.Unlock()
+	w.lockCore()
+	defer w.unlockCore()
 	w.emitActionUpdateLocked(snapshot)
 }
 
@@ -301,8 +301,8 @@ func (w *Worker) emitActionUpdateLocked(snapshot *SessionActionSnapshot) {
 }
 
 func (w *Worker) emitActionUpdateFresh() {
-	w.Mu.Lock()
-	defer w.Mu.Unlock()
+	w.lockCore()
+	defer w.unlockCore()
 	if w.Core == nil {
 		return
 	}

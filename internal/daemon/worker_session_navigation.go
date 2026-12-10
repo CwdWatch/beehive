@@ -16,8 +16,8 @@ import (
 // sessionNavigationFor snapshots the live session's directory, cwd, depth and lease for a
 // replacement's prepare phase.
 func (w *Worker) sessionNavigationFor(command string) (*sessionNavigation, error) {
-	w.Mu.Lock()
-	defer w.Mu.Unlock()
+	w.lockCore()
+	defer w.unlockCore()
 	store := w.Core.Store
 	if store == nil {
 		return nil, fmt.Errorf("Session is still initializing")
@@ -47,9 +47,9 @@ func (w *Worker) runSessionReplacement(ctx context.Context, command string, targ
 	w.replacementGate.Lock()
 	defer w.replacementGate.Unlock()
 	if err := w.TeardownForReplacement(ctx); err != nil {
-		w.Mu.Lock()
+		w.lockCore()
 		currentLease := w.sessionLease
-		w.Mu.Unlock()
+		w.unlockCore()
 		if target.Lease != currentLease {
 			target.Lease.Release()
 		}
@@ -62,12 +62,12 @@ func (w *Worker) runSessionReplacement(ctx context.Context, command string, targ
 	ReadSessionInfo(file.Path)
 	activeMS, epoch := file.CompactionClockState()
 	branch := file.BranchFileEntries()
-	w.Mu.Lock()
+	w.lockCore()
 	w.Core.RestoreCompactionClock(activeMS, epoch)
 	w.Core.Store = file
 	previousLease := w.sessionLease
 	w.sessionLease = target.Lease
-	w.Mu.Unlock()
+	w.unlockCore()
 	if previousLease != nil && previousLease != target.Lease {
 		previousLease.Release()
 	}
@@ -93,10 +93,10 @@ func (w *Worker) runSessionReplacement(ctx context.Context, command string, targ
 	}
 	w.PrewarmReplacementSession()
 	w.PushRosterDelta()
-	w.Mu.Lock()
+	w.lockCore()
 	active := w.Core.Busy
 	ref := NewHerdrSessionRef(optionalString(file.Path), workerCreateStringPointer(file.SessionID()))
-	w.Mu.Unlock()
+	w.unlockCore()
 	w.herdr.SessionStarted(active, ref)
 	return responseSuccess(nil, command, map[string]any{"cancelled": false})
 }
@@ -207,22 +207,22 @@ func (w *Worker) HandleSetSessionCWD(ctx context.Context, payload json.RawMessag
 	if info, statErr := os.Stat(resolved); statErr != nil || !info.IsDir() {
 		return responseFailure(nil, command, "Not a directory: "+request.CWD, nil)
 	}
-	w.Mu.Lock()
+	w.lockCore()
 	if w.Core.Busy || w.Core.Compacting {
-		w.Mu.Unlock()
+		w.unlockCore()
 		return responseFailure(nil, command, "Cannot change the working directory while a turn or compaction is running", nil)
 	}
 	store := w.Core.Store
 	if store == nil {
-		w.Mu.Unlock()
+		w.unlockCore()
 		return responseFailure(nil, command, "Session is still initializing", nil)
 	}
 	if _, err := store.PersistEntry("cwd_change", sessionEntryFields(map[string]any{"cwd": resolved}), NowISO()); err != nil {
-		w.Mu.Unlock()
+		w.unlockCore()
 		return responseFailure(nil, command, err.Error(), nil)
 	}
 	sessionPath := store.Path
-	w.Mu.Unlock()
+	w.unlockCore()
 	reopen, _ := json.Marshal(map[string]any{"sessionPath": sessionPath, "cwdOverride": resolved})
 	response := w.HandleSwitchSession(ctx, reopen)
 	if !response.Success {
@@ -238,21 +238,21 @@ func (w *Worker) HandleSetSessionCWD(ctx context.Context, payload json.RawMessag
 // waitTurnEnd interrupts the running turn, if any, and waits for it to settle with its aborted
 // row suppressed.
 func (w *Worker) waitTurnEnd(ctx context.Context) error {
-	w.Mu.Lock()
+	w.lockCore()
 	busy := w.Core.Busy
 	if busy {
 		w.Core.AbortRequested = true
 		w.Core.TurnCancelled = true
 		w.Core.SuppressAbortedRow = true
 	}
-	w.Mu.Unlock()
+	w.unlockCore()
 	if busy {
 		w.Engine.AbortInFlightTurn()
 	}
 	err := w.WaitForSettled(ctx)
-	w.Mu.Lock()
+	w.lockCore()
 	w.Core.SuppressAbortedRow = false
-	w.Mu.Unlock()
+	w.unlockCore()
 	return err
 }
 
@@ -269,11 +269,11 @@ func (w *Worker) HandleFork(ctx context.Context, payload json.RawMessage) Daemon
 	if err := w.waitTurnEnd(ctx); err != nil {
 		return responseFailure(nil, command, err.Error(), nil)
 	}
-	w.Mu.Lock()
+	w.lockCore()
 	source := w.Core.Store
 	cwd := w.Core.CWD
 	currentLease := w.sessionLease
-	w.Mu.Unlock()
+	w.unlockCore()
 	if source == nil {
 		return responseFailure(nil, command, "Session is still initializing", nil)
 	}
@@ -338,7 +338,7 @@ func (w *Worker) HandleExportHTML(ctx context.Context, payload json.RawMessage) 
 		OutputPath *string `json:"outputPath"`
 	}
 	_ = json.Unmarshal(payload, &request)
-	w.Mu.Lock()
+	w.lockCore()
 	store := w.Core.Store
 	var snapshot SessionFile
 	var leaf *string
@@ -353,7 +353,7 @@ func (w *Worker) HandleExportHTML(ctx context.Context, payload json.RawMessage) 
 		snapshot.byID = nil
 		snapshot.chain = nil
 	}
-	w.Mu.Unlock()
+	w.unlockCore()
 	if store == nil {
 		return responseFailure(nil, command, "Session is still initializing", nil)
 	}
@@ -397,10 +397,10 @@ func (w *Worker) HandleExportJSONL(payload json.RawMessage) DaemonResponse {
 		OutputPath *string `json:"outputPath"`
 	}
 	_ = json.Unmarshal(payload, &request)
-	w.Mu.Lock()
+	w.lockCore()
 	snapshot, err := snapshotJSONLExport(w.Core.Store)
 	cwd := w.Core.CWD
-	w.Mu.Unlock()
+	w.unlockCore()
 	if err != nil {
 		return responseFailure(nil, command, err.Error(), nil)
 	}
@@ -413,13 +413,13 @@ func (w *Worker) HandleExportJSONL(payload json.RawMessage) DaemonResponse {
 
 // pokeContextTreeRefresh arms the background context-tree walk for the current store.
 func (w *Worker) pokeContextTreeRefresh() {
-	w.Mu.Lock()
+	w.lockCore()
 	store := w.Core.Store
 	var sessionID, file string
 	if store != nil {
 		sessionID, file = store.SessionID(), store.Path
 	}
-	w.Mu.Unlock()
+	w.unlockCore()
 	engine, ok := w.Engine.(*AgentSessionEngine)
 	if store == nil || !ok {
 		return
@@ -455,7 +455,7 @@ func (w *Worker) HandleGetContextTree() DaemonResponse {
 	var contextUsage map[string]any
 	own, total := Usage{}, Usage{}
 	var byModel []usageModelBucket
-	w.Mu.Lock()
+	w.lockCore()
 	var store *SessionFile
 	var windowed bool
 	if resident := w.Core.Store; resident != nil {
@@ -468,7 +468,7 @@ func (w *Worker) HandleGetContextTree() DaemonResponse {
 		_, windowed = resident.windowView()
 		store = &snapshot
 	}
-	w.Mu.Unlock()
+	w.unlockCore()
 	if store != nil {
 		if windowed {
 			full, err := OpenSessionFile(store.Path)

@@ -131,8 +131,8 @@ func parseSessionRefineOptions(payload map[string]any) sessionRefineOptions {
 // HandleAppendCustomMessage validates, persists, and broadcasts a caller-supplied custom row.
 
 func (w *Worker) emitCustomRow(row map[string]any) {
-	w.Mu.Lock()
-	defer w.Mu.Unlock()
+	w.lockCore()
+	defer w.unlockCore()
 	w.emitCustomRowLocked(row)
 }
 
@@ -183,7 +183,7 @@ func (w *Worker) HandleRestoreNextTurn(payload map[string]any) map[string]any {
 	if err != nil {
 		return map[string]any{"success": false, "error": err.Error()}
 	}
-	w.Mu.Lock()
+	w.lockCore()
 	w.Core.PendingNextTurn = append(w.Core.PendingNextTurn, func() []json.RawMessage {
 		out := make([]json.RawMessage, 0, len(rows))
 		for _, row := range rows {
@@ -191,7 +191,7 @@ func (w *Worker) HandleRestoreNextTurn(payload map[string]any) map[string]any {
 		}
 		return out
 	}()...)
-	w.Mu.Unlock()
+	w.unlockCore()
 	return map[string]any{"success": true}
 }
 
@@ -207,7 +207,7 @@ func (w *Worker) HandleRestoreActions(payload map[string]any) map[string]any {
 	if err != nil {
 		return map[string]any{"success": false, "error": err.Error()}
 	}
-	w.Mu.Lock()
+	w.lockCore()
 	for _, action := range actions {
 		item := action.Item
 		item.Images = action.Images
@@ -217,7 +217,7 @@ func (w *Worker) HandleRestoreActions(payload map[string]any) map[string]any {
 			w.Core.Steering = append(w.Core.Steering, item)
 		}
 	}
-	w.Mu.Unlock()
+	w.unlockCore()
 	if len(actions) > 0 {
 		w.checkpointQueueRecovery(QueueCheckpoint{Operation: "actions_restored"})
 		select {
@@ -334,8 +334,8 @@ func restoredActionToQueueItem(action, payload map[string]any) RestoredSessionAc
 // typed result. RunRefinement and the generation-scoped emitters are the expected worker
 // hooks corresponding to the Rust session engine and event pump.
 func (w *Worker) refinementOrigin() *RefinementOrigin {
-	w.Mu.Lock()
-	defer w.Mu.Unlock()
+	w.lockCore()
+	defer w.unlockCore()
 	if w.Core == nil || w.Core.Store == nil {
 		return nil
 	}
@@ -346,8 +346,8 @@ func (w *Worker) emitRefinementRowForGeneration(origin *RefinementOrigin, row ma
 	if origin == nil {
 		return
 	}
-	w.Mu.Lock()
-	defer w.Mu.Unlock()
+	w.lockCore()
+	defer w.unlockCore()
 	if w.Core == nil || w.Core.Store == nil || w.Core.Store.SessionID() != origin.SessionID || w.Core.Generation != origin.Generation {
 		return
 	}
@@ -358,8 +358,8 @@ func (w *Worker) emitRefinementEventForGeneration(origin *RefinementOrigin, even
 	if origin == nil {
 		return
 	}
-	w.Mu.Lock()
-	defer w.Mu.Unlock()
+	w.lockCore()
+	defer w.unlockCore()
 	if w.Core == nil || w.Core.Store == nil || w.Core.Store.SessionID() != origin.SessionID || w.Core.Generation != origin.Generation || w.Events == nil {
 		return
 	}

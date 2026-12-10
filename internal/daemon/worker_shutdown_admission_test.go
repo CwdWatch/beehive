@@ -56,9 +56,9 @@ func TestShutdownAfterPickupBeforeTurnCancellationInstallation(t *testing.T) {
 	case <-ctx.Done():
 		t.Fatal("turn not picked up")
 	}
-	w.Mu.Lock()
+	w.lockCore()
 	changed := w.stateChanged
-	w.Mu.Unlock()
+	w.unlockCore()
 	done := make(chan DaemonResponse, 1)
 	go func() { done <- w.HandleShutdown(ctx, nil) }()
 	select {

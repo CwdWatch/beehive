@@ -8,13 +8,15 @@ import (
 
 // SessionSnapshot contains copied session fields. Callers must not mutate it.
 type SessionSnapshot struct {
-	ActiveSessionID string
-	CWD             string
-	Busy            bool
-	Created         bool
-	Compacting      bool
-	SteeringCount   int
-	FollowUpCount   int
+	ActiveSessionID      string
+	CWD                  string
+	Busy                 bool
+	Created              bool
+	Compacting           bool
+	SteeringCount        int
+	FollowUpCount        int
+	QueuedInputSuspended bool
+	SessionFilePath      string
 }
 
 type sessionCommand struct {
@@ -57,8 +59,16 @@ func (l *sessionLoop) run(ctx context.Context, core *SessionCore) {
 	}
 }
 
+func snapshotSessionCore(core *SessionCore) *SessionSnapshot {
+	s := &SessionSnapshot{ActiveSessionID: core.ActiveSessionID, CWD: core.CWD, Busy: core.Busy, Created: core.Created, Compacting: core.Compacting, SteeringCount: len(core.Steering), FollowUpCount: len(core.FollowUp), QueuedInputSuspended: core.QueuedInputSuspended}
+	if core.Store != nil {
+		s.SessionFilePath = core.Store.Path
+	}
+	return s
+}
+
 func (l *sessionLoop) publish(core *SessionCore) {
-	snapshot := &SessionSnapshot{ActiveSessionID: core.ActiveSessionID, CWD: core.CWD, Busy: core.Busy, Created: core.Created, Compacting: core.Compacting, SteeringCount: len(core.Steering), FollowUpCount: len(core.FollowUp)}
+	snapshot := snapshotSessionCore(core)
 	l.mu.Lock()
 	l.snapshot.Store(snapshot)
 	close(l.changed)

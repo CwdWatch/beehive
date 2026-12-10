@@ -20,9 +20,9 @@ func (w *Worker) RouteHeartbeatFire(job core.AgentCronJob) bool {
 	if !ok {
 		return false
 	}
-	w.Mu.Lock()
+	w.lockCore()
 	ready := w.Core != nil && w.Core.Created && !w.Core.ShutdownRequested && job.Status == core.JobStatusActive
-	w.Mu.Unlock()
+	w.unlockCore()
 	if !ready {
 		return false
 	}

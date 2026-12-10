@@ -53,17 +53,17 @@ func TestScheduledFirePayload(t *testing.T) {
 			case <-ctx.Done():
 				t.Fatal("fire did not enqueue")
 			}
-			w.Mu.Lock()
+			w.lockCore()
 			queue := w.Core.FollowUp
 			if heartbeat {
 				queue = w.Core.Steering
 			}
 			if len(queue) != 1 {
-				w.Mu.Unlock()
+				w.unlockCore()
 				t.Fatalf("queue length = %d, want 1", len(queue))
 			}
 			item := queue[0]
-			w.Mu.Unlock()
+			w.unlockCore()
 			if heartbeat {
 				var row core.CustomMessage
 				if err := json.Unmarshal(item.CustomMessage, &row); err != nil {
@@ -155,10 +155,10 @@ func TestScheduledWorkerFireSettleAndPolicy(t *testing.T) {
 		case got := <-result:
 			t.Fatalf("fire returned before enqueue: %v", got)
 		}
-		w.Mu.Lock()
+		w.lockCore()
 		item := w.Core.FollowUp[0]
 		w.Core.FollowUp = nil
-		w.Mu.Unlock()
+		w.unlockCore()
 		if item.Policy != TurnInjected {
 			t.Errorf("policy = %v, want injected", item.Policy)
 		}
@@ -225,9 +225,9 @@ func TestScheduledFireDeadlineRecordsAdmissionAndCoalescesHeartbeat(t *testing.T
 		if got := <-result; got != ScheduledJobRan {
 			t.Fatalf("deadline outcome %v, want admitted", got)
 		}
-		w.Mu.Lock()
+		w.lockCore()
 		count := len(w.Core.Steering)
-		w.Mu.Unlock()
+		w.unlockCore()
 		if count != 1 {
 			t.Fatalf("after fire %d queue has %d entries, want 1", i, count)
 		}
@@ -239,13 +239,13 @@ func TestScheduledFireDeadlineRecordsAdmissionAndCoalescesHeartbeat(t *testing.T
 		result <- outcome
 	}()
 	<-w.Work
-	w.Mu.Lock()
+	w.lockCore()
 	admissionID := *w.Core.Steering[0].AdmissionID
 	w.Core.Steering = nil
 	w.Core.RunningAdmissionIDs[admissionID] = struct{}{}
 	cancelled := false
 	w.turnCancel = func() { cancelled = true }
-	w.Mu.Unlock()
+	w.unlockCore()
 	close(ctx.done)
 	if got := <-result; got != ScheduledJobRan || cancelled {
 		t.Fatalf("running deadline: outcome %v, cancelled %v", got, cancelled)

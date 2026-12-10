@@ -83,8 +83,8 @@ func (w *Worker) HandleGetAvailableModels() DaemonResponse {
 // workerModelSwitch builds the switch transaction directly from the live worker and engine.
 func (w *Worker) workerModelSwitch(e *AgentSessionEngine) *ModelSwitchController {
 	persistEntry := func(kind string, fields map[string]any) (cwd string) {
-		w.Mu.Lock()
-		defer w.Mu.Unlock()
+		w.lockCore()
+		defer w.unlockCore()
 		if w.Core == nil {
 			return ""
 		}
@@ -172,7 +172,7 @@ func (w *Worker) clampServiceTierForModel() {
 	if !ok {
 		return
 	}
-	w.Mu.Lock()
+	w.lockCore()
 	var clamped *types.ServiceTier
 	if w.Core.ServiceTier != nil {
 		tier := types.ServiceTier(*w.Core.ServiceTier)
@@ -193,7 +193,7 @@ func (w *Worker) clampServiceTierForModel() {
 	}
 	e.ConfigureServiceTier(clamped)
 	changed := (previous == nil) != (clamped == nil) || previous != nil && clamped != nil && *previous != string(*clamped)
-	w.Mu.Unlock()
+	w.unlockCore()
 	if changed {
 		wire := "auto"
 		if clamped != nil {
@@ -206,7 +206,7 @@ func (w *Worker) clampServiceTierForModel() {
 // reseedServiceTierForReplacement re-seeds the tier like a create: the file's service-tier row,
 // else the settings default, then re-clamps for the replacement's model.
 func (w *Worker) reseedServiceTierForReplacement() {
-	w.Mu.Lock()
+	w.lockCore()
 	cwd := w.Core.CWD
 	var restored *string
 	hasRestored := false
@@ -217,14 +217,14 @@ func (w *Worker) reseedServiceTierForReplacement() {
 			restored = tier
 		}
 	}
-	w.Mu.Unlock()
+	w.unlockCore()
 	if !hasRestored {
 		value := string(core.NewSettingsManager(core.NewFileSettingsStorage(cwd, w.Config.AgentDir)).GetDefaultServiceTier())
 		restored = &value
 	}
-	w.Mu.Lock()
+	w.lockCore()
 	w.Core.ServiceTier = restored
-	w.Mu.Unlock()
+	w.unlockCore()
 	w.clampServiceTierForModel()
 }
 func (w *Worker) HandleSetModel(payload json.RawMessage) DaemonResponse {

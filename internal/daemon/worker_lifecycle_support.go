@@ -14,10 +14,10 @@ import (
 // WaitForSettled parks until both a turn and compaction have ended.
 func (w *Worker) WaitForSettled(ctx context.Context) error {
 	for {
-		w.Mu.Lock()
+		w.lockCore()
 		settled := !w.Core.Busy && !w.Core.Compacting
 		changed := w.stateChanged
-		w.Mu.Unlock()
+		w.unlockCore()
 		if settled {
 			return nil
 		}
@@ -42,12 +42,12 @@ func (w *Worker) TeardownForReplacement(ctx context.Context) error {
 	if engine, ok := w.Engine.(interface{ MarkSessionClosed() }); ok {
 		engine.MarkSessionClosed()
 	}
-	w.Mu.Lock()
+	w.lockCore()
 	w.Core.Steering, w.Core.FollowUp = nil, nil
 	w.Core.AbortRequested, w.Core.TurnCancelled = true, true
 	close(w.stateChanged)
 	w.stateChanged = make(chan struct{})
-	w.Mu.Unlock()
+	w.unlockCore()
 	if engine, ok := w.Engine.(interface{ UnbindScheduledJobs() }); ok {
 		engine.UnbindScheduledJobs()
 	}
@@ -104,14 +104,14 @@ func (w *Worker) BindScheduledJobs(ctx context.Context) error {
 	if !ok {
 		return nil
 	}
-	w.Mu.Lock()
+	w.lockCore()
 	store := w.Core.Store
 	if store == nil || store.Path == "" {
-		w.Mu.Unlock()
+		w.unlockCore()
 		return nil
 	}
 	binding := SessionJobBinding{ActiveSessionID: w.Core.ActiveSessionID, SessionID: store.SessionID(), SessionFile: store.Path, Cwd: w.Core.CWD}
-	w.Mu.Unlock()
+	w.unlockCore()
 	return engine.BindScheduledJobs(ctx, binding)
 }
 
@@ -134,9 +134,9 @@ func (w *Worker) PrewarmReplacementSession() {
 
 // RebindWorkerCWD updates both the worker snapshot and engine cwd resolver.
 func (w *Worker) RebindWorkerCWD(cwd string) {
-	w.Mu.Lock()
+	w.lockCore()
 	w.Core.CWD = cwd
-	w.Mu.Unlock()
+	w.unlockCore()
 	if engine, ok := w.Engine.(interface{ SetCWD(string) }); ok {
 		engine.SetCWD(cwd)
 	}
@@ -151,9 +151,9 @@ func (w *Worker) OutstandingBackgroundJobs() uint64 {
 			live = handles.BackgroundBashProbe()
 		}
 	}
-	w.Mu.Lock()
+	w.lockCore()
 	queued := QueuedBashCompletionNotices(w.Core)
-	w.Mu.Unlock()
+	w.unlockCore()
 	return uint64(live + queued)
 }
 
@@ -229,7 +229,7 @@ func (w *Worker) RefreshReplacedSessionState(ctx context.Context) error {
 	if !ok {
 		return errors.New("session engine does not support replacement identity")
 	}
-	w.Mu.Lock()
+	w.lockCore()
 	var depth uint32
 	var sessionID, sessionFile, cwd string
 	var childScript *string
@@ -242,7 +242,7 @@ func (w *Worker) RefreshReplacedSessionState(ctx context.Context) error {
 	}
 	cwd, childScript = w.Core.CWD, w.Core.ChildScript
 	w.Core.RLMDepth = depth
-	w.Mu.Unlock()
+	w.unlockCore()
 	engine.ClearSessionClosed()
 	identity := RlmSessionIdentity{RLMDepth: depth, CWD: &cwd, SessionID: &sessionID, ChildScript: childScript}
 	if sessionFile != "" {
@@ -273,7 +273,7 @@ func isActiveGoal(value any) bool {
 // queue pump and any owed autonomous continuation.
 func (w *Worker) resumeQueuedInput() {
 	w.recoveryMu.Lock()
-	w.Mu.Lock()
+	w.lockCore()
 	if journal := w.recoveryJournal; journal != nil && w.Core.QueuedInputSuspended {
 		lanes := queueLanes(w.Core)
 		var sessionID string
@@ -282,14 +282,14 @@ func (w *Worker) resumeQueuedInput() {
 			sessionID, sessionFile = w.Core.Store.Header.ID, &w.Core.Store.Path
 		}
 		if err := journal.RecordQueueCheckpoint(w.Core.ActiveSessionID, sessionID, sessionFile, w.Core.Busy || len(lanes.Steering) != 0 || len(lanes.FollowUp) != 0, "queue_resumed", lanes.Steering, lanes.FollowUp, false); err != nil {
-			w.Mu.Unlock()
+			w.unlockCore()
 			w.recoveryMu.Unlock()
 			log.Printf("beehive: queue resume checkpoint failed: %v", err)
 			return
 		}
 	}
 	w.Core.QueuedInputSuspended = false
-	w.Mu.Unlock()
+	w.unlockCore()
 	w.recoveryMu.Unlock()
 	w.wakeQueuedInput()
 }
@@ -333,11 +333,11 @@ func (w *Worker) HandleKill(ctx context.Context, payload json.RawMessage) Daemon
 	if err := w.CloseRlmChildren(string(reason.SessionClosedReason())); err != nil {
 		// Child close failures are intentionally best effort, matching Rust.
 	}
-	w.Mu.Lock()
+	w.lockCore()
 	if reason != KillReasonShutdown && w.Core.Store != nil {
 		state, _ := json.Marshal(map[string]string{"status": "archived"})
 		if _, err := w.Core.Store.PersistEntry("session_state", map[string]json.RawMessage{"state": state}, time.Now().UTC().Format(time.RFC3339Nano)); err != nil {
-			w.Mu.Unlock()
+			w.unlockCore()
 			return responseFailure(nil, command, err.Error(), nil)
 		}
 	}
@@ -347,7 +347,7 @@ func (w *Worker) HandleKill(ctx context.Context, payload json.RawMessage) Daemon
 	w.Core.QueuedInputSuspended = false
 	close(w.stateChanged)
 	w.stateChanged = make(chan struct{})
-	w.Mu.Unlock()
+	w.unlockCore()
 	w.checkpointQueueRecovery(QueueCheckpoint{Operation: reason.RecoveryOperation()})
 	select {
 	case w.Work <- struct{}{}:
@@ -365,9 +365,9 @@ func (w *Worker) HandleKill(ctx context.Context, payload json.RawMessage) Daemon
 			return responseFailure(nil, command, err.Error(), nil)
 		}
 	}
-	w.Mu.Lock()
+	w.lockCore()
 	activeSessionID := w.Core.ActiveSessionID
-	w.Mu.Unlock()
+	w.unlockCore()
 	w.emitEngineWorkerEvent(map[string]any{"type": "session_closed", "activeSessionId": activeSessionID, "reason": reason.SessionClosedReason()})
 	w.recoveryMu.Lock()
 	journal, journalErr := w.recoveryJournalLocked()
@@ -376,7 +376,7 @@ func (w *Worker) HandleKill(ctx context.Context, payload json.RawMessage) Daemon
 		return responseFailure(nil, command, journalErr.Error(), nil)
 	}
 	if journal != nil {
-		w.Mu.Lock()
+		w.lockCore()
 		sessionID := activeSessionID
 		var sessionFile *string
 		if w.Core.Store != nil {
@@ -384,7 +384,7 @@ func (w *Worker) HandleKill(ctx context.Context, payload json.RawMessage) Daemon
 			path := w.Core.Store.Path
 			sessionFile = &path
 		}
-		w.Mu.Unlock()
+		w.unlockCore()
 		if err := journal.Record(activeSessionID, sessionID, sessionFile, false, reason.RecoveryOperation()); err != nil {
 			return responseFailure(nil, command, err.Error(), nil)
 		}

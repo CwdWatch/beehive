@@ -94,8 +94,8 @@ func (w *Worker) HandleSetScopedModels(payload json.RawMessage) DaemonResponse {
 			}
 		}
 	}
-	w.Mu.Lock()
-	defer w.Mu.Unlock()
+	w.lockCore()
+	defer w.unlockCore()
 	if w.Core.Store != nil {
 		if _, err := w.Core.Store.PersistEntry("custom", sessionEntryFields(map[string]any{"customType": "scoped_models_setting", "data": value}), NowISO()); err != nil {
 			return responseFailure(nil, command, err.Error(), nil)
@@ -200,7 +200,7 @@ func (w *Worker) HandleSetServiceTier(payload json.RawMessage) DaemonResponse {
 	}
 	var cwd string
 	preferenceChanged, effectiveChanged := false, false
-	w.Mu.Lock()
+	w.lockCore()
 	if w.Core != nil {
 		preferenceChanged = w.Core.ServiceTier == nil || *w.Core.ServiceTier != string(*req.ServiceTier)
 		effectiveChanged = w.Core.ActiveServiceTier == nil || *w.Core.ActiveServiceTier != string(effective)
@@ -215,7 +215,7 @@ func (w *Worker) HandleSetServiceTier(payload json.RawMessage) DaemonResponse {
 			e.ConfigureServiceTier(&effective)
 		}
 	}
-	w.Mu.Unlock()
+	w.unlockCore()
 	if effectiveChanged {
 		w.emitEngineWorkerEvent(map[string]any{"type": "service_tier_changed", "serviceTier": ServiceTierWireName(ServiceTier(effective))})
 	}
@@ -249,9 +249,9 @@ func (w *Worker) HandleCycleModel(payload json.RawMessage) DaemonResponse {
 		return responseSuccess(nil, command, json.RawMessage("null"))
 	}
 	current, currentErr := e.SessionModel()
-	w.Mu.Lock()
+	w.lockCore()
 	scoped := append([]json.RawMessage(nil), w.Core.ScopedModels...)
-	w.Mu.Unlock()
+	w.unlockCore()
 	type scopedCandidate struct {
 		model    types.Model
 		thinking *string

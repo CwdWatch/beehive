@@ -139,8 +139,8 @@ func (s *PeerGrantStore) Authenticate(id, token, instance, purpose string, c Gra
 }
 
 func (w *Worker) grantContext() GrantContext {
-	w.Mu.Lock()
-	defer w.Mu.Unlock()
+	w.lockCore()
+	defer w.unlockCore()
 	return GrantContext{
 		WorkerInstanceID: w.Config.WorkerInstanceID,
 		ActiveSessionID:  w.Config.ActiveSessionID,

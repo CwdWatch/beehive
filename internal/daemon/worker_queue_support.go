@@ -30,10 +30,10 @@ func (w *Worker) checkpointQueueRecovery(checkpoint QueueCheckpoint) error {
 	if journal == nil {
 		return nil
 	}
-	w.Mu.Lock()
+	w.lockCore()
 	core := w.Core
 	if core == nil {
-		w.Mu.Unlock()
+		w.unlockCore()
 		return nil
 	}
 	lanes := queueLanes(core)
@@ -50,7 +50,7 @@ func (w *Worker) checkpointQueueRecovery(checkpoint QueueCheckpoint) error {
 		sessionFile = &path
 	}
 	suspended := core.QueuedInputSuspended
-	w.Mu.Unlock()
+	w.unlockCore()
 	return journal.RecordQueueCheckpoint(activeID, sessionID, sessionFile, busy, checkpoint.Operation, lanes.Steering, lanes.FollowUp, suspended)
 }
 
@@ -68,9 +68,9 @@ func (w *Worker) clearWithdrawnProgressNote() {
 	if w == nil {
 		return
 	}
-	w.Mu.Lock()
+	w.lockCore()
 	w.clearWithdrawnProgressNoteLocked()
-	w.Mu.Unlock()
+	w.unlockCore()
 }
 
 // WithdrawDrainedInboxNotice reconciles arrival/reminder rows after a read hook.
@@ -84,11 +84,11 @@ func (w *Worker) WithdrawDrainedInboxNotice(engine *AgentSessionEngine, inbox *c
 	if w.recoveryJournalReady {
 		journal, _ = w.recoveryJournalLocked()
 	}
-	w.Mu.Lock()
+	w.lockCore()
 	engine.inboxMu.Lock()
 	if engine.inbox != inbox {
 		engine.inboxMu.Unlock()
-		w.Mu.Unlock()
+		w.unlockCore()
 		return false
 	}
 	w.Core.IgnoredBackgroundWakes = 0
@@ -100,7 +100,7 @@ func (w *Worker) WithdrawDrainedInboxNotice(engine *AgentSessionEngine, inbox *c
 		busy := w.Core.Busy || len(w.Core.Steering) != 0 || len(w.Core.FollowUp) != 0
 		_ = w.recordInboxQueue(journal, "queue_mutated", busy, w.Core.Steering, w.Core.FollowUp)
 	}
-	w.Mu.Unlock()
+	w.unlockCore()
 	if changed {
 		w.notifyInboxWork()
 		w.signalStateChanged()
@@ -114,9 +114,9 @@ func (w *Worker) AdmitAutonomousFollowUp(text string) {
 	if w == nil || w.Core == nil {
 		return
 	}
-	w.Mu.Lock()
+	w.lockCore()
 	w.Core.FollowUp = append(w.Core.FollowUp, QueuedItem{Message: text, Priority: PriorityBackground, QueueKey: inboxStringPtr(AutonomousQueueKey), Policy: TurnInjected})
-	w.Mu.Unlock()
+	w.unlockCore()
 	w.checkpointQueueRecovery(QueueCheckpoint{Admitted: true, Operation: "follow_up_queued"})
 	w.notifyInboxWork()
 }
@@ -129,9 +129,9 @@ func (w *Worker) AdmitKernelNotice(notice core.KernelNotice, closed func() bool)
 	}
 	content := notice.Row.Content.Text
 	custom, _ := json.Marshal(map[string]any{"role": "custom", "customType": notice.Row.CustomType, "content": notice.Row.Content, "display": notice.Row.Display, "details": json.RawMessage(notice.Row.Details), "timestamp": notice.Row.Timestamp})
-	w.Mu.Lock()
+	w.lockCore()
 	if closed != nil && closed() {
-		w.Mu.Unlock()
+		w.unlockCore()
 		return
 	}
 	policy, visible := TurnInjected, false
@@ -140,7 +140,7 @@ func (w *Worker) AdmitKernelNotice(notice core.KernelNotice, closed func() bool)
 	}
 	preview := notice.PreviewLabel + ": " + content
 	w.Core.Steering = append(w.Core.Steering, QueuedItem{Message: content, Priority: PriorityBackground, Preview: &preview, CustomMessage: custom, QueueVisible: visible, Policy: policy})
-	w.Mu.Unlock()
+	w.unlockCore()
 	w.checkpointQueueRecovery(QueueCheckpoint{Admitted: true, Operation: "steer_queued"})
 	w.notifyInboxWork()
 }
@@ -156,9 +156,9 @@ func (w *Worker) AdmitGoalFollowUp(work GoalTurnEndWork) {
 		lane, operation = LaneSteering, "steer_queued"
 	}
 	if work.GoalUpdate != nil {
-		w.Mu.Lock()
+		w.lockCore()
 		w.Core.PersistGoalState(json.RawMessage(*work.GoalUpdate))
-		w.Mu.Unlock()
+		w.unlockCore()
 		w.emitEngineWorkerEvent(map[string]any{"type": "goal_update", "goal": json.RawMessage(*work.GoalUpdate)})
 	}
 	message := work.Request.Message
@@ -167,9 +167,9 @@ func (w *Worker) AdmitGoalFollowUp(work GoalTurnEndWork) {
 	}
 	imagePayload, _ := json.Marshal(map[string]any{"images": work.Request.Images})
 	item := QueuedItem{Message: message, Priority: PriorityBackground, CustomMessage: cloneRaw(work.Request.CustomMessage), Images: parsePromptImages(imagePayload), Policy: TurnInjected}
-	w.Mu.Lock()
+	w.lockCore()
 	w.Core.Enqueue(lane, item)
-	w.Mu.Unlock()
+	w.unlockCore()
 	w.checkpointQueueRecovery(QueueCheckpoint{Admitted: true, Operation: operation})
 	w.notifyInboxWork()
 }
@@ -243,8 +243,8 @@ func (w *Worker) admitInboxNotice(engine *AgentSessionEngine, inbox *core.Sessio
 	if w.recoveryJournalReady {
 		journal, _ = w.recoveryJournalLocked()
 	}
-	w.Mu.Lock()
-	defer w.Mu.Unlock()
+	w.lockCore()
+	defer w.unlockCore()
 	if closed != nil && closed() {
 		return false, fmt.Errorf("Target session is closed")
 	}
@@ -383,8 +383,8 @@ func (w *Worker) AdmitClosedSessionInboxNotice(inbox *core.SessionInbox, engine 
 	}
 	w.recoveryMu.Lock()
 	defer w.recoveryMu.Unlock()
-	w.Mu.Lock()
-	defer w.Mu.Unlock()
+	w.lockCore()
+	defer w.unlockCore()
 	if notice.Class == core.InboxClassAgentMessage && w.agentMessages.Paused() {
 		return false, fmt.Errorf("Agent messaging is paused")
 	}
@@ -426,12 +426,12 @@ func (w *Worker) WithdrawBashCompletion(inbox *core.SessionInbox, engine *AgentS
 	if w.recoveryJournalReady {
 		journal, _ = w.recoveryJournalLocked()
 	}
-	w.Mu.Lock()
+	w.lockCore()
 	if inbox != nil && engine != nil {
 		engine.inboxMu.Lock()
 		if engine.inbox != inbox {
 			engine.inboxMu.Unlock()
-			w.Mu.Unlock()
+			w.unlockCore()
 			return
 		}
 	}
@@ -469,7 +469,7 @@ func (w *Worker) WithdrawBashCompletion(inbox *core.SessionInbox, engine *AgentS
 		busy := w.Core.Busy || len(w.Core.Steering) != 0 || len(w.Core.FollowUp) != 0
 		_ = w.recordInboxQueue(journal, "queue_purged", busy, w.Core.Steering, w.Core.FollowUp)
 	}
-	w.Mu.Unlock()
+	w.unlockCore()
 }
 
 func refreshAgentInboxRows(engine *AgentSessionEngine, inbox *core.SessionInbox, state *SessionCore) bool {

@@ -126,11 +126,11 @@ func (w *Worker) WaitForIdle(ctx context.Context) error {
 		return nil
 	}
 	for {
-		w.Mu.Lock()
+		w.lockCore()
 		core := w.Core
 		idle := !core.Busy && (len(core.Steering) == 0 && len(core.FollowUp) == 0 || core.QueuedInputSuspended || w.inputPauses.Paused())
 		changed := w.stateChanged
-		w.Mu.Unlock()
+		w.unlockCore()
 		if idle {
 			return nil
 		}
@@ -217,9 +217,9 @@ func (w *Worker) handleCompaction(ctx context.Context, payload json.RawMessage, 
 	if raw, ok := requestFields["whenBusy"]; ok {
 		_ = json.Unmarshal(raw, &whenBusy)
 	}
-	w.Mu.Lock()
+	w.lockCore()
 	busy, compacting := w.Core.Busy, w.Core.Compacting
-	w.Mu.Unlock()
+	w.unlockCore()
 	if busy && whenBusy == "boundary" {
 		engine, ok := w.Engine.(interface{ ScheduleBoundaryCompaction(*string) bool })
 		if !ok {
@@ -229,7 +229,7 @@ func (w *Worker) handleCompaction(ctx context.Context, payload json.RawMessage, 
 	}
 	if admission == compactionExternal {
 		w.recoveryMu.Lock()
-		w.Mu.Lock()
+		w.lockCore()
 		wasSuppressAbortedRow := w.Core.SuppressAbortedRow
 		wasInputSuspended := w.Core.QueuedInputSuspended
 		if journal := w.recoveryJournal; journal != nil {
@@ -240,7 +240,7 @@ func (w *Worker) handleCompaction(ctx context.Context, payload json.RawMessage, 
 				sessionID, sessionFile = w.Core.Store.Header.ID, &w.Core.Store.Path
 			}
 			if err := journal.RecordQueueCheckpoint(w.Core.ActiveSessionID, sessionID, sessionFile, w.Core.Busy || len(lanes.Steering) != 0 || len(lanes.FollowUp) != 0, "queue_suspended", lanes.Steering, lanes.FollowUp, true); err != nil {
-				w.Mu.Unlock()
+				w.unlockCore()
 				w.recoveryMu.Unlock()
 				return responseFailure(nil, command, "Could not persist queue suspension state", nil)
 			}
@@ -251,12 +251,12 @@ func (w *Worker) handleCompaction(ctx context.Context, payload json.RawMessage, 
 			w.Core.TurnCancelled = true
 			w.Core.SuppressAbortedRow = true
 		}
-		w.Mu.Unlock()
+		w.unlockCore()
 		w.recoveryMu.Unlock()
 		defer func() {
-			w.Mu.Lock()
+			w.lockCore()
 			w.Core.SuppressAbortedRow = wasSuppressAbortedRow
-			w.Mu.Unlock()
+			w.unlockCore()
 			w.signalStateChanged()
 		}()
 		if busy || compacting {
@@ -279,21 +279,21 @@ func (w *Worker) handleCompaction(ctx context.Context, payload json.RawMessage, 
 			defer w.resumeQueuedInput()
 		}
 	}
-	w.Mu.Lock()
+	w.lockCore()
 	w.Core.Compacting = true
 	close(w.stateChanged)
 	w.stateChanged = make(chan struct{})
-	w.Mu.Unlock()
+	w.unlockCore()
 	ownsCompactionState := true
 	clearCompactionState := func() {
 		if !ownsCompactionState {
 			return
 		}
-		w.Mu.Lock()
+		w.lockCore()
 		w.Core.Compacting = false
 		close(w.stateChanged)
 		w.stateChanged = make(chan struct{})
-		w.Mu.Unlock()
+		w.unlockCore()
 		ownsCompactionState = false
 	}
 	defer clearCompactionState()
@@ -370,9 +370,9 @@ func (w *Worker) handleCompaction(ctx context.Context, payload json.RawMessage, 
 			MintPostCompactionGoalContinuation(context.Context) (*GoalContinuation, error)
 			ReleaseGoalContinuationHandle(*atomic.Bool)
 		}); ok && isActiveGoal(engine.GoalStateValue()) {
-			w.Mu.Lock()
+			w.lockCore()
 			hasQueued := len(w.Core.Steering) != 0 || len(w.Core.FollowUp) != 0
-			w.Mu.Unlock()
+			w.unlockCore()
 			if !hasQueued {
 				continuation, mintErr := engine.MintPostCompactionGoalContinuation(ctx)
 				if mintErr != nil {
@@ -382,9 +382,9 @@ func (w *Worker) handleCompaction(ctx context.Context, payload json.RawMessage, 
 					if len(continuation.GoalUpdate) != 0 {
 						var goal any
 						if json.Unmarshal(continuation.GoalUpdate, &goal) == nil {
-							w.Mu.Lock()
+							w.lockCore()
 							w.Core.PersistGoalState(goal)
-							w.Mu.Unlock()
+							w.unlockCore()
 							w.emitEngineWorkerEvent(map[string]any{"type": "goal_update", "goal": goal})
 						}
 					}
@@ -395,9 +395,9 @@ func (w *Worker) handleCompaction(ctx context.Context, payload json.RawMessage, 
 							images = append(images, image)
 						}
 					}
-					w.Mu.Lock()
+					w.lockCore()
 					w.Core.Enqueue(LaneFollowUp, QueuedItem{Priority: PriorityBackground, Message: continuation.Request.Message, CustomMessage: continuation.Request.CustomMessage, Policy: TurnInjected, Images: images})
-					w.Mu.Unlock()
+					w.unlockCore()
 					w.checkpointQueueRecovery(QueueCheckpoint{Admitted: true, Operation: "follow_up_queued"})
 					engine.ReleaseGoalContinuationHandle(continuation.PendingHandle)
 				}

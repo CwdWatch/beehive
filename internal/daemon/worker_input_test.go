@@ -256,8 +256,8 @@ func TestStoppedSessionStartsAgentMessages(t *testing.T) {
 	if receipt["deliveryStatus"] != "delivered" {
 		t.Fatalf("idle delivery receipt = %v, want delivered", receipt)
 	}
-	worker.Mu.Lock()
-	defer worker.Mu.Unlock()
+	worker.lockCore()
+	defer worker.unlockCore()
 	if len(worker.Core.Steering) != 1 || worker.Core.QueuedInputSuspended || worker.Core.BackgroundWakesPaused() {
 		t.Fatalf("steering=%d suspended=%v wakePaused=%v", len(worker.Core.Steering), worker.Core.QueuedInputSuspended, worker.Core.BackgroundWakesPaused())
 	}
@@ -722,11 +722,11 @@ func TestShutdownRecoveryFailureCanRetryWithoutLosingQueue(t *testing.T) {
 	w.Core.Steering = []QueuedItem{{Message: "pending steering", QueueVisible: true}}
 	w.Core.FollowUp = []QueuedItem{{Message: "pending follow-up", QueueVisible: true}}
 	w.turnCancel = func() {
-		w.Mu.Lock()
+		w.lockCore()
 		w.Core.Busy = false
 		close(w.stateChanged)
 		w.stateChanged = make(chan struct{})
-		w.Mu.Unlock()
+		w.unlockCore()
 	}
 	request := json.RawMessage(`{"daemonShutdown":true}`)
 	if response := w.HandleShutdown(context.Background(), request); response.Success {
@@ -992,9 +992,9 @@ func TestWorkerTranscriptReadsDuringAppends(t *testing.T) {
 		defer close(done)
 		<-start
 		for range 100 {
-			worker.Mu.Lock()
+			worker.lockCore()
 			store.AppendMessage(message, "")
-			worker.Mu.Unlock()
+			worker.unlockCore()
 			runtime.Gosched()
 		}
 	}()

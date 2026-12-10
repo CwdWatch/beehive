@@ -234,8 +234,8 @@ func TestWorkerInboxReadReconcilesQueuedNotices(t *testing.T) {
 	if _, err := read(core.HostRequestPayload{}); err != nil {
 		t.Fatal(err)
 	}
-	worker.Mu.Lock()
-	defer worker.Mu.Unlock()
+	worker.lockCore()
+	defer worker.unlockCore()
 	if !worker.Core.InboxReadSincePickup || worker.Core.IgnoredBackgroundWakes != 0 {
 		t.Fatalf("inbox read not reconciled: read=%t, ignored wakes=%d", worker.Core.InboxReadSincePickup, worker.Core.IgnoredBackgroundWakes)
 	}
@@ -276,10 +276,10 @@ func TestInboxReadPublishesReconciledQueue(t *testing.T) {
 	inbox.SetReadHook(engine.InboxReadHook())
 	engine.PushToLiveInbox(inbox, core.InboxNotice{Class: core.InboxClassHeartbeat, Text: "first"}, 1)
 	engine.PushToLiveInbox(inbox, core.InboxNotice{Class: core.InboxClassBashDone, Text: "second"}, 2)
-	worker.Mu.Lock()
+	worker.lockCore()
 	worker.Core.Steering = []QueuedItem{{Message: "old", Preview: inboxStringPtr("old"), QueueKey: inboxStringPtr(InboxArrivalQueueKey), CustomMessage: inboxNoticeRow("old", "arrival", 1)}}
 	worker.Core.FollowUp = []QueuedItem{{Message: "old", QueueKey: inboxStringPtr(InboxReminderQueueKey), CustomMessage: inboxNoticeRow("old", "reminder", 1)}}
-	worker.Mu.Unlock()
+	worker.unlockCore()
 	events := worker.Events.Subscribe()
 	var handlers core.HostRequestHandlers
 	core.RegisterInboxHostHandlers(inbox, &handlers)
@@ -311,7 +311,7 @@ func TestInboxReadPublishesReconciledQueue(t *testing.T) {
 		default:
 			t.Fatal("read did not publish action update")
 		}
-		worker.Mu.Lock()
+		worker.lockCore()
 		for _, lane := range [][]QueuedItem{worker.Core.Steering, worker.Core.FollowUp} {
 			for _, item := range lane {
 				var row struct {
@@ -322,7 +322,7 @@ func TestInboxReadPublishesReconciledQueue(t *testing.T) {
 				}
 			}
 		}
-		worker.Mu.Unlock()
+		worker.unlockCore()
 	}
 }
 

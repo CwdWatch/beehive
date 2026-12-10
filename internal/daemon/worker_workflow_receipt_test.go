@@ -24,9 +24,9 @@ func TestStartWorkflowQueuedReceiptBytes(t *testing.T) {
 	worker.Core.CWD = dir
 	worker.Core.Busy = true
 	defer func() {
-		worker.Mu.Lock()
+		worker.lockCore()
 		worker.Core.ShutdownRequested = true
-		worker.Mu.Unlock()
+		worker.unlockCore()
 		worker.signalStateChanged()
 	}()
 	payload := json.RawMessage(`{"name":"fixture","input":{}}`)

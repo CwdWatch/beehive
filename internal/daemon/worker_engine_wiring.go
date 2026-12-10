@@ -129,8 +129,8 @@ func (w *Worker) workerEngineWiring(engine *AgentSessionEngine) EngineWiring {
 			if err != nil {
 				return err
 			}
-			worker.Mu.Lock()
-			defer worker.Mu.Unlock()
+			worker.lockCore()
+			defer worker.unlockCore()
 			if worker.Core == nil || worker.Core.Store == nil {
 				return errors.New("session store not created")
 			}
@@ -148,8 +148,8 @@ func (w *Worker) workerEngineWiring(engine *AgentSessionEngine) EngineWiring {
 			if worker == nil {
 				return errors.New("worker is unavailable while recording quota state")
 			}
-			worker.Mu.Lock()
-			defer worker.Mu.Unlock()
+			worker.lockCore()
+			defer worker.unlockCore()
 			if worker.Core == nil || worker.Core.Store == nil || worker.Core.Store.Path != path {
 				return errors.New("session changed while recording quota state")
 			}
@@ -168,12 +168,12 @@ func (w *Worker) workerEngineWiring(engine *AgentSessionEngine) EngineWiring {
 			if worker == nil {
 				return
 			}
-			worker.Mu.Lock()
+			worker.lockCore()
 			if worker.Core != nil {
 				worker.Core.Steering = removeQueueKey(worker.Core.Steering, AutonomousQueueKey)
 				worker.Core.FollowUp = removeQueueKey(worker.Core.FollowUp, AutonomousQueueKey)
 			}
-			worker.Mu.Unlock()
+			worker.unlockCore()
 			worker.clearWithdrawnProgressNote()
 			worker.checkpointQueueRecovery(QueueCheckpoint{Operation: "queue_purged"})
 		},
@@ -182,8 +182,8 @@ func (w *Worker) workerEngineWiring(engine *AgentSessionEngine) EngineWiring {
 			if worker == nil {
 				return false
 			}
-			worker.Mu.Lock()
-			defer worker.Mu.Unlock()
+			worker.lockCore()
+			defer worker.unlockCore()
 			return worker.Core != nil && (worker.Core.QueuedInputSuspended || len(worker.Core.Steering) != 0 || len(worker.Core.FollowUp) != 0)
 		},
 		GoalAdmission: func(value any) {
@@ -205,12 +205,12 @@ func (w *Worker) workerEngineWiring(engine *AgentSessionEngine) EngineWiring {
 			if worker == nil {
 				return
 			}
-			worker.Mu.Lock()
+			worker.lockCore()
 			if worker.Core != nil {
 				worker.Core.Steering = removeGoalContextItems(worker.Core.Steering)
 				worker.Core.FollowUp = removeGoalContextItems(worker.Core.FollowUp)
 			}
-			worker.Mu.Unlock()
+			worker.unlockCore()
 			worker.clearWithdrawnProgressNote()
 			worker.checkpointQueueRecovery(QueueCheckpoint{Operation: "queue_purged"})
 		},
@@ -233,11 +233,11 @@ func (w *Worker) workerEngineWiring(engine *AgentSessionEngine) EngineWiring {
 				return true
 			}
 			activeID := ""
-			worker.Mu.Lock()
+			worker.lockCore()
 			if worker.Core != nil {
 				activeID = worker.Core.ActiveSessionID
 			}
-			worker.Mu.Unlock()
+			worker.unlockCore()
 			live := engineRef.Value()
 			if live == nil {
 				return true
@@ -264,11 +264,11 @@ func (w *Worker) workerEngineWiring(engine *AgentSessionEngine) EngineWiring {
 				return
 			}
 			var origin *RefinementOrigin
-			worker.Mu.Lock()
+			worker.lockCore()
 			if worker.Core != nil && worker.Core.Store != nil {
 				origin = &RefinementOrigin{SessionID: worker.Core.Store.Header.ID, Generation: worker.Core.Generation}
 			}
-			worker.Mu.Unlock()
+			worker.unlockCore()
 			if origin == nil {
 				return
 			}
@@ -349,14 +349,14 @@ func (w *Worker) emitEngineWorkerEvent(value any) {
 		log.Printf("encode worker engine event: %v", err)
 		return
 	}
-	w.Mu.Lock()
+	w.lockCore()
 	if w.Events == nil || w.Core == nil {
-		w.Mu.Unlock()
+		w.unlockCore()
 		return
 	}
 	events, coreState := w.Events, w.Core
 	sequenced, err := coreState.SessionEventPayload(frame)
-	w.Mu.Unlock()
+	w.unlockCore()
 	if err != nil {
 		log.Printf("sequence worker engine event: %v", err)
 		return
@@ -372,8 +372,8 @@ func (w *Worker) EmitRefinementRow(ctx context.Context, sessionID, generation st
 	if json.Unmarshal(row, &entry) != nil || entry.Type == "" {
 		return
 	}
-	w.Mu.Lock()
-	defer w.Mu.Unlock()
+	w.lockCore()
+	defer w.unlockCore()
 	if w.Core == nil || w.Core.Store == nil || w.Core.Store.Header.ID != sessionID || w.Core.Generation != generation {
 		return
 	}
@@ -396,9 +396,9 @@ func (w *Worker) EmitRefinementEvent(ctx context.Context, sessionID, generation 
 	if err := ctx.Err(); err != nil {
 		return
 	}
-	w.Mu.Lock()
+	w.lockCore()
 	valid := w.Core != nil && w.Core.Store != nil && w.Core.Store.Header.ID == sessionID && w.Core.Generation == generation
-	w.Mu.Unlock()
+	w.unlockCore()
 	if !valid {
 		return
 	}
@@ -437,11 +437,11 @@ func (w *Worker) refreshAgentMessageIdentity() {
 	if !ok {
 		return
 	}
-	w.Mu.Lock()
+	w.lockCore()
 	session := w.Core
 	store := session.Store
 	if store == nil {
-		w.Mu.Unlock()
+		w.unlockCore()
 		return
 	}
 	summary := map[string]any{
@@ -460,7 +460,7 @@ func (w *Worker) refreshAgentMessageIdentity() {
 			summary[key] = *value
 		}
 	}
-	w.Mu.Unlock()
+	w.unlockCore()
 	engine.SetSessionSummary(summary)
 }
 
@@ -475,13 +475,13 @@ func (w *Worker) publishRosterDelta() {
 	if token == "" || socket == "" {
 		return
 	}
-	w.Mu.Lock()
+	w.lockCore()
 	summary := attachSessionSummary(w, *w.Core)
 	sequence := w.rosterDeltaSequence.Load()
 	summary.RosterDeltaSequence = &sequence
 	summary.WorkerInstanceID = &instance
 	stamped := w.rosterDeltaSequence.Add(1)
-	w.Mu.Unlock()
+	w.unlockCore()
 	command := map[string]any{"type": "worker_roster_delta", "workerToken": token, "summary": summary, "sequence": stamped, "workerInstanceId": instance}
 	_, _ = NewSupervisorLink(socket).Request(command, 10*time.Second)
 }

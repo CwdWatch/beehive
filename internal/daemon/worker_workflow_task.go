@@ -192,9 +192,9 @@ func (w *Worker) workflowMemoryTarget(memory core.WorkflowHarnessMemory, input a
 	if scope == WorkflowMemoryGlobal {
 		return &workflowMemoryApply{memory.InteractiveApplyOutputField, core.GetGlobalHarnessStateDir(w.Config.AgentDir), core.HarnessScopeGlobal}, nil
 	}
-	w.Mu.Lock()
+	w.lockCore()
 	store := w.Core.Store
-	w.Mu.Unlock()
+	w.unlockCore()
 	if store == nil {
 		return nil, fmt.Errorf("A saved session is required to rewrite local memory")
 	}
@@ -259,14 +259,14 @@ func (w *Worker) StartWorkflow(payload json.RawMessage) DaemonResponse {
 	}
 	appliesState := definition.InteractiveApplyContextField != nil || memoryApply != nil
 	runs := host.workflows
-	w.Mu.Lock()
+	w.lockCore()
 	session := w.Core.Generation
 	queued := appliesState && (w.Core.Busy || w.Core.Compacting)
 	runID, deduplicated := runs.Begin(session, request.Name, request.Input)
 	if appliesState && !queued && !deduplicated {
 		w.Core.Compacting = true
 	}
-	w.Mu.Unlock()
+	w.unlockCore()
 	receipt := struct {
 		Started      bool   `json:"started"`
 		Queued       bool   `json:"queued"`
@@ -316,9 +316,9 @@ func (t workflowTask) complete(value any, runErr error) {
 	if runErr == nil {
 		output, runErr = json.Marshal(value)
 	}
-	w.Mu.Lock()
+	w.lockCore()
 	if w.Core.Generation != t.session || w.Core.ShutdownRequested {
-		w.Mu.Unlock()
+		w.unlockCore()
 		t.runs.Fail(t.runID, "target session changed or closed while workflow was running")
 		return
 	}
@@ -353,11 +353,11 @@ func (t workflowTask) complete(value any, runErr error) {
 				runErr = fmt.Errorf("persist context rewrite: %w", err)
 			} else {
 				entries := store.BranchFileEntries()
-				w.Mu.Unlock()
+				w.unlockCore()
 				err := rebuilder.RebuildSessionContext(entries, core.GoalBranchReloadSameTimeline)
-				w.Mu.Lock()
+				w.lockCore()
 				if w.Core.Generation != t.session || w.Core.ShutdownRequested {
-					w.Mu.Unlock()
+					w.unlockCore()
 					t.runs.Fail(t.runID, "target session changed or closed while workflow was running")
 					return
 				}
@@ -383,23 +383,23 @@ func (t workflowTask) complete(value any, runErr error) {
 			}
 		}
 	}
-	w.Mu.Unlock()
+	w.unlockCore()
 	if t.appliesState {
-		w.Mu.Lock()
+		w.lockCore()
 		if w.Core.Generation == t.session {
 			w.Core.Compacting = false
 		}
-		w.Mu.Unlock()
+		w.unlockCore()
 		w.signalStateChanged()
 	}
 	if t.continueTurn && runErr == nil {
-		w.Mu.Lock()
+		w.lockCore()
 		queued := w.Core.Generation == t.session && !w.Core.ShutdownRequested
 		if queued {
 			w.Core.QueuedInputSuspended = false
 			enqueueWorkflowContinuation(w.Core, t.runID)
 		}
-		w.Mu.Unlock()
+		w.unlockCore()
 		if queued {
 			w.checkpointQueueRecovery(QueueCheckpoint{Admitted: true, Operation: "workflow_continuation"})
 			select {
@@ -416,19 +416,19 @@ func (t workflowTask) complete(value any, runErr error) {
 func (t workflowTask) awaitIdleAdmission() bool {
 	w := t.w
 	for {
-		w.Mu.Lock()
+		w.lockCore()
 		if w.Core.Generation != t.session || w.Core.ShutdownRequested {
-			w.Mu.Unlock()
+			w.unlockCore()
 			t.runs.Fail(t.runID, "target session changed before workflow admission")
 			return false
 		}
 		if !w.Core.Busy && !w.Core.Compacting {
 			w.Core.Compacting = true
-			w.Mu.Unlock()
+			w.unlockCore()
 			return true
 		}
 		changed := w.stateChanged
-		w.Mu.Unlock()
+		w.unlockCore()
 		<-changed
 	}
 }

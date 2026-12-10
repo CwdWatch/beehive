@@ -556,7 +556,7 @@ func (w *Worker) DispatchCommand(ctx context.Context, command string, payload js
 	case WorkerHandlerHandleGetConnectionState:
 		return w.HandleGetConnectionState()
 	case WorkerHandlerHandleGetRlmChildren:
-		w.Mu.Lock()
+		w.lockCore()
 		eventSequence := uint64(0)
 		var parentID *string
 		if w.Core != nil {
@@ -566,7 +566,7 @@ func (w *Worker) DispatchCommand(ctx context.Context, command string, payload js
 				parentID = &value
 			}
 		}
-		w.Mu.Unlock()
+		w.unlockCore()
 		return workerStateGetterResponse(w.workerStateGetters().GetRLMChildren(ctx, eventSequence, parentID))
 	case WorkerHandlerHandleGetCommands:
 		return workerStateGetterResponse(w.workerStateGetters().GetCommands(ctx))

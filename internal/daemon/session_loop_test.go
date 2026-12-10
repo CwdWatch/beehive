@@ -40,3 +40,24 @@ func TestSessionLoopSnapshotsAndWait(t *testing.T) {
 		t.Fatalf("new snapshot: %+v", got)
 	}
 }
+
+func TestWorkerCoreSnapshotDoesNotWaitForWriter(t *testing.T) {
+	w := NewWorker(WorkerConfig{ActiveSessionID: "session"}, nil)
+	w.lockCore()
+	w.Core.Busy = true
+	done := make(chan *SessionSnapshot, 1)
+	go func() { done <- w.coreSnapshot() }()
+	select {
+	case got := <-done:
+		if got.Busy {
+			t.Fatal("snapshot included unpublished mutation")
+		}
+	case <-time.After(5 * time.Second):
+		w.unlockCore()
+		t.Fatal("snapshot blocked on writer")
+	}
+	w.unlockCore()
+	if !w.coreSnapshot().Busy {
+		t.Fatal("unlock did not publish mutation")
+	}
+}

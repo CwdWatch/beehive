@@ -15,11 +15,11 @@ func TestShutdownRetryPersistsInterruptedTurn(t *testing.T) {
 	done := make(chan struct{})
 	w.runnerDone = done
 	w.turnCancel = func() {
-		w.Mu.Lock()
+		w.lockCore()
 		w.Core.Busy = false
 		close(w.stateChanged)
 		w.stateChanged = make(chan struct{})
-		w.Mu.Unlock()
+		w.unlockCore()
 	}
 	request := json.RawMessage(`{"daemonShutdown":true}`)
 	ctx, cancel := context.WithCancel(context.Background())
