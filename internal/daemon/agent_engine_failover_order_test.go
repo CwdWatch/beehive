@@ -27,13 +27,13 @@ func TestFailoverModelChangeOrderAroundAssistant(t *testing.T) {
 	}))
 	defer backup.Close()
 	dir := t.TempDir()
-	models := fmt.Sprintf(`{"providers":{"primary":{"api":"openai-completions","baseUrl":%q,"apiKey":"fixture","models":[{"id":"shared","name":"Shared"}]},"backup":{"api":"openai-completions","baseUrl":%q,"apiKey":"fixture","models":[{"id":"shared","name":"Shared"}]}}}`, primary.URL+"/v1", backup.URL+"/v1")
+	models := fmt.Sprintf(`{"providers":{"openai":{"api":"openai-completions","baseUrl":%q,"apiKey":"fixture","models":[{"id":"shared","name":"Shared"}]},"deepseek":{"api":"openai-completions","baseUrl":%q,"apiKey":"fixture","models":[{"id":"shared","name":"Shared"}]}}}`, primary.URL+"/v1", backup.URL+"/v1")
 	for name, body := range map[string]string{"models.json": models, "settings.json": `{"retry":{"maxRetries":0,"failover":{"enabled":true,"maxRetries":0}}}`} {
 		if err := os.WriteFile(filepath.Join(dir, name), []byte(body), 0600); err != nil {
 			t.Fatal(err)
 		}
 	}
-	engine, err := NewAgentSessionEngine(AgentEngineConfig{CWD: dir, AgentDir: dir, Provider: new("primary"), Model: new("shared")})
+	engine, err := NewAgentSessionEngine(AgentEngineConfig{CWD: dir, AgentDir: dir, Provider: new("openai"), Model: new("shared")})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -55,7 +55,7 @@ func TestFailoverModelChangeOrderAroundAssistant(t *testing.T) {
 		}
 		return true
 	})
-	want := []string{"assistant_message", "turn_end", "agent_end", "model:backup", "assistant_message", "model:primary", "turn_end", "agent_end"}
+	want := []string{"assistant_message", "turn_end", "agent_end", "model:deepseek", "assistant_message", "model:openai", "turn_end", "agent_end"}
 	if err != nil || !reflect.DeepEqual(events, want) {
 		t.Fatalf("events = %v, want %v; error = %v", events, want, err)
 	}

@@ -153,14 +153,21 @@ type reuseCandidate struct {
 func ClassifyReuseCandidates(workers []*ResidentWorker, stopping func(*ResidentWorker) bool) []reuseCandidate {
 	var ready, waitable, stopped []*ResidentWorker
 	for _, worker := range workers {
-		if worker == nil || worker.IdentityQuarantined {
+		if worker == nil {
+			continue
+		}
+		worker.mu.Lock()
+		quarantined := worker.identityQuarantined || worker.IdentityQuarantined
+		lifecycle := worker.Descriptor.Lifecycle
+		worker.mu.Unlock()
+		if quarantined {
 			continue
 		}
 		if stopping != nil && stopping(worker) {
 			stopped = append(stopped, worker)
 			continue
 		}
-		switch strings.ToLower(worker.Descriptor.Lifecycle) {
+		switch strings.ToLower(lifecycle) {
 		case "ready":
 			ready = append(ready, worker)
 		case "stopping", "retired", "stopped":

@@ -386,6 +386,10 @@ func (s *Supervisor) HandleList(ctx context.Context, commandID, typeName string,
 			infos = filtered
 		}
 		residents := s.registry.List()
+		files := make([]string, len(residents))
+		for i, resident := range residents {
+			files[i] = resident.DescriptorSnapshot().SessionFile
+		}
 		live := s.workerSummaries(ctx, residents)
 		used := make([]bool, len(residents))
 		for _, info := range infos {
@@ -394,8 +398,8 @@ func (s *Supervisor) HandleList(ctx context.Context, commandID, typeName string,
 			}
 			canonical := CanonicalSessionFileString(info.Path)
 			found := -1
-			for i, resident := range residents {
-				if !used[i] && resident.Descriptor.SessionFile != "" && CanonicalSessionFileString(resident.Descriptor.SessionFile) == canonical {
+			for i, file := range files {
+				if !used[i] && file != "" && CanonicalSessionFileString(file) == canonical {
 					found = i
 					break
 				}
@@ -422,8 +426,8 @@ func (s *Supervisor) HandleList(ctx context.Context, commandID, typeName string,
 			for _, info := range infos {
 				known[CanonicalSessionFileString(info.Path)] = struct{}{}
 			}
-			for _, resident := range residents {
-				file := resident.Descriptor.SessionFile
+			for i, resident := range residents {
+				file := files[i]
 				if file != "" {
 					key := CanonicalSessionFileString(file)
 					known[key] = struct{}{}

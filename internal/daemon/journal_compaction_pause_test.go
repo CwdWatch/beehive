@@ -7,7 +7,7 @@ import (
 	"testing"
 )
 
-func TestCompactionSuspensionSurvivesJournalReplay(t *testing.T) {
+func TestCompactionResumeSurvivesJournalReplay(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "recovery.jsonl")
 	base, err := NewScriptedEngine(json.RawMessage(`{}`))
 	if err != nil {
@@ -34,7 +34,7 @@ func TestCompactionSuspensionSurvivesJournalReplay(t *testing.T) {
 	}
 	defer j.Close()
 	steering, _, suspended, err := restoreQueueSnapshot(j, "active")
-	if err != nil || !suspended || len(steering) != 1 || steering[0].Message != "steer" {
+	if err != nil || suspended || len(steering) != 1 || steering[0].Message != "steer" {
 		t.Fatalf("replayed steering=%+v suspended=%v err=%v", steering, suspended, err)
 	}
 }

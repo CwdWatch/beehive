@@ -12,6 +12,9 @@ check:
 test:
 	GOFLAGS=$(GOFLAGS) $(GO) test ./...
 
+race:
+	CGO_ENABLED=1 GOFLAGS=$(GOFLAGS) $(GO) test -race ./...
+
 build:
 	GOFLAGS=$(GOFLAGS) $(GO) build -o target/debug/beehive ./cmd/beehive
 
@@ -48,4 +51,4 @@ actionlint:
 	@command -v actionlint >/dev/null 2>&1 || { echo "actionlint not installed (see rhysd/actionlint releases)"; exit 1; }
 	actionlint .github/workflows/*.yml
 
-.PHONY: check test build web web-e2e desktop package install-local deny audit actionlint
+.PHONY: check test race build web web-e2e desktop package install-local deny audit actionlint

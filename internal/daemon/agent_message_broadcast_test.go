@@ -1,6 +1,35 @@
 package daemon
 
-import "testing"
+import (
+	"sync"
+	"testing"
+)
+
+func TestBroadcastEligibilityConcurrentDescriptorUpdate(t *testing.T) {
+	registry := NewSessionRegistry()
+	resident := &ResidentWorker{WorkerID: "one", Descriptor: WorkerDescriptor{Lifecycle: "ready"}, route: WorkerRouteState{Connected: true}}
+	registry.Insert(resident)
+	registry.Insert(&ResidentWorker{WorkerID: "two", Descriptor: WorkerDescriptor{Lifecycle: "ready"}, route: WorkerRouteState{Connected: true}})
+	s := &Supervisor{registry: registry}
+	var wg sync.WaitGroup
+	wg.Add(2)
+	go func() {
+		defer wg.Done()
+		for i := 0; i < 1000; i++ {
+			if err := resident.UpdateDescriptor(func(d *WorkerDescriptor) error { d.ConsecutiveFailures++; return nil }, func(string, WorkerDescriptor) error { return nil }); err != nil {
+				t.Error(err)
+				return
+			}
+		}
+	}()
+	go func() {
+		defer wg.Done()
+		for i := 0; i < 1000; i++ {
+			s.LiveWorkersInCreationOrder()
+		}
+	}()
+	wg.Wait()
+}
 
 func TestLiveWorkersInCreationOrderMatchesBroadcastEligibility(t *testing.T) {
 	registry := NewSessionRegistry()

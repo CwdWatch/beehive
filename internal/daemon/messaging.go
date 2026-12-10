@@ -222,10 +222,12 @@ func (s *Supervisor) wakeSavedTarget(ctx context.Context, resolveErr error, sele
 	if err != nil {
 		return WakeOutcome{Kind: WakeOutcomeFailed, Message: err.Error()}
 	}
-	if source != nil && source.Descriptor.SessionDir != "" {
-		sessionsDir, err = ExpandTilde(source.Descriptor.SessionDir)
-		if err != nil {
-			return WakeOutcome{Kind: WakeOutcomeFailed, Message: err.Error()}
+	if source != nil {
+		if dir := source.DescriptorSnapshot().SessionDir; dir != "" {
+			sessionsDir, err = ExpandTilde(dir)
+			if err != nil {
+				return WakeOutcome{Kind: WakeOutcomeFailed, Message: err.Error()}
+			}
 		}
 	}
 	archiveDir := filepath.Join(s.options.AgentDir, "sessions-archive")
@@ -354,6 +356,16 @@ func (s *Supervisor) wakeLedgerChild(ctx context.Context, selector string) WakeO
 }
 
 func (s *Supervisor) launchSavedSession(ctx context.Context, command DaemonCommand, sessionPath string) WakeOutcome {
+	guard, err := s.OpeningGuardForCreate(ctx, command)
+	if err != nil {
+		return WakeOutcome{Kind: WakeOutcomeFailed, Message: err.Error()}
+	}
+	launchOwnsGuard := false
+	defer func() {
+		if !launchOwnsGuard {
+			guard.Release()
+		}
+	}()
 	if resident := s.registry.FindBySessionFile(sessionPath); resident != nil {
 		return WakeOutcome{Kind: WakeOutcomeWoken, Resident: resident}
 	}
@@ -369,7 +381,9 @@ func (s *Supervisor) launchSavedSession(ctx context.Context, command DaemonComma
 		err      error
 	}
 	launched := make(chan result, 1)
+	launchOwnsGuard = true
 	go func() {
+		defer guard.Release()
 		resident, _, launchErr := s.launchWorker(context.WithoutCancel(ctx), &command, nil, RosterFamilySeedRegistration)
 		launched <- result{resident: resident, err: launchErr}
 	}()
@@ -386,9 +400,6 @@ func (s *Supervisor) launchSavedSession(ctx context.Context, command DaemonComma
 		}
 		return WakeOutcome{Kind: WakeOutcomeFailed, Message: result.err.Error()}
 	case <-timer.C:
-		if resident := s.registry.FindBySessionFile(sessionPath); resident != nil {
-			return WakeOutcome{Kind: WakeOutcomeWoken, Resident: resident}
-		}
 		return WakeOutcome{Kind: WakeOutcomeFailed, Message: "the revival launch exceeded the route budget; retry the command"}
 	case <-ctx.Done():
 		return WakeOutcome{Kind: WakeOutcomeFailed, Message: ctx.Err().Error()}

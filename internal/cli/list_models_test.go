@@ -65,7 +65,7 @@ func TestFuzzyModelsUsesProviderAndIDWithBestMatchFirst(t *testing.T) {
 func TestListModelsNoMatchPreservesSearchText(t *testing.T) {
 	dir := t.TempDir()
 	t.Setenv("BEEHIVE_CODING_AGENT_DIR", dir)
-	models := `{"providers":{"synthetic":{"baseUrl":"http://localhost/v1","apiKey":"fake","api":"openai-completions","models":[{"id":"testmodel"}]}}}`
+	models := `{"providers":{"openai":{"baseUrl":"http://localhost/v1","apiKey":"fake","api":"openai-completions","models":[{"id":"testmodel"}]}}}`
 	if err := os.WriteFile(filepath.Join(dir, "models.json"), []byte(models), 0o600); err != nil {
 		t.Fatal(err)
 	}

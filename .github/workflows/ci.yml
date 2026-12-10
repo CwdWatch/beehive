@@ -88,6 +88,8 @@ jobs:
               '.skills | length > 0 and all(.[]; .path | startswith($root))'
           TMPDIR=/tmp python3 -B scripts/release/verify_packaged_worker.py "$scratch/extracted/beehive"
           python3 -B scripts/release/verify_packaged_kernel.py "$scratch/extracted/beehive"
+      - name: Test with race detector
+        run: make race
       - name: Vulnerability scan
         run: GOFLAGS=-mod=mod go run golang.org/x/vuln/cmd/govulncheck@latest ./...
 

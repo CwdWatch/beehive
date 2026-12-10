@@ -41,9 +41,9 @@ func TestRPCModelSelectionAndThinkingCycle(t *testing.T) {
 func TestRPCSetModelUpdatesTurnBoundaryFacts(t *testing.T) {
 	t.Setenv("BEEHIVE_RPC_FIXTURE_KEY", "fixture-key")
 	dir := t.TempDir()
-	const provider = "fixture-rpc"
+	const provider = "openai"
 	const model = "fixture-model"
-	const catalog = `{"providers":{"fixture-rpc":{"baseUrl":"https://example.invalid","apiKey":"BEEHIVE_RPC_FIXTURE_KEY","api":"openai-completions","models":[{"id":"fixture-model","name":"Fixture Model","input":["text","image"],"contextWindow":10000,"maxTokens":1000}]}}}`
+	const catalog = `{"providers":{"openai":{"baseUrl":"https://example.invalid","apiKey":"BEEHIVE_RPC_FIXTURE_KEY","api":"openai-completions","models":[{"id":"fixture-model","name":"Fixture Model","input":["text","image"],"contextWindow":10000,"maxTokens":1000}]}}}`
 	if err := os.WriteFile(filepath.Join(dir, "models.json"), []byte(catalog), 0o600); err != nil {
 		t.Fatal(err)
 	}
@@ -103,7 +103,7 @@ func TestRPCSetModelUpdatesTurnBoundaryFacts(t *testing.T) {
 func TestRPCSetModelOnlySelectsAvailableModels(t *testing.T) {
 	t.Setenv("BEEHIVE_TEST_MISSING_MODEL_KEY", "")
 	dir := t.TempDir()
-	if err := os.WriteFile(filepath.Join(dir, "models.json"), []byte(`{"providers":{"fixture-no-auth":{"baseUrl":"https://example.invalid","apiKey":"BEEHIVE_TEST_MISSING_MODEL_KEY","api":"openai-completions","models":[{"id":"fixture-model","name":"Fixture Model","contextWindow":10000,"maxTokens":1000}]}}}`), 0600); err != nil {
+	if err := os.WriteFile(filepath.Join(dir, "models.json"), []byte(`{"providers":{"deepseek":{"baseUrl":"https://example.invalid","apiKey":"BEEHIVE_TEST_MISSING_MODEL_KEY","api":"openai-completions","models":[{"id":"fixture-model","name":"Fixture Model","contextWindow":10000,"maxTokens":1000}]}}}`), 0600); err != nil {
 		t.Fatal(err)
 	}
 	engine := &core.SessionEngine{Session: &core.AgentSession{Agent: agent.NewAgent(agent.AgentOptions{}), Session: core.NewSessionManager(dir)}}
@@ -112,8 +112,8 @@ func TestRPCSetModelOnlySelectsAvailableModels(t *testing.T) {
 	session := NewRPCSession(&RPCEngineHandle{Engine: engine}, nil, writer)
 	defer session.FireShutdown()
 	state := &RPCState{AgentDir: dir, CWD: dir, Session: session}
-	response, handled := rpcModelCommand(context.Background(), state, RPCCommand{Command: "set_model", Payload: map[string]any{"provider": "fixture-no-auth", "modelId": "fixture-model"}})
-	if !handled || response["success"] != false || response["error"] != "Model not found: fixture-no-auth/fixture-model" {
+	response, handled := rpcModelCommand(context.Background(), state, RPCCommand{Command: "set_model", Payload: map[string]any{"provider": "deepseek", "modelId": "fixture-model"}})
+	if !handled || response["success"] != false || response["error"] != "Model not found: deepseek/fixture-model" {
 		t.Fatalf("set_model response = %#v, handled = %v", response, handled)
 	}
 }
@@ -161,14 +161,14 @@ func TestRPCSettingsWriteFailureDoesNotChangeLiveState(t *testing.T) {
 		name    string
 		payload map[string]any
 	}{
-		{"set_model", map[string]any{"provider": "fixture-rpc", "modelId": "fixture-model"}},
+		{"set_model", map[string]any{"provider": "openai", "modelId": "fixture-model"}},
 		{"set_thinking_level", map[string]any{"level": "high"}},
 		{"set_steering_mode", map[string]any{"mode": "all"}},
 		{"set_follow_up_mode", map[string]any{"mode": "all"}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			dir := t.TempDir()
-			catalog := `{"providers":{"fixture-rpc":{"baseUrl":"https://example.invalid","apiKey":"BEEHIVE_RPC_FIXTURE_KEY","api":"openai-completions","models":[{"id":"fixture-model","name":"Fixture Model","contextWindow":10000,"maxTokens":1000}]}}}`
+			catalog := `{"providers":{"openai":{"baseUrl":"https://example.invalid","apiKey":"BEEHIVE_RPC_FIXTURE_KEY","api":"openai-completions","models":[{"id":"fixture-model","name":"Fixture Model","contextWindow":10000,"maxTokens":1000}]}}}`
 			if err := os.WriteFile(filepath.Join(dir, "models.json"), []byte(catalog), 0o600); err != nil {
 				t.Fatal(err)
 			}

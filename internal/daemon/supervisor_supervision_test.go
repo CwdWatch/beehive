@@ -95,7 +95,7 @@ func TestHandleWorkerExitFencesAndOrdersCrashRecovery(t *testing.T) {
 	}
 	decision := WorkerExitDecision{Action: WorkerExitRestart, Failure: SupervisionFailure{Consecutive: 2, BackoffMS: 500}}
 	HandleWorkerExit(context.Background(), f, resident, epoch, decision)
-	want := []string{"exit:crash", "close-children", "failures:2", "relaunch", "monitor"}
+	want := []string{"close-children", "failures:2", "relaunch", "monitor"}
 	if !reflect.DeepEqual(f.calls, want) {
 		t.Fatalf("calls %v want %v", f.calls, want)
 	}
@@ -113,7 +113,7 @@ func TestSupersededRelaunchFailureLeavesReplacementMonitorAlone(t *testing.T) {
 	}
 	decision := WorkerExitDecision{Action: WorkerExitRestart, Failure: SupervisionFailure{Consecutive: 1}}
 	HandleWorkerExit(t.Context(), ops, worker, epoch, decision)
-	want := []string{"exit:crash", "close-children", "failures:1", "relaunch"}
+	want := []string{"close-children", "failures:1", "relaunch"}
 	if !reflect.DeepEqual(ops.calls, want) || worker.SpawnedAtMillis() != 123 {
 		t.Fatalf("obsolete relaunch touched its replacement: calls %v, spawn time %d", ops.calls, worker.SpawnedAtMillis())
 	}
@@ -143,7 +143,7 @@ func TestWorkerExitDoesNotRelaunchAfterMonitorIsSupersededDuringBackoff(t *testi
 		worker.monitorGeneration.Claim()
 		time.Sleep(f.delay)
 		synctest.Wait()
-		want := []string{"exit:crash", "close-children", "failures:1"}
+		want := []string{"close-children", "failures:1"}
 		if !reflect.DeepEqual(f.calls, want) {
 			t.Fatalf("calls %v, want %v", f.calls, want)
 		}

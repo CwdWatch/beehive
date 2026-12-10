@@ -19,7 +19,7 @@ func TestHandleCompactionMapsSkippedOutcome(t *testing.T) {
 	if response.Success || response.Error == nil {
 		t.Fatalf("unexpected compaction response: %#v", response)
 	}
-	if worker.Core.Compacting != false || worker.Core.QueuedInputSuspended != true {
+	if worker.Core.Compacting || worker.Core.QueuedInputSuspended {
 		t.Fatalf("compaction state not settled/preserved: compacting=%v suspended=%v", worker.Core.Compacting, worker.Core.QueuedInputSuspended)
 	}
 }

@@ -250,7 +250,7 @@ print("PYGOAL" + "SUCCESS")
 		event, _ := json.Marshal(map[string]any{"id": "fixture", "choices": []any{map[string]any{"index": 0, "delta": map[string]any{"content": text}, "finish_reason": "stop"}}})
 		fmt.Fprintf(w, "data: %s\n\ndata: [DONE]\n\n", event)
 	}))
-	defer provider.Close()
+	t.Cleanup(provider.Close)
 	dir := t.TempDir()
 	socket := filepath.Join(dir, "d.sock")
 	models := fmt.Sprintf(`{"providers":{"openai":{"api":"openai-completions","baseUrl":%q,"apiKey":"fixture","models":[{"id":"text","name":"Text"}]}}}`, provider.URL+"/v1")
@@ -804,22 +804,22 @@ print("PYGOAL" + "SUCCESS")
 	f.t = t
 	t.Run("goal resumes after restart", func(t *testing.T) {
 		f.t = t
-		goalPath := ""
-		for _, row := range f.command(map[string]any{"type": "list"})["data"].(map[string]any)["sessions"].([]any) {
-			if session := row.(map[string]any); session["sessionName"] == "goal-parent" {
-				goalPath = session["sessionFile"].(string)
-			}
+		// Do not reuse an earlier goal: its no-progress backoff may already be minutes long.
+		goalParent := create("restart-goal-parent", nil)
+		f.command(map[string]any{"type": "prompt", "activeSessionId": id(goalParent), "message": "/goal RESTART_GOAL_OBJECTIVE", "queueIfBusy": true})
+		if nextRequestWith(t, requests, "RESTART_GOAL_OBJECTIVE") == "" {
+			t.Fatal("goal did not start")
 		}
-		if goalPath == "" {
-			t.Fatal("goal-parent session not listed")
+		for len(requests) > 0 {
+			<-requests
 		}
-		restartAfter(t, graceful)
-		timer := time.NewTimer(15 * time.Second)
+		restart(t)
+		timer := time.NewTimer(40 * time.Second)
 		defer timer.Stop()
 		for {
 			select {
 			case body := <-requests:
-				if strings.Contains(body, "GOAL_OBJECTIVE_FIXTURE") {
+				if strings.Contains(body, "RESTART_GOAL_OBJECTIVE") {
 					return
 				}
 			case <-timer.C:
@@ -1004,6 +1004,54 @@ print("PYGOAL" + "SUCCESS")
 		}
 		if count != 1 {
 			t.Fatalf("session has %d worker descriptors, want 1", count)
+		}
+	})
+	t.Run("concurrent wake and open serialize on session file", func(t *testing.T) {
+		path := filepath.Join(dir, "concurrent-wake-open.jsonl")
+		writeWorkerSavedSession(t, path, "concurrent-wake-open")
+		payload, err := json.Marshal(map[string]any{"sessionPath": path, "config": map[string]any{"provider": "openai", "model": "text", "cwd": dir}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		command := DaemonCommand{Type: "create", Payload: payload}
+		guard, err := supervisor.OpeningGuardForCreate(t.Context(), command)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer guard.Release()
+		blockedCtx, cancel := context.WithTimeout(t.Context(), 2*time.Second)
+		blocked := supervisor.launchSavedSession(blockedCtx, command, path)
+		cancel()
+		if blocked.Kind != WakeOutcomeFailed || !strings.Contains(blocked.Message, context.DeadlineExceeded.Error()) {
+			t.Fatalf("wake bypassed in-flight session open: %+v", blocked)
+		}
+		guard.Release()
+		start := make(chan struct{})
+		woken := make(chan WakeOutcome, 1)
+		type openResult struct {
+			summary json.RawMessage
+			err     error
+		}
+		opened := make(chan openResult, 1)
+		go func() { <-start; woken <- supervisor.launchSavedSession(t.Context(), command, path) }()
+		go func() {
+			<-start
+			summary, err := supervisor.HandleCreate(t.Context(), command, "test", supervisor.liveReuseOperations())
+			opened <- openResult{summary, err}
+		}()
+		close(start)
+		wake, open := <-woken, <-opened
+		if wake.Kind != WakeOutcomeWoken || wake.Resident == nil || open.err != nil {
+			t.Fatalf("wake=%+v open=%s err=%v", wake, open.summary, open.err)
+		}
+		var summary struct {
+			ActiveSessionID string `json:"activeSessionId"`
+		}
+		if err := json.Unmarshal(open.summary, &summary); err != nil || summary.ActiveSessionID != wake.Resident.WorkerID {
+			t.Fatalf("wake worker=%s open=%s err=%v", wake.Resident.WorkerID, open.summary, err)
+		}
+		if workers := supervisor.registry.ListBySessionFile(path); len(workers) != 1 {
+			t.Fatalf("session has %d workers, want one", len(workers))
 		}
 	})
 	f.t = t
