@@ -805,6 +805,46 @@ print("PYGOAL" + "SUCCESS")
 		if nextRequestWith(t, requests, "Continue the full goal across turns.") == "" {
 			t.Fatal("goal continuation did not reach the model after restart")
 		}
+		settleDeadline := time.NewTimer(20 * time.Second)
+		defer settleDeadline.Stop()
+		for {
+			select {
+			case <-settleDeadline.C:
+				t.Fatal("goal continuation was not marked delivered")
+			default:
+			}
+			data, err := os.ReadFile(path + ".mailbox")
+			if err != nil {
+				t.Fatal(err)
+			}
+			delivered := false
+			for _, line := range bytes.Split(data, []byte("\n")) {
+				var entry struct {
+					Record struct {
+						Action string   `json:"action"`
+						ID     string   `json:"id"`
+						IDs    []string `json:"ids"`
+						State  string   `json:"state"`
+					} `json:"record"`
+				}
+				if json.Unmarshal(line, &entry) != nil {
+					continue
+				}
+				if entry.Record.ID == inputID && (entry.Record.Action == "delivered" || entry.Record.Action == "settled" && entry.Record.State == "delivered") {
+					delivered = true
+				}
+				if entry.Record.Action == "consumed" || entry.Record.Action == "delivered_many" {
+					for _, id := range entry.Record.IDs {
+						if id == inputID {
+							delivered = true
+						}
+					}
+				}
+			}
+			if delivered {
+				break
+			}
+		}
 		mailbox, err = core.OpenMailbox(path + ".mailbox")
 		if err != nil {
 			t.Fatal(err)
