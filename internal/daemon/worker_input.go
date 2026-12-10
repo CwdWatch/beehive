@@ -350,22 +350,28 @@ func (w *Worker) HandleWorkerDeliverMessage(payload json.RawMessage) DaemonRespo
 	var senderParentActive, senderParent string
 	_ = json.Unmarshal(senderMap["parentActiveSessionId"], &senderParentActive)
 	_ = json.Unmarshal(senderMap["parentSessionId"], &senderParent)
+	snapshot := w.coreSnapshot()
+	store := snapshot.storeSnapshot()
+	if snapshot.storeSlot != nil && store == nil {
+		return responseFailure(nil, command, "Session store snapshot is not available", nil)
+	}
 	var relationship *core.AgentFamilyRelationship
-	w.lockCore()
-	if (senderParentActive != "" && senderParentActive == w.Core.ActiveSessionID) || (senderParent != "" && w.Core.Store != nil && senderParent == w.Core.Store.Header.ID) {
+	if (senderParentActive != "" && senderParentActive == snapshot.ActiveSessionID) || (senderParent != "" && store != nil && senderParent == store.SessionID) {
 		child := core.AgentFamilyChild
 		relationship = &child
 	}
-	queued := w.Core.Busy
-	activeSessionID := w.Core.ActiveSessionID
+	queued := snapshot.Busy
+	activeSessionID := snapshot.ActiveSessionID
 	sessionID := activeSessionID
 	var sessionName *string
-	if w.Core.Store != nil {
-		sessionID = w.Core.Store.Header.ID
-		sessionName = w.Core.Store.SessionName()
+	if store != nil {
+		sessionID = store.SessionID
+		if store.HasName {
+			name := store.Name
+			sessionName = &name
+		}
 	}
-	runtimeKind := w.Core.RuntimeKind
-	w.unlockCore()
+	runtimeKind := snapshot.RuntimeKind
 	target, _ := json.Marshal(receivingTarget(ReceivingSessionSummary{ActiveSessionID: &activeSessionID, SessionID: sessionID, RuntimeKind: &runtimeKind, SessionName: sessionName}))
 	id := delivery.MessageID
 	if id == "" {
@@ -415,52 +421,56 @@ func (w *Worker) HandleWorkerDeliverMessage(payload json.RawMessage) DaemonRespo
 		return responseFailure(nil, command, err.Error(), nil)
 	}
 	w.recoveryMu.Lock()
-	w.lockCore()
-	if w.agentMessages.Paused() {
-		w.unlockCore()
-		w.recoveryMu.Unlock()
-		return responseFailure(nil, command, "Agent messaging is paused", nil)
-	}
-	queued = w.Core.Busy
-	if err := core.AssertAgentMessageQueueCapacity(len(w.Core.steeringItems())+len(w.Core.followUpItems()), core.DefaultAgentMessageMaxPendingPerSession); err != nil {
-		w.unlockCore()
-		w.recoveryMu.Unlock()
+	loop, release := w.acquireSessionLoop()
+	defer release()
+	var duplicate bool
+	err = loop.Do(context.Background(), func(session *SessionCore) error {
+		if session == nil {
+			return fmt.Errorf("Session is still initializing")
+		}
+		if w.agentMessages.Paused() {
+			return fmt.Errorf("Agent messaging is paused")
+		}
+		queued = session.Busy
+		if err := core.AssertAgentMessageQueueCapacity(len(session.steeringItems())+len(session.followUpItems()), core.DefaultAgentMessageMaxPendingPerSession); err != nil {
+			return err
+		}
+		wasSuspended, ignored := session.QueuedInputSuspended, session.IgnoredBackgroundWakes
+		oldSteering, oldFollowUp := append([]QueuedItem(nil), session.steeringItems()...), append([]QueuedItem(nil), session.followUpItems()...)
+		session.QueuedInputSuspended = false
+		session.IgnoredBackgroundWakes = 0
+		preview := core.AgentMessageReceivedPreviewLabel + ": " + delivery.Message
+		item := QueuedItem{InputID: id, Message: prompt, Priority: PriorityBackground, Preview: &preview, CustomMessage: custom, AgentMessage: &delivery.Message, QueueVisible: true, Policy: TurnInjected}
+		var err error
+		duplicate, err = w.acceptQueueInputLocked(&item, lane)
+		if err != nil {
+			session.QueuedInputSuspended, session.IgnoredBackgroundWakes = wasSuspended, ignored
+			return fmt.Errorf("Could not persist agent message: %w", err)
+		}
+		if duplicate {
+			return nil
+		}
+		session.Enqueue(lane, item)
+		operation := "steer_queued"
+		if lane == LaneFollowUp {
+			operation = "follow_up_queued"
+		}
+		if journal := w.recoveryJournal; journal != nil && w.mailbox == nil {
+			if err := w.recordInboxQueue(journal, operation, true, session.steeringItems(), session.followUpItems()); err != nil {
+				session.setQueues(oldSteering, oldFollowUp)
+				session.QueuedInputSuspended, session.IgnoredBackgroundWakes = wasSuspended, ignored
+				return fmt.Errorf("Could not persist agent message: %w", err)
+			}
+		}
+		return nil
+	})
+	w.recoveryMu.Unlock()
+	if err != nil {
 		return responseFailure(nil, command, err.Error(), nil)
 	}
-	wasSuspended, ignored := w.Core.QueuedInputSuspended, w.Core.IgnoredBackgroundWakes
-	oldSteering, oldFollowUp := append([]QueuedItem(nil), w.Core.steeringItems()...), append([]QueuedItem(nil), w.Core.followUpItems()...)
-	w.Core.QueuedInputSuspended = false
-	w.Core.IgnoredBackgroundWakes = 0
-	preview := core.AgentMessageReceivedPreviewLabel + ": " + delivery.Message
-	item := QueuedItem{InputID: id, Message: prompt, Priority: PriorityBackground, Preview: &preview, CustomMessage: custom, AgentMessage: &delivery.Message, QueueVisible: true, Policy: TurnInjected}
-	duplicate, err := w.acceptQueueInputLocked(&item, lane)
-	if err != nil {
-		w.Core.QueuedInputSuspended, w.Core.IgnoredBackgroundWakes = wasSuspended, ignored
-		w.unlockCore()
-		w.recoveryMu.Unlock()
-		return responseFailure(nil, command, "Could not persist agent message: "+err.Error(), nil)
-	}
 	if duplicate {
-		w.unlockCore()
-		w.recoveryMu.Unlock()
 		return responseSuccess(nil, command, agentMessageReceipt(id, target, delivery.Message, lane, queued, delivery.Sender))
 	}
-	w.Core.Enqueue(lane, item)
-	operation := "steer_queued"
-	if lane == LaneFollowUp {
-		operation = "follow_up_queued"
-	}
-	if journal := w.recoveryJournal; journal != nil && w.mailbox == nil {
-		if err := w.recordInboxQueue(journal, operation, true, w.Core.steeringItems(), w.Core.followUpItems()); err != nil {
-			w.Core.setQueues(oldSteering, oldFollowUp)
-			w.Core.QueuedInputSuspended, w.Core.IgnoredBackgroundWakes = wasSuspended, ignored
-			w.unlockCore()
-			w.recoveryMu.Unlock()
-			return responseFailure(nil, command, fmt.Sprintf("Could not persist agent message: %v", err), nil)
-		}
-	}
-	w.unlockCore()
-	w.recoveryMu.Unlock()
 	w.emitActionUpdateFresh()
 	w.notifyInboxWork()
 	return responseSuccess(nil, command, agentMessageReceipt(id, target, delivery.Message, lane, queued, delivery.Sender))

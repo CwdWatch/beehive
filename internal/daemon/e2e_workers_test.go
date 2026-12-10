@@ -1748,6 +1748,46 @@ print("PYGOAL" + "SUCCESS")
 		}
 	})
 	f.t = t
+	run("mailbox-inputs", "direct agent delivery survives worker kill", func(t *testing.T) {
+		f.t = t
+		settings := filepath.Join(dir, "settings.json")
+		previous, readErr := os.ReadFile(settings)
+		if readErr != nil && !os.IsNotExist(readErr) {
+			t.Fatal(readErr)
+		}
+		if err := os.WriteFile(settings, []byte(`{"agentInbox":{"enabled":false}}`), 0600); err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() {
+			if readErr == nil {
+				_ = os.WriteFile(settings, previous, 0600)
+			} else {
+				_ = os.Remove(settings)
+			}
+		})
+		sender, receiver := create("direct-sender", nil), create("direct-receiver", nil)
+		active, path := id(receiver), receiver["sessionFile"].(string)
+		f.command(map[string]any{"type": "acquire_session_input_pause", "activeSessionId": active, "leaseKey": "direct-agent-test"})
+		f.command(map[string]any{"type": "send_message", "fromActiveSessionId": id(sender), "targetActiveSessionId": active, "messageId": "DIRECT_AGENT_ID", "message": "DIRECT_AGENT_MARKER"})
+		queue := f.command(map[string]any{"type": "get_queue", "activeSessionId": active})["data"].(map[string]any)
+		if !strings.Contains(fmt.Sprint(queue["steering"]), "DIRECT_AGENT_MARKER") {
+			t.Fatalf("direct agent queue: %+v", queue)
+		}
+		worker, err := supervisor.registry.Resolve(active)
+		if err != nil {
+			t.Fatal(err)
+		}
+		descriptor := worker.DescriptorSnapshot()
+		if err := syscall.Kill(int(descriptor.PID), syscall.SIGKILL); err != nil {
+			t.Fatal(err)
+		}
+		restartAfterPrepared(t, stop, func(*Supervisor) {})
+		reopen(path)
+		body := nextRequestWith(t, requests, "DIRECT_AGENT_MARKER")
+		if strings.Count(body, "DIRECT_AGENT_MARKER") != 1 {
+			t.Fatalf("direct agent delivery: %s", body)
+		}
+	})
 	run("mailbox-inputs", "agent message retry after worker kill", func(t *testing.T) {
 		f.t = t
 		sender := create("retry-agent-sender", nil)
