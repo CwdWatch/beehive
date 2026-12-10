@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -80,6 +81,178 @@ func TestAutonomousPurgeRejectsPreviouslyTakenAdmission(t *testing.T) {
 	}
 	if len(worker.Core.followUpItems()) != 0 || len(mailbox.Pending()) != 0 {
 		t.Fatal("stale autonomous input was queued or persisted")
+	}
+}
+
+func TestKernelNoticeRechecksClosedStateOnSessionLoop(t *testing.T) {
+	worker := NewWorker(WorkerConfig{ActiveSessionID: "session"}, nil)
+	mailbox, err := core.OpenMailbox(filepath.Join(t.TempDir(), "mailbox"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer mailbox.Close()
+	worker.mailbox = mailbox
+	engine := &AgentSessionEngine{}
+	entered, releaseGuard := make(chan struct{}), make(chan struct{})
+	unblock := sync.OnceFunc(func() { close(releaseGuard) })
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	defer cancel()
+	loopCtx, stopLoop := context.WithCancel(context.Background())
+	guardCalls := 0
+	loop := newGuardedSessionLoop(loopCtx, worker.Core, func(fn func()) {
+		guardCalls++
+		if guardCalls > 1 {
+			close(entered)
+			<-releaseGuard
+		}
+		fn()
+	})
+	worker.sessionMu.Lock()
+	worker.sessionLoop, worker.sessionRefs = loop, 1
+	worker.sessionMu.Unlock()
+	defer func() { unblock(); stopLoop(); <-loop.stopped }()
+	result := make(chan error, 1)
+	go func() { result <- worker.AdmitKernelNotice(core.BashCompletionNotice(42, "fixture", 0), engine) }()
+	select {
+	case <-entered:
+	case <-ctx.Done():
+		t.Fatal("admission did not reach session loop")
+	}
+	engine.publishedCoreState.Store(&CoreSessionState{state: coreClosed})
+	unblock()
+	select {
+	case err := <-result:
+		if err != nil {
+			t.Fatal(err)
+		}
+	case <-ctx.Done():
+		t.Fatal("admission did not finish")
+	}
+	if len(mailbox.Pending()) != 0 || loop.Snapshot().SteeringCount != 0 {
+		t.Fatal("closed engine notice was admitted")
+	}
+}
+
+func TestGoalAdmissionEventCannotFollowReplacement(t *testing.T) {
+	worker := NewWorker(WorkerConfig{ActiveSessionID: "session"}, nil)
+	worker.Core.Generation = "old"
+	mailbox, err := core.OpenMailbox(filepath.Join(t.TempDir(), "mailbox"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer mailbox.Close()
+	worker.mailbox = mailbox
+	events, _, unsubscribe := worker.Events.SubscribeFrom()
+	defer unsubscribe()
+	entered, releaseGuard := make(chan struct{}), make(chan struct{})
+	unblock := sync.OnceFunc(func() { close(releaseGuard) })
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	defer cancel()
+	loopCtx, stopLoop := context.WithCancel(context.Background())
+	guardCalls := 0
+	loop := newGuardedSessionLoop(loopCtx, worker.Core, func(fn func()) {
+		guardCalls++
+		fn()
+		if guardCalls == 2 {
+			close(entered)
+			<-releaseGuard
+		}
+	})
+	worker.sessionMu.Lock()
+	worker.sessionLoop, worker.sessionRefs = loop, 1
+	worker.sessionMu.Unlock()
+	defer func() { unblock(); stopLoop(); <-loop.stopped }()
+	goal := json.RawMessage(`{"status":"active"}`)
+	result := make(chan error, 1)
+	go func() { result <- worker.AdmitGoalFollowUp(GoalTurnEndWork{Text: "continue", GoalUpdate: &goal}) }()
+	select {
+	case <-entered:
+	case <-ctx.Done():
+		t.Fatal("goal admission did not reach session boundary")
+	}
+	worker.Core.Generation = "new"
+	worker.replacementGeneration.Add(1)
+	unblock()
+	select {
+	case err := <-result:
+		if err != nil {
+			t.Fatal(err)
+		}
+	case <-ctx.Done():
+		t.Fatal("goal admission did not finish")
+	}
+	if loop.Snapshot().LastEventSequence == 0 {
+		return
+	}
+	select {
+	case frame := <-events:
+		var envelope struct {
+			Meta struct {
+				Cursor struct {
+					Generation string `json:"generation"`
+				} `json:"cursor"`
+			} `json:"meta"`
+		}
+		if err := json.Unmarshal(frame.Payload, &envelope); err != nil {
+			t.Fatal(err)
+		}
+		if envelope.Meta.Cursor.Generation != "old" {
+			t.Fatalf("goal event reached replacement: %s", frame.Payload)
+		}
+	case <-ctx.Done():
+		t.Fatal("goal event was not emitted")
+	}
+}
+
+func TestKernelAndGoalAdmissionDoNotWaitForWorkerLock(t *testing.T) {
+	for _, kind := range []string{"kernel", "goal", "budget"} {
+		t.Run(kind, func(t *testing.T) {
+			worker := NewWorker(WorkerConfig{ActiveSessionID: "session"}, nil)
+			mailbox, err := core.OpenMailbox(filepath.Join(t.TempDir(), "mailbox"))
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer mailbox.Close()
+			worker.mailbox = mailbox
+			worker.Core.Busy = kind == "kernel"
+			ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+			defer cancel()
+			loopCtx, stopLoop := context.WithCancel(context.Background())
+			loop := newSessionLoop(loopCtx, worker.Core)
+			worker.sessionMu.Lock()
+			worker.sessionLoop, worker.sessionRefs = loop, 1
+			worker.sessionMu.Unlock()
+			defer func() { stopLoop(); <-loop.stopped }()
+			worker.Mu.Lock()
+			locked := true
+			defer func() {
+				if locked {
+					worker.Mu.Unlock()
+				}
+			}()
+			result := make(chan error, 1)
+			go func() {
+				if kind == "kernel" {
+					result <- worker.AdmitKernelNotice(core.BashCompletionNotice(42, "fixture", 0), nil)
+					return
+				}
+				result <- worker.AdmitGoalFollowUp(GoalTurnEndWork{Text: "continue", BudgetLimit: kind == "budget"})
+			}()
+			select {
+			case err := <-result:
+				if err != nil {
+					t.Fatal(err)
+				}
+			case <-ctx.Done():
+				t.Fatal("admission waited for worker lock")
+			}
+			snapshot := loop.Snapshot()
+			if len(mailbox.Pending()) != 1 || kind == "goal" && snapshot.FollowUpCount != 1 || kind != "goal" && snapshot.SteeringCount != 1 {
+				t.Fatal("input was not durably admitted to its lane")
+			}
+			worker.Mu.Unlock()
+			locked = false
+		})
 	}
 }
 
