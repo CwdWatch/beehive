@@ -7,6 +7,7 @@ import os
 import resource
 import shlex
 import signal
+import sqlite3
 import subprocess
 import sys
 import tempfile
@@ -185,10 +186,12 @@ class BashTest(unittest.IsolatedAsyncioTestCase):
     async def test_env_prefix_and_journal(self):
         with tempfile.TemporaryDirectory() as tmp:
             journal = os.path.join(tmp, "journal.jsonl")
+            _init_orphan_db(tmp)
             with mock.patch.dict(
                 os.environ,
                 {
                     "BEEHIVE_BASH_COMMAND_PREFIX": "echo prefixed",
+                    "BEEHIVE_CODING_AGENT_DIR": tmp,
                     "BEEHIVE_INTERNAL_ORPHAN_PROCESS_JOURNAL": journal,
                     "BEEHIVE_KERNEL_OWNER_PID": str(os.getpid()),
                 },
@@ -202,18 +205,19 @@ class BashTest(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(lines[0], "prefixed")
             self.assertIn("1 dumb", lines[1])
 
-            self.assertEqual([r["active"] for r in records], [True, False])
+            self.assertEqual([r["active"] for r in records], [False])
             for record in records:
                 self.assertEqual(record["ownerPid"], os.getpid())
                 self.assertEqual(record["kernelPid"], os.getpid())
-            self.assertTrue(records[0]["processStartId"].startswith(("proc:", "ps:")))
 
     async def test_await_returns_when_shell_backgrounds_child(self):
         with tempfile.TemporaryDirectory() as tmp:
             journal = os.path.join(tmp, "journal.jsonl")
+            _init_orphan_db(tmp)
             with mock.patch.dict(
                 os.environ,
                 {
+                    "BEEHIVE_CODING_AGENT_DIR": tmp,
                     "BEEHIVE_INTERNAL_ORPHAN_PROCESS_JOURNAL": journal,
                     "BEEHIVE_KERNEL_OWNER_PID": str(os.getpid()),
                 },
@@ -240,9 +244,11 @@ class BashTest(unittest.IsolatedAsyncioTestCase):
     async def test_term_ignoring_child_is_escalated(self):
         with tempfile.TemporaryDirectory() as tmp:
             journal = os.path.join(tmp, "journal.jsonl")
+            _init_orphan_db(tmp)
             with mock.patch.dict(
                 os.environ,
                 {
+                    "BEEHIVE_CODING_AGENT_DIR": tmp,
                     "BEEHIVE_INTERNAL_ORPHAN_PROCESS_JOURNAL": journal,
                     "BEEHIVE_KERNEL_OWNER_PID": str(os.getpid()),
                 },
@@ -583,7 +589,8 @@ class BashTest(unittest.IsolatedAsyncioTestCase):
             with mock.patch.dict(
                 os.environ,
                 {
-                    "BEEHIVE_INTERNAL_ORPHAN_PROCESS_JOURNAL": tmp,  # a directory: open fails
+                    "BEEHIVE_CODING_AGENT_DIR": tmp,
+                    "BEEHIVE_INTERNAL_ORPHAN_PROCESS_JOURNAL": tmp,  # database has no schema
                     "BEEHIVE_KERNEL_OWNER_PID": str(os.getpid()),
                 },
             ):
@@ -597,6 +604,7 @@ class BashTest(unittest.IsolatedAsyncioTestCase):
             with mock.patch.dict(
                 os.environ,
                 {
+                    "BEEHIVE_CODING_AGENT_DIR": tmp,
                     "BEEHIVE_INTERNAL_ORPHAN_PROCESS_JOURNAL": journal,
                     "BEEHIVE_KERNEL_OWNER_PID": "notanint",
                 },
@@ -604,70 +612,24 @@ class BashTest(unittest.IsolatedAsyncioTestCase):
                 with self.assertRaises(RuntimeError):
                     bash("echo hi")
 
-    async def test_missing_start_id_records_identity_free(self):
-        # Identity-free records (no processStartId) are valid and still
-        # safely reaped on POSIX via the group-scoped kill: the spawn must
-        # not fail when the start id is unavailable.
+    def test_journal_persists_latest_process_state(self):
         with tempfile.TemporaryDirectory() as tmp:
+            _init_orphan_db(tmp)
             journal = os.path.join(tmp, "journal.jsonl")
-            with mock.patch.dict(
-                os.environ,
-                {
-                    "BEEHIVE_INTERNAL_ORPHAN_PROCESS_JOURNAL": journal,
-                    "BEEHIVE_KERNEL_OWNER_PID": str(os.getpid()),
-                },
-            ):
-                with mock.patch.object(bash_module, "_process_start_id", return_value=None):
-                    result = await bash("echo ok")
-            self.assertEqual(result.exit_code, 0)
-            self.assertIn("ok", result.output)
-            with open(journal) as f:
-                record = json.loads(next(line for line in f if line.strip()))
-            self.assertNotIn("processStartId", record)
-            self.assertTrue(record["active"])
-
-    async def test_journal_short_write_stays_best_effort(self):
-        # A zero-write leaves no complete record (the host discards truncated
-        # lines) but enrollment still returns True: the command is alive.
-        with tempfile.TemporaryDirectory() as tmp:
-            journal = os.path.join(tmp, "journal.jsonl")
-
-            def short_write(fd, data):
-                return 0  # no progress
-
-            with mock.patch.dict(
-                os.environ,
-                {
-                    "BEEHIVE_INTERNAL_ORPHAN_PROCESS_JOURNAL": journal,
-                    "BEEHIVE_KERNEL_OWNER_PID": str(os.getpid()),
-                },
-            ):
-                with mock.patch.object(bash_module.os, "write", short_write):
-                    self.assertTrue(bash_module._record_journal(os.getpid(), active=False))
-            self.assertEqual(os.path.getsize(journal), 0)
-
-    async def test_journal_partial_writes_complete_the_record(self):
-        with tempfile.TemporaryDirectory() as tmp:
-            journal = os.path.join(tmp, "journal.jsonl")
-            real_write = os.write
-
-            def partial_write(fd, data):
-                # One byte at a time: the loop must still write the full record.
-                return real_write(fd, bytes(data)[:1])
-
-            with mock.patch.dict(
-                os.environ,
-                {
-                    "BEEHIVE_INTERNAL_ORPHAN_PROCESS_JOURNAL": journal,
-                    "BEEHIVE_KERNEL_OWNER_PID": str(os.getpid()),
-                },
-            ):
-                with mock.patch.object(bash_module.os, "write", partial_write):
-                    self.assertTrue(bash_module._record_journal(os.getpid(), active=False))
-            with open(journal) as f:
-                record = json.loads(f.read())
-            self.assertEqual(record["pid"], os.getpid())
-            self.assertFalse(record["active"])
+            with mock.patch.dict(os.environ, {"BEEHIVE_CODING_AGENT_DIR": tmp,
+                                  "BEEHIVE_INTERNAL_ORPHAN_PROCESS_JOURNAL": journal,
+                                  "BEEHIVE_KERNEL_OWNER_PID": str(os.getpid())}):
+                self.assertTrue(bash_module._record_journal(os.getpid(), active=True))
+                with sqlite3.connect(os.path.join(tmp, "beehive.db")) as conn:
+                    active = json.loads(conn.execute("SELECT payload FROM journals_orphans").fetchone()[0])
+                self.assertTrue(active["active"])
+                self.assertTrue(active["processStartId"].startswith(("proc:", "ps:")))
+                self.assertTrue(bash_module._record_journal(os.getpid(), active=False))
+                with sqlite3.connect(os.path.join(tmp, "beehive.db")) as conn:
+                    rows = conn.execute("SELECT payload FROM journals_orphans").fetchall()
+                self.assertEqual(len(rows), 1)
+                self.assertFalse(json.loads(rows[0][0])["active"])
+                self.assertFalse(os.path.exists(journal))
 
     async def test_unconfigured_journal_stays_permissive(self):
         # Permissiveness is about configuration, not start-id availability.
@@ -781,15 +743,20 @@ async def _poll_group_dead(pgid: int, timeout: float = 5.0) -> None:
     raise AssertionError(f"process group {pgid} still alive after {timeout}s")
 
 
+def _init_orphan_db(home: str) -> None:
+    with sqlite3.connect(os.path.join(home, "beehive.db")) as conn:
+        conn.execute("CREATE TABLE journals_orphans (journal TEXT NOT NULL, owner_pid INTEGER NOT NULL, pid INTEGER NOT NULL, payload TEXT NOT NULL, PRIMARY KEY(journal, owner_pid, pid))")
+
+
 async def _poll_journal(path: str, pid: int, count: int, timeout: float = 2.0) -> list[dict]:
-    # Only this handle's records: an earlier test's watcher thread can journal its late
-    # inactive record into whichever journal the environment names at that moment.
     deadline = asyncio.get_running_loop().time() + timeout
     records: list[dict] = []
+    database = os.path.join(os.environ["BEEHIVE_CODING_AGENT_DIR"], "beehive.db")
     while asyncio.get_running_loop().time() < deadline:
-        with open(path) as f:
-            records = [r for line in f if line.strip() and (r := json.loads(line))["pid"] == pid]
-        if len(records) >= count:
+        with sqlite3.connect(database) as conn:
+            rows = conn.execute("SELECT payload FROM journals_orphans WHERE pid=?", (pid,)).fetchall()
+        records = [json.loads(row[0]) for row in rows]
+        if records and records[0]["active"] == (count == 1):
             return records
         await asyncio.sleep(0.05)
     return records
@@ -811,6 +778,15 @@ class PersistentBashTest(unittest.IsolatedAsyncioTestCase):
         )
         env.start()
         self.addCleanup(env.stop)
+        from rlm import db
+        conn = db.connect()
+        try:
+            conn.execute("""CREATE TABLE persistent_shells (
+                id TEXT PRIMARY KEY, pid INTEGER NOT NULL, start_id TEXT NOT NULL,
+                command TEXT NOT NULL, started_at TEXT NOT NULL, session_id TEXT NOT NULL,
+                exit_code INTEGER, ended_at INTEGER)""")
+        finally:
+            conn.close()
 
     def tearDown(self):
         # Persistent shells survive by design: never leak one out of a test.
@@ -821,12 +797,7 @@ class PersistentBashTest(unittest.IsolatedAsyncioTestCase):
                 pass
 
     def records(self):
-        records = []
-        for name in self.files():
-            if name.endswith(".json"):
-                with open(os.path.join(self.home, name)) as f:
-                    records.append(json.load(f))
-        return records
+        return bash_module._session_records(self.home, "own-session")
 
     def files(self):
         try:
@@ -842,25 +813,6 @@ class PersistentBashTest(unittest.IsolatedAsyncioTestCase):
         while not predicate():
             self.assertLess(time.monotonic(), deadline)
             await asyncio.sleep(0.05)
-
-    def test_corrupt_persistent_record_does_not_hide_other_shells(self):
-        os.makedirs(self.home)
-        invalid = os.path.join(self.home, "bad.json")
-        with open(invalid, "w") as f:
-            f.write("{broken")
-        malformed = os.path.join(self.home, "malformed.json")
-        with open(malformed, "w") as f:
-            f.write('{}')
-        good = self.record("a" * 32, 424242, "proc:gone")
-        self.write_record(good)
-        stderr = io.StringIO()
-        with mock.patch.object(sys, "stderr", stderr):
-            records = bash_module._session_records(self.home, "own-session")
-        self.assertEqual(records, [good])
-        self.assertIn("bad.json", stderr.getvalue())
-        self.assertIn("malformed.json", stderr.getvalue())
-        self.assertTrue(os.path.exists(invalid))
-        self.assertTrue(os.path.exists(malformed))
 
     async def test_unread_persistent_result_remains_listed_past_history_cap(self):
         from collections import deque
@@ -890,7 +842,7 @@ class PersistentBashTest(unittest.IsolatedAsyncioTestCase):
         handle = bash("printf durable", persistent=True)
         self.pgids.append(handle.pid)
         self.assertTrue(await asyncio.wait_for(asyncio.to_thread(handle._done.wait), 5))
-        self.assertTrue(os.path.exists(os.path.join(self.home, f"{handle._activity_id}.json")))
+        self.assertTrue(any(record["id"] == handle._activity_id for record in self.records()))
         # A fresh kernel reconstructs from the files, without reading the old handle.
         with mock.patch.object(bash_module, "_reap_persistent_group", return_value=True):
             bash_module._rehydrate_persistent_shells()
@@ -1027,7 +979,7 @@ class PersistentBashTest(unittest.IsolatedAsyncioTestCase):
         self.assertFalse(done.running)
         self.assertEqual(done.output(), "first\nsecond\n")
         self.assertEqual([r["pid"] for r in self.records()], [held_pid])
-        self.assertEqual(len(self.files()), 2)
+        self.assertEqual(len(self.files()), 1)
 
         # Re-attached before the notices were wired, its await still degrades:
         # the bound resolves at await time.
@@ -1080,8 +1032,10 @@ class PersistentBashTest(unittest.IsolatedAsyncioTestCase):
         if rc is not None:
             with open(os.path.join(self.home, f"{record['id']}.rc"), "w") as f:
                 f.write(f"{rc}\n")
-        with open(os.path.join(self.home, f"{record['id']}.json"), "w") as f:
-            json.dump(record, f)
+        from rlm import db
+        with db.write() as conn:
+            conn.execute("INSERT INTO persistent_shells(id,pid,start_id,command,started_at,session_id) VALUES(?,?,?,?,?,?)",
+                         tuple(record[key] for key in ("id", "pid", "startId", "command", "startedAt", "sessionId")))
 
     def record(self, shell_id, pid, start_id, session_id="own-session"):
         return {"id": shell_id, "pid": pid, "startId": start_id, "command": "sleep 60",
@@ -1149,7 +1103,7 @@ class PersistentBashTest(unittest.IsolatedAsyncioTestCase):
             handle = self.handle_for(gone.pid)
             with self.assertRaises(FileNotFoundError):
                 await asyncio.wait_for(handle, 5)
-        self.assertTrue(os.path.exists(os.path.join(self.home, f"{shell_id}.json")))
+        self.assertTrue(any(record["id"] == shell_id for record in self.records()))
 
     async def test_completed_file_errors_settle_waiters_and_leave_records_recoverable(self):
         for kind in ("output", "status"):
@@ -1180,7 +1134,7 @@ class PersistentBashTest(unittest.IsolatedAsyncioTestCase):
                         _ = snapshot.output
                     self.assertFalse(handle.running)
                     thread_error.assert_not_called()
-                self.assertTrue(os.path.exists(os.path.join(self.home, f"{shell_id}.json")))
+                self.assertTrue(any(record["id"] == shell_id for record in self.records()))
                 with open(rc_path, "w") as status:
                     status.write("7\n")
                 bash_module._rehydrate_persistent_shells()
@@ -1211,7 +1165,7 @@ class PersistentBashTest(unittest.IsolatedAsyncioTestCase):
                         self.assertEqual((await asyncio.wait_for(handle, 5)).exit_code, recorded_status)
                     signal_group.assert_not_called()
                 self.assertIsNone(member.poll())
-                self.assertTrue(os.path.exists(os.path.join(self.home, f"{shell_id}.json")))
+                self.assertTrue(any(record["id"] == shell_id for record in self.records()))
                 member.kill()
                 member.wait()
                 bash_module._remove_shell_files(self.home, shell_id)

@@ -60,13 +60,21 @@ type lineMeta struct {
 	Timestamp string  `json:"timestamp"`
 }
 
+func (m lineMeta) parentID() *string {
+	if m.ParentSID == nil || *m.ParentSID == "" {
+		return nil
+	}
+	id := SessionIDFromRef(*m.ParentSID)
+	return &id
+}
+
 // Create stores a new session from its header line. Creating an existing
 // session id fails.
 func (t *Transcripts) Create(ctx context.Context, sessionID, header string) error {
 	var meta lineMeta
 	_ = json.Unmarshal([]byte(header), &meta)
 	_, err := t.d.ExecContext(ctx, `INSERT INTO sessions (id, parent_id, cwd, created_at, updated_at, header) VALUES (?, ?, ?, ?, ?, ?)`,
-		sessionID, meta.ParentSID, meta.CWD, meta.Timestamp, meta.Timestamp, header)
+		sessionID, meta.parentID(), meta.CWD, meta.Timestamp, meta.Timestamp, header)
 	return err
 }
 
@@ -90,7 +98,7 @@ func (t *Transcripts) Replace(ctx context.Context, sessionID, header string, lin
 			var meta lineMeta
 			_ = json.Unmarshal([]byte(header), &meta)
 			if _, err := tx.ExecContext(ctx, `INSERT INTO sessions (id, parent_id, cwd, created_at, updated_at, header) VALUES (?, ?, ?, ?, ?, ?)`,
-				sessionID, meta.ParentSID, meta.CWD, meta.Timestamp, meta.Timestamp, header); err != nil {
+				sessionID, meta.parentID(), meta.CWD, meta.Timestamp, meta.Timestamp, header); err != nil {
 				return err
 			}
 		}

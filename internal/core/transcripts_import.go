@@ -122,7 +122,7 @@ func importTranscriptFile(ctx context.Context, path string, session, entry, upda
 		slog.Warn("session transcript has no header; synthesized one", "path", path, "id", id)
 	}
 	id := *meta.ID
-	result, err := session.ExecContext(ctx, id, meta.ParentSID, meta.CWD, meta.Timestamp, meta.Timestamp, header)
+	result, err := session.ExecContext(ctx, id, meta.parentID(), meta.CWD, meta.Timestamp, meta.Timestamp, header)
 	if err != nil {
 		return err
 	}

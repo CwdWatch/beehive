@@ -11,7 +11,9 @@ import secrets
 import selectors
 import shutil
 import signal
+import sqlite3
 import socket
+import sqlite3
 import struct
 import subprocess
 import sys
@@ -147,9 +149,8 @@ _hook_installed = False
 _hook_lock = threading.Lock()
 
 # bash(persistent=True): every session's persistent shells live in one home
-# under the agent dir (the cross-language contract bh-daemon reads): per shell
-# a <id>.json record assigned to its session (RLM_SESSION_ID, the durable
-# session id the host exports), plus <id>.out and <id>.rc.
+# under the agent dir: metadata is in SQLite; <id>.out is the output stream
+# and <id>.rc is the detached wrapper's completion status until collected.
 _PERSISTENT_DIR = "persistent-shells"
 _PERSISTENT_POLL = 1.0
 # Gate on stdin, then run the command in its own shell so exit/exec/set -e
@@ -1092,7 +1093,7 @@ class PersistentBashHandle(BashHandle):
         self._rc_path = _persistent_file(home, shell_id, "rc")
         self._done = threading.Event()
         self._result: BashResult | None = None
-        self._completion_error: OSError | ValueError | None = None
+        self._completion_error: OSError | ValueError | sqlite3.Error | None = None
         self._cleanup_ready = False
         self._retained_after_eviction = False
         self._callbacks: list[Callable[[], None]] = []
@@ -1139,12 +1140,29 @@ class PersistentBashHandle(BashHandle):
             # pid identity (completion lags by up to _PERSISTENT_POLL seconds).
             while not os.path.exists(self._rc_path) and _shell_identity(self._pid, self._start_id) is not False:
                 time.sleep(_PERSISTENT_POLL)
+        from . import db
+
         try:
-            with open(self._rc_path) as f:
-                exit_code = int(f.read())
-        except FileNotFoundError:
-            pass  # killed before the wrapper recorded a status
-        except (OSError, ValueError) as error:
+            try:
+                with open(self._rc_path) as f:
+                    exit_code = int(f.read())
+                ended_at = int(os.stat(self._rc_path).st_mtime * 1000)
+                with db.write() as conn:
+                    conn.execute("UPDATE persistent_shells SET exit_code=?, ended_at=? WHERE id=?",
+                                 (exit_code, ended_at, self._activity_id))
+                try:
+                    os.remove(self._rc_path)
+                except FileNotFoundError:
+                    pass
+            except FileNotFoundError:
+                conn = db.connect()
+                try:
+                    row = conn.execute("SELECT exit_code FROM persistent_shells WHERE id=?", (self._activity_id,)).fetchone()
+                    if row is not None and row[0] is not None:
+                        exit_code = row[0]
+                finally:
+                    conn.close()
+        except (OSError, ValueError, sqlite3.Error) as error:
             self._completion_error = error
         # A dead leader's group can still contain the shell's children. A live
         # recycled pid instead names a stranger's group and must not be signalled.
@@ -1385,51 +1403,31 @@ def _persistent_file(home: str, shell_id: str, kind: str) -> str:
 
 
 def _remove_shell_files(home: str, shell_id: str) -> None:
-    # The record goes last: until then, the next boot still finds and removes the rest.
-    for kind in ("rc", "out", "json"):
+    # The record goes last: until then, the next boot still finds and removes the output.
+    for kind in ("rc", "out"):
         try:
             os.remove(_persistent_file(home, shell_id, kind))
-        except OSError:
+        except FileNotFoundError:
             pass
+    from . import db
+
+    with db.write() as conn:
+        conn.execute("DELETE FROM persistent_shells WHERE id = ?", (shell_id,))
 
 
 def _session_records(home: str, session_id: str) -> list[dict[str, Any]]:
     """The records assigned to session_id, oldest first."""
+    from . import db
+
+    conn = db.connect()
     try:
-        names = os.listdir(home)
-    except FileNotFoundError:
-        return []
-    records = []
-    for name in names:
-        if not name.endswith(".json"):
-            continue
-        try:
-            with open(os.path.join(home, name)) as f:
-                record = json.load(f)
-        except FileNotFoundError:
-            continue  # its kernel removed the finished shell meanwhile
-        except (OSError, UnicodeError, json.JSONDecodeError) as error:
-            sys.stderr.write(f"Cannot read persistent shell record {name}: {error}\n")
-            continue
-        required_strings = ("id", "startId", "command", "startedAt", "sessionId")
-        if (
-            not isinstance(record, dict)
-            or any(not isinstance(record.get(key), str) or not record[key] for key in required_strings)
-            or type(record.get("pid")) is not int
-            or record["pid"] <= 0
-        ):
-            sys.stderr.write(f"Invalid persistent shell record {name}\n")
-            continue
-        try:
-            started_at = datetime.fromisoformat(record["startedAt"])
-            if started_at.utcoffset() is None:
-                raise ValueError("timestamp has no timezone")
-        except ValueError as error:
-            sys.stderr.write(f"Invalid persistent shell record {name}: {error}\n")
-            continue
-        if record["sessionId"] == session_id:
-            records.append(record)
-    return sorted(records, key=lambda record: record["startedAt"])
+        rows = conn.execute(
+            "SELECT id, pid, start_id, command, started_at, session_id "
+            "FROM persistent_shells WHERE session_id = ? ORDER BY started_at", (session_id,)
+        ).fetchall()
+    finally:
+        conn.close()
+    return [dict(zip(("id", "pid", "startId", "command", "startedAt", "sessionId"), row)) for row in rows]
 
 
 def _pid_alive(pid: int) -> bool:
@@ -1529,15 +1527,13 @@ def _spawn_persistent(command: str) -> PersistentBashHandle:
         if start_id is None:
             raise RuntimeError("bash(persistent=True): the shell's start identity is unreadable")
         started_at = datetime.now(timezone.utc).isoformat()
-        record = {
-            "id": shell_id, "pid": proc.pid, "startId": start_id, "command": command,
-            "startedAt": started_at, "sessionId": session_id,
-        }
-        path = _persistent_file(home, shell_id, "json")
-        fd, temp = tempfile.mkstemp(dir=home, suffix=".tmp")
-        with open(fd, "w") as f:
-            json.dump(record, f)
-        os.replace(temp, path)
+        from . import db
+
+        with db.write() as conn:
+            conn.execute(
+                "INSERT INTO persistent_shells(id,pid,start_id,command,started_at,session_id) VALUES(?,?,?,?,?,?)",
+                (shell_id, proc.pid, start_id, command, started_at, session_id),
+            )
         gate.write(b"\n")
     finally:
         gate.close()
@@ -1655,25 +1651,18 @@ def _record_journal(pid: int, active: bool) -> bool:
         "active": active,
         "recordedAt": datetime.now(timezone.utc).isoformat(),
     }
-    data = (json.dumps(record) + "\n").encode()
-    # Process tracking must not
-    # make a successfully spawned command fail - a journal that cannot be
-    # written (a vanished dir, a full disk) means the command runs untracked,
-    # never that the spawn dies. The short-write guard still drops truncated
-    # lines (the host discards them) but returns True: the command is alive.
+    from . import db
+    from .paths import agent_dir
+
+    key = os.path.relpath(path, agent_dir() / "daemon-workers").replace(os.sep, "/")
     try:
-        fd = os.open(path, os.O_WRONLY | os.O_APPEND | os.O_CREAT, 0o600)
-        try:
-            view = memoryview(data)
-            while view:
-                written = os.write(fd, view)
-                if written <= 0:
-                    break
-                view = view[written:]
-            os.fsync(fd)
-        finally:
-            os.close(fd)
-    except OSError:
+        with db.write() as conn:
+            conn.execute(
+                "INSERT INTO journals_orphans VALUES(?,?,?,?) "
+                "ON CONFLICT(journal,owner_pid,pid) DO UPDATE SET payload=excluded.payload",
+                (key, owner_pid, pid, json.dumps(record)),
+            )
+    except (OSError, sqlite3.Error):
         pass
     return True
 

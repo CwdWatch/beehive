@@ -153,7 +153,7 @@ func (s *Supervisor) Run(ctx context.Context) error {
 	s.boundSocketIdentity = identity
 	s.mu.Unlock()
 	s.adoptionDone = make(chan struct{})
-	journal, err := OpenTerminalCompactionJournal(filepath.Join(s.descriptorDir, "compaction-supervision.jsonl"))
+	journal, err := OpenTerminalCompactionJournal(s.options.AgentDir, filepath.Join(s.descriptorDir, "compaction-supervision.jsonl"))
 	if err != nil {
 		_ = listener.Close()
 		if current, statErr := os.Stat(s.options.SocketPath); statErr == nil && sameFileIdentity(identity, current) {

@@ -17,7 +17,7 @@ func TestInFlightRecoveryDoesNotRepeatPendingOrCompletedInput(t *testing.T) {
 			if err := store.Rewrite(); err != nil {
 				t.Fatal(err)
 			}
-			journal, err := OpenWorkerRecoveryJournal(filepath.Join(dir, "journal"))
+			journal, err := OpenWorkerRecoveryJournal(testJournalHome(t), filepath.Join(dir, "journal"))
 			if err != nil {
 				t.Fatal(err)
 			}

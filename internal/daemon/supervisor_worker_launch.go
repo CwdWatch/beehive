@@ -479,7 +479,7 @@ func SpawnWorkerProcess(ctx context.Context, ops WorkerSpawnOperations, resident
 	descriptor.ProcessStartID = GetProcessStartID(pid)
 	descriptor.OrphanProcessJournalPath = &path
 	descriptor.Lifecycle = "starting"
-	worker := &SpawnedWorker{Child: child, Orphan: &OrphanGeneration{PID: pid, Path: path}, Reap: func(path string, pid uint32) { core.ReapWorkerOrphanProcesses(path, int(pid)) }}
+	worker := &SpawnedWorker{Child: child, Orphan: &OrphanGeneration{PID: pid, Path: path}, Reap: func(path string, pid uint32) { core.ReapWorkerOrphanProcesses(snapshot.AgentDirectory, path, int(pid)) }}
 	if err := ops.PublishSpawnedWorkerDescriptor(ctx, resident, descriptor, durability, worker); err != nil {
 		if killErr := worker.Kill(); killErr != nil {
 			err = errors.Join(err, killErr)

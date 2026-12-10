@@ -42,3 +42,20 @@ func TestTranscriptsAppendTailReplace(t *testing.T) {
 		t.Fatalf("List = %+v %v", rows, err)
 	}
 }
+
+func TestTranscriptsNormalizeLegacyParentPath(t *testing.T) {
+	d, err := db.Open(filepath.Join(t.TempDir(), db.FileName))
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx := context.Background()
+	tr := OpenTranscripts(d)
+	if err := tr.Create(ctx, "child", `{"type":"session","id":"child","parentSession":"/home/x/.beehive/sessions/parent.jsonl"}`); err != nil {
+		t.Fatal(err)
+	}
+	parent := "parent"
+	rows, err := tr.List(ctx, &parent)
+	if err != nil || len(rows) != 1 || rows[0].ID != "child" {
+		t.Fatalf("children of parent = %+v, %v", rows, err)
+	}
+}

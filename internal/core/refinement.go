@@ -2,16 +2,18 @@ package core
 
 import (
 	"bytes"
+	"context"
+	"database/sql"
 	"encoding/json"
 	"fmt"
+	"log"
 	"os"
 	"path/filepath"
-	"slices"
 	"sort"
 	"strings"
 	"time"
 
-	"github.com/csmoke66/beehive/internal/types"
+	"github.com/csmoke66/beehive/internal/db"
 )
 
 const (
@@ -122,7 +124,13 @@ func GetLocalHarnessStateDir(artifactDir string) string {
 	}
 	return filepath.Join(artifactDir, HARNESS_STATE_DIR_NAME)
 }
-func GetHarnessStatePath(dir string) string { return filepath.Join(dir, "harness_state.json") }
+func GetHarnessStatePath(dir string) string {
+	home, scope, err := harnessAddress(dir, harnessDirScope(dir))
+	if err != nil {
+		return ""
+	}
+	return filepath.Join(home, db.FileName) + "#" + scope
+}
 func FactoryEnabled(agentDir string) bool {
 	b, e := os.ReadFile(filepath.Join(agentDir, FACTORY_SETTINGS_FILE_NAME))
 	if e != nil {
@@ -137,73 +145,15 @@ func FactoryEnabled(agentDir string) bool {
 	return v
 }
 func LoadHarnessState(dir string, scope HarnessScope) HarnessState {
-	state := EmptyHarnessState()
-	data, err := os.ReadFile(GetHarnessStatePath(dir))
+	d, key, err := harnessStore(dir, scope)
 	if err != nil {
-		return state
+		log.Printf("cannot open harness state %s (%s): %v", dir, scope, err)
+		return EmptyHarnessState()
 	}
-	var document map[string]json.RawMessage
-	if json.Unmarshal(data, &document) != nil || document == nil {
-		return state
-	}
-	if types.ValidateSerdeJSONNumbers(data) != nil {
-		return state
-	}
-	if raw, ok := document["schema"]; ok && !bytes.Equal(bytes.TrimSpace(raw), []byte("null")) {
-		var schema uint64
-		if json.Unmarshal(raw, &schema) == nil {
-			state.Schema = schema
-		}
-	}
-	var entries map[RefinementKind]json.RawMessage
-	if json.Unmarshal(document["entries"], &entries) == nil {
-		for kind, records := range entries {
-			if _, known := state.Entries[kind]; !known {
-				continue
-			}
-			var rows map[string]json.RawMessage
-			if json.Unmarshal(records, &rows) != nil {
-				continue
-			}
-			for id, raw := range rows {
-				var entry HarnessEntry
-				if !harnessRequiredFields(raw, "id", "kind", "title", "content", "path", "reference", "arguments", "metadata", "source", "created_at", "updated_at", "version") || json.Unmarshal(raw, &entry) != nil {
-					continue
-				}
-				if _, valid := state.Entries[entry.Kind]; !valid {
-					continue
-				}
-				if entry.Scope != nil && *entry.Scope != HarnessScopeLocal && *entry.Scope != HarnessScopeGroup && *entry.Scope != HarnessScopeGlobal {
-					continue
-				}
-				if entry.Scope == nil {
-					entry.Scope = &scope
-				}
-				state.Entries[kind][id] = entry
-			}
-		}
-	}
-	var refinements []json.RawMessage
-	if json.Unmarshal(document["refinements"], &refinements) == nil {
-		for _, raw := range refinements {
-			var event HarnessRefinementEvent
-			var fields struct {
-				Changes []json.RawMessage `json:"changes"`
-			}
-			if !harnessRequiredFields(raw, "id", "trigger", "changes", "evidence", "outcome", "created_at") || json.Unmarshal(raw, &event) != nil || json.Unmarshal(raw, &fields) != nil {
-				continue
-			}
-			valid := true
-			for _, change := range fields.Changes {
-				if bytes.Equal(bytes.TrimSpace(change), []byte("null")) {
-					valid = false
-					break
-				}
-			}
-			if valid {
-				state.Refinements = append(state.Refinements, event)
-			}
-		}
+	state, err := readHarnessDB(context.Background(), d, key, scope)
+	if err != nil {
+		log.Printf("cannot read harness state %s (%s): %v", dir, scope, err)
+		return EmptyHarnessState()
 	}
 	return state
 }
@@ -224,70 +174,20 @@ func harnessRequiredFields(raw json.RawMessage, fields ...string) bool {
 }
 
 func SaveHarnessState(dir string, state HarnessState) (string, error) {
-	if err := os.MkdirAll(dir, 0700); err != nil {
+	scope := harnessDirScope(dir)
+	d, key, err := harnessStore(dir, scope)
+	if err != nil {
 		return "", err
 	}
-	normalized := state
-	normalized.Entries = make(map[RefinementKind]map[string]HarnessEntry, len(state.Entries)+len(REFINEMENT_KINDS))
-	for kind, rows := range state.Entries {
-		if rows == nil {
-			rows = map[string]HarnessEntry{}
-		}
-		copied := make(map[string]HarnessEntry, len(rows))
-		for id, entry := range rows {
-			if entry.Reference == nil {
-				entry.Reference = map[string]any{}
-			}
-			if entry.Arguments == nil {
-				entry.Arguments = map[string]any{}
-			}
-			if entry.Metadata == nil {
-				entry.Metadata = map[string]any{}
-			}
-			copied[id] = entry
-		}
-		normalized.Entries[kind] = copied
-	}
-	for _, kind := range REFINEMENT_KINDS {
-		if normalized.Entries[RefinementKind(kind)] == nil {
-			normalized.Entries[RefinementKind(kind)] = map[string]HarnessEntry{}
-		}
-	}
-	if normalized.Refinements == nil {
-		normalized.Refinements = []HarnessRefinementEvent{}
-	}
-	for index := range normalized.Refinements {
-		if normalized.Refinements[index].Changes == nil {
-			normalized.Refinements[index].Changes = []string{}
-		}
-	}
-	// Rust orders these keys by enum declaration, not by their JSON names.
-	keys := append([]string(nil), REFINEMENT_KINDS...)
-	var extra []string
-	for kind := range normalized.Entries {
-		if !slices.Contains(REFINEMENT_KINDS, string(kind)) {
-			extra = append(extra, string(kind))
-		}
-	}
-	sort.Strings(extra)
-	entries := types.NewOrderedObject()
-	for _, kind := range append(keys, extra...) {
-		rows, err := json.Marshal(normalized.Entries[RefinementKind(kind)])
+	ctx := context.Background()
+	err = d.Tx(ctx, func(tx *sql.Tx) error {
+		before, err := readHarnessDB(ctx, tx, key, scope)
 		if err != nil {
-			return "", err
+			return err
 		}
-		entries.Set(kind, rows)
-	}
-	document := struct {
-		Schema      uint64                   `json:"schema"`
-		Entries     types.OrderedObject      `json:"entries"`
-		Refinements []HarnessRefinementEvent `json:"refinements"`
-	}{normalized.Schema, entries, normalized.Refinements}
-	path := resolvedStateFile(GetHarnessStatePath(dir))
-	if err := writeHarnessStateFile(path, document); err != nil {
-		return "", err
-	}
-	return path, nil
+		return writeHarnessDiff(ctx, tx, key, before, state)
+	})
+	return GetHarnessStatePath(dir), err
 }
 func MergeHarnessStates(global *HarnessState, group, local *HarnessState) HarnessState {
 	out := EmptyHarnessState()

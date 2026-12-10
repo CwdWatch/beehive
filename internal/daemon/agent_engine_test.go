@@ -145,7 +145,7 @@ func TestGoalContinuationWaitsForAllSettledGates(t *testing.T) {
 
 func TestTerminalCompactionJournalIsJSONLAndConsumable(t *testing.T) {
 	path := t.TempDir() + "/terminal.jsonl"
-	j, err := OpenTerminalCompactionJournal(path)
+	j, err := OpenTerminalCompactionJournal(testJournalHome(t), path)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -156,7 +156,7 @@ func TestTerminalCompactionJournalIsJSONLAndConsumable(t *testing.T) {
 	if err := j.Close(); err != nil {
 		t.Fatal(err)
 	}
-	reopened, err := OpenTerminalCompactionJournal(path)
+	reopened, err := OpenTerminalCompactionJournal(testJournalHome(t), path)
 	if err != nil {
 		t.Fatal(err)
 	}

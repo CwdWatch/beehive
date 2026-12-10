@@ -33,7 +33,7 @@ func TestResumeQueueCheckpointsIdleSuspensionBeforeWake(t *testing.T) {
 	if err := w.closeRecoveryJournal(); err != nil {
 		t.Fatal(err)
 	}
-	journal, err := OpenWorkerRecoveryJournal(path)
+	journal, err := OpenWorkerRecoveryJournal(testJournalHome(t), path)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -128,7 +128,7 @@ func TestWorkerSettleCheckpointsDrainedQueue(t *testing.T) {
 	if err := w.closeRecoveryJournal(); err != nil {
 		t.Fatal(err)
 	}
-	journal, err := OpenWorkerRecoveryJournal(path)
+	journal, err := OpenWorkerRecoveryJournal(testJournalHome(t), path)
 	if err != nil {
 		t.Fatal(err)
 	}

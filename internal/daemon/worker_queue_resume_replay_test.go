@@ -39,7 +39,7 @@ func TestFailedAutomaticResumeSurvivesWorkerRestart(t *testing.T) {
 		t.Fatal(err)
 	}
 	first.checkpointQueueRecovery(QueueCheckpoint{Admitted: true, Operation: "queue_suspended"})
-	journal.path = dir // A directory cannot be opened for append.
+	journal.home = sessionPath // A file cannot contain the database.
 	first.resumeQueuedInput()
 	if !first.Core.QueuedInputSuspended {
 		t.Fatal("failed automatic resume cleared suspension")
@@ -49,7 +49,7 @@ func TestFailedAutomaticResumeSurvivesWorkerRestart(t *testing.T) {
 		t.Fatal("failed automatic resume woke pickup")
 	default:
 	}
-	journal.path = path
+	journal.home = dir
 	if err := first.closeRecoveryJournal(); err != nil {
 		t.Fatal(err)
 	}
@@ -88,7 +88,7 @@ func TestFailedAutomaticResumeSurvivesWorkerRestart(t *testing.T) {
 	if err := restarted.closeRecoveryJournal(); err != nil {
 		t.Fatal(err)
 	}
-	reopened, err := OpenWorkerRecoveryJournal(path)
+	reopened, err := OpenWorkerRecoveryJournal(dir, path)
 	if err != nil {
 		t.Fatal(err)
 	}

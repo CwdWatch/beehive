@@ -91,7 +91,7 @@ func TestAbortCompactionAcknowledgesBeforeWorkerReply(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	s.compactionJournal, err = OpenTerminalCompactionJournal(filepath.Join(dir, "terminal-compactions.jsonl"))
+	s.compactionJournal, err = OpenTerminalCompactionJournal(testJournalHome(t), filepath.Join(dir, "terminal-compactions.jsonl"))
 	if err != nil {
 		t.Fatal(err)
 	}

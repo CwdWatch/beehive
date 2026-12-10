@@ -5,14 +5,11 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
 	"os"
 	"path/filepath"
-	"runtime"
 	"sort"
 	"unicode/utf8"
 
-	core "github.com/csmoke66/beehive/internal/core"
 	"github.com/csmoke66/beehive/internal/types"
 )
 
@@ -21,41 +18,6 @@ const OrphanJournalSuffix = ".orphans.jsonl"
 
 func orphanJournalPath(dir, workerID string) string {
 	return filepath.Join(dir, workerID+OrphanJournalSuffix)
-}
-
-// appendRecord writes one JSONL record and syncs it before returning.
-func appendRecord(path string, record any) error { return appendRecords(path, []any{record}) }
-
-// appendRecords batches encoded records into one write and durable sync.
-func appendRecords(path string, records []any) error {
-	if err := os.MkdirAll(filepath.Dir(path), 0700); err != nil {
-		return fmt.Errorf("create journal directory: %w", err)
-	}
-	f, e := os.OpenFile(path, os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0600)
-	if e != nil {
-		return fmt.Errorf("open journal %s: %w", path, e)
-	}
-	defer f.Close()
-	var b bytes.Buffer
-	for _, r := range records {
-		if e = encodeJournalRecord(&b, r); e != nil {
-			return e
-		}
-	}
-	if _, e = f.Write(b.Bytes()); e != nil {
-		return e
-	}
-	return f.Sync()
-}
-
-// encodeJournalRecord retains serde_json's literal U+2028 and U+2029 encoding.
-func encodeJournalRecord(w io.Writer, record any) error {
-	data, err := marshalSessionLine(record)
-	if err != nil {
-		return err
-	}
-	_, err = w.Write(append(data, '\n'))
-	return err
 }
 
 // decodeJournalLines validates complete UTF-8 JSONL; an unterminated malformed trailing fragment is ignored.
@@ -89,61 +51,6 @@ func incompleteJSON(line []byte) bool {
 	return errors.As(err, &syntax) && syntax.Error() == "unexpected end of JSON input"
 }
 
-// rewriteRecords atomically publishes a compacted journal.
-func rewriteRecords(path string, records []any) error {
-	if e := os.MkdirAll(filepath.Dir(path), 0700); e != nil {
-		return e
-	}
-	tmp := path + fmt.Sprintf(".tmp-%d", os.Getpid())
-	f, e := os.OpenFile(tmp, os.O_CREATE|os.O_TRUNC|os.O_WRONLY, 0600)
-	if e != nil {
-		return e
-	}
-	for _, r := range records {
-		if e = encodeJournalRecord(f, r); e != nil {
-			f.Close()
-			os.Remove(tmp)
-			return e
-		}
-	}
-	if e = f.Sync(); e != nil {
-		f.Close()
-		os.Remove(tmp)
-		return e
-	}
-	if e = f.Close(); e != nil {
-		os.Remove(tmp)
-		return e
-	}
-	if e = os.Rename(tmp, path); e != nil {
-		os.Remove(tmp)
-		return e
-	}
-	return nil
-}
-func tailIsTorn(path string) (bool, error) {
-	f, e := os.Open(path)
-	if os.IsNotExist(e) {
-		return false, nil
-	}
-	if e != nil {
-		return false, e
-	}
-	defer f.Close()
-	info, e := f.Stat()
-	if e != nil {
-		return false, e
-	}
-	if info.Size() == 0 {
-		return false, nil
-	}
-	var tail [1]byte
-	if _, e = f.ReadAt(tail[:], info.Size()-1); e != nil {
-		return false, e
-	}
-	return tail[0] != '\n', nil
-}
-
 // WorkerTurnInFlight identifies the admitted batch of an unfinished turn.
 type WorkerTurnInFlight struct {
 	ID       string   `json:"id"`
@@ -162,7 +69,7 @@ type WorkerRecoveryRecord struct {
 	RecordedAt      *string             `json:"recordedAt"`
 }
 
-func parseWorkerRecords(path string) (map[string]WorkerRecoveryRecord, error) {
+func parseLegacyWorkerRecords(path string) (map[string]WorkerRecoveryRecord, error) {
 	data, err := os.ReadFile(path)
 	if os.IsNotExist(err) {
 		return map[string]WorkerRecoveryRecord{}, nil
@@ -215,8 +122,8 @@ func parseWorkerRecords(path string) (map[string]WorkerRecoveryRecord, error) {
 }
 
 // ReadLatestWorkerRecords returns the last durable record for each active session.
-func ReadLatestWorkerRecords(path string) ([]WorkerRecoveryRecord, error) {
-	latest, err := parseWorkerRecords(path)
+func ReadLatestWorkerRecords(home, path string) ([]WorkerRecoveryRecord, error) {
+	latest, err := parseWorkerRecords(home, path)
 	if err != nil {
 		return nil, err
 	}
@@ -233,8 +140,8 @@ func ReadLatestWorkerRecords(path string) ([]WorkerRecoveryRecord, error) {
 }
 
 // ReadInterrupted reports whether the latest durable verdict proves work was in flight.
-func ReadInterrupted(path string) bool {
-	records, err := ReadLatestWorkerRecords(path)
+func ReadInterrupted(home, path string) bool {
+	records, err := ReadLatestWorkerRecords(home, path)
 	if err != nil {
 		return false
 	}
@@ -259,128 +166,44 @@ func latestBusyRecordedAt(records []WorkerRecoveryRecord) *string {
 }
 
 type WorkerRecoveryJournal struct {
+	home           string
 	path           string
 	latest         map[string]WorkerRecoveryRecord
 	queueSnapshots map[string]WorkerQueueSnapshotRecord
-	writeOwner     *JournalWriteOwner
 }
 
-func OpenWorkerRecoveryJournal(path string) (*WorkerRecoveryJournal, error) {
-	if err := os.MkdirAll(filepath.Dir(path), 0700); err != nil {
-		return nil, err
-	}
-	owner, err := openJournalWriteOwner(path)
+func OpenWorkerRecoveryJournal(home, path string) (*WorkerRecoveryJournal, error) {
+	latest, err := parseWorkerRecords(home, path)
 	if err != nil {
 		return nil, err
 	}
-	latest, err := parseWorkerRecords(path)
+	snapshots, err := readQueueSnapshots(home, path)
 	if err != nil {
-		_ = owner.Close()
 		return nil, err
 	}
-	queueSnapshots, err := readQueueSnapshots(path)
-	if err != nil {
-		_ = owner.Close()
-		return nil, err
-	}
-	journal := &WorkerRecoveryJournal{path: path, latest: latest, queueSnapshots: queueSnapshots, writeOwner: owner}
-	if torn, e := tailIsTorn(path); e != nil {
-		_ = journal.Close()
-		return nil, e
-	} else if torn {
-		if err = journal.compact(); err != nil {
-			_ = journal.Close()
-			return nil, err
-		}
-	}
-	runtime.SetFinalizer(journal, func(j *WorkerRecoveryJournal) { _ = j.Close() })
-	return journal, nil
+	return &WorkerRecoveryJournal{home: home, path: path, latest: latest, queueSnapshots: snapshots}, nil
 }
 
-// JournalWriteOwner holds the stable sidecar lock for the lifetime of a writer.
-type JournalWriteOwner struct{ file *os.File }
+func (j *WorkerRecoveryJournal) Close() error { return nil }
 
-func openJournalWriteOwner(path string) (*JournalWriteOwner, error) {
-	lockPath := path + ".writer-lock"
-	if err := os.MkdirAll(filepath.Dir(lockPath), 0700); err != nil {
-		return nil, err
-	}
-	file, err := os.OpenFile(lockPath, os.O_CREATE|os.O_RDWR, 0600)
-	if err != nil {
-		return nil, fmt.Errorf("open journal ownership %s: %w", path, err)
-	}
-	if err = core.TryLockExclusive(file); err != nil {
-		_ = file.Close()
-		return nil, fmt.Errorf("acquire journal ownership %s: %w", path, err)
-	}
-	return &JournalWriteOwner{file: file}, nil
-}
-func (o *JournalWriteOwner) Close() error {
-	if o == nil || o.file == nil {
-		return nil
-	}
-	unlockErr := core.UnlockFile(o.file)
-	closeErr := o.file.Close()
-	o.file = nil
-	if unlockErr != nil {
-		return unlockErr
-	}
-	return closeErr
-}
-func (j *WorkerRecoveryJournal) Close() error {
-	if j == nil {
-		return nil
-	}
-	runtime.SetFinalizer(j, nil)
-	if j.writeOwner == nil {
-		return nil
-	}
-	err := j.writeOwner.Close()
-	j.writeOwner = nil
-	return err
-}
-
-// RecordQueueState persists worker queue suspension without serializing queued inputs.
 func (j *WorkerRecoveryJournal) RecordQueueState(activeSessionID, sessionID string, sessionFile *string, busy bool, operation string, suspended bool) error {
-	if previous, ok := j.latest[activeSessionID]; ok && previous.SessionID == sessionID && previous.Busy == busy && previous.Operation == operation && sameString(previous.SessionFile, sessionFile) && previous.QueueSuspended != nil && *previous.QueueSuspended == suspended {
-		return nil
-	}
-	at := NowISO()
-	previous := j.latest[activeSessionID]
-	if previous.SessionID != sessionID {
-		previous.InFlight = nil
-	}
-	rec := WorkerRecoveryRecord{ActiveSessionID: activeSessionID, SessionID: sessionID, SessionFile: cloneString(sessionFile), Busy: busy, Operation: operation, RecordedAt: &at, InFlight: previous.InFlight, QueueSuspended: &suspended}
-	if err := appendRecord(j.path, rec); err != nil {
-		return err
-	}
-	j.latest[activeSessionID] = rec
-	for _, entry := range j.latest {
-		if entry.Busy {
-			return nil
+	return j.update(activeSessionID, func(previous WorkerRecoveryRecord) WorkerRecoveryRecord {
+		if previous.SessionID != sessionID {
+			previous.InFlight = nil
 		}
-	}
-	return j.compact()
+		at := NowISO()
+		return WorkerRecoveryRecord{ActiveSessionID: activeSessionID, SessionID: sessionID, SessionFile: cloneString(sessionFile), Busy: busy, Operation: operation, RecordedAt: &at, InFlight: previous.InFlight, QueueSuspended: &suspended}
+	})
 }
 
-// RecordTurn tracks the batch selected for an active turn in the lifecycle journal.
 func (j *WorkerRecoveryJournal) RecordTurn(activeSessionID, sessionID string, sessionFile *string, turn *WorkerTurnInFlight, busy bool, operation string) error {
-	at := NowISO()
-	previous := j.latest[activeSessionID]
-	if previous.SessionID != sessionID {
-		previous.QueueSuspended = nil
-	}
-	rec := WorkerRecoveryRecord{ActiveSessionID: activeSessionID, SessionID: sessionID, SessionFile: cloneString(sessionFile), Busy: busy, Operation: operation, RecordedAt: &at, InFlight: turn, QueueSuspended: previous.QueueSuspended}
-	if err := appendRecord(j.path, rec); err != nil {
-		return err
-	}
-	j.latest[activeSessionID] = rec
-	for _, entry := range j.latest {
-		if entry.Busy {
-			return nil
+	return j.update(activeSessionID, func(previous WorkerRecoveryRecord) WorkerRecoveryRecord {
+		if previous.SessionID != sessionID {
+			previous.QueueSuspended = nil
 		}
-	}
-	return j.compact()
+		at := NowISO()
+		return WorkerRecoveryRecord{ActiveSessionID: activeSessionID, SessionID: sessionID, SessionFile: cloneString(sessionFile), Busy: busy, Operation: operation, RecordedAt: &at, InFlight: turn, QueueSuspended: previous.QueueSuspended}
+	})
 }
 
 func (j *WorkerRecoveryJournal) GetLatest() []WorkerRecoveryRecord {
@@ -398,50 +221,13 @@ func (j *WorkerRecoveryJournal) GetLatest() []WorkerRecoveryRecord {
 	return out
 }
 func (j *WorkerRecoveryJournal) Record(activeSessionID, sessionID string, sessionFile *string, busy bool, operation string) error {
-	if prev, ok := j.latest[activeSessionID]; ok && prev.SessionID == sessionID && prev.Busy == busy && prev.Operation == operation && sameString(prev.SessionFile, sessionFile) {
-		return nil
-	}
-	recordedAt := NowISO()
-	previous := j.latest[activeSessionID]
-	if previous.SessionID != sessionID {
-		previous.InFlight, previous.QueueSuspended = nil, nil
-	}
-	record := WorkerRecoveryRecord{ActiveSessionID: activeSessionID, SessionID: sessionID, SessionFile: cloneString(sessionFile), Busy: busy, Operation: operation, RecordedAt: &recordedAt, InFlight: previous.InFlight, QueueSuspended: previous.QueueSuspended}
-	if err := appendRecord(j.path, record); err != nil {
-		return err
-	}
-	j.latest[activeSessionID] = record
-	allIdle := true
-	for _, entry := range j.latest {
-		if entry.Busy {
-			allIdle = false
-			break
+	return j.update(activeSessionID, func(previous WorkerRecoveryRecord) WorkerRecoveryRecord {
+		if previous.SessionID != sessionID {
+			previous.InFlight, previous.QueueSuspended = nil, nil
 		}
-	}
-	if allIdle {
-		return j.compact()
-	}
-	return nil
-}
-func (j *WorkerRecoveryJournal) compact() error {
-	ids := make([]string, 0, len(j.latest))
-	for id := range j.latest {
-		ids = append(ids, id)
-	}
-	sort.Strings(ids)
-	records := make([]any, 0, len(j.latest)+len(j.queueSnapshots))
-	for _, id := range ids {
-		records = append(records, j.latest[id])
-	}
-	ids = ids[:0]
-	for id := range j.queueSnapshots {
-		ids = append(ids, id)
-	}
-	sort.Strings(ids)
-	for _, id := range ids {
-		records = append(records, j.queueSnapshots[id])
-	}
-	return rewriteRecords(j.path, records)
+		at := NowISO()
+		return WorkerRecoveryRecord{ActiveSessionID: activeSessionID, SessionID: sessionID, SessionFile: cloneString(sessionFile), Busy: busy, Operation: operation, RecordedAt: &at, InFlight: previous.InFlight, QueueSuspended: previous.QueueSuspended}
+	})
 }
 
 func cloneString(value *string) *string {
@@ -597,7 +383,7 @@ func parseSnapshotLane(raw json.RawMessage) []WorkerQueueItemRecord {
 	return out
 }
 
-func readQueueSnapshots(path string) (map[string]WorkerQueueSnapshotRecord, error) {
+func readLegacyQueueSnapshots(path string) (map[string]WorkerQueueSnapshotRecord, error) {
 	data, err := os.ReadFile(path)
 	if os.IsNotExist(err) {
 		return map[string]WorkerQueueSnapshotRecord{}, nil
