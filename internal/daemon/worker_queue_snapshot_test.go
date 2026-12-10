@@ -65,6 +65,26 @@ func TestQueueMutationRefusesFailedCheckpoint(t *testing.T) {
 	}
 }
 
+func TestRestoreActionsRefusesFailedCheckpoint(t *testing.T) {
+	dir := t.TempDir()
+	w := NewWorker(WorkerConfig{ActiveSessionID: "active", RecoveryJournalPath: filepath.Join(dir, "recovery")}, nil)
+	setCreatedForTest(w)
+	journal, err := w.recoveryJournalLocked()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer w.closeRecoveryJournal()
+	journal.path = dir
+	w.Core.Steering = []QueuedItem{{Message: "existing"}}
+	response := w.HandleRestoreActions(map[string]any{"snapshot": map[string]any{"formatVersion": 1, "actions": []any{map[string]any{"id": "action", "payload": map[string]any{"text": "restored"}}}}})
+	if response["success"] != false {
+		t.Fatalf("restore accepted: %+v", response)
+	}
+	if len(w.Core.Steering) != 1 || w.Core.Steering[0].Message != "existing" || len(w.Core.FollowUp) != 0 {
+		t.Fatalf("queue changed: %+v, %+v", w.Core.Steering, w.Core.FollowUp)
+	}
+}
+
 func TestPromptRefusesFailedQueueCheckpoint(t *testing.T) {
 	dir := t.TempDir()
 	w := NewWorker(WorkerConfig{ActiveSessionID: "active", RecoveryJournalPath: filepath.Join(dir, "recovery")}, nil)
