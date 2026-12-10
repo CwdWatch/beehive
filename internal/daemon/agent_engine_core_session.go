@@ -143,12 +143,9 @@ func (e *AgentSessionEngine) buildCoreSession(ctx context.Context, model types.M
 func (e *AgentSessionEngine) sessionInboxForDir(dir string) *core.SessionInbox {
 	e.inboxMu.Lock()
 	inbox := e.inbox
-	if dir == "" {
-		if inbox == nil {
-			inbox = core.OpenSessionInbox("")
-		}
-	} else {
-		inbox = core.OpenOrReuseSessionInbox(inbox, dir)
+	if inbox == nil || (dir != "" && dir != e.inboxDir) {
+		inbox = core.NewMemorySessionInbox()
+		e.inboxDir = dir
 	}
 	e.inbox = inbox
 	hook := e.inboxReadHook

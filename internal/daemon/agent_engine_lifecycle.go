@@ -618,7 +618,7 @@ func (e *AgentSessionEngine) ExtraHostHandlers() *core.HostRequestHandlers {
 func (e *AgentSessionEngine) registerExtraHostHandlers(handlers *core.HostRequestHandlers) {
 	core.RegisterKernelNoticeHostHandlers(
 		func(notice core.KernelNotice) { e.DispatchKernelNotice(notice) },
-		func(notice core.BashConsumedNotice) { e.DispatchBashConsumed(notice) },
+		func(notice core.BashConsumedNotice) error { return e.DispatchBashConsumed(notice) },
 		handlers,
 	)
 	if e.config.SupervisorLink == nil || e.link == nil {

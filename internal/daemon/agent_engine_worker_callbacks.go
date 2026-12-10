@@ -170,11 +170,14 @@ func (e *AgentSessionEngine) DispatchKernelNotice(notice core.KernelNotice) {
 		callback(notice)
 	}
 }
-func (e *AgentSessionEngine) DispatchBashConsumed(notice core.BashConsumedNotice) {
+func (e *AgentSessionEngine) DispatchBashConsumed(notice core.BashConsumedNotice) error {
 	if callback := e.WorkerCallbacks().BashConsumed; callback != nil {
-		callback(notice)
+		if err := callback(notice); err != nil {
+			return err
+		}
 	}
 	e.RetryGoalContinuation()
+	return nil
 }
 func (e *AgentSessionEngine) EmitWorkerProgressNote(message string, timestamp uint64) {
 	if callback := e.WorkerCallbacks().ProgressNote; callback != nil {

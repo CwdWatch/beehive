@@ -8,6 +8,98 @@ import (
 	"testing"
 )
 
+func TestLegacyUnreadRestoresPreviouslyDeliveredInboxAfterCompaction(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "mailbox")
+	mailbox, err := OpenMailbox(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	input := Input{ID: "old-message", Kind: "inbox", Message: []byte(`{"text":"unread"}`)}
+	if err := mailbox.Accept(&input); err != nil {
+		t.Fatal(err)
+	}
+	if err := mailbox.Delivered(input.ID); err != nil {
+		t.Fatal(err)
+	}
+	if err := mailbox.Compact(); err != nil {
+		t.Fatal(err)
+	}
+	if err := mailbox.Close(); err != nil {
+		t.Fatal(err)
+	}
+	mailbox, err = OpenMailbox(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer mailbox.Close()
+	if err := mailbox.RestoreLegacyUnread(input); err != nil {
+		t.Fatal(err)
+	}
+	if !mailbox.Notified(input.ID) || len(mailbox.Pending()) != 1 {
+		t.Fatalf("legacy unread message was not restored: %+v", mailbox.Pending())
+	}
+}
+
+func TestMailboxNotifiedInboxRemainsUnreadAcrossCompaction(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "mailbox")
+	mailbox, err := OpenMailbox(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	input := Input{ID: "message", Kind: "inbox", Message: []byte(`{"text":"unread"}`)}
+	if err := mailbox.Accept(&input); err != nil {
+		t.Fatal(err)
+	}
+	if err := mailbox.ConsumeMany([]string{input.ID}); err != nil {
+		t.Fatal(err)
+	}
+	if err := mailbox.Compact(); err != nil {
+		t.Fatal(err)
+	}
+	if err := mailbox.Close(); err != nil {
+		t.Fatal(err)
+	}
+	mailbox, err = OpenMailbox(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer mailbox.Close()
+	if !mailbox.Notified(input.ID) || len(mailbox.Pending()) != 1 {
+		t.Fatalf("lost notified unread inbox input: %+v", mailbox.Pending())
+	}
+	if err := mailbox.Delivered(input.ID); err != nil {
+		t.Fatal(err)
+	}
+	if len(mailbox.Pending()) != 0 {
+		t.Fatal("read inbox input is still pending")
+	}
+}
+
+func TestMailboxLegacyImportMarkerSurvivesCompaction(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "mailbox")
+	mailbox, err := OpenMailbox(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := mailbox.MarkLegacyImported("queue-snapshot"); err != nil {
+		t.Fatal(err)
+	}
+	if err := mailbox.Compact(); err != nil {
+		t.Fatal(err)
+	}
+	if err := mailbox.Close(); err != nil {
+		t.Fatal(err)
+	}
+	mailbox, err = OpenMailbox(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer mailbox.Close()
+	if !mailbox.LegacyImported("queue-snapshot") {
+		t.Fatal("compaction lost the import marker")
+	}
+}
+
 func TestMailboxAcceptReplacingSurvivesReopen(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "mailbox")
 	mailbox, err := OpenMailbox(path)

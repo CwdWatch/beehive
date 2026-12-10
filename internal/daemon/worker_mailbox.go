@@ -1,6 +1,7 @@
 package daemon
 
 import (
+	"crypto/sha256"
 	"encoding/json"
 	"fmt"
 
@@ -26,21 +27,58 @@ func openInputMailbox(store *SessionFile, steering, followUp []QueuedItem) (*cor
 	if err != nil {
 		return fail(err)
 	}
-	delivered := make(map[string]bool)
+	var consumed, read []string
 	for _, row := range full.Entries {
 		var id string
-		if json.Unmarshal(row.Fields["inputId"], &id) == nil && id != "" {
-			delivered[id] = true
+		if json.Unmarshal(row.Fields["inputId"], &id) == nil && id != "" && mailbox.Has(id) {
+			consumed = append(consumed, id)
 		}
 		var ids []string
 		if json.Unmarshal(row.Fields["inputIds"], &ids) == nil {
+			var message struct {
+				Role string `json:"role"`
+			}
+			_ = json.Unmarshal(row.Fields["message"], &message)
 			for _, id := range ids {
-				delivered[id] = true
+				if !mailbox.Has(id) {
+					continue
+				}
+				if message.Role == "toolResult" {
+					read = append(read, id)
+				} else {
+					consumed = append(consumed, id)
+				}
 			}
 		}
 	}
-	if err := mailbox.Recover(func(id string) bool { return delivered[id] }); err != nil {
+	if err := mailbox.ConsumeMany(consumed); err != nil {
 		return fail(err)
+	}
+	if err := mailbox.DeliverMany(read); err != nil {
+		return fail(err)
+	}
+	if !mailbox.LegacyImported("queue-snapshot") {
+		for laneIndex, lane := range [][]QueuedItem{steering, followUp} {
+			for index, item := range lane {
+				data, err := json.Marshal(queueLaneRecords([]QueuedItem{item})[0])
+				if err != nil {
+					return fail(err)
+				}
+				id := item.InputID
+				if id == "" {
+					sum := sha256.Sum256(append([]byte(fmt.Sprintf("%s:%d:%d:", store.Path, laneIndex, index)), data...))
+					id = fmt.Sprintf("legacy-queue:%x", sum)
+				}
+				input := core.Input{ID: id, Kind: "queue", Lane: []Lane{LaneSteering, LaneFollowUp}[laneIndex].String(), Message: data}
+				lane[index].InputID = id
+				if err := mailbox.Accept(&input); err != nil {
+					return fail(err)
+				}
+			}
+		}
+		if err := mailbox.MarkLegacyImported("queue-snapshot"); err != nil {
+			return fail(err)
+		}
 	}
 	pending := make(map[string]core.Input)
 	for _, input := range mailbox.Pending() {
@@ -65,20 +103,13 @@ func openInputMailbox(store *SessionFile, steering, followUp []QueuedItem) (*cor
 		seen[input.ID] = true
 		return nil
 	}
-	for laneIndex, lane := range [][]QueuedItem{steering, followUp} {
+	for _, lane := range [][]QueuedItem{steering, followUp} {
 		for _, item := range lane {
 			if input, ok := pending[item.InputID]; ok {
 				if !seen[item.InputID] {
 					if err := appendInput(input); err != nil {
 						return fail(err)
 					}
-				}
-			} else if item.InputID == "" || !mailbox.Has(item.InputID) {
-				// Legacy rows keep their original lane.
-				if laneIndex == 0 {
-					recoveredSteering = append(recoveredSteering, item)
-				} else {
-					recoveredFollowUp = append(recoveredFollowUp, item)
 				}
 			}
 		}
@@ -97,6 +128,7 @@ func openInputMailbox(store *SessionFile, steering, followUp []QueuedItem) (*cor
 type mailboxInboxNotice struct {
 	Notice      core.InboxNotice `json:"notice"`
 	WithoutWake bool             `json:"withoutWake,omitempty"`
+	ArrivedAtMS uint64           `json:"arrivedAtMs,omitempty"`
 }
 
 // restoreInboxMailbox imports pending agent inputs into the live inbox before creation is published.
@@ -104,60 +136,82 @@ func restoreInboxMailbox(mailbox *core.Mailbox, engine *AgentSessionEngine, stor
 	if mailbox == nil || engine == nil || store.Path == "" {
 		return steering, followUp, nil
 	}
+	dir := core.SessionArtifactDirForLog(store.Path)
+	if dir == nil {
+		return nil, nil, fmt.Errorf("missing inbox directory")
+	}
+	if !mailbox.LegacyImported("inbox-journal") {
+		legacy, err := core.ReadLegacySessionInbox(*dir)
+		if err != nil {
+			return nil, nil, err
+		}
+		full, err := OpenSessionFile(store.Path)
+		if err != nil {
+			return nil, nil, err
+		}
+		read := make(map[string]bool)
+		for _, row := range full.Entries {
+			var message struct {
+				Role string `json:"role"`
+			}
+			if row.Type != "message" || json.Unmarshal(row.Fields["message"], &message) != nil || message.Role != "toolResult" {
+				continue
+			}
+			var ids []string
+			if json.Unmarshal(row.Fields["inputIds"], &ids) == nil {
+				for _, id := range ids {
+					read[id] = true
+				}
+			}
+		}
+		for _, message := range legacy {
+			meta, _ := message.Meta.(map[string]any)
+			id := ""
+			if message.Class == core.InboxClassAgentMessage {
+				id, _ = meta["id"].(string)
+			}
+			if message.Class == core.InboxClassHeartbeat {
+				id, _ = meta["mailboxInputId"].(string)
+			}
+			if id == "" {
+				sum := sha256.Sum256([]byte(store.Path + ":" + message.ID))
+				id = fmt.Sprintf("legacy-inbox:%x", sum)
+			}
+			if read[id] || mailbox.Withdrawn(id) {
+				continue
+			}
+			notice := core.InboxNotice{Class: message.Class, Sender: message.Sender, Text: message.Text, Meta: message.Meta}
+			data, err := json.Marshal(mailboxInboxNotice{Notice: notice, WithoutWake: true, ArrivedAtMS: message.ArrivedAtMS})
+			if err != nil {
+				return nil, nil, err
+			}
+			input := core.Input{ID: id, Kind: "inbox", Lane: LaneSteering.String(), Message: data}
+			if err := mailbox.RestoreLegacyUnread(input); err != nil {
+				return nil, nil, err
+			}
+		}
+		if err := mailbox.MarkLegacyImported("inbox-journal"); err != nil {
+			return nil, nil, err
+		}
+	}
 	var inputs []core.Input
 	for _, input := range mailbox.Pending() {
 		if input.Kind == "inbox" {
 			inputs = append(inputs, input)
 		}
 	}
-	dir := core.SessionArtifactDirForLog(store.Path)
-	if dir == nil {
-		return nil, nil, fmt.Errorf("missing inbox directory")
-	}
-	inbox := engine.sessionInboxForDir(*dir)
-	readIDs := make(map[string]bool)
-	full, err := OpenSessionFile(store.Path)
-	if err != nil {
-		return nil, nil, err
-	}
-	for _, row := range full.Entries {
-		if row.Type != "message" {
-			continue
-		}
-		var message struct {
-			Role string `json:"role"`
-		}
-		if json.Unmarshal(row.Fields["message"], &message) != nil || message.Role != "toolResult" {
-			continue
-		}
-		var ids []string
-		if json.Unmarshal(row.Fields["inputIds"], &ids) == nil {
-			for _, id := range ids {
-				readIDs[id] = true
-			}
-		}
-	}
-	for _, message := range inbox.WaitingMessages() {
-		meta, _ := message.Meta.(map[string]any)
-		id, _ := meta["id"].(string)
-		if message.Class == core.InboxClassHeartbeat {
-			id, _ = meta["mailboxInputId"].(string)
-		}
-		if mailbox.Withdrawn(id) {
-			readIDs[id] = true
-		}
-	}
-	if err := inbox.DiscardMailboxInputIDs(readIDs); err != nil {
-		return nil, nil, err
-	}
 	if len(inputs) == 0 {
 		return steering, followUp, nil
 	}
+	inbox := engine.sessionInboxForDir(*dir)
 	waiting := make(map[string]bool)
 	for _, message := range inbox.WaitingMessages() {
 		meta, _ := message.Meta.(map[string]any)
-		id, _ := meta["id"].(string)
-		if message.Class == core.InboxClassHeartbeat {
+		id := message.MailboxID
+		if id == "" {
+			id, _ = meta["id"].(string)
+		}
+		if id == "" && message.Class == core.InboxClassHeartbeat {
 			id, _ = meta["mailboxInputId"].(string)
 		}
 		if id != "" {
@@ -175,19 +229,21 @@ func restoreInboxMailbox(mailbox *core.Mailbox, engine *AgentSessionEngine, stor
 	needWake := false
 	wakeLane := LaneSteering
 	for _, input := range inputs {
-		if queued[input.ID] {
-			continue
-		}
 		var saved mailboxInboxNotice
 		if err := json.Unmarshal(input.Message, &saved); err != nil {
 			return nil, nil, fmt.Errorf("decode inbox input %s: %w", input.ID, err)
 		}
 		if !waiting[input.ID] {
-			if _, err := inbox.PushDurable(saved.Notice, core.NowMillis()); err != nil {
+			saved.Notice.MailboxID = input.ID
+			at := saved.ArrivedAtMS
+			if at == 0 {
+				at = core.NowMillis()
+			}
+			if _, err := inbox.PushDurable(saved.Notice, at); err != nil {
 				return nil, nil, fmt.Errorf("restore inbox input %s: %w", input.ID, err)
 			}
 		}
-		if !saved.WithoutWake && saved.Notice.Priority() != core.InboxPriorityLow {
+		if !queued[input.ID] && !mailbox.Notified(input.ID) && !saved.WithoutWake && saved.Notice.Priority() != core.InboxPriorityLow {
 			needWake = true
 			if input.Lane == LaneFollowUp.String() {
 				wakeLane = LaneFollowUp
@@ -217,7 +273,7 @@ func restoreInboxMailbox(mailbox *core.Mailbox, engine *AgentSessionEngine, stor
 
 // acceptInboxInputLocked requires recoveryMu and the core lock.
 func (w *Worker) acceptInboxInputLocked(notice *core.InboxNotice, lane Lane, withoutWake bool) (string, bool, error) {
-	if w.mailbox == nil || (notice.Class != core.InboxClassAgentMessage && notice.Class != core.InboxClassHeartbeat) {
+	if w.mailbox == nil {
 		return "", false, nil
 	}
 	meta, _ := notice.Meta.(map[string]any)
@@ -230,15 +286,18 @@ func (w *Worker) acceptInboxInputLocked(notice *core.InboxNotice, lane Lane, wit
 	} else {
 		id, _ = meta["mailboxInputId"].(string)
 		if id == "" {
-			id = "heartbeat:" + uuid.NewString()
+			id = "inbox:" + uuid.NewString()
 		}
-		copyMeta := make(map[string]any, len(meta)+1)
-		for key, value := range meta {
-			copyMeta[key] = value
+		if notice.Class == core.InboxClassHeartbeat {
+			copyMeta := make(map[string]any, len(meta)+1)
+			for key, value := range meta {
+				copyMeta[key] = value
+			}
+			copyMeta["mailboxInputId"] = id
+			notice.Meta = copyMeta
 		}
-		copyMeta["mailboxInputId"] = id
-		notice.Meta = copyMeta
 	}
+	notice.MailboxID = id
 	if w.mailbox.Has(id) {
 		return id, true, nil
 	}

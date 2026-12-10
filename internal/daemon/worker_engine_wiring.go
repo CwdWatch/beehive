@@ -25,7 +25,7 @@ type EngineCallbacks struct {
 	SummaryDelta         func(string)
 	RefinementCompletion func(RefinementPending)
 	KernelNotice         func(core.KernelNotice)
-	BashConsumed         func(core.BashConsumedNotice)
+	BashConsumed         func(core.BashConsumedNotice) error
 	ProgressNote         func(string, uint64)
 	PersistQuotaEntry    func(string, string, json.RawMessage) error
 	PersistModelUsage    func(string, core.ModelUsage) error
@@ -47,7 +47,7 @@ type EngineWiring struct {
 	InboxEnabled         func() bool
 	AdmitInboxNotice     func(core.KernelNotice) bool
 	AdmitKernelNotice    func(core.KernelNotice)
-	WithdrawBashNotice   func(core.BashConsumedNotice)
+	WithdrawBashNotice   func(core.BashConsumedNotice) error
 	ProgressNote         func(string, uint64)
 	PersistQuotaEntry    func(string, string, json.RawMessage) error
 	PersistModelUsage    func(string, core.ModelUsage) error
@@ -87,10 +87,11 @@ func WireAgentEngine(engine workerCallbackRegistrar, wiring EngineWiring) {
 			}
 		}
 	}
-	callbacks.BashConsumed = func(notice core.BashConsumedNotice) {
+	callbacks.BashConsumed = func(notice core.BashConsumedNotice) error {
 		if wiring.WithdrawBashNotice != nil {
-			wiring.WithdrawBashNotice(notice)
+			return wiring.WithdrawBashNotice(notice)
 		}
+		return nil
 	}
 	engine.SetWorkerCallbacks(callbacks)
 }
@@ -339,10 +340,11 @@ func (w *Worker) workerEngineWiring(engine *AgentSessionEngine) EngineWiring {
 				worker.AdmitKernelNotice(notice, live.SessionIsClosed)
 			}
 		},
-		WithdrawBashNotice: func(notice core.BashConsumedNotice) {
+		WithdrawBashNotice: func(notice core.BashConsumedNotice) error {
 			if live, worker := engineRef.Value(), workerRef.Value(); live != nil && worker != nil {
-				worker.WithdrawBashCompletion(live.Inbox(), live, notice)
+				return worker.WithdrawBashCompletion(live.Inbox(), live, notice)
 			}
+			return nil
 		},
 		ProgressNote: func(message string, timestamp uint64) {
 			if worker := workerRef.Value(); worker != nil {

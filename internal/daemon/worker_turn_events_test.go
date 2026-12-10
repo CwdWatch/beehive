@@ -127,7 +127,7 @@ func TestInboxReadIDsSettleOnlyWhenToolResultPersists(t *testing.T) {
 	w.inboxReadIDs = map[string]struct{}{input.ID: {}}
 	sink := newWorkerTurnEventSink(w, nil, LaneSteering)
 	defer sink.coalescer.Close()
-	if !sink.Emit(EngineEvent{Type: "tool_result_message", Payload: json.RawMessage(`{"message":{"role":"toolResult","content":[{"type":"text","text":"agent-read-id"}]}}`)}) {
+	if !sink.Emit(EngineEvent{Type: "tool_result_message", Payload: json.RawMessage(`{"message":{"role":"toolResult","toolName":"python_repl","content":[{"type":"text","text":"read complete"}]}}`)}) {
 		t.Fatal("tool result rejected")
 	}
 	if pending := mailbox.Pending(); len(pending) != 0 {

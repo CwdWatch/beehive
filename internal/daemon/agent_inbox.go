@@ -37,7 +37,11 @@ func (e *AgentSessionEngine) Inbox() *core.SessionInbox {
 func (e *AgentSessionEngine) SetInboxReadHook(hook InboxReadHook) {
 	e.inboxMu.Lock()
 	e.inboxReadHook = hook
+	inbox := e.inbox
 	e.inboxMu.Unlock()
+	if inbox != nil {
+		inbox.SetReadHook(hook)
+	}
 }
 
 func (e *AgentSessionEngine) InboxReadHook() InboxReadHook {

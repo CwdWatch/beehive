@@ -240,8 +240,11 @@ func undeliveredInboxMessages(mailbox *core.Mailbox, messages []core.InboxMessag
 	filtered := make([]core.InboxMessage, 0, len(messages))
 	for _, message := range messages {
 		meta, _ := message.Meta.(map[string]any)
-		id, _ := meta["id"].(string)
-		if message.Class == core.InboxClassAgentMessage && id != "" && mailbox.Has(id) && !pending[id] {
+		id := message.MailboxID
+		if id == "" && message.Class == core.InboxClassAgentMessage {
+			id, _ = meta["id"].(string)
+		}
+		if id != "" && mailbox.Has(id) && (!pending[id] || mailbox.Notified(id)) {
 			continue
 		}
 		filtered = append(filtered, message)
@@ -255,11 +258,11 @@ func inboxMailboxIDs(mailbox *core.Mailbox, messages []core.InboxMessage) []stri
 	}
 	var ids []string
 	for _, message := range messages {
-		if message.Class != core.InboxClassAgentMessage {
-			continue
-		}
 		meta, _ := message.Meta.(map[string]any)
-		id, _ := meta["id"].(string)
+		id := message.MailboxID
+		if id == "" && message.Class == core.InboxClassAgentMessage {
+			id, _ = meta["id"].(string)
+		}
 		if id != "" && mailbox.Has(id) {
 			ids = append(ids, id)
 		}
@@ -268,21 +271,7 @@ func inboxMailboxIDs(mailbox *core.Mailbox, messages []core.InboxMessage) []stri
 }
 
 func inboxReadMailboxIDs(mailbox *core.Mailbox, messages []core.InboxMessage) []string {
-	ids := inboxMailboxIDs(mailbox, messages)
-	if mailbox == nil {
-		return ids
-	}
-	for _, message := range messages {
-		if message.Class != core.InboxClassHeartbeat {
-			continue
-		}
-		meta, _ := message.Meta.(map[string]any)
-		id, _ := meta["mailboxInputId"].(string)
-		if id != "" && mailbox.Has(id) {
-			ids = append(ids, id)
-		}
-	}
-	return ids
+	return inboxMailboxIDs(mailbox, messages)
 }
 
 // flushHighInbox checkpoints and delivers only high-priority unread bodies.
@@ -378,7 +367,7 @@ func (w *Worker) admitInboxNotice(engine *AgentSessionEngine, inbox *core.Sessio
 		return w.Core.Busy, nil
 	}
 	var message core.InboxMessage
-	if agentMessage || notice.Class == core.InboxClassHeartbeat {
+	if inputID != "" || agentMessage || notice.Class == core.InboxClassHeartbeat {
 		var err error
 		message, err = inbox.PushDurable(notice, uint64(time.Now().UnixMilli()))
 		if err != nil {
@@ -502,7 +491,7 @@ func (w *Worker) AdmitClosedSessionInboxNotice(inbox *core.SessionInbox, engine 
 	if duplicate {
 		return queued, nil
 	}
-	if notice.Class == core.InboxClassAgentMessage {
+	if inputID != "" || notice.Class == core.InboxClassAgentMessage {
 		if _, err := inbox.PushDurable(notice, uint64(time.Now().UnixMilli())); err != nil {
 			if inputID != "" {
 				if discardErr := w.mailbox.Discard(inputID); discardErr != nil {
@@ -524,9 +513,9 @@ func (w *Worker) AdmitInboxNoticeWithoutWake(inbox *core.SessionInbox, engine *A
 
 // WithdrawBashCompletion retracts only the matching queued completion and its
 // durable inbox record; pid alone is insufficient because processes are reused.
-func (w *Worker) WithdrawBashCompletion(inbox *core.SessionInbox, engine *AgentSessionEngine, notice core.BashConsumedNotice) {
+func (w *Worker) WithdrawBashCompletion(inbox *core.SessionInbox, engine *AgentSessionEngine, notice core.BashConsumedNotice) error {
 	if w == nil || w.Core == nil {
-		return
+		return nil
 	}
 	w.recoveryMu.Lock()
 	defer w.recoveryMu.Unlock()
@@ -540,8 +529,26 @@ func (w *Worker) WithdrawBashCompletion(inbox *core.SessionInbox, engine *AgentS
 		if engine.inbox != inbox {
 			engine.inboxMu.Unlock()
 			w.unlockCore()
-			return
+			return nil
 		}
+	}
+	rowsChanged := false
+	if inbox != nil && engine != nil {
+		message, err := inbox.WithdrawBashCompletion(notice.PID, notice.Command, func(message core.InboxMessage) error {
+			if w.mailbox != nil && message.MailboxID != "" {
+				return w.mailbox.Withdraw(message.MailboxID)
+			}
+			return nil
+		})
+		if err != nil {
+			engine.inboxMu.Unlock()
+			w.unlockCore()
+			return err
+		}
+		if message != nil {
+			rowsChanged = refreshAgentInboxRowsLocked(engine, inbox, w.Core)
+		}
+		engine.inboxMu.Unlock()
 	}
 	removed := false
 	remove := func(items []QueuedItem) []QueuedItem {
@@ -565,19 +572,13 @@ func (w *Worker) WithdrawBashCompletion(inbox *core.SessionInbox, engine *AgentS
 	}
 	w.Core.setQueue(LaneSteering, remove(w.Core.steeringItems()))
 	w.Core.setQueue(LaneFollowUp, remove(w.Core.followUpItems()))
-	rowsChanged := false
-	if inbox != nil && engine != nil {
-		if inbox.WithdrawBashCompletion(notice.PID, notice.Command) != nil {
-			rowsChanged = refreshAgentInboxRowsLocked(engine, inbox, w.Core)
-		}
-		engine.inboxMu.Unlock()
-	}
 	w.clearWithdrawnProgressNoteLocked()
 	if (removed || rowsChanged) && journal != nil {
 		busy := w.Core.Busy || len(w.Core.steeringItems()) != 0 || len(w.Core.followUpItems()) != 0
 		_ = w.recordInboxQueue(journal, "queue_purged", busy, w.Core.steeringItems(), w.Core.followUpItems())
 	}
 	w.unlockCore()
+	return nil
 }
 
 func refreshAgentInboxRows(engine *AgentSessionEngine, inbox *core.SessionInbox, state *SessionCore) bool {

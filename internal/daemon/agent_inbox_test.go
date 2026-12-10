@@ -236,6 +236,51 @@ func TestAgentInboxIdentityAndPushRetirement(t *testing.T) {
 	}
 }
 
+func TestConsumedBashCompletionRefusesFailedMailbox(t *testing.T) {
+	engine := &AgentSessionEngine{}
+	inbox := core.NewMemorySessionInbox()
+	engine.SetInbox(inbox)
+	worker := NewWorker(WorkerConfig{}, engine)
+	mailbox, err := core.OpenMailbox(filepath.Join(t.TempDir(), "mailbox"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	worker.mailbox = mailbox
+	if _, err := worker.AdmitInboxNotice(inbox, engine, core.InboxNotice{Class: core.InboxClassBashDone, Text: "done", Meta: map[string]any{"pid": uint32(42), "command": "fixture"}}, LaneSteering, nil); err != nil {
+		t.Fatal(err)
+	}
+	if err := mailbox.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if err := worker.WithdrawBashCompletion(inbox, engine, core.BashConsumedNotice{PID: 42, Command: "fixture"}); err == nil {
+		t.Fatal("mailbox failure was swallowed")
+	}
+	if count, _, _ := inbox.Count(); count != 1 {
+		t.Fatal("notice removed despite failed withdrawal")
+	}
+}
+
+func TestConsumedBashCompletionWithdrawsMailboxInput(t *testing.T) {
+	engine := &AgentSessionEngine{}
+	inbox := core.NewMemorySessionInbox()
+	engine.SetInbox(inbox)
+	worker := NewWorker(WorkerConfig{}, engine)
+	mailbox, err := core.OpenMailbox(filepath.Join(t.TempDir(), "mailbox"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer mailbox.Close()
+	worker.mailbox = mailbox
+	if _, err := worker.AdmitInboxNotice(inbox, engine, core.InboxNotice{Class: core.InboxClassBashDone, Text: "done", Meta: map[string]any{"pid": uint32(42), "command": "fixture"}}, LaneSteering, nil); err != nil {
+		t.Fatal(err)
+	}
+	id := inbox.WaitingMessages()[0].MailboxID
+	worker.WithdrawBashCompletion(inbox, engine, core.BashConsumedNotice{PID: 42, Command: "fixture"})
+	if !mailbox.Withdrawn(id) {
+		t.Fatal("consumed bash notice was not withdrawn from mailbox")
+	}
+}
+
 func TestRetiredInboxCannotWithdrawReplacementBashCompletion(t *testing.T) {
 	engine := &AgentSessionEngine{}
 	retired, replacement := core.NewMemorySessionInbox(), core.NewMemorySessionInbox()

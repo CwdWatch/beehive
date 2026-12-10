@@ -202,8 +202,9 @@ func (s *WorkerTurnEventSink) Emit(event EngineEvent) bool {
 		}
 	}
 	if event.Type == "tool_result_message" {
+		toolName := rawStringValue(rawObject(payload["message"])["toolName"])
 		for id := range w.inboxReadIDs {
-			if bytes.Contains(event.Payload, []byte(id)) {
+			if toolName == "python_repl" || bytes.Contains(event.Payload, []byte(id)) {
 				inputIDs = append(inputIDs, id)
 			}
 		}
@@ -314,10 +315,10 @@ func (s *WorkerTurnEventSink) Emit(event EngineEvent) bool {
 		w.recoveryMu.Lock()
 		var err error
 		if w.mailbox != nil {
-			if len(inputIDs) == 1 {
-				err = w.mailbox.Delivered(inputIDs[0])
-			} else {
+			if event.Type == "tool_result_message" {
 				err = w.mailbox.DeliverMany(inputIDs)
+			} else {
+				err = w.mailbox.ConsumeMany(inputIDs)
 			}
 		}
 		w.recoveryMu.Unlock()

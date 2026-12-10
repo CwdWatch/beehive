@@ -46,6 +46,8 @@ type Mailbox struct {
 	order    []string
 	pending  map[string]Input
 	seen     map[string]string
+	imports  map[string]bool
+	notified map[string]bool
 	failed   error
 	write    func(*os.File, []byte) (int, error)
 	syncFile func(*os.File) error
@@ -71,7 +73,7 @@ func OpenMailbox(path string) (*Mailbox, error) {
 	if err != nil {
 		return nil, err
 	}
-	m := &Mailbox{path: path, file: f, pending: map[string]Input{}, seen: map[string]string{}, write: (*os.File).Write, syncFile: (*os.File).Sync, rename: os.Rename, syncDir: syncMailboxDir}
+	m := &Mailbox{path: path, file: f, pending: map[string]Input{}, seen: map[string]string{}, imports: map[string]bool{}, notified: map[string]bool{}, write: (*os.File).Write, syncFile: (*os.File).Sync, rename: os.Rename, syncDir: syncMailboxDir}
 	// Sync even for an existing file: a previous create may have failed its directory sync.
 	if err = m.syncDir(filepath.Dir(path)); err != nil {
 		f.Close()
@@ -155,6 +157,7 @@ func (m *Mailbox) apply(r mailboxRecord) error {
 		}
 		delete(m.pending, r.ID)
 		delete(m.seen, r.ID)
+		delete(m.notified, r.ID)
 		for i, id := range m.order {
 			if id == r.ID {
 				m.order = append(m.order[:i], m.order[i+1:]...)
@@ -178,12 +181,46 @@ func (m *Mailbox) apply(r mailboxRecord) error {
 			return errors.New("invalid updated id")
 		}
 		m.pending[r.Input.ID] = *r.Input
+	case "restored_unread":
+		if r.Input == nil || r.Input.ID == "" || m.seen[r.Input.ID] != "delivered" || r.Input.Kind != "inbox" {
+			return errors.New("invalid restored unread input")
+		}
+		m.seen[r.Input.ID] = "accepted"
+		m.pending[r.Input.ID] = *r.Input
+		m.notified[r.Input.ID] = true
+		found := false
+		for _, id := range m.order {
+			if id == r.Input.ID {
+				found = true
+				break
+			}
+		}
+		if !found {
+			m.order = append(m.order, r.Input.ID)
+		}
+	case "consumed":
+		for _, id := range r.IDs {
+			if m.seen[id] == "" {
+				return errors.New("unknown consumed id")
+			}
+		}
+		for _, id := range r.IDs {
+			if input, ok := m.pending[id]; ok {
+				if input.Kind == "inbox" {
+					m.notified[id] = true
+				} else {
+					m.seen[id] = "delivered"
+					delete(m.pending, id)
+				}
+			}
+		}
 	case "withdrawn", "delivered":
 		if m.seen[r.ID] == "" {
 			return errors.New("unknown settled id")
 		}
 		m.seen[r.ID] = r.Action
 		delete(m.pending, r.ID)
+		delete(m.notified, r.ID)
 	case "withdrawn_many", "delivered_many":
 		for _, id := range r.IDs {
 			if m.seen[id] == "" {
@@ -197,7 +234,13 @@ func (m *Mailbox) apply(r mailboxRecord) error {
 		for _, id := range r.IDs {
 			m.seen[id] = state
 			delete(m.pending, id)
+			delete(m.notified, id)
 		}
+	case "imported":
+		if r.ID == "" || m.imports[r.ID] {
+			return errors.New("invalid import marker")
+		}
+		m.imports[r.ID] = true
 	case "settled":
 		if r.ID == "" || m.seen[r.ID] != "" || (r.State != "delivered" && r.State != "withdrawn") {
 			return errors.New("invalid settled id")
@@ -266,6 +309,21 @@ func (m *Mailbox) Accept(item *Input) error {
 	copyItem.Message = append(json.RawMessage(nil), item.Message...)
 	copyItem.Images = append(json.RawMessage(nil), item.Images...)
 	return m.append(mailboxRecord{Action: "accepted", Input: &copyItem})
+}
+
+// RestoreLegacyUnread recovers a legacy unread inbox body after its old wake was delivered.
+func (m *Mailbox) RestoreLegacyUnread(input Input) error {
+	if input.ID == "" || input.Kind != "inbox" {
+		return errors.New("invalid legacy inbox input")
+	}
+	if m.seen[input.ID] == "" {
+		return m.Accept(&input)
+	}
+	if m.seen[input.ID] != "delivered" {
+		return nil
+	}
+	input.Message = append(json.RawMessage(nil), input.Message...)
+	return m.append(mailboxRecord{Action: "restored_unread", Input: &input})
 }
 
 // AcceptReplacing admits an input and withdraws the given pending IDs in one durable record.
@@ -346,6 +404,28 @@ func (m *Mailbox) WithdrawMany(ids []string) error {
 	return m.append(mailboxRecord{Action: "withdrawn_many", IDs: pending})
 }
 
+// ConsumeMany marks queue inputs delivered and inbox arrivals notified while retaining unread bodies.
+func (m *Mailbox) ConsumeMany(ids []string) error {
+	var changed []string
+	seen := make(map[string]bool, len(ids))
+	for _, id := range ids {
+		if m.seen[id] == "" {
+			return fmt.Errorf("unknown input id %q", id)
+		}
+		if input, ok := m.pending[id]; ok && !seen[id] && (input.Kind != "inbox" || !m.notified[id]) {
+			changed = append(changed, id)
+			seen[id] = true
+		}
+	}
+	if len(changed) == 0 {
+		return nil
+	}
+	return m.append(mailboxRecord{Action: "consumed", IDs: changed})
+}
+
+// Notified reports that an unread inbox input has already reached the transcript.
+func (m *Mailbox) Notified(id string) bool { return m.notified[id] }
+
 // DeliverMany durably marks a group of pending inputs as delivered.
 func (m *Mailbox) DeliverMany(ids []string) error {
 	pending := make([]string, 0, len(ids))
@@ -373,6 +453,20 @@ func (m *Mailbox) settle(id, action string) error {
 		return nil
 	}
 	return m.append(mailboxRecord{Action: action, ID: id})
+}
+
+// LegacyImported reports whether a legacy source has been completely imported.
+func (m *Mailbox) LegacyImported(source string) bool { return m.imports[source] }
+
+// MarkLegacyImported durably completes an idempotent legacy source import.
+func (m *Mailbox) MarkLegacyImported(source string) error {
+	if source == "" {
+		return errors.New("empty legacy source")
+	}
+	if m.imports[source] {
+		return nil
+	}
+	return m.append(mailboxRecord{Action: "imported", ID: source})
 }
 
 // Has reports whether an input ID has been accepted, including settled IDs.
@@ -420,6 +514,40 @@ func (m *Mailbox) Compact() error {
 	defer os.Remove(name)
 	for _, item := range m.Pending() {
 		b, e := encodeMailboxRecord(mailboxRecord{Action: "accepted", Input: &item})
+		if e != nil {
+			f.Close()
+			return e
+		}
+		n, e := m.write(f, b)
+		if e == nil && n != len(b) {
+			e = io.ErrShortWrite
+		}
+		if e != nil {
+			f.Close()
+			return e
+		}
+	}
+	if len(m.notified) > 0 {
+		ids := make([]string, 0, len(m.notified))
+		for id := range m.notified {
+			ids = append(ids, id)
+		}
+		b, e := encodeMailboxRecord(mailboxRecord{Action: "consumed", IDs: ids})
+		if e != nil {
+			f.Close()
+			return e
+		}
+		n, e := m.write(f, b)
+		if e == nil && n != len(b) {
+			e = io.ErrShortWrite
+		}
+		if e != nil {
+			f.Close()
+			return e
+		}
+	}
+	for source := range m.imports {
+		b, e := encodeMailboxRecord(mailboxRecord{Action: "imported", ID: source})
 		if e != nil {
 			f.Close()
 			return e

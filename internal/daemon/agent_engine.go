@@ -36,6 +36,7 @@ type AgentSessionEngine struct {
 	goalDriver              atomic.Pointer[core.GoalDriver]
 	inboxMu                 sync.Mutex
 	inbox                   *core.SessionInbox
+	inboxDir                string
 	inboxArrivals           []core.InboxMessage
 	inboxReadHook           InboxReadHook
 	buildMu                 sync.Mutex

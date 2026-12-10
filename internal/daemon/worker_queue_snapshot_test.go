@@ -3,6 +3,7 @@ package daemon
 import (
 	"encoding/json"
 	"fmt"
+	"os"
 	"path/filepath"
 	"reflect"
 	"runtime"
@@ -12,6 +13,88 @@ import (
 
 	"github.com/csmoke66/beehive/internal/core"
 )
+
+func TestInboxWakeRecoveryKeepsUnreadBody(t *testing.T) {
+	store := NewSessionFile(t.TempDir(), nil, 0)
+	store.Path = filepath.Join(t.TempDir(), "session.jsonl")
+	if err := store.Rewrite(); err != nil {
+		t.Fatal(err)
+	}
+	mailbox, err := core.OpenMailbox(store.Path + ".mailbox")
+	if err != nil {
+		t.Fatal(err)
+	}
+	input := core.Input{ID: "message-id", Kind: "inbox", Message: json.RawMessage(`{}`)}
+	if err := mailbox.Accept(&input); err != nil {
+		t.Fatal(err)
+	}
+	if err := mailbox.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := store.PersistEntry("message", map[string]json.RawMessage{"message": json.RawMessage(`{"role":"custom","customType":"inbox_notice"}`), "inputIds": json.RawMessage(`["message-id"]`)}, NowISO()); err != nil {
+		t.Fatal(err)
+	}
+	mailbox, _, _, err = openInputMailbox(store, nil, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer mailbox.Close()
+	if len(mailbox.Pending()) != 1 {
+		t.Fatal("notified but unread inbox payload was discarded")
+	}
+}
+
+func TestLegacyQueueSnapshotImportsOnce(t *testing.T) {
+	store := NewSessionFile(t.TempDir(), nil, 0)
+	store.Path = filepath.Join(t.TempDir(), "session.jsonl")
+	if err := store.Rewrite(); err != nil {
+		t.Fatal(err)
+	}
+	legacy := []QueuedItem{{Message: "old queued input"}}
+	mailbox, steering, _, err := openInputMailbox(store, legacy, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(steering) != 1 || steering[0].InputID == "" || len(mailbox.Pending()) != 1 {
+		t.Fatalf("legacy input was not imported: queue=%+v pending=%+v", steering, mailbox.Pending())
+	}
+	id := steering[0].InputID
+	if err := mailbox.Close(); err != nil {
+		t.Fatal(err)
+	}
+	data, err := os.ReadFile(store.Path + ".mailbox")
+	if err != nil {
+		t.Fatal(err)
+	}
+	end := len(data) - 1
+	start := strings.LastIndexByte(string(data[:end]), '\n') + 1
+	if err := os.Truncate(store.Path+".mailbox", int64(start)); err != nil {
+		t.Fatal(err)
+	}
+	legacy = []QueuedItem{{Message: "old queued input"}}
+	mailbox, steering, _, err = openInputMailbox(store, legacy, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(steering) != 1 || steering[0].InputID != id || len(mailbox.Pending()) != 1 {
+		t.Fatalf("partial import was not idempotent: %+v", steering)
+	}
+	if err := mailbox.Delivered(id); err != nil {
+		t.Fatal(err)
+	}
+	if err := mailbox.Close(); err != nil {
+		t.Fatal(err)
+	}
+	legacy = []QueuedItem{{Message: "old queued input"}}
+	mailbox, steering, _, err = openInputMailbox(store, legacy, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer mailbox.Close()
+	if len(steering) != 0 || len(mailbox.Pending()) != 0 {
+		t.Fatalf("legacy input replayed after delivery: queue=%+v pending=%+v", steering, mailbox.Pending())
+	}
+}
 
 func TestQueueAdmissionsRefuseFailedCheckpoint(t *testing.T) {
 	for _, agent := range []bool{false, true} {

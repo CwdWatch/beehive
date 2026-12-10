@@ -106,7 +106,7 @@ func TestWireAgentEngineFallsBackWhenInboxAdmissionRejects(t *testing.T) {
 	engine := &WiredAgentEngine{}
 	kernel := 0
 	bash := 0
-	WireAgentEngine(engine, EngineWiring{InboxEnabled: func() bool { return true }, AdmitInboxNotice: func(core.KernelNotice) bool { return false }, AdmitKernelNotice: func(core.KernelNotice) { kernel++ }, WithdrawBashNotice: func(core.BashConsumedNotice) { bash++ }})
+	WireAgentEngine(engine, EngineWiring{InboxEnabled: func() bool { return true }, AdmitInboxNotice: func(core.KernelNotice) bool { return false }, AdmitKernelNotice: func(core.KernelNotice) { kernel++ }, WithdrawBashNotice: func(core.BashConsumedNotice) error { bash++; return nil }})
 	callbacks := engine.WorkerCallbacks()
 	callbacks.KernelNotice(core.KernelNotice{})
 	callbacks.BashConsumed(core.BashConsumedNotice{})
@@ -173,7 +173,7 @@ func TestWireAgentEngineInstallsCallbacksOnAgentSessionEngine(t *testing.T) {
 		GoalAdmissionProbe: func() bool { calls++; return true }, GoalAdmission: func(any) error { calls++; return nil }, GoalQueuePurge: func() error { calls++; return nil },
 		LateAgentMessage: func(string, string) { calls++ }, RegisteredJobsProbe: func() bool { calls++; return true },
 		SummaryDelta: func(string) { calls++ }, RefinementCompletion: func(RefinementPending) { calls++ },
-		AdmitKernelNotice: func(core.KernelNotice) { calls++ }, WithdrawBashNotice: func(core.BashConsumedNotice) { calls++ }, ProgressNote: func(string, uint64) { calls++ },
+		AdmitKernelNotice: func(core.KernelNotice) { calls++ }, WithdrawBashNotice: func(core.BashConsumedNotice) error { calls++; return nil }, ProgressNote: func(string, uint64) { calls++ },
 	})
 	engine.AdmitAutonomous("")
 	engine.PurgeAutonomousQueue()

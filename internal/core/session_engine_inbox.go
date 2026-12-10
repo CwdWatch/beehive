@@ -30,6 +30,8 @@ const (
 )
 
 type InboxMessage struct {
+	// MailboxID identifies the durable input without exposing it in inbox.read output.
+	MailboxID    string  `json:"-"`
 	ID           string  `json:"id"`
 	Class        string  `json:"class"`
 	ArrivedAtMS  uint64  `json:"arrivedAtMs"`
@@ -40,6 +42,8 @@ type InboxMessage struct {
 	metaSnapshot []byte
 }
 type InboxNotice struct {
+	// MailboxID links a notice to its durable input.
+	MailboxID    string `json:"-"`
 	Class        string
 	Sender       *string
 	Text         string
@@ -218,6 +222,16 @@ type SessionInbox struct {
 	readHook   func(*SessionInbox, []InboxMessage)
 }
 
+// ReadLegacySessionInbox reads the last unread messages without modifying the legacy journal.
+func ReadLegacySessionInbox(dir string) ([]InboxMessage, error) {
+	inbox := &SessionInbox{journal: filepath.Join(dir, InboxJournalFile), readable: true}
+	inbox.replay()
+	if !inbox.readable {
+		return nil, fmt.Errorf("legacy inbox journal %s is unreadable", inbox.journal)
+	}
+	return inbox.WaitingMessages(), nil
+}
+
 func OpenSessionInbox(dir string) *SessionInbox {
 	x := &SessionInbox{}
 	if dir == "" {
@@ -290,7 +304,7 @@ func (s *SessionInbox) push(n InboxNotice, at uint64, durable bool) (InboxMessag
 		return InboxMessage{}, fmt.Errorf("%s", s.persistErr)
 	}
 	s.state.NextID++
-	m := InboxMessage{ID: fmt.Sprintf("inbox-%d", s.state.NextID), Class: n.Class, ArrivedAtMS: at, Sender: n.Sender, Text: n.Text, Meta: n.Meta, metaRaw: n.metaRaw, metaSnapshot: n.metaSnapshot}
+	m := InboxMessage{MailboxID: n.MailboxID, ID: fmt.Sprintf("inbox-%d", s.state.NextID), Class: n.Class, ArrivedAtMS: at, Sender: n.Sender, Text: n.Text, Meta: n.Meta, metaRaw: n.metaRaw, metaSnapshot: n.metaSnapshot}
 	if err := s.append(inboxMessageRecord(m)); err != nil && durable {
 		s.state.NextID--
 		return InboxMessage{}, err
@@ -298,7 +312,9 @@ func (s *SessionInbox) push(n InboxNotice, at uint64, durable bool) (InboxMessag
 	s.state.Messages = append(s.state.Messages, m)
 	return m, nil
 }
-func (s *SessionInbox) WithdrawBashCompletion(pid uint32, command string) *InboxMessage {
+
+// WithdrawBashCompletion removes a matching notice only after beforeRemove succeeds.
+func (s *SessionInbox) WithdrawBashCompletion(pid uint32, command string, beforeRemove func(InboxMessage) error) (*InboxMessage, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	for i, m := range s.state.Messages {
@@ -318,12 +334,19 @@ func (s *SessionInbox) WithdrawBashCompletion(pid uint32, command string) *Inbox
 		}
 		c, _ := meta["command"].(string)
 		if m.Class == InboxClassBashDone && metaPID == uint64(pid) && c == command {
-			s.append(inboxWithdrawnRecord{Kind: "withdrawn", ID: m.ID})
+			if beforeRemove != nil {
+				if err := beforeRemove(m); err != nil {
+					return nil, err
+				}
+			}
+			if err := s.append(inboxWithdrawnRecord{Kind: "withdrawn", ID: m.ID}); err != nil {
+				return nil, err
+			}
 			s.state.Messages = append(s.state.Messages[:i], s.state.Messages[i+1:]...)
-			return &m
+			return &m, nil
 		}
 	}
-	return nil
+	return nil, nil
 }
 func (s *SessionInbox) Drain() []InboxMessage {
 	s.mu.Lock()

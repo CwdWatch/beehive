@@ -67,7 +67,7 @@ type BashConsumedNotice struct {
 }
 
 // BashConsumedSink withdraws one stale queued completion row.
-type BashConsumedSink func(BashConsumedNotice)
+type BashConsumedSink func(BashConsumedNotice) error
 
 // BashNoticeWake resumes an idle daemonless embedding after steering admission.
 type BashNoticeWake func()
@@ -87,7 +87,9 @@ func RegisterKernelNoticeHostHandlers(notice KernelNoticeSink, consumed BashCons
 		if err != nil {
 			return nil, err
 		}
-		consumed(n)
+		if err := consumed(n); err != nil {
+			return nil, err
+		}
 		return json.RawMessage(`{}`), nil
 	})
 	handlers.Register("factory.progress", func(payload HostRequestPayload) (json.RawMessage, error) {
@@ -201,10 +203,10 @@ func RegisterInProcessKernelNoticeHandlers(wake BashNoticeWake, slot *BashNotice
 			wake()
 		}
 	}
-	consumed := func(n BashConsumedNotice) {
+	consumed := func(n BashConsumedNotice) error {
 		a := boundBashNoticeAgent(slot)
 		if a == nil {
-			return
+			return nil
 		}
 		withdrawn := false
 		a.RemoveQueuedMessages(func(row agent.AgentMessage) bool {
@@ -214,6 +216,7 @@ func RegisterInProcessKernelNoticeHandlers(wake BashNoticeWake, slot *BashNotice
 			withdrawn = true
 			return true
 		})
+		return nil
 	}
 	RegisterKernelNoticeHostHandlers(notice, consumed, handlers)
 }

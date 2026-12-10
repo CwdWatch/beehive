@@ -1,6 +1,7 @@
 package daemon
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -99,7 +100,7 @@ func runE2EWorkers(t *testing.T, group string) {
 	requests := make(chan string, 32)
 	stopProvider := make(chan struct{})
 	var spawnOnce, blockOnce, goalOnce, slashBusyOnce, goalAPIOnce, deleteOnce, nestedOnce, nestedChildOnce, siblingSetupOnce, siblingSendOnce, siblingPromptOnce, siblingAliasOnce atomic.Bool
-	var goalMailboxSetupOnce, goalMailboxBlockOnce, shutdownBlockOnce atomic.Bool
+	var goalMailboxSetupOnce, goalMailboxBlockOnce, legacyInboxReadOnce, shutdownBlockOnce, unreadReadOnce atomic.Bool
 	shutdownBlocked := make(chan struct{}, 1)
 	goalMailboxBlocked := make(chan struct{}, 1)
 	goalMailboxRelease := make(chan struct{})
@@ -189,6 +190,18 @@ func runE2EWorkers(t *testing.T, group string) {
 		if strings.Contains(string(body), "SHUTDOWN_MAILBOX_BLOCK") && shutdownBlockOnce.CompareAndSwap(false, true) {
 			shutdownBlocked <- struct{}{}
 			<-r.Context().Done()
+			return
+		}
+		if strings.Contains(string(body), "UNREAD_AFTER_RESTART") && unreadReadOnce.CompareAndSwap(false, true) {
+			args, _ := json.Marshal(map[string]any{"code": `print(await rlm.inbox.read())`})
+			event, _ := json.Marshal(map[string]any{"id": "fixture", "choices": []any{map[string]any{"index": 0, "delta": map[string]any{"tool_calls": []any{map[string]any{"index": 0, "id": "call_unread_inbox", "type": "function", "function": map[string]any{"name": "python_repl", "arguments": string(args)}}}}, "finish_reason": "tool_calls"}}})
+			fmt.Fprintf(w, "data: %s\n\ndata: [DONE]\n\n", event)
+			return
+		}
+		if strings.Contains(string(body), "LEGACY_QUEUE_PENDING") && legacyInboxReadOnce.CompareAndSwap(false, true) {
+			args, _ := json.Marshal(map[string]any{"code": `print(await rlm.inbox.read())`})
+			event, _ := json.Marshal(map[string]any{"id": "fixture", "choices": []any{map[string]any{"index": 0, "delta": map[string]any{"tool_calls": []any{map[string]any{"index": 0, "id": "call_legacy_inbox", "type": "function", "function": map[string]any{"name": "python_repl", "arguments": string(args)}}}}, "finish_reason": "tool_calls"}}})
+			fmt.Fprintf(w, "data: %s\n\ndata: [DONE]\n\n", event)
 			return
 		}
 		if strings.Contains(string(body), "GOAL_MAILBOX_SETUP") && goalMailboxSetupOnce.CompareAndSwap(false, true) {
@@ -518,6 +531,153 @@ print("PYGOAL" + "SUCCESS")
 		reopen(path)
 		if nextRequestWith(t, requests, restartContinuationPrompt) == "" {
 			t.Fatal("restart continuation did not reach model without the queue snapshot")
+		}
+	})
+	f.t = t
+	run("mailbox", "notified unread inbox survives worker kill", func(t *testing.T) {
+		f.t = t
+		sender := create("unread-sender", nil)
+		receiver := create("unread-receiver", nil)
+		active, path := id(receiver), receiver["sessionFile"].(string)
+		f.command(map[string]any{"type": "send_message", "fromActiveSessionId": id(sender), "targetActiveSessionId": active, "messageId": "unread-message-id", "message": "UNREAD_BODY"})
+		if nextRequestWith(t, requests, "UNREAD_BODY") == "" {
+			t.Fatal("inbox wake was not delivered")
+		}
+		f.command(map[string]any{"type": "prompt_and_wait", "activeSessionId": active, "message": "UNREAD_BARRIER"})
+		worker, err := supervisor.registry.Resolve(active)
+		if err != nil {
+			t.Fatal(err)
+		}
+		descriptor := worker.DescriptorSnapshot()
+		if err := syscall.Kill(int(descriptor.PID), syscall.SIGKILL); err != nil {
+			t.Fatal(err)
+		}
+		restartAfterPrepared(t, stop, func(*Supervisor) {
+			if err := os.Remove(descriptor.RecoveryJournalPath); err != nil && !os.IsNotExist(err) {
+				t.Fatal(err)
+			}
+			artifact := core.SessionArtifactDirForLog(path)
+			if err := os.Remove(filepath.Join(*artifact, core.InboxJournalFile)); err != nil && !os.IsNotExist(err) {
+				t.Fatal(err)
+			}
+		})
+		receiver = reopen(path)
+		f.command(map[string]any{"type": "prompt_and_wait", "activeSessionId": id(receiver), "message": "UNREAD_AFTER_RESTART"})
+		if nextRequestWith(t, requests, "inbox-1 agent-message") == "" {
+			t.Fatal("notified unread message was not readable after restart")
+		}
+		store, err := OpenSessionFile(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		wakes := 0
+		for _, row := range store.Entries {
+			if row.Type == "custom_message" && strings.Contains(string(row.Fields["content"]), "UNREAD_BODY") && strings.Contains(string(row.Fields["customType"]), "inbox_notice") {
+				wakes++
+			}
+		}
+		if wakes != 1 {
+			t.Fatalf("inbox wake was delivered %d times", wakes)
+		}
+		mailbox, err := core.OpenMailbox(path + ".mailbox")
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer mailbox.Close()
+		for _, input := range mailbox.Pending() {
+			if input.ID == "unread-message-id" {
+				t.Fatal("read message remains pending")
+			}
+		}
+	})
+	f.t = t
+	run("mailbox", "legacy inputs import once", func(t *testing.T) {
+		f.t = t
+		session := create("legacy-import", nil)
+		active, path := id(session), session["sessionFile"].(string)
+		worker, err := supervisor.registry.Resolve(active)
+		if err != nil {
+			t.Fatal(err)
+		}
+		descriptor := worker.DescriptorSnapshot()
+		artifactDir := core.SessionArtifactDirForLog(path)
+		if artifactDir == nil {
+			t.Fatal("missing artifact directory")
+		}
+		var oldInbox []byte
+		restartAfterPrepared(t, stop, func(*Supervisor) {
+			if err := os.Remove(path + ".mailbox"); err != nil {
+				t.Fatal(err)
+			}
+			journal, err := OpenWorkerRecoveryJournal(descriptor.RecoveryJournalPath)
+			if err != nil {
+				t.Fatal(err)
+			}
+			items := queueLaneRecords([]QueuedItem{{Message: "LEGACY_QUEUE_PENDING", Priority: PriorityHuman, Policy: TurnDirect}})
+			if err := journal.RecordQueueSnapshot(active, items, nil, false); err != nil {
+				t.Fatal(err)
+			}
+			if err := journal.Close(); err != nil {
+				t.Fatal(err)
+			}
+			inbox := core.OpenSessionInbox(*artifactDir)
+			inbox.Push(core.InboxNotice{Class: core.InboxClassAgentMessage, Text: "LEGACY_INBOX_BODY", Meta: map[string]any{"id": "legacy-agent-id", "priority": "default"}}, core.NowMillis())
+			oldInbox, err = os.ReadFile(filepath.Join(*artifactDir, core.InboxJournalFile))
+			if err != nil {
+				t.Fatal(err)
+			}
+		})
+		for len(requests) > 0 {
+			<-requests
+		}
+		reopen(path)
+		if nextRequestWith(t, requests, "LEGACY_INBOX_BODY") == "" {
+			t.Fatal("legacy inbox body did not reach model")
+		}
+		after, err := os.ReadFile(filepath.Join(*artifactDir, core.InboxJournalFile))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !bytes.Equal(after, oldInbox) {
+			t.Fatal("legacy inbox journal was modified after import")
+		}
+		mailbox, err := core.OpenMailbox(path + ".mailbox")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !mailbox.LegacyImported("queue-snapshot") || !mailbox.LegacyImported("inbox-journal") {
+			t.Fatal("legacy import did not complete")
+		}
+		if mailbox.Withdrawn("legacy-agent-id") || !mailbox.Has("legacy-agent-id") {
+			t.Fatal("legacy inbox message not imported")
+		}
+		for _, input := range mailbox.Pending() {
+			if input.ID == "legacy-agent-id" || strings.Contains(string(input.Message), "LEGACY_QUEUE_PENDING") {
+				t.Fatalf("legacy input remained pending after delivery: %+v", input)
+			}
+		}
+		if err := mailbox.Close(); err != nil {
+			t.Fatal(err)
+		}
+		restart(t)
+		reopened := reopen(path)
+		f.command(map[string]any{"type": "prompt_and_wait", "activeSessionId": id(reopened), "message": "LEGACY_REOPEN_BARRIER"})
+		store, err := OpenSessionFile(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var queueDeliveries int
+		for _, row := range store.Entries {
+			if row.Type == "message" && strings.Contains(string(row.Fields["message"]), "LEGACY_QUEUE_PENDING") {
+				queueDeliveries++
+			}
+		}
+		if queueDeliveries != 1 {
+			t.Fatalf("legacy queue input delivered %d times", queueDeliveries)
+		}
+		after, err = os.ReadFile(filepath.Join(*artifactDir, core.InboxJournalFile))
+		if err != nil || !bytes.Equal(after, oldInbox) {
+			t.Fatalf("legacy inbox journal changed after second reopen: %v", err)
 		}
 	})
 	f.t = t
@@ -1065,7 +1225,7 @@ print("PYGOAL" + "SUCCESS")
 				Action string `json:"action"`
 			} `json:"record"`
 		}
-		if err := json.Unmarshal(data[start:end], &last); err != nil || last.Record.Action != "delivered" {
+		if err := json.Unmarshal(data[start:end], &last); err != nil || last.Record.Action != "consumed" {
 			t.Fatalf("last record is not delivery: %s (%v)", data[start:end], err)
 		}
 		file, err := os.OpenFile(mailboxPath, os.O_WRONLY, 0)
