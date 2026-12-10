@@ -4,7 +4,32 @@ import (
 	"encoding/json"
 	"errors"
 	"testing"
+
+	"github.com/csmoke66/beehive/internal/types"
 )
+
+func TestGoalCompleteDoesNotMutateWhenWithdrawalFails(t *testing.T) {
+	manager := NewSessionManager(t.TempDir())
+	driver := NewGoalDriver()
+	if _, err := driver.Start(manager, "finish the task", nil); err != nil {
+		t.Fatal(err)
+	}
+	failure := errors.New("withdrawal failed")
+	runtime := &SessionRuntime{goalDriver: driver}
+	runtime.SetGoalCompletePurge(func() error { return failure })
+	var handlers HostRequestHandlers
+	runtime.RegisterHostHandlers(manager, &handlers)
+	handler, ok := handlers.Get("goal.complete")
+	if !ok {
+		t.Fatal("missing goal completion handler")
+	}
+	if _, err := handler(HostRequestPayload{Data: json.RawMessage(`{}`)}); !errors.Is(err, failure) {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if state := driver.State(); state.Status != types.GoalStatusActive {
+		t.Fatalf("goal changed after failed withdrawal: %+v", state)
+	}
+}
 
 func TestRlmHeartbeatPauseDoesNotMutateWhenWithdrawalFails(t *testing.T) {
 	store := NewAgentCronJobStore(t.TempDir() + "/jobs.json")

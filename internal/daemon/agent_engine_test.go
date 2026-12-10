@@ -132,13 +132,13 @@ func TestCompactionResultValueIncludesStoredDetails(t *testing.T) {
 func TestGoalContinuationWaitsForAllSettledGates(t *testing.T) {
 	var gate GoalContinuationGate
 	var admitted []GoalTurnEndWork
-	gate.SetCallbacks(func(w GoalTurnEndWork) { admitted = append(admitted, w) }, nil)
+	gate.SetCallbacks(func(w GoalTurnEndWork) error { admitted = append(admitted, w); return nil }, nil)
 	gate.UpdateWork(false, 1, 0)
-	if gate.Deliver(GoalTurnEndWork{Text: "continue"}) {
+	if delivered, err := gate.Deliver(GoalTurnEndWork{Text: "continue"}); err != nil || delivered {
 		t.Fatal("admitted with child active")
 	}
 	gate.UpdateWork(false, 0, 0)
-	if !gate.RetryHeld() || len(admitted) != 1 {
+	if delivered, err := gate.RetryHeld(); err != nil || !delivered || len(admitted) != 1 {
 		t.Fatalf("held item was not admitted: %#v", admitted)
 	}
 }
@@ -196,14 +196,14 @@ func TestSessionEngineTurnHooksForwardLifecycleSignals(t *testing.T) {
 func TestGoalContinuationWaitsForChildReplyAfterRunSettles(t *testing.T) {
 	var gate GoalContinuationGate
 	var admitted []GoalTurnEndWork
-	gate.SetCallbacks(func(work GoalTurnEndWork) { admitted = append(admitted, work) }, nil)
+	gate.SetCallbacks(func(work GoalTurnEndWork) error { admitted = append(admitted, work); return nil }, nil)
 	gate.UpdateWork(false, 0, 0)
 	gate.UpdateAwaitingChildReplies(1)
-	if gate.Deliver(GoalTurnEndWork{Text: "continue"}) {
+	if delivered, err := gate.Deliver(GoalTurnEndWork{Text: "continue"}); err != nil || delivered {
 		t.Fatal("admitted while child still owed a reply")
 	}
 	gate.UpdateAwaitingChildReplies(0)
-	if !gate.RetryHeld() || len(admitted) != 1 {
+	if delivered, err := gate.RetryHeld(); err != nil || !delivered || len(admitted) != 1 {
 		t.Fatalf("held item was not admitted after child reply: %#v", admitted)
 	}
 }

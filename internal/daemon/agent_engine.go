@@ -125,7 +125,7 @@ type AgentSessionEngine struct {
 	turnBoundary            *TurnBoundary
 	goalContinuation        *GoalContinuationGate
 	autonomousContinuation  *AutonomousContinuationGate
-	goalQueuePurge          func()
+	goalQueuePurge          func() error
 	pendingBranch           *sessionBranchRebuild
 	reloadedGoalUpdate      json.RawMessage
 	ownSummary              map[string]any

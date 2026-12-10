@@ -1,6 +1,8 @@
 package daemon
 
 import (
+	"fmt"
+	"log"
 	"time"
 
 	"github.com/csmoke66/beehive/internal/core"
@@ -13,14 +15,16 @@ func (e *AgentSessionEngine) SetWorkerCallbacks(callbacks EngineCallbacks) {
 	e.workerCallbacks = callbacks
 	e.wiringMu.Unlock()
 	if e.goalContinuation != nil {
-		e.goalContinuation.SetCallbacks(func(work GoalTurnEndWork) {
+		e.goalContinuation.SetCallbacks(func(work GoalTurnEndWork) error {
 			if callbacks.GoalAdmission != nil {
-				callbacks.GoalAdmission(work)
+				return callbacks.GoalAdmission(work)
 			}
-		}, func() {
+			return nil
+		}, func() error {
 			if callbacks.GoalQueuePurge != nil {
-				callbacks.GoalQueuePurge()
+				return callbacks.GoalQueuePurge()
 			}
+			return nil
 		})
 	}
 	if callbacks.GoalQueuePurge != nil {
@@ -60,15 +64,17 @@ func (e *AgentSessionEngine) ProbeGoalAdmission() bool {
 	}
 	return false
 }
-func (e *AgentSessionEngine) AdmitGoal(work any) {
+func (e *AgentSessionEngine) AdmitGoal(work any) error {
 	goalWork, ok := work.(GoalTurnEndWork)
 	if !ok {
-		return
+		return fmt.Errorf("invalid goal work")
 	}
 	e.refreshGoalContinuationWork()
 	if e.goalContinuation != nil {
-		e.goalContinuation.Deliver(goalWork)
+		_, err := e.goalContinuation.Deliver(goalWork)
+		return err
 	}
+	return nil
 }
 
 func (e *AgentSessionEngine) refreshGoalContinuationWork() core.GoalContinuationBlockers {
@@ -126,13 +132,17 @@ func (e *AgentSessionEngine) RetryGoalContinuation() bool {
 	}
 	blockers := e.refreshGoalContinuationWork()
 	minted := e.retryOwedGoalContinuation(blockers)
-	held := e.goalContinuation.RetryHeld()
+	held, err := e.goalContinuation.RetryHeld()
+	if err != nil {
+		log.Printf("beehive: failed to admit held goal continuation: %v", err)
+	}
 	return minted || held
 }
-func (e *AgentSessionEngine) PurgeGoalQueue() {
+func (e *AgentSessionEngine) PurgeGoalQueue() error {
 	if callback := e.WorkerCallbacks().GoalQueuePurge; callback != nil {
-		callback()
+		return callback()
 	}
+	return nil
 }
 func (e *AgentSessionEngine) EmitLateAgentMessage(toolCallID, message string) {
 	if callback := e.WorkerCallbacks().LateAgentMessage; callback != nil {

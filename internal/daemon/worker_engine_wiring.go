@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"log"
 	"sync"
 	"time"
@@ -17,8 +18,8 @@ type EngineCallbacks struct {
 	AutonomousAdmission  func(string)
 	AutonomousQueuePurge func()
 	GoalAdmissionProbe   func() bool
-	GoalAdmission        func(any)
-	GoalQueuePurge       func()
+	GoalAdmission        func(any) error
+	GoalQueuePurge       func() error
 	LateAgentMessage     func(string, string)
 	RegisteredJobsProbe  func() bool
 	SummaryDelta         func(string)
@@ -36,8 +37,8 @@ type EngineWiring struct {
 	AutonomousAdmission  func(string)
 	AutonomousQueuePurge func()
 	GoalAdmissionProbe   func() bool
-	GoalAdmission        func(any)
-	GoalQueuePurge       func()
+	GoalAdmission        func(any) error
+	GoalQueuePurge       func() error
 	LateAgentMessage     func(string, string)
 	RegisteredJobsProbe  func() bool
 	SummaryDelta         func(string)
@@ -185,32 +186,65 @@ func (w *Worker) workerEngineWiring(engine *AgentSessionEngine) EngineWiring {
 			defer worker.unlockCore()
 			return worker.Core != nil && (worker.Core.QueuedInputSuspended || len(worker.Core.steeringItems()) != 0 || len(worker.Core.followUpItems()) != 0)
 		},
-		GoalAdmission: func(value any) {
+		GoalAdmission: func(value any) error {
 			work, ok := value.(GoalTurnEndWork)
 			if !ok {
-				return
+				return errors.New("invalid goal continuation")
 			}
 			worker := workerRef.Value()
 			if worker == nil {
-				return
+				return errors.New("worker unavailable for goal continuation")
 			}
-			worker.AdmitGoalFollowUp(work)
+			err := worker.AdmitGoalFollowUp(work)
+			if err != nil && work.Rollback != nil {
+				err = errors.Join(err, work.Rollback())
+			}
 			if live := engineRef.Value(); live != nil && !live.SessionIsClosed() {
 				live.ReleaseGoalWorkContinuation(work)
 			}
+			return err
 		},
-		GoalQueuePurge: func() {
+		GoalQueuePurge: func() error {
 			worker := workerRef.Value()
 			if worker == nil {
-				return
+				return errors.New("worker unavailable for goal withdrawal")
 			}
+			worker.recoveryMu.Lock()
 			worker.lockCore()
-			if worker.Core != nil {
-				worker.Core.setQueues(removeGoalContextItems(worker.Core.steeringItems()), removeGoalContextItems(worker.Core.followUpItems()))
+			if worker.Core == nil {
+				worker.unlockCore()
+				worker.recoveryMu.Unlock()
+				return errors.New("session unavailable for goal withdrawal")
+			}
+			var ids []string
+			for _, lane := range [][]QueuedItem{worker.Core.steeringItems(), worker.Core.followUpItems()} {
+				for _, item := range lane {
+					if isGoalContextItem(item) && item.InputID != "" {
+						ids = append(ids, item.InputID)
+					}
+				}
+			}
+			if worker.mailbox != nil {
+				if err := worker.mailbox.WithdrawMany(ids); err != nil {
+					worker.unlockCore()
+					worker.recoveryMu.Unlock()
+					return fmt.Errorf("persist goal withdrawal: %w", err)
+				}
+			}
+			steering := removeGoalContextItems(append([]QueuedItem(nil), worker.Core.steeringItems()...))
+			followUp := removeGoalContextItems(append([]QueuedItem(nil), worker.Core.followUpItems()...))
+			var checkpointErr error
+			if journal := worker.recoveryJournal; journal != nil {
+				busy := worker.Core.Busy || len(steering) != 0 || len(followUp) != 0
+				checkpointErr = worker.recordInboxQueue(journal, "queue_purged", busy, steering, followUp)
+			}
+			if checkpointErr == nil || worker.mailbox != nil {
+				worker.Core.setQueues(steering, followUp)
+				worker.clearWithdrawnProgressNoteLocked()
 			}
 			worker.unlockCore()
-			worker.clearWithdrawnProgressNote()
-			worker.checkpointQueueRecovery(QueueCheckpoint{Operation: "queue_purged"})
+			worker.recoveryMu.Unlock()
+			return checkpointErr
 		},
 		LateAgentMessage: func(toolCallID, message string) {
 			var payload any

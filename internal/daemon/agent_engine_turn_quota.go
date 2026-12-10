@@ -319,7 +319,9 @@ func (e *AgentSessionEngine) resumeQuotaParkForPrompt(prompt string) {
 		return
 	}
 	if admit := e.WorkerCallbacks().GoalAdmission; admit != nil {
-		admit(GoalTurnEndWork{Text: marker, Request: PromptRequest{Message: marker, Source: "user"}})
+		if err := admit(GoalTurnEndWork{Text: marker, Request: PromptRequest{Message: marker, Source: "user"}}); err != nil {
+			log.Printf("beehive: failed to admit quota continuation: %v", err)
+		}
 	}
 }
 

@@ -404,10 +404,11 @@ func TestProductionPromptResumesQuotaParkAfterSuccess(t *testing.T) {
 			}
 			engine.SetQuotaPark(&QuotaParkState{ParkCount: 1, ResumeAtMS: uint64(time.Now().Add(time.Hour).UnixMilli())})
 			var markers []string
-			engine.SetWorkerCallbacks(EngineCallbacks{GoalAdmission: func(work any) {
+			engine.SetWorkerCallbacks(EngineCallbacks{GoalAdmission: func(work any) error {
 				if admitted, ok := work.(GoalTurnEndWork); ok {
 					markers = append(markers, admitted.Request.Message)
 				}
+				return nil
 			}})
 			if err := engine.RunPrompt(ctx, PromptRequest{Message: tc.prompt, Source: "user"}, func(EngineEvent) bool { return true }); err != nil {
 				t.Fatal(err)
@@ -442,10 +443,11 @@ func TestRunModelTurnResumesQuotaParkAfterSuccess(t *testing.T) {
 			}
 			engine.SetQuotaPark(&QuotaParkState{ParkCount: 1, ResumeAtMS: core.NowMillis() + 60_000})
 			var admitted []GoalTurnEndWork
-			engine.SetWorkerCallbacks(EngineCallbacks{GoalAdmission: func(work any) {
+			engine.SetWorkerCallbacks(EngineCallbacks{GoalAdmission: func(work any) error {
 				if continuation, ok := work.(GoalTurnEndWork); ok {
 					admitted = append(admitted, continuation)
 				}
+				return nil
 			}})
 			result := engine.RunModelTurn(context.Background(), ModelTurnOptions{
 				Admission:  FreshPrompt,

@@ -18,7 +18,7 @@ func TestQueueWakeRetriesOnlyOwedGoalContinuation(t *testing.T) {
 	engine.AdoptHandles(session)
 	worker := NewWorker(WorkerConfig{}, engine)
 	delivered := 0
-	engine.SetWorkerCallbacks(EngineCallbacks{GoalAdmission: func(any) { delivered++ }})
+	engine.SetWorkerCallbacks(EngineCallbacks{GoalAdmission: func(any) error { delivered++; return nil }})
 	worker.wakeQueuedInput()
 	if delivered != 0 {
 		t.Fatal("wake minted a continuation that was not owed")
@@ -43,7 +43,7 @@ func TestChildSettlementRetriesOwedGoalContinuation(t *testing.T) {
 	}
 	engine.AdoptHandles(session)
 	delivered := make(chan struct{}, 1)
-	engine.SetWorkerCallbacks(EngineCallbacks{GoalAdmission: func(any) { delivered <- struct{}{} }})
+	engine.SetWorkerCallbacks(EngineCallbacks{GoalAdmission: func(any) error { delivered <- struct{}{}; return nil }})
 	engine.children.Register(ChildRecord{ChildID: "child", State: RunState{phase: phaseVerdict, result: RunVerdict{Kind: "error"}}})
 	minted, err := engine.admitGoalContinuation(context.Background(), core.ContinuationTriggerTurnEnd, engine.refreshGoalContinuationWork())
 	if err != nil || minted {

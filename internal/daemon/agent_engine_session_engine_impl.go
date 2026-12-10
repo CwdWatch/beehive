@@ -411,7 +411,9 @@ func (e *AgentSessionEngine) runPromptInner(ctx context.Context, admission TurnA
 				if len(update) > 0 {
 					updatePtr = &update
 				}
-				e.AdmitGoal(GoalTurnEndWork{Request: PromptRequest{Source: "user", CustomMessage: customMessage}, GoalUpdate: updatePtr, BudgetLimit: true})
+				if err := e.AdmitGoal(GoalTurnEndWork{Request: PromptRequest{Source: "user", CustomMessage: customMessage}, GoalUpdate: updatePtr, BudgetLimit: true}); err != nil {
+					return err
+				}
 			}
 		}
 		return nil
@@ -1298,21 +1300,24 @@ func (e *AgentSessionEngine) RLMDepth() uint32 { return e.rlmDepth.Load() }
 func (e *AgentSessionEngine) FactoryChild() bool { return e.factoryChild.Load() }
 
 // SetGoalQueuePurge installs the worker's removal of queued goal contexts.
-func (e *AgentSessionEngine) SetGoalQueuePurge(purge func()) {
+func (e *AgentSessionEngine) SetGoalQueuePurge(purge func() error) {
 	e.wiringMu.Lock()
 	e.goalQueuePurge = purge
 	e.wiringMu.Unlock()
 }
 
 // PurgeQueuedGoalContexts withdraws all goal-minted queue rows.
-func (e *AgentSessionEngine) PurgeQueuedGoalContexts() {
+func (e *AgentSessionEngine) PurgeQueuedGoalContexts() error {
+	if e.goalContinuation != nil {
+		return e.goalContinuation.Clear()
+	}
 	e.wiringMu.RLock()
 	purge := e.goalQueuePurge
 	e.wiringMu.RUnlock()
 	if purge != nil {
-		purge()
+		return purge()
 	}
-	e.goalContinuation.Clear()
+	return nil
 }
 
 // CanPassivateWorker is true only when no turn or continuation work can be lost.
@@ -1368,14 +1373,19 @@ func (e *AgentSessionEngine) MintPostCompactionGoalContinuation(ctx context.Cont
 }
 
 // ClearPendingGoalContinuation withdraws any queued continuation in the driver.
-func (e *AgentSessionEngine) ClearPendingGoalContinuation() {
+func (e *AgentSessionEngine) ClearPendingGoalContinuation() error {
+	if e.goalContinuation != nil {
+		if err := e.goalContinuation.Clear(); err != nil {
+			return err
+		}
+	}
 	e.wiringMu.RLock()
 	clear := e.goalContinuationClear
 	e.wiringMu.RUnlock()
 	if clear != nil {
 		clear()
 	}
-	e.goalContinuation.Clear()
+	return nil
 }
 
 // GoalPendingHandle returns the guard for the currently pending goal continuation.
@@ -1417,7 +1427,9 @@ func (e *AgentSessionEngine) ControlGoal(_ context.Context, request GoalControlR
 		if err != nil {
 			return GoalControlOutcome{}, err
 		}
-		e.AdmitGoal(GoalTurnEndWork{Request: PromptRequest{Source: "user", CustomMessage: customMessage}})
+		if err := e.AdmitGoal(GoalTurnEndWork{Request: PromptRequest{Source: "user", CustomMessage: customMessage}}); err != nil {
+			return GoalControlOutcome{}, err
+		}
 	}
 	response, err := json.Marshal(core.GoalHostResult(state, false))
 	if err != nil {

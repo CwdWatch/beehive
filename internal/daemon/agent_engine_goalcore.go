@@ -291,6 +291,7 @@ func (e *AgentSessionEngine) mintGoalContinuation(ctx context.Context, trigger c
 		Request:       PromptRequest{Source: "user", CustomMessage: customMessage},
 		GoalUpdate:    goalUpdateForHandles(handles),
 		PendingHandle: handles.PendingGoalContinuation,
+		Rollback:      func() error { return handles.AutonomousBoundary.Session.RollbackGoalContinuation(decision) },
 	}, nil
 }
 
@@ -306,12 +307,15 @@ func (e *AgentSessionEngine) admitGoalContinuation(ctx context.Context, trigger 
 		ReleaseGoalContinuationHandle(continuation.PendingHandle)
 		return false, nil
 	}
-	work := GoalTurnEndWork{Request: continuation.Request, PendingHandle: continuation.PendingHandle}
+	work := GoalTurnEndWork{Request: continuation.Request, PendingHandle: continuation.PendingHandle, Rollback: continuation.Rollback}
 	if len(continuation.GoalUpdate) > 0 {
 		update := continuation.GoalUpdate
 		work.GoalUpdate = &update
 	}
-	e.goalContinuation.Deliver(work)
+	_, err = e.goalContinuation.Deliver(work)
+	if err != nil {
+		return false, err
+	}
 	return true, nil
 }
 

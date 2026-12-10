@@ -99,6 +99,11 @@ func runE2EWorkers(t *testing.T, group string) {
 	requests := make(chan string, 32)
 	stopProvider := make(chan struct{})
 	var spawnOnce, blockOnce, goalOnce, slashBusyOnce, goalAPIOnce, deleteOnce, nestedOnce, nestedChildOnce, siblingSetupOnce, siblingSendOnce, siblingPromptOnce, siblingAliasOnce atomic.Bool
+	var goalMailboxSetupOnce, goalMailboxBlockOnce atomic.Bool
+	goalMailboxBlocked := make(chan struct{}, 1)
+	goalMailboxRelease := make(chan struct{})
+	var releaseGoalMailbox sync.Once
+	defer releaseGoalMailbox.Do(func() { close(goalMailboxRelease) })
 	deleteChildStarted := make(chan struct{}, 1)
 	releaseDeleteChild := make(chan struct{})
 	nestedChildStarted := make(chan struct{}, 1)
@@ -176,6 +181,20 @@ func runE2EWorkers(t *testing.T, group string) {
 			goalChildStarted <- struct{}{}
 			select {
 			case <-releaseGoalChild:
+			case <-r.Context().Done():
+				return
+			}
+		}
+		if strings.Contains(string(body), "GOAL_MAILBOX_SETUP") && goalMailboxSetupOnce.CompareAndSwap(false, true) {
+			args, _ := json.Marshal(map[string]any{"code": `await goal.create("GOAL_MAILBOX_OBJECTIVE")`})
+			event, _ := json.Marshal(map[string]any{"id": "fixture", "choices": []any{map[string]any{"index": 0, "delta": map[string]any{"tool_calls": []any{map[string]any{"index": 0, "id": "call_goal_mailbox", "type": "function", "function": map[string]any{"name": "python_repl", "arguments": string(args)}}}}, "finish_reason": "tool_calls"}}})
+			fmt.Fprintf(w, "data: %s\n\ndata: [DONE]\n\n", event)
+			return
+		}
+		if strings.Contains(string(body), "GOAL_MAILBOX_SETUP") && goalMailboxBlockOnce.CompareAndSwap(false, true) {
+			goalMailboxBlocked <- struct{}{}
+			select {
+			case <-goalMailboxRelease:
 			case <-r.Context().Done():
 				return
 			}
@@ -446,6 +465,79 @@ print("PYGOAL" + "SUCCESS")
 		row := f.command(map[string]any{"type": "create", "sessionPath": path, "config": map[string]any{"provider": "openai", "model": "text"}})
 		return row["data"].(map[string]any)
 	}
+	f.t = t
+	run("mailbox", "goal continuation survives worker kill", func(t *testing.T) {
+		f.t = t
+		defer releaseGoalMailbox.Do(func() { close(goalMailboxRelease) })
+		session := create("goal-mailbox", nil)
+		active, path := id(session), session["sessionFile"].(string)
+		f.command(map[string]any{"type": "prompt", "activeSessionId": active, "message": "GOAL_MAILBOX_SETUP"})
+		select {
+		case <-goalMailboxBlocked:
+		case <-time.After(20 * time.Second):
+			t.Fatal("goal setup did not reach the model boundary")
+		}
+		f.command(map[string]any{"type": "acquire_session_input_pause", "activeSessionId": active, "leaseKey": "goal-mailbox"})
+		releaseGoalMailbox.Do(func() { close(goalMailboxRelease) })
+		deadline := time.NewTimer(20 * time.Second)
+		defer deadline.Stop()
+		for {
+			select {
+			case <-deadline.C:
+				t.Fatal("goal continuation was not queued")
+			default:
+			}
+			queue := f.command(map[string]any{"type": "get_queue", "activeSessionId": active})["data"].(map[string]any)
+			if len(queue["followUp"].([]any)) > 0 {
+				break
+			}
+		}
+		mailbox, err := core.OpenMailbox(path + ".mailbox")
+		if err != nil {
+			t.Fatal(err)
+		}
+		pending := mailbox.Pending()
+		if len(pending) != 1 || pending[0].Kind != "queue" {
+			t.Fatalf("goal continuation not in mailbox: %+v", pending)
+		}
+		inputID := pending[0].ID
+		if err := mailbox.Close(); err != nil {
+			t.Fatal(err)
+		}
+		for len(requests) > 0 {
+			<-requests
+		}
+		worker, err := supervisor.registry.Resolve(active)
+		if err != nil {
+			t.Fatal(err)
+		}
+		descriptor := worker.DescriptorSnapshot()
+		if err := syscall.Kill(int(descriptor.PID), syscall.SIGKILL); err != nil {
+			t.Fatal(err)
+		}
+		restartAfterPrepared(t, stop, func(*Supervisor) {
+			if err := os.Remove(descriptor.RecoveryJournalPath); err != nil && !os.IsNotExist(err) {
+				t.Fatal(err)
+			}
+		})
+		session = reopen(path)
+		if nextRequestWith(t, requests, "GOAL_MAILBOX_OBJECTIVE") == "" {
+			t.Fatal("goal continuation did not reach the model after restart")
+		}
+		mailbox, err = core.OpenMailbox(path + ".mailbox")
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer mailbox.Close()
+		for _, input := range mailbox.Pending() {
+			if input.ID == inputID {
+				t.Fatal("delivered goal continuation remains pending")
+			}
+		}
+		if !mailbox.Has(inputID) || mailbox.Withdrawn(inputID) {
+			t.Fatal("goal continuation was not marked delivered")
+		}
+	})
 	f.t = t
 	run("mailbox", "direct scheduled heartbeat survives worker kill", func(t *testing.T) {
 		f.t = t

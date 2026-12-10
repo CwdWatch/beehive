@@ -4,10 +4,12 @@ import (
 	"bytes"
 	"encoding/json"
 	"sync"
+
+	"github.com/csmoke66/beehive/internal/types"
 )
 
 // QueuedGoalContextPurge removes a continuation queued behind a goal completion.
-type QueuedGoalContextPurge func()
+type QueuedGoalContextPurge func() error
 
 // CronMutationHook notifies the scheduler after a heartbeat mutation.
 type CronMutationHook func(RlmHeartbeatMutation) error
@@ -71,13 +73,18 @@ func (r *SessionRuntime) RegisterHostHandlers(session *SessionManager, handlers 
 				return nil, err
 			}
 			r.mu.Lock()
+			defer r.mu.Unlock()
+			if requestType == "goal.complete" && goalCompletePurge != nil {
+				state := goalDriver.State()
+				if state.Objective != nil && state.Status != types.GoalStatusIdle {
+					if err := goalCompletePurge(); err != nil {
+						return nil, err
+					}
+				}
+			}
 			response, err := HandleGoalHostRequest(requestType, data, goalDriver, session)
-			r.mu.Unlock()
 			if err != nil {
 				return nil, err
-			}
-			if requestType == "goal.complete" && goalCompletePurge != nil {
-				goalCompletePurge()
 			}
 			return json.Marshal(response)
 		})

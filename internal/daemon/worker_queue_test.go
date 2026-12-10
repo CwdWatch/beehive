@@ -3,6 +3,7 @@ package daemon
 import (
 	"context"
 	"encoding/json"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -116,6 +117,22 @@ func TestParsePromptImagesKeepsPresentEmptyPayloadFields(t *testing.T) {
 	got := parsePromptImages(json.RawMessage(`{"images":[{"type":"image","data":"","mimeType":""},{"type":"image","mimeType":"x"},{"type":"text","data":"x","mimeType":"y"}]}`))
 	if len(got) != 1 || got[0] != (PromptImage{}) {
 		t.Fatalf("unexpected parsed images: %#v", got)
+	}
+}
+
+func TestGoalFollowUpRefusesFailedMailbox(t *testing.T) {
+	worker := NewWorker(WorkerConfig{ActiveSessionID: "session"}, nil)
+	mailbox, err := core.OpenMailbox(filepath.Join(t.TempDir(), "mailbox"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	worker.mailbox = mailbox
+	if err := mailbox.Close(); err != nil {
+		t.Fatal(err)
+	}
+	worker.AdmitGoalFollowUp(GoalTurnEndWork{Text: "goal continuation"})
+	if len(worker.Core.followUpItems()) != 0 {
+		t.Fatalf("goal admitted after mailbox failure: %+v", worker.Core.followUpItems())
 	}
 }
 

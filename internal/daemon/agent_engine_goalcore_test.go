@@ -46,6 +46,36 @@ func TestProgressNotesDoNotWaitForSessionBuildLock(t *testing.T) {
 	}
 }
 
+func TestGoalAdmissionFailureRollsBackMint(t *testing.T) {
+	dir := t.TempDir()
+	manager := core.Persisted(dir, dir)
+	session := &core.SessionEngine{Session: &core.AgentSession{Session: manager}, GoalDriver: core.NewGoalDriver()}
+	if seeded, err := session.SeedInitialGoal("finish the task", nil); err != nil || !seeded {
+		t.Fatalf("seed goal: %v, %v", seeded, err)
+	}
+	engine := &AgentSessionEngine{goalContinuation: &GoalContinuationGate{}}
+	engine.AdoptHandles(session)
+	worker := NewWorker(WorkerConfig{ActiveSessionID: "active"}, engine)
+	mailbox, err := core.OpenMailbox(filepath.Join(dir, "mailbox"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	worker.mailbox = mailbox
+	if err := mailbox.Close(); err != nil {
+		t.Fatal(err)
+	}
+	WireAgentEngine(engine, worker.workerEngineWiring(engine))
+	if minted, err := engine.admitGoalContinuation(context.Background(), core.ContinuationTriggerTurnEnd, engine.refreshGoalContinuationWork()); err == nil || minted {
+		t.Fatalf("failed admission: minted=%v, error=%v", minted, err)
+	}
+	if state := session.GoalState(); state.ContinuationsUsed != 0 || session.GoalDriver.PendingContinuation() {
+		t.Fatalf("failed admission spent goal budget: %+v", state)
+	}
+	if saved := core.LatestPersistedGoalState(core.OpenSession(dir, dir, manager.SessionFile())); saved.ContinuationsUsed != 0 {
+		t.Fatalf("rollback not persisted: %+v", saved)
+	}
+}
+
 func TestQueuedGoalInputWaitsForNextBoundaryWithoutOwingContinuation(t *testing.T) {
 	session := &core.SessionEngine{
 		Session:    &core.AgentSession{Session: core.NewSessionManager(t.TempDir())},
@@ -59,7 +89,7 @@ func TestQueuedGoalInputWaitsForNextBoundaryWithoutOwingContinuation(t *testing.
 	queued, delivered := true, 0
 	engine.SetWorkerCallbacks(EngineCallbacks{
 		GoalAdmissionProbe: func() bool { return queued },
-		GoalAdmission:      func(any) { delivered++ },
+		GoalAdmission:      func(any) error { delivered++; return nil },
 	})
 	boundary := func() bool {
 		t.Helper()
@@ -106,7 +136,7 @@ func TestLateQueuedGoalInputRollsBackMint(t *testing.T) {
 			probes, delivered := 0, 0
 			engine.SetWorkerCallbacks(EngineCallbacks{
 				GoalAdmissionProbe: func() bool { probes++; return probes == 2 },
-				GoalAdmission:      func(any) { delivered++ },
+				GoalAdmission:      func(any) error { delivered++; return nil },
 			})
 			minted, err := engine.admitGoalContinuation(context.Background(), tc.trigger, engine.refreshGoalContinuationWork())
 			if err != nil || minted || delivered != 0 {

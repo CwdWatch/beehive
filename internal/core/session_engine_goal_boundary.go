@@ -49,7 +49,9 @@ func (s *SessionEngine) ControlGoal(operation string, objective *string, tokenBu
 		if s.GoalDriver.State().Status != types.GoalStatusActive {
 			return types.GoalState{}, nil, errors.New("only an active goal can be paused")
 		}
-		s.PurgeQueuedGoalContexts()
+		if err := s.PurgeQueuedGoalContexts(); err != nil {
+			return types.GoalState{}, nil, err
+		}
 		if err := s.GoalDriver.Pause(persistence, "Paused by another agent"); err != nil {
 			return types.GoalState{}, nil, err
 		}
@@ -65,17 +67,24 @@ func (s *SessionEngine) ControlGoal(operation string, objective *string, tokenBu
 		}
 		next = message
 	case "update":
+		if _, _, err := s.GoalDriver.validateUpdate(objective, tokenBudget); err != nil {
+			return types.GoalState{}, nil, err
+		}
+		if err := s.PurgeQueuedGoalContexts(); err != nil {
+			return types.GoalState{}, nil, err
+		}
 		message, err := s.GoalDriver.Update(persistence, objective, tokenBudget)
 		if err != nil {
 			return types.GoalState{}, nil, err
 		}
-		s.PurgeQueuedGoalContexts()
 		s.GoalDriver.ContinuationConsumed()
 		if s.GoalDriver.State().Status == types.GoalStatusActive {
 			next = message
 		}
 	case "stop":
-		s.PurgeQueuedGoalContexts()
+		if err := s.PurgeQueuedGoalContexts(); err != nil {
+			return types.GoalState{}, nil, err
+		}
 		if err := s.GoalDriver.Clear(persistence); err != nil {
 			return types.GoalState{}, nil, err
 		}
