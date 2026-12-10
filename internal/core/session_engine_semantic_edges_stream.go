@@ -9,8 +9,6 @@ import (
 	agent "github.com/csmoke66/beehive/internal/agent"
 )
 
-type SemanticEdgeStreamFn func(context.Context, agent.Model, agent.LlmContext, agent.StreamRequestOptions) (agent.ModelStream, error)
-
 // WrapSemanticStreamFn binds a semantic request id to a provider turn and records its terminal outcome.
 func WrapSemanticStreamFn(recorder *SemanticEdgeRecorder, inner agent.StreamFn) agent.StreamFn {
 	return func(ctx context.Context, model agent.Model, llmContext agent.LlmContext, options agent.StreamRequestOptions) (agent.ModelStream, error) {
@@ -56,27 +54,6 @@ type pendingSemanticRequest struct {
 func (pending *pendingSemanticRequest) failIfArmed() {
 	if pending.armed {
 		pending.recorder.FailRequest(pending.requestID)
-	}
-}
-
-// WrapSemanticEdgeStream retains the callback adapter used by callers without a recorder.
-func WrapSemanticEdgeStream(inner SemanticEdgeStreamFn, start func() string, settle func(string, bool)) SemanticEdgeStreamFn {
-	return func(ctx context.Context, model agent.Model, llmContext agent.LlmContext, options agent.StreamRequestOptions) (agent.ModelStream, error) {
-		id := start()
-		if id == "" {
-			return inner(ctx, model, llmContext, options)
-		}
-		options.Headers = semanticEdgeModelRequestHeadersWith(options.Headers, id)
-		stream, err := inner(ctx, model, llmContext, options)
-		if err != nil {
-			settle(id, true)
-			return nil, err
-		}
-		if stream == nil {
-			settle(id, true)
-			return nil, nil
-		}
-		return &semanticEdgeModelStream{ModelStream: stream, id: id, settle: settle}, nil
 	}
 }
 

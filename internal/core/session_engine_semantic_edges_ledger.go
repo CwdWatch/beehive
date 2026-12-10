@@ -65,11 +65,6 @@ func readSemanticEdgeLedger(home, path string) ([]json.RawMessage, bool, error) 
 	return out, len(out) != 0, nil
 }
 
-// AppendSemanticEdgeLedger atomically appends an event.
-func AppendSemanticEdgeLedger(path string, event any) error {
-	return appendSemanticEdgeLedger("", path, event)
-}
-
 func appendSemanticEdgeLedger(home, path string, event any) error {
 	b, err := json.Marshal(event)
 	if err != nil {

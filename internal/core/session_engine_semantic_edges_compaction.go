@@ -30,11 +30,6 @@ type SemanticCompaction struct {
 	record    func(SemanticEdgeLedgerEvent)
 }
 
-// NewSemanticCompaction creates a compaction guard for callers that provide an event sink.
-func NewSemanticCompaction(sessionID string, record func(SemanticEdgeLedgerEvent)) *SemanticCompaction {
-	return beginSemanticCompaction(sessionID, nil, record)
-}
-
 func beginSemanticCompaction(sessionID string, recorder *SemanticEdgeRecorder, record func(SemanticEdgeLedgerEvent)) *SemanticCompaction {
 	compaction := &SemanticCompaction{ID: mintSemanticEdgeID(), sessionID: sessionID, recorder: recorder, record: record}
 	compaction.append(SemanticEdgeLedgerEvent{Type: semanticEventCompactionBegun, CompactionID: compaction.ID, SessionID: sessionID})
