@@ -1,12 +1,13 @@
 package daemon
 
 import (
+	"database/sql"
 	"encoding/json"
 	"fmt"
+	"github.com/csmoke66/beehive/internal/db"
 	"io"
 	"os"
 	"path/filepath"
-	"sort"
 	"strconv"
 	"strings"
 	"time"
@@ -74,25 +75,22 @@ func persistentShellFile(agentDir, id, kind string) string {
 }
 
 func registeredPersistentShells(agentDir string) []persistentShell {
-	entries, err := os.ReadDir(filepath.Join(agentDir, persistentShellHome))
+	d, err := db.OpenHome(agentDir)
 	if err != nil {
 		return nil
 	}
-	shells := make([]persistentShell, 0, len(entries))
-	for _, entry := range entries {
-		if entry.IsDir() || filepath.Ext(entry.Name()) != ".json" {
-			continue
-		}
-		raw, err := os.ReadFile(filepath.Join(agentDir, persistentShellHome, entry.Name()))
-		if err != nil {
-			continue
-		}
+	rows, err := d.Query(`SELECT id, pid, start_id, command, started_at, session_id FROM persistent_shells ORDER BY started_at`)
+	if err != nil {
+		return nil
+	}
+	defer rows.Close()
+	var shells []persistentShell
+	for rows.Next() {
 		var shell persistentShell
-		if json.Unmarshal(raw, &shell) == nil {
+		if rows.Scan(&shell.ID, &shell.PID, &shell.StartID, &shell.Command, &shell.StartedAt, &shell.SessionID) == nil {
 			shells = append(shells, shell)
 		}
 	}
-	sort.Slice(shells, func(i, j int) bool { return shells[i].StartedAt < shells[j].StartedAt })
 	return shells
 }
 
@@ -149,15 +147,28 @@ func PersistentShellRows(agentDir string) []any {
 		row["sessionId"] = shell.SessionID
 		var ended *uint64
 		if status == "finished" {
-			rc, _ := os.ReadFile(persistentShellFile(agentDir, shell.ID, "rc"))
-			if code, err := strconv.ParseInt(strings.TrimSpace(string(rc)), 10, 64); err == nil {
-				row["exitCode"] = code
-			} else {
-				row["exitCode"] = nil
-			}
-			if stat, err := os.Stat(persistentShellFile(agentDir, shell.ID, "rc")); err == nil {
-				if ms := stat.ModTime().UnixMilli(); ms >= 0 {
-					ended = new(uint64(ms))
+			d, err := db.OpenHome(agentDir)
+			if err == nil {
+				rcPath := persistentShellFile(agentDir, shell.ID, "rc")
+				if rc, err := os.ReadFile(rcPath); err == nil {
+					if code, err := strconv.ParseInt(strings.TrimSpace(string(rc)), 10, 64); err == nil {
+						if stat, err := os.Stat(rcPath); err == nil {
+							if _, err := d.Exec(`UPDATE persistent_shells SET exit_code=?, ended_at=? WHERE id=?`, code, stat.ModTime().UnixMilli(), shell.ID); err == nil {
+								_ = os.Remove(rcPath)
+							}
+						}
+					}
+				}
+				var code, end sql.NullInt64
+				if d.QueryRow(`SELECT exit_code, ended_at FROM persistent_shells WHERE id=?`, shell.ID).Scan(&code, &end) == nil {
+					if code.Valid {
+						row["exitCode"] = code.Int64
+					} else {
+						row["exitCode"] = nil
+					}
+					if end.Valid && end.Int64 >= 0 {
+						ended = new(uint64(end.Int64))
+					}
 				}
 			}
 		} else {
