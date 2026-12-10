@@ -42,3 +42,4 @@
 - Scheduled runs are now saved before they are queued and keep their dispatch ID, so a crash or retry can no longer drop or repeat a run.
 - Goal continuations and their withdrawals are saved before they take effect, so pending goal work survives a worker restart without replaying withdrawn work.
 - Interrupted turns retain their restart continuation when the daemon shuts down, even if the old queue snapshot is unavailable.
+- Fixed turns interrupted by a daemon restart sometimes not resuming afterwards; the resume prompt is now saved before shutdown completes.
