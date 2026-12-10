@@ -84,46 +84,63 @@ func (w *Worker) clearWithdrawnProgressNoteLocked() {
 	}
 }
 
-func (w *Worker) clearWithdrawnProgressNote() {
-	if w == nil {
-		return
-	}
-	w.lockCore()
-	w.clearWithdrawnProgressNoteLocked()
-	w.unlockCore()
-}
-
 // WithdrawDrainedInboxNotice reconciles arrival/reminder rows after a read hook.
 func (w *Worker) WithdrawDrainedInboxNotice(engine *AgentSessionEngine, inbox *core.SessionInbox) bool {
 	if w == nil || w.Core == nil || engine == nil || inbox == nil {
 		return false
 	}
-	w.recoveryMu.Lock()
-	defer w.recoveryMu.Unlock()
+	generation := w.replacementGeneration.Load()
+	if err := w.lockEngineAdmission(generation); err != nil {
+		return false
+	}
 	var journal *WorkerRecoveryJournal
 	if w.recoveryJournalReady {
 		journal, _ = w.recoveryJournalLocked()
 	}
-	w.lockCore()
-	engine.inboxMu.Lock()
-	if engine.inbox != inbox {
+	loop, release := w.acquireSessionLoop()
+	changed := false
+	var checkpointErr error
+	err := loop.Do(context.Background(), func(session *SessionCore) error {
+		if session == nil {
+			return nil
+		}
+		if err := w.checkEngineAdmissionGeneration(generation); err != nil {
+			return err
+		}
+		if current, ok := w.Engine.(*AgentSessionEngine); ok && current != engine {
+			return nil
+		}
+		engine.inboxMu.Lock()
+		if engine.inbox != inbox {
+			engine.inboxMu.Unlock()
+			return nil
+		}
+		session.IgnoredBackgroundWakes = 0
+		session.InboxReadSincePickup = true
+		changed = refreshAgentInboxRowsLocked(engine, inbox, session)
 		engine.inboxMu.Unlock()
-		w.unlockCore()
+		w.clearWithdrawnProgressNoteLocked()
+		if changed && journal != nil {
+			busy := session.Busy || len(session.steeringItems()) != 0 || len(session.followUpItems()) != 0
+			checkpointErr = w.recordInboxQueue(journal, "queue_mutated", busy, session.steeringItems(), session.followUpItems())
+		}
+		if changed {
+			close(w.stateChanged)
+			w.stateChanged = make(chan struct{})
+		}
+		return nil
+	})
+	release()
+	w.recoveryMu.Unlock()
+	if err != nil {
+		slogDaemonError("reconcile drained inbox", err)
 		return false
 	}
-	w.Core.IgnoredBackgroundWakes = 0
-	w.Core.InboxReadSincePickup = true
-	changed := refreshAgentInboxRowsLocked(engine, inbox, w.Core)
-	engine.inboxMu.Unlock()
-	w.clearWithdrawnProgressNoteLocked()
-	if changed && journal != nil {
-		busy := w.Core.Busy || len(w.Core.steeringItems()) != 0 || len(w.Core.followUpItems()) != 0
-		_ = w.recordInboxQueue(journal, "queue_mutated", busy, w.Core.steeringItems(), w.Core.followUpItems())
+	if checkpointErr != nil {
+		slogDaemonError("checkpoint drained inbox", checkpointErr)
 	}
-	w.unlockCore()
 	if changed {
 		w.notifyInboxWork()
-		w.signalStateChanged()
 	}
 	return changed
 }
