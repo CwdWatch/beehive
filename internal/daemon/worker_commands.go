@@ -626,7 +626,9 @@ func (w *Worker) DispatchCommand(ctx context.Context, command string, payload js
 	case WorkerHandlerHandleNavigateTree:
 		return w.HandleNavigateTree(ctx, payload)
 	case WorkerHandlerTreeNavigationAbort:
-		w.AbortBranchSummary()
+		if err := w.AbortBranchSummary(); err != nil {
+			return responseFailure(nil, command, err.Error(), nil)
+		}
 		return responseSuccess(nil, command, nil)
 	case WorkerHandlerHandleAppendCustomMessage:
 		var message map[string]any
