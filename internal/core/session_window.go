@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"io"
 	"os"
+	"slices"
 	"unicode/utf8"
 
 	"github.com/csmoke66/beehive/internal/types"
@@ -386,9 +387,9 @@ func (w *backwardWalk) visit(line []byte, reader *reverseLines) (bool, bool, err
 	return true, false, nil
 }
 func (w *backwardWalk) finalizeRows() {
-	reverseEntries(w.retained)
-	reverseStrings(w.rawEntries)
-	reverseStrings(w.metadataEntries)
+	slices.Reverse(w.retained)
+	slices.Reverse(w.rawEntries)
+	slices.Reverse(w.metadataEntries)
 	retainedIDs := map[string]bool{}
 	for _, entry := range w.retained {
 		if id := entry.EntryID(); id != nil {
@@ -442,16 +443,6 @@ func (w *backwardWalk) foldOlderUsage() {
 		w.olderPathStats.CacheRead += u.cacheRead
 		w.olderPathStats.CacheWrite += u.cacheWrite
 		w.olderPathStats.Cost += u.cost
-	}
-}
-func reverseEntries(rows []types.FileEntry) {
-	for i, j := 0, len(rows)-1; i < j; i, j = i+1, j-1 {
-		rows[i], rows[j] = rows[j], rows[i]
-	}
-}
-func reverseStrings(rows []string) {
-	for i, j := 0, len(rows)-1; i < j; i, j = i+1, j-1 {
-		rows[i], rows[j] = rows[j], rows[i]
 	}
 }
 func windowRawString(fields map[string]json.RawMessage, key string) string {
