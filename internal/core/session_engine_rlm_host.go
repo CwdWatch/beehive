@@ -1,7 +1,6 @@
 package core
 
 import (
-	"bufio"
 	"context"
 	"encoding/json"
 	"errors"
@@ -183,18 +182,21 @@ func PersistedRlmMaxDepth(path *string) *uint64 {
 	if path == nil {
 		return nil
 	}
-	content, err := os.ReadFile(*path)
+	store, err := DefaultTranscripts()
 	if err != nil {
 		return nil
 	}
-	rows := strings.Split(string(content), "\n")
-	for i := len(rows) - 1; i >= 0; i-- {
-		line := rows[i]
-		if !strings.Contains(line, "rlm_max_depth_state") && !strings.Contains(line, "\\u") {
-			continue
+	rows, err := store.d.QueryContext(context.Background(), `SELECT line FROM session_entries WHERE session_id = ? AND type = 'custom' ORDER BY seq DESC`, SessionIDFromRef(*path))
+	if err != nil {
+		return nil
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var line string
+		if rows.Scan(&line) != nil {
+			return nil
 		}
-		depth := rlmMaxDepthRow(line)
-		if depth != nil {
+		if depth := rlmMaxDepthRow(line); depth != nil {
 			return depth
 		}
 	}
@@ -748,20 +750,9 @@ func parentSessionPath(path *string) *string {
 	if path == nil {
 		return nil
 	}
-	file, err := os.Open(*path)
-	if err != nil {
+	header, ok := ReadSessionHeader(*path)
+	if !ok {
 		return nil
 	}
-	defer file.Close()
-	line, err := bufio.NewReader(file).ReadBytes('\n')
-	if err != nil && len(line) == 0 {
-		return nil
-	}
-	var header struct {
-		ParentSession string `json:"parentSession"`
-	}
-	if json.Unmarshal(line, &header) != nil || header.ParentSession == "" {
-		return nil
-	}
-	return &header.ParentSession
+	return header.ParentSession
 }

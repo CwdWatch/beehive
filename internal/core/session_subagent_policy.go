@@ -2,13 +2,13 @@ package core
 
 import (
 	"bytes"
+	"context"
+	"database/sql"
 	"encoding/json"
+	"errors"
 	"fmt"
-	"os"
 	"path"
-	"path/filepath"
 	"strings"
-	"time"
 )
 
 // SessionSubagentPolicy is the durable child-model policy for one root session.
@@ -90,78 +90,43 @@ func sessionArtifactDirForLog(log string) (string, error) {
 	return *dir, nil
 }
 
-func policyFile(log string) (string, error) {
-	dir, err := sessionArtifactDirForLog(log)
-	if err != nil {
-		return "", err
-	}
-	return filepath.Join(dir, "subagent-policy.json"), nil
-}
-
-func workflowPolicyFile(log string) (string, error) {
-	dir, err := sessionArtifactDirForLog(log)
-	if err != nil {
-		return "", err
-	}
-	return filepath.Join(dir, "workflow-policy.json"), nil
-}
-
-func acquirePolicyLock(file string) (*LockDir, error) {
-	deadline := time.Now().Add(30 * time.Second)
-	for {
-		lock, err := AcquireLockDir(file, 30*time.Second)
-		if err == nil {
-			return lock, nil
-		}
-		if !os.IsExist(err) || time.Now().After(deadline) {
-			return nil, err
-		}
-		time.Sleep(10 * time.Millisecond)
-	}
-}
-
 // SetWorkflowPolicy persists a workflow policy once, before its worker starts.
 func SetWorkflowPolicy(log string, policy WorkflowRunPolicy) error {
-	file, err := workflowPolicyFile(log)
-	if err != nil {
-		return err
-	}
-	if err = os.MkdirAll(filepath.Dir(file), 0700); err != nil {
-		return err
-	}
-	lock, err := acquirePolicyLock(file)
-	if err != nil {
-		return err
-	}
-	defer lock.Release()
-	if _, err = os.Stat(file); err == nil {
-		return fmt.Errorf("workflow policy is already set")
-	} else if !os.IsNotExist(err) {
+	if _, err := sessionArtifactDirForLog(log); err != nil {
 		return err
 	}
 	data, err := json.Marshal(policy)
 	if err != nil {
 		return err
 	}
-	return AtomicWrite(file, data)
+	store, err := DefaultTranscripts()
+	if err != nil {
+		return err
+	}
+	_, err = store.d.Exec(`INSERT INTO workflow_run_policies(session_id, policy) VALUES (?, ?)`, SessionIDFromRef(log), string(data))
+	return err
 }
 
 // WorkflowPolicy loads the immutable policy snapshot, if present.
 func WorkflowPolicy(log string) (*WorkflowRunPolicy, error) {
-	file, err := workflowPolicyFile(log)
+	if _, err := sessionArtifactDirForLog(log); err != nil {
+		return nil, err
+	}
+	store, err := DefaultTranscripts()
 	if err != nil {
 		return nil, err
 	}
-	data, err := os.ReadFile(file)
-	if os.IsNotExist(err) {
+	var data string
+	err = store.d.QueryRow(`SELECT policy FROM workflow_run_policies WHERE session_id = ?`, SessionIDFromRef(log)).Scan(&data)
+	if errors.Is(err, sql.ErrNoRows) {
 		return nil, nil
 	}
 	if err != nil {
-		return nil, fmt.Errorf("read %s: %w", file, err)
+		return nil, err
 	}
 	var policy WorkflowRunPolicy
-	if err = json.Unmarshal(data, &policy); err != nil {
-		return nil, fmt.Errorf("invalid workflow policy at %s: %w", file, err)
+	if err := json.Unmarshal([]byte(data), &policy); err != nil {
+		return nil, err
 	}
 	return &policy, nil
 }
@@ -187,19 +152,20 @@ func validatePolicyModels(models []string, exact bool) error {
 	return nil
 }
 
-func readSubagentPolicy(file string) (SessionSubagentPolicy, error) {
-	data, err := os.ReadFile(file)
-	if os.IsNotExist(err) {
+func readSubagentPolicy(query func(string, ...any) *sql.Row, id string) (SessionSubagentPolicy, error) {
+	var data string
+	err := query(`SELECT policy FROM session_subagent_policies WHERE session_id = ?`, id).Scan(&data)
+	if errors.Is(err, sql.ErrNoRows) {
 		return SessionSubagentPolicy{}, nil
 	}
 	if err != nil {
-		return SessionSubagentPolicy{}, fmt.Errorf("read %s: %w", file, err)
+		return SessionSubagentPolicy{}, err
 	}
 	var policy SessionSubagentPolicy
-	if err = json.Unmarshal(data, &policy); err != nil {
-		return SessionSubagentPolicy{}, fmt.Errorf("invalid sub-agent policy at %s: %w", file, err)
+	if err := json.Unmarshal([]byte(data), &policy); err != nil {
+		return SessionSubagentPolicy{}, err
 	}
-	if err = validatePolicyModels(policy.AllowedModels, policy.ExactModelSelectors); err != nil {
+	if err := validatePolicyModels(policy.AllowedModels, policy.ExactModelSelectors); err != nil {
 		return SessionSubagentPolicy{}, err
 	}
 	return policy, nil
@@ -207,39 +173,41 @@ func readSubagentPolicy(file string) (SessionSubagentPolicy, error) {
 
 // LoadSessionSubagentPolicy reads the current policy; absence inherits defaults.
 func LoadSessionSubagentPolicy(log string) (SessionSubagentPolicy, error) {
-	file, err := policyFile(log)
+	if _, err := sessionArtifactDirForLog(log); err != nil {
+		return SessionSubagentPolicy{}, err
+	}
+	store, err := DefaultTranscripts()
 	if err != nil {
 		return SessionSubagentPolicy{}, err
 	}
-	return readSubagentPolicy(file)
+	return readSubagentPolicy(store.d.QueryRow, SessionIDFromRef(log))
 }
 
 func updateSubagentPolicy(log string, change func(*SessionSubagentPolicy)) (SessionSubagentPolicy, error) {
-	file, err := policyFile(log)
+	if _, err := sessionArtifactDirForLog(log); err != nil {
+		return SessionSubagentPolicy{}, err
+	}
+	store, err := DefaultTranscripts()
 	if err != nil {
 		return SessionSubagentPolicy{}, err
 	}
-	if err = os.MkdirAll(filepath.Dir(file), 0700); err != nil {
-		return SessionSubagentPolicy{}, err
-	}
-	lock, err := acquirePolicyLock(file)
-	if err != nil {
-		return SessionSubagentPolicy{}, err
-	}
-	defer lock.Release()
-	policy, err := readSubagentPolicy(file)
-	if err != nil {
-		return SessionSubagentPolicy{}, err
-	}
-	change(&policy)
-	data, err := json.MarshalIndent(policy, "", "  ")
-	if err != nil {
-		return SessionSubagentPolicy{}, err
-	}
-	if err = AtomicWrite(file, data); err != nil {
-		return SessionSubagentPolicy{}, err
-	}
-	return policy, nil
+	id := SessionIDFromRef(log)
+	var policy SessionSubagentPolicy
+	err = store.d.Tx(context.Background(), func(tx *sql.Tx) error {
+		var err error
+		policy, err = readSubagentPolicy(tx.QueryRow, id)
+		if err != nil {
+			return err
+		}
+		change(&policy)
+		data, err := json.Marshal(policy)
+		if err != nil {
+			return err
+		}
+		_, err = tx.Exec(`INSERT INTO session_subagent_policies(session_id, policy) VALUES (?, ?) ON CONFLICT(session_id) DO UPDATE SET policy=excluded.policy`, id, string(data))
+		return err
+	})
+	return policy, err
 }
 
 // SetSubagentModels changes the legacy pattern-based model allowlist.
