@@ -21,6 +21,3 @@ func LoadCatalogModels(asset string, templates PinnedTemplates) ([]Model, bool) 
 func LoadCompiledCatalogModels(templates PinnedTemplates) ([]Model, bool) {
 	return LoadCatalogModels(catalogassets.ModelCatalogJSON, templates)
 }
-
-// MCPServiceCatalog returns the embedded service catalog document for the MCP catalog consumer.
-func MCPServiceCatalog() string { return catalogassets.MCPServiceCatalogJSON }

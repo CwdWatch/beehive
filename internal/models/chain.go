@@ -12,13 +12,5 @@ func DefaultModelCatalog() ModelCatalog {
 	return ModelCatalog{models: models}
 }
 
-// NewModelCatalogFromDocument loads a catalog document or falls back to the compiled definitions.
-func NewModelCatalogFromDocument(document string) ModelCatalog {
-	if models, ok := LoadCatalogModels(document, PinnedTemplatesFromCompiled()); ok {
-		return ModelCatalog{models: models}
-	}
-	return ModelCatalog{models: CompiledModels()}
-}
-
 // Models returns a deep copy of the resolved models.
 func (catalog ModelCatalog) Models() []Model { return cloneModels(catalog.models) }

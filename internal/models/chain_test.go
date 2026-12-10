@@ -9,11 +9,6 @@ import (
 )
 
 func TestModelCatalogFallbackAndEmbeddedCatalog(t *testing.T) {
-	compiled := CompiledModels()
-	fallback := NewModelCatalogFromDocument(`{broken`)
-	if got := fallback.Models(); !reflect.DeepEqual(got, compiled) {
-		t.Fatal("invalid catalog did not fall back to compiled models")
-	}
 	models := DefaultModelCatalog().Models()
 	listedAnthropic := false
 	for _, model := range models {
