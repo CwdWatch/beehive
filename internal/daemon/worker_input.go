@@ -517,86 +517,81 @@ func (w *Worker) HandlePrompt(payload json.RawMessage, wait bool) DaemonResponse
 		}
 	}()
 	w.recoveryMu.Lock()
-	w.lockCore()
-	if !w.Core.Created {
-		w.unlockCore()
-		w.recoveryMu.Unlock()
-		return failure("Session is still initializing")
-	}
-	if w.Core.ShutdownRequested {
-		w.unlockCore()
-		w.recoveryMu.Unlock()
-		return failure("Session is shutting down")
-	}
-	wasSuspended := w.Core.QueuedInputSuspended
-	if w.Core.QueuedInputSuspended && !w.Core.Busy {
-		var streamingBehavior *string
-		if err := json.Unmarshal(fields["streamingBehavior"], &streamingBehavior); err != nil || streamingBehavior == nil {
-			w.unlockCore()
-			w.recoveryMu.Unlock()
-			return failure(QueuedInputSuspended)
-		}
-		w.Core.QueuedInputSuspended = false
-	}
-	busy := w.Core.Busy
-	lane := LaneSteering
-	if streaming != "steer" && busy {
-		lane = LaneFollowUp
-	}
-	item := QueuedItem{InputID: admissionID, Message: message, Priority: PriorityHuman, CustomMessage: custom, Images: images, Policy: TurnDirect, SkipPromptTemplates: expandPromptTemplates != nil && !*expandPromptTemplates}
-	if admissionID != "" {
-		if !w.promptAdmissions.commit(admissionID) {
-			w.unlockCore()
-			w.recoveryMu.Unlock()
-			return failure("Prompt admission was cancelled.")
-		}
-		item.AdmissionID = &admissionID
-	}
-	if custom != nil {
-		item.Priority = PriorityBackground
-	}
-	if busy {
-		item.Policy = TurnQueued
-		item.QueueVisible = true
-	}
+	loop, release := w.acquireSessionLoop()
+	defer release()
+	var busy, duplicate bool
 	var done chan TurnSettle
 	if wait {
 		done = make(chan TurnSettle, 1)
-		item.Done = done
 	}
-	duplicate, err := w.acceptQueueInputLocked(&item, lane)
+	err = loop.Do(context.Background(), func(session *SessionCore) error {
+		if session == nil || !session.Created {
+			return fmt.Errorf("Session is still initializing")
+		}
+		if session.ShutdownRequested {
+			return fmt.Errorf("Session is shutting down")
+		}
+		wasSuspended := session.QueuedInputSuspended
+		if session.QueuedInputSuspended && !session.Busy {
+			var streamingBehavior *string
+			if err := json.Unmarshal(fields["streamingBehavior"], &streamingBehavior); err != nil || streamingBehavior == nil {
+				return fmt.Errorf("%s", QueuedInputSuspended)
+			}
+			session.QueuedInputSuspended = false
+		}
+		busy = session.Busy
+		lane := LaneSteering
+		if streaming != "steer" && busy {
+			lane = LaneFollowUp
+		}
+		item := QueuedItem{InputID: admissionID, Message: message, Priority: PriorityHuman, CustomMessage: custom, Images: images, Policy: TurnDirect, SkipPromptTemplates: expandPromptTemplates != nil && !*expandPromptTemplates, Done: done}
+		if admissionID != "" {
+			if !w.promptAdmissions.commit(admissionID) {
+				return fmt.Errorf("Prompt admission was cancelled.")
+			}
+			item.AdmissionID = &admissionID
+		}
+		if custom != nil {
+			item.Priority = PriorityBackground
+		}
+		if busy {
+			item.Policy = TurnQueued
+			item.QueueVisible = true
+		}
+		var err error
+		duplicate, err = w.acceptQueueInputLocked(&item, lane)
+		if err != nil {
+			session.QueuedInputSuspended = wasSuspended
+			return fmt.Errorf("Could not persist prompt: %w", err)
+		}
+		if duplicate {
+			return nil
+		}
+		oldSteering, oldFollowUp := append([]QueuedItem(nil), session.steeringItems()...), append([]QueuedItem(nil), session.followUpItems()...)
+		session.Enqueue(lane, item)
+		operation := "steer_queued"
+		if lane == LaneFollowUp {
+			operation = "follow_up_queued"
+		}
+		if journal := w.recoveryJournal; journal != nil && w.mailbox == nil {
+			if err := w.recordInboxQueue(journal, operation, true, session.steeringItems(), session.followUpItems()); err != nil {
+				session.setQueues(oldSteering, oldFollowUp)
+				session.QueuedInputSuspended = wasSuspended
+				return fmt.Errorf("Could not persist prompt: %w", err)
+			}
+		}
+		admissionQueued = admissionID != ""
+		close(w.stateChanged)
+		w.stateChanged = make(chan struct{})
+		return nil
+	})
+	w.recoveryMu.Unlock()
 	if err != nil {
-		w.Core.QueuedInputSuspended = wasSuspended
-		w.unlockCore()
-		w.recoveryMu.Unlock()
-		return failure(fmt.Sprintf("Could not persist prompt: %v", err))
+		return failure(err.Error())
 	}
 	if duplicate {
-		w.unlockCore()
-		w.recoveryMu.Unlock()
 		return responseSuccess(nil, command, nil)
 	}
-	oldSteering := append([]QueuedItem(nil), w.Core.steeringItems()...)
-	oldFollowUp := append([]QueuedItem(nil), w.Core.followUpItems()...)
-	w.Core.Enqueue(lane, item)
-	operation := "steer_queued"
-	if lane == LaneFollowUp {
-		operation = "follow_up_queued"
-	}
-	if journal := w.recoveryJournal; journal != nil && w.mailbox == nil {
-		if err := w.recordInboxQueue(journal, operation, true, w.Core.steeringItems(), w.Core.followUpItems()); err != nil {
-			w.Core.setQueues(oldSteering, oldFollowUp)
-			w.Core.QueuedInputSuspended = wasSuspended
-			w.unlockCore()
-			w.recoveryMu.Unlock()
-			return failure(fmt.Sprintf("Could not persist prompt: %v", err))
-		}
-	}
-	admissionQueued = admissionID != ""
-	close(w.stateChanged)
-	w.stateChanged = make(chan struct{})
-	w.unlockCore()
-	w.recoveryMu.Unlock()
 	w.replacementGate.Unlock()
 	gateHeld = false
 	if busy {
