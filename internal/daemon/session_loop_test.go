@@ -127,3 +127,58 @@ func TestUnpublishedWorkerSnapshotDoesNotWait(t *testing.T) {
 	}
 	w.unlockCore()
 }
+
+func TestWorkerSnapshotPublishesMatchingStoreSlot(t *testing.T) {
+	a, b := NewSessionFile("/a", nil, 0), NewSessionFile("/b", nil, 0)
+	a.Path = "/a/session"
+	a.publishStoreState()
+	b.Path = "/b/session"
+	b.publishStoreState()
+	w := NewWorker(WorkerConfig{ActiveSessionID: "session"}, nil)
+	w.lockCore()
+	w.Core.CWD, w.Core.Store = "/a", a
+	w.unlockCore()
+	old := w.coreSnapshot()
+	if got := old.storeSnapshot(); got == nil || old.CWD != "/a" || got.Path != "/a/session" {
+		t.Fatalf("old snapshot: %+v / %+v", old, got)
+	}
+	w.lockCore()
+	w.Core.CWD, w.Core.Store = "/b", b
+	if got := w.coreSnapshot(); got.CWD != "/a" || got.storeSnapshot().Path != "/a/session" {
+		w.unlockCore()
+		t.Fatalf("unpublished replacement: %+v", got)
+	}
+	w.unlockCore()
+	got := w.coreSnapshot()
+	if got.CWD != "/b" || got.storeSnapshot() == nil || got.storeSnapshot().Path != "/b/session" {
+		t.Fatalf("replacement snapshot: %+v / %+v", got, got.storeSnapshot())
+	}
+	if old.CWD != "/a" || old.storeSnapshot().Path != "/a/session" {
+		t.Fatal("held snapshot changed store slot")
+	}
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		for i := 0; i < 1000; i++ {
+			w.lockCore()
+			if i%2 == 0 {
+				w.Core.CWD, w.Core.Store = "/a", a
+			} else {
+				w.Core.CWD, w.Core.Store = "/b", b
+			}
+			w.unlockCore()
+		}
+	}()
+	for {
+		current := w.coreSnapshot()
+		store := current.storeSnapshot()
+		if store == nil || store.Path != current.CWD+"/session" {
+			t.Fatalf("mismatched snapshot: %+v / %+v", current, store)
+		}
+		select {
+		case <-done:
+			return
+		default:
+		}
+	}
+}

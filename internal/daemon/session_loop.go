@@ -18,6 +18,7 @@ type SessionSnapshot struct {
 	QueuedInputSuspended bool
 	ShutdownRequested    bool
 	SessionFilePath      string
+	storeSlot            *atomic.Pointer[sessionFileSnapshot]
 }
 
 type sessionCommand struct {
@@ -67,8 +68,17 @@ func snapshotSessionCore(core *SessionCore) *SessionSnapshot {
 	s := &SessionSnapshot{ActiveSessionID: core.ActiveSessionID, CWD: core.CWD, Busy: core.Busy, Created: core.Created, Compacting: core.Compacting, SteeringCount: len(core.Steering), FollowUpCount: len(core.FollowUp), QueuedInputSuspended: core.QueuedInputSuspended, ShutdownRequested: core.ShutdownRequested}
 	if core.Store != nil {
 		s.SessionFilePath = core.Store.Path
+		// The core snapshot holds only the store's independent atomic publisher.
+		s.storeSlot = &core.Store.published
 	}
 	return s
+}
+
+func (s *SessionSnapshot) storeSnapshot() *sessionFileSnapshot {
+	if s == nil || s.storeSlot == nil {
+		return nil
+	}
+	return s.storeSlot.Load()
 }
 
 func (l *sessionLoop) publish(core *SessionCore) {
