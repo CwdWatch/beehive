@@ -413,9 +413,6 @@ func PersistSupervisorConfig(path string, c PersistedSupervisorConfig) error {
 	}
 	return WriteFileAtomicUnsynced(path, data)
 }
-func identityPendingPath(path string) string {
-	return strings.TrimSuffix(path, filepath.Ext(path)) + ".identity-pending"
-}
 func WriteIdentityPending(path, sessionID, sessionFile, movedAt string) error {
 	data, err := json.Marshal(map[string]string{"sessionId": sessionID, "sessionFile": sessionFile, "movedAt": movedAt})
 	if err != nil {

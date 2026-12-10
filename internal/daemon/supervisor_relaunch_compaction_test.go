@@ -2,7 +2,7 @@ package daemon
 
 import (
 	"encoding/json"
-	"os"
+	"github.com/csmoke66/beehive/internal/workerdescriptors"
 	"path/filepath"
 	"testing"
 )
@@ -100,7 +100,7 @@ func TestGiveUpSettlesRecoveryEvidenceOnlyAfterOwnerDeathProof(t *testing.T) {
 }
 
 func TestCreateReplayPersistsReadyLifecycle(t *testing.T) {
-	path := filepath.Join(t.TempDir(), "worker.json")
+	path := testDescriptorPath(t)
 	id, file := "session", "replacement.jsonl"
 	worker := NewResidentWorker("worker", WorkerDescriptor{Lifecycle: "starting", SessionFile: file, RootSessionID: &id, ConsecutiveFailures: 3}, path)
 	s := &Supervisor{sessionBindings: newSessionBindingTable(), subscribers: NewSessionSubscribers()}
@@ -109,7 +109,7 @@ func TestCreateReplayPersistsReadyLifecycle(t *testing.T) {
 	if err := s.finishWorkerCreateReplay(worker, response, ""); err != nil {
 		t.Fatal(err)
 	}
-	data, err := os.ReadFile(path)
+	data, err := workerdescriptors.Read(path)
 	if err != nil {
 		t.Fatal(err)
 	}

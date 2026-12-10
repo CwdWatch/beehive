@@ -6,6 +6,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"github.com/csmoke66/beehive/internal/workerdescriptors"
 	"io"
 	"net"
 	"net/http"
@@ -2819,7 +2820,7 @@ print("PYGOAL" + "SUCCESS")
 				break
 			}
 		}
-		if err := os.Remove(descriptorPath); err != nil {
+		if err := workerdescriptors.Delete(descriptorPath); err != nil {
 			t.Fatal(err)
 		}
 		if got := id(reopen(badPath)); got != id(badOriginal) {

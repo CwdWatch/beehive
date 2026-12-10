@@ -3,6 +3,7 @@ package daemon
 import (
 	"context"
 	"encoding/json"
+	"github.com/csmoke66/beehive/internal/workerdescriptors"
 	"os"
 	"path/filepath"
 	"testing"
@@ -10,7 +11,7 @@ import (
 )
 
 func TestDaemonShutdownPreservesIdleSessionDescriptor(t *testing.T) {
-	dir := t.TempDir()
+	dir := testDescriptorDir(t)
 	path := filepath.Join(dir, "worker.json")
 	stopAt, archive := "2026-12-04T00:00:00Z", false
 	worker := NewResidentWorker("worker", WorkerDescriptor{SessionFile: filepath.Join(dir, "session.jsonl"), StopRequestedAt: &stopAt, ArchiveOnStop: &archive}, path)
@@ -21,7 +22,7 @@ func TestDaemonShutdownPreservesIdleSessionDescriptor(t *testing.T) {
 	if supervisor.retireWorkerAfterStopWithProof(t.Context(), worker, preserveInterruptedStop, func(_ context.Context, _ *ResidentWorker) bool { return true }) {
 		t.Fatal("idle saved session descriptor retired")
 	}
-	raw, err := os.ReadFile(path)
+	raw, err := workerdescriptors.Read(path)
 	if err != nil {
 		t.Fatal(err)
 	}

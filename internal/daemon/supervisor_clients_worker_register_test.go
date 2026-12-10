@@ -3,6 +3,7 @@ package daemon
 import (
 	"context"
 	"encoding/json"
+	"github.com/csmoke66/beehive/internal/workerdescriptors"
 	"os"
 	"path/filepath"
 	"sync"
@@ -37,7 +38,7 @@ func TestWorkerRegisterReturnsTerminalRefusalForMissingOrStoppingWorker(t *testi
 				if err := PersistWorker(path, descriptor); err != nil {
 					t.Fatal(err)
 				}
-				raw, err := os.ReadFile(path)
+				raw, err := workerdescriptors.Read(path)
 				if err != nil {
 					t.Fatal(err)
 				}

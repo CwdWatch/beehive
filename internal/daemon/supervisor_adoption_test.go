@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"github.com/csmoke66/beehive/internal/workerdescriptors"
 	"net"
 	"os"
 
@@ -86,7 +87,7 @@ func TestRegisteredWorkerPreservesOpaqueFieldsAfterLifecycleMutation(t *testing.
 	if err := resident.UpdateDescriptor(func(d *WorkerDescriptor) error { d.Lifecycle = "recovering"; return nil }, PersistWorker); err != nil {
 		t.Fatal(err)
 	}
-	raw, err := os.ReadFile(path)
+	raw, err := workerdescriptors.Read(path)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -169,7 +170,7 @@ func TestRegisteredAdoptionPreservesOpaqueFieldsDuringIdentityRepair(t *testing.
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
 	_, _ = supervisor.adoptRegisteredWorker(ctx, WorkerRegistration{ActiveSessionID: "worker", PID: os.Getpid()}, "token")
-	raw, err := os.ReadFile(path)
+	raw, err := workerdescriptors.Read(path)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -186,7 +187,7 @@ func TestRegisteredAdoptionPreservesOpaqueFieldsDuringIdentityRepair(t *testing.
 }
 
 func TestLoadedWorkerPreservesOpaqueFieldsDuringLifecycleMutation(t *testing.T) {
-	dir := t.TempDir()
+	dir := testDescriptorDir(t)
 	socket := filepath.Join(dir, "daemon.sock")
 	path := filepath.Join(dir, "worker.json")
 	descriptor := WorkerDescriptor{
@@ -205,7 +206,7 @@ func TestLoadedWorkerPreservesOpaqueFieldsDuringLifecycleMutation(t *testing.T) 
 	if err := resident.UpdateDescriptor(func(d *WorkerDescriptor) error { d.Lifecycle = "recovering"; return nil }, PersistWorker); err != nil {
 		t.Fatal(err)
 	}
-	raw, err := os.ReadFile(path)
+	raw, err := workerdescriptors.Read(path)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -243,7 +244,7 @@ func TestAdoptionChecksArchiveStateOfRepairedIdentity(t *testing.T) {
 	if err := journal.Record("active", "moved", &moved, true, "prompt"); err != nil {
 		t.Fatal(err)
 	}
-	path := filepath.Join(dir, "worker.json")
+	path := filepath.Join(supervisor.descriptorDir, "worker.json")
 	descriptor := WorkerDescriptor{
 		WorkerID: "worker", PID: uint64(os.Getpid()), ProcessStartID: new("not-the-current-process"), SocketPath: filepath.Join(dir, "missing.sock"),
 		SessionFile: filepath.Join(dir, "old.jsonl"), RecoveryJournalPath: journalPath,
@@ -253,7 +254,7 @@ func TestAdoptionChecksArchiveStateOfRepairedIdentity(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(path, encoded, 0o600); err != nil {
+	if err := workerdescriptors.Write(path, encoded); err != nil {
 		t.Fatal(err)
 	}
 	if err := WriteIdentityPending(path, "moved", moved, "2026-12-04T00:00:01.000Z"); err != nil {
