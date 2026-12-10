@@ -89,7 +89,7 @@ func TestBashNoticeHandlersSteerAndWithdrawCompletion(t *testing.T) {
 func TestBashNoticeHostValidationAndFactoryProgress(t *testing.T) {
 	var got KernelNotice
 	handlers := &HostRequestHandlers{}
-	RegisterKernelNoticeHostHandlers(func(n KernelNotice) { got = n }, func(BashConsumedNotice) error { return nil }, handlers)
+	RegisterKernelNoticeHostHandlers(func(n KernelNotice) error { got = n; return nil }, func(BashConsumedNotice) error { return nil }, handlers)
 	factory, ok := handlers.Get("factory.progress")
 	if !ok {
 		t.Fatal("missing factory progress handler")

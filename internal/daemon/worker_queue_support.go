@@ -123,26 +123,44 @@ func (w *Worker) AdmitAutonomousFollowUp(text string) {
 
 // AdmitKernelNotice routes detached completion rows through steering. Busy
 // sessions expose the row; an idle session receives an injected turn.
-func (w *Worker) AdmitKernelNotice(notice core.KernelNotice, closed func() bool) {
+func (w *Worker) AdmitKernelNotice(notice core.KernelNotice, closed func() bool) error {
 	if w == nil || w.Core == nil || closed != nil && closed() {
-		return
+		return nil
 	}
 	content := notice.Row.Content.Text
-	custom, _ := json.Marshal(map[string]any{"role": "custom", "customType": notice.Row.CustomType, "content": notice.Row.Content, "display": notice.Row.Display, "details": json.RawMessage(notice.Row.Details), "timestamp": notice.Row.Timestamp})
+	custom, err := json.Marshal(map[string]any{"role": "custom", "customType": notice.Row.CustomType, "content": notice.Row.Content, "display": notice.Row.Display, "details": json.RawMessage(notice.Row.Details), "timestamp": notice.Row.Timestamp})
+	if err != nil {
+		return err
+	}
+	w.recoveryMu.Lock()
 	w.lockCore()
 	if closed != nil && closed() {
 		w.unlockCore()
-		return
+		w.recoveryMu.Unlock()
+		return nil
 	}
 	policy, visible := TurnInjected, false
 	if w.Core.Busy {
 		policy, visible = TurnQueued, true
 	}
 	preview := notice.PreviewLabel + ": " + content
-	w.Core.setQueue(LaneSteering, append(w.Core.steeringItems(), QueuedItem{Message: content, Priority: PriorityBackground, Preview: &preview, CustomMessage: custom, QueueVisible: visible, Policy: policy}))
+	item := QueuedItem{Message: content, Priority: PriorityBackground, Preview: &preview, CustomMessage: custom, QueueVisible: visible, Policy: policy}
+	if _, err := w.acceptQueueInputLocked(&item, LaneSteering); err != nil {
+		w.unlockCore()
+		w.recoveryMu.Unlock()
+		return fmt.Errorf("persist kernel notice: %w", err)
+	}
+	w.Core.setQueue(LaneSteering, append(w.Core.steeringItems(), item))
+	hasMailbox := w.mailbox != nil
 	w.unlockCore()
-	w.checkpointQueueRecovery(QueueCheckpoint{Admitted: true, Operation: "steer_queued"})
+	w.recoveryMu.Unlock()
+	if !hasMailbox {
+		if err := w.checkpointQueueRecovery(QueueCheckpoint{Admitted: true, Operation: "steer_queued"}); err != nil {
+			return err
+		}
+	}
 	w.notifyInboxWork()
+	return nil
 }
 
 // AdmitGoalFollowUp queues a goal continuation. Budget-limit work is steering;
@@ -532,13 +550,49 @@ func (w *Worker) WithdrawBashCompletion(inbox *core.SessionInbox, engine *AgentS
 			return nil
 		}
 	}
+	matches := func(item QueuedItem) bool {
+		var row struct {
+			CustomType string `json:"customType"`
+			Details    struct {
+				PID     uint32 `json:"pid"`
+				Command string `json:"command"`
+			} `json:"details"`
+		}
+		return json.Unmarshal(item.CustomMessage, &row) == nil && row.CustomType == core.ASYNC_BASH_COMPLETION_CUSTOM_TYPE && row.Details.PID == notice.PID && row.Details.Command == notice.Command
+	}
+	var ids []string
+	found := false
+	for _, lane := range [][]QueuedItem{w.Core.steeringItems(), w.Core.followUpItems()} {
+		for _, item := range lane {
+			if matches(item) {
+				found = true
+				if item.InputID != "" {
+					ids = append(ids, item.InputID)
+				}
+				break
+			}
+		}
+		if found {
+			break
+		}
+	}
+	withdrawn := false
+	withdraw := func() error {
+		if w.mailbox != nil {
+			if err := w.mailbox.WithdrawMany(ids); err != nil {
+				return err
+			}
+		}
+		withdrawn = true
+		return nil
+	}
 	rowsChanged := false
 	if inbox != nil && engine != nil {
 		message, err := inbox.WithdrawBashCompletion(notice.PID, notice.Command, func(message core.InboxMessage) error {
-			if w.mailbox != nil && message.MailboxID != "" {
-				return w.mailbox.Withdraw(message.MailboxID)
+			if message.MailboxID != "" {
+				ids = append(ids, message.MailboxID)
 			}
-			return nil
+			return withdraw()
 		})
 		if err != nil {
 			engine.inboxMu.Unlock()
@@ -550,19 +604,17 @@ func (w *Worker) WithdrawBashCompletion(inbox *core.SessionInbox, engine *AgentS
 		}
 		engine.inboxMu.Unlock()
 	}
+	if !withdrawn {
+		if err := withdraw(); err != nil {
+			w.unlockCore()
+			return err
+		}
+	}
 	removed := false
 	remove := func(items []QueuedItem) []QueuedItem {
 		keep := items[:0]
 		for _, item := range items {
-			var row struct {
-				CustomType string `json:"customType"`
-				Details    struct {
-					PID     uint32 `json:"pid"`
-					Command string `json:"command"`
-				} `json:"details"`
-			}
-			match := json.Unmarshal(item.CustomMessage, &row) == nil && row.CustomType == core.ASYNC_BASH_COMPLETION_CUSTOM_TYPE && row.Details.PID == notice.PID && row.Details.Command == notice.Command
-			if match && !removed {
+			if matches(item) && !removed {
 				removed = true
 				continue
 			}
@@ -575,7 +627,9 @@ func (w *Worker) WithdrawBashCompletion(inbox *core.SessionInbox, engine *AgentS
 	w.clearWithdrawnProgressNoteLocked()
 	if (removed || rowsChanged) && journal != nil {
 		busy := w.Core.Busy || len(w.Core.steeringItems()) != 0 || len(w.Core.followUpItems()) != 0
-		_ = w.recordInboxQueue(journal, "queue_purged", busy, w.Core.steeringItems(), w.Core.followUpItems())
+		err := w.recordInboxQueue(journal, "queue_purged", busy, w.Core.steeringItems(), w.Core.followUpItems())
+		w.unlockCore()
+		return err
 	}
 	w.unlockCore()
 	return nil

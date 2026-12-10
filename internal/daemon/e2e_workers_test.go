@@ -100,7 +100,8 @@ func runE2EWorkers(t *testing.T, group string) {
 	requests := make(chan string, 32)
 	stopProvider := make(chan struct{})
 	var spawnOnce, blockOnce, goalOnce, slashBusyOnce, goalAPIOnce, deleteOnce, nestedOnce, nestedChildOnce, siblingSetupOnce, siblingSendOnce, siblingPromptOnce, siblingAliasOnce atomic.Bool
-	var goalMailboxSetupOnce, goalMailboxBlockOnce, legacyInboxReadOnce, shutdownBlockOnce, unreadReadOnce atomic.Bool
+	var goalMailboxSetupOnce, goalMailboxBlockOnce, legacyInboxReadOnce, shutdownBlockOnce, unreadReadOnce, directKernelOnce atomic.Bool
+	var directKernelFIFO atomic.Value
 	shutdownBlocked := make(chan struct{}, 1)
 	goalMailboxBlocked := make(chan struct{}, 1)
 	goalMailboxRelease := make(chan struct{})
@@ -190,6 +191,13 @@ func runE2EWorkers(t *testing.T, group string) {
 		if strings.Contains(string(body), "SHUTDOWN_MAILBOX_BLOCK") && shutdownBlockOnce.CompareAndSwap(false, true) {
 			shutdownBlocked <- struct{}{}
 			<-r.Context().Done()
+			return
+		}
+		if strings.Contains(string(body), "DIRECT_KERNEL_SETUP") && directKernelOnce.CompareAndSwap(false, true) {
+			code := fmt.Sprintf("h = bash(%q)", "cat "+directKernelFIFO.Load().(string))
+			args, _ := json.Marshal(map[string]any{"code": code})
+			event, _ := json.Marshal(map[string]any{"id": "fixture", "choices": []any{map[string]any{"index": 0, "delta": map[string]any{"tool_calls": []any{map[string]any{"index": 0, "id": "call_direct_kernel", "type": "function", "function": map[string]any{"name": "python_repl", "arguments": string(args)}}}}, "finish_reason": "tool_calls"}}})
+			fmt.Fprintf(w, "data: %s\n\ndata: [DONE]\n\n", event)
 			return
 		}
 		if strings.Contains(string(body), "UNREAD_AFTER_RESTART") && unreadReadOnce.CompareAndSwap(false, true) {
@@ -751,6 +759,96 @@ print("PYGOAL" + "SUCCESS")
 		}
 		if !mailbox.Has(inputID) || mailbox.Withdrawn(inputID) {
 			t.Fatal("goal continuation was not marked delivered")
+		}
+	})
+	f.t = t
+	run("mailbox", "direct kernel notice survives worker kill", func(t *testing.T) {
+		f.t = t
+		settings := filepath.Join(dir, "settings.json")
+		previous, readErr := os.ReadFile(settings)
+		if readErr != nil && !os.IsNotExist(readErr) {
+			t.Fatal(readErr)
+		}
+		if err := os.WriteFile(settings, []byte(`{"agentInbox":{"enabled":false}}`), 0600); err != nil {
+			t.Fatal(err)
+		}
+		defer func() {
+			if readErr == nil {
+				_ = os.WriteFile(settings, previous, 0600)
+			} else {
+				_ = os.Remove(settings)
+			}
+		}()
+		fifo := filepath.Join(dir, "DIRECT_KERNEL_FIFO")
+		if err := syscall.Mkfifo(fifo, 0600); err != nil {
+			t.Fatal(err)
+		}
+		directKernelFIFO.Store(fifo)
+		session := create("direct-kernel", nil)
+		active, path := id(session), session["sessionFile"].(string)
+		f.command(map[string]any{"type": "prompt_and_wait", "activeSessionId": active, "message": "DIRECT_KERNEL_SETUP"})
+		f.command(map[string]any{"type": "acquire_session_input_pause", "activeSessionId": active, "leaseKey": "direct-kernel"})
+		written := make(chan error, 1)
+		go func() {
+			file, err := os.OpenFile(fifo, os.O_WRONLY, 0)
+			if err == nil {
+				_, err = file.WriteString("done\n")
+				if closeErr := file.Close(); err == nil {
+					err = closeErr
+				}
+			}
+			written <- err
+		}()
+		select {
+		case err := <-written:
+			if err != nil {
+				t.Fatal(err)
+			}
+		case <-time.After(20 * time.Second):
+			t.Fatal("background command did not open fifo")
+		}
+		deadline := time.NewTimer(20 * time.Second)
+		defer deadline.Stop()
+		for {
+			select {
+			case <-deadline.C:
+				t.Fatal("kernel completion was not queued")
+			default:
+			}
+			queue := f.command(map[string]any{"type": "get_queue", "activeSessionId": active})["data"].(map[string]any)
+			if len(queue["steering"].([]any)) > 0 {
+				break
+			}
+		}
+		mailbox, err := core.OpenMailbox(path + ".mailbox")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(mailbox.Pending()) != 1 || mailbox.Pending()[0].Kind != "queue" {
+			t.Fatalf("kernel notice not in mailbox: %+v", mailbox.Pending())
+		}
+		if err := mailbox.Close(); err != nil {
+			t.Fatal(err)
+		}
+		worker, err := supervisor.registry.Resolve(active)
+		if err != nil {
+			t.Fatal(err)
+		}
+		descriptor := worker.DescriptorSnapshot()
+		if err := syscall.Kill(int(descriptor.PID), syscall.SIGKILL); err != nil {
+			t.Fatal(err)
+		}
+		for len(requests) > 0 {
+			<-requests
+		}
+		restartAfterPrepared(t, stop, func(*Supervisor) {
+			if err := os.Remove(descriptor.RecoveryJournalPath); err != nil && !os.IsNotExist(err) {
+				t.Fatal(err)
+			}
+		})
+		reopen(path)
+		if nextRequestWith(t, requests, "DIRECT_KERNEL_FIFO") == "" {
+			t.Fatal("kernel notice was not recovered after worker kill")
 		}
 	})
 	f.t = t

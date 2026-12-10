@@ -58,7 +58,7 @@ func BashCompletionNotice(pid uint32, command string, exitCode int64) KernelNoti
 }
 
 // KernelNoticeSink admits a validated custom row.
-type KernelNoticeSink func(KernelNotice)
+type KernelNoticeSink func(KernelNotice) error
 
 // BashConsumedNotice identifies a result read before its completion notice was delivered.
 type BashConsumedNotice struct {
@@ -79,7 +79,9 @@ func RegisterKernelNoticeHostHandlers(notice KernelNoticeSink, consumed BashCons
 		if err != nil {
 			return nil, err
 		}
-		notice(n)
+		if err := notice(n); err != nil {
+			return nil, err
+		}
 		return json.RawMessage(`{}`), nil
 	})
 	handlers.Register("bash.consumed", func(payload HostRequestPayload) (json.RawMessage, error) {
@@ -97,7 +99,9 @@ func RegisterKernelNoticeHostHandlers(notice KernelNoticeSink, consumed BashCons
 		if err != nil {
 			return nil, err
 		}
-		notice(n)
+		if err := notice(n); err != nil {
+			return nil, err
+		}
 		return json.RawMessage(`{}`), nil
 	})
 }
@@ -189,19 +193,20 @@ func boundBashNoticeAgent(slot *BashNoticeAgentSlot) *agent.Agent {
 
 // RegisterInProcessKernelNoticeHandlers wires validated kernel notices to the live agent's steering queue.
 func RegisterInProcessKernelNoticeHandlers(wake BashNoticeWake, slot *BashNoticeAgentSlot, handlers *HostRequestHandlers) {
-	notice := func(n KernelNotice) {
+	notice := func(n KernelNotice) error {
 		a := boundBashNoticeAgent(slot)
 		if a == nil {
-			return
+			return nil
 		}
 		row, ok := SessionMessageToLoop(SessionAgentMessage{Custom: n.Row})
 		if !ok {
-			return
+			return nil
 		}
 		a.Steer(agent.SingleAgentMessage(row))
 		if wake != nil {
 			wake()
 		}
+		return nil
 	}
 	consumed := func(n BashConsumedNotice) error {
 		a := boundBashNoticeAgent(slot)

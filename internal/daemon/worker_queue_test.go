@@ -10,6 +10,44 @@ import (
 	"github.com/csmoke66/beehive/internal/core"
 )
 
+func TestConsumedDirectKernelNoticeWithdrawsMailboxInput(t *testing.T) {
+	worker := NewWorker(WorkerConfig{}, nil)
+	mailbox, err := core.OpenMailbox(filepath.Join(t.TempDir(), "mailbox"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer mailbox.Close()
+	worker.mailbox = mailbox
+	if err := worker.AdmitKernelNotice(core.BashCompletionNotice(42, "fixture", 0), nil); err != nil {
+		t.Fatal(err)
+	}
+	id := worker.Core.steeringItems()[0].InputID
+	if err := worker.WithdrawBashCompletion(nil, nil, core.BashConsumedNotice{PID: 42, Command: "fixture"}); err != nil {
+		t.Fatal(err)
+	}
+	if !mailbox.Withdrawn(id) {
+		t.Fatal("consumed direct kernel notice remained in mailbox")
+	}
+}
+
+func TestKernelNoticeRefusesFailedMailbox(t *testing.T) {
+	worker := NewWorker(WorkerConfig{}, nil)
+	mailbox, err := core.OpenMailbox(filepath.Join(t.TempDir(), "mailbox"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	worker.mailbox = mailbox
+	if err := mailbox.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if err := worker.AdmitKernelNotice(core.BashCompletionNotice(42, "fixture", 0), nil); err == nil {
+		t.Fatal("mailbox failure was swallowed")
+	}
+	if len(worker.Core.steeringItems()) != 0 {
+		t.Fatal("kernel notice was queued after mailbox failure")
+	}
+}
+
 func TestWithdrawBashCompletionClearsNoteOnlyWhenIdleQueueEmpties(t *testing.T) {
 	for _, tc := range []struct {
 		name        string

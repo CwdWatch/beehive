@@ -165,10 +165,11 @@ func (e *AgentSessionEngine) EmitRefinementCompletion(pending RefinementPending)
 		callback(pending)
 	}
 }
-func (e *AgentSessionEngine) DispatchKernelNotice(notice core.KernelNotice) {
+func (e *AgentSessionEngine) DispatchKernelNotice(notice core.KernelNotice) error {
 	if callback := e.WorkerCallbacks().KernelNotice; callback != nil {
-		callback(notice)
+		return callback(notice)
 	}
+	return nil
 }
 func (e *AgentSessionEngine) DispatchBashConsumed(notice core.BashConsumedNotice) error {
 	if callback := e.WorkerCallbacks().BashConsumed; callback != nil {

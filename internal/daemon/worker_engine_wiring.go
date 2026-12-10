@@ -24,7 +24,7 @@ type EngineCallbacks struct {
 	RegisteredJobsProbe  func() bool
 	SummaryDelta         func(string)
 	RefinementCompletion func(RefinementPending)
-	KernelNotice         func(core.KernelNotice)
+	KernelNotice         func(core.KernelNotice) error
 	BashConsumed         func(core.BashConsumedNotice) error
 	ProgressNote         func(string, uint64)
 	PersistQuotaEntry    func(string, string, json.RawMessage) error
@@ -45,8 +45,8 @@ type EngineWiring struct {
 	RefinementCompletion func(RefinementPending)
 	SessionClosed        func() bool
 	InboxEnabled         func() bool
-	AdmitInboxNotice     func(core.KernelNotice) bool
-	AdmitKernelNotice    func(core.KernelNotice)
+	AdmitInboxNotice     func(core.KernelNotice) (bool, error)
+	AdmitKernelNotice    func(core.KernelNotice) error
 	WithdrawBashNotice   func(core.BashConsumedNotice) error
 	ProgressNote         func(string, uint64)
 	PersistQuotaEntry    func(string, string, json.RawMessage) error
@@ -74,18 +74,23 @@ func WireAgentEngine(engine workerCallbackRegistrar, wiring EngineWiring) {
 		PersistQuotaEntry:    wiring.PersistQuotaEntry,
 		PersistModelUsage:    wiring.PersistModelUsage,
 	}
-	callbacks.KernelNotice = func(notice core.KernelNotice) {
+	callbacks.KernelNotice = func(notice core.KernelNotice) error {
 		if wiring.SessionClosed != nil && wiring.SessionClosed() {
-			return
+			return nil
 		}
-		if wiring.InboxEnabled != nil && wiring.InboxEnabled() && wiring.AdmitInboxNotice != nil && wiring.AdmitInboxNotice(notice) {
-			return
-		}
-		if wiring.SessionClosed == nil || !wiring.SessionClosed() {
-			if wiring.AdmitKernelNotice != nil {
-				wiring.AdmitKernelNotice(notice)
+		if wiring.InboxEnabled != nil && wiring.InboxEnabled() && wiring.AdmitInboxNotice != nil {
+			admitted, err := wiring.AdmitInboxNotice(notice)
+			if err != nil {
+				return err
+			}
+			if admitted {
+				return nil
 			}
 		}
+		if (wiring.SessionClosed == nil || !wiring.SessionClosed()) && wiring.AdmitKernelNotice != nil {
+			return wiring.AdmitKernelNotice(notice)
+		}
+		return nil
 	}
 	callbacks.BashConsumed = func(notice core.BashConsumedNotice) error {
 		if wiring.WithdrawBashNotice != nil {
@@ -318,27 +323,28 @@ func (w *Worker) workerEngineWiring(engine *AgentSessionEngine) EngineWiring {
 			live := engineRef.Value()
 			return live != nil && inbox_enabled(live.CWD(), live.config.AgentDir)
 		},
-		AdmitInboxNotice: func(notice core.KernelNotice) bool {
+		AdmitInboxNotice: func(notice core.KernelNotice) (bool, error) {
 			live := engineRef.Value()
 			if live == nil {
-				return false
+				return false, nil
 			}
 			inbox := live.Inbox()
 			fields, ok := core.InboxNoticeFields(notice)
 			if inbox == nil || !ok {
-				return false
+				return false, nil
 			}
 			worker := workerRef.Value()
 			if worker == nil {
-				return false
+				return false, nil
 			}
 			_, err := worker.AdmitInboxNotice(inbox, live, fields, LaneSteering, live.SessionIsClosed)
-			return err == nil
+			return err == nil, err
 		},
-		AdmitKernelNotice: func(notice core.KernelNotice) {
+		AdmitKernelNotice: func(notice core.KernelNotice) error {
 			if live, worker := engineRef.Value(), workerRef.Value(); live != nil && worker != nil {
-				worker.AdmitKernelNotice(notice, live.SessionIsClosed)
+				return worker.AdmitKernelNotice(notice, live.SessionIsClosed)
 			}
+			return nil
 		},
 		WithdrawBashNotice: func(notice core.BashConsumedNotice) error {
 			if live, worker := engineRef.Value(), workerRef.Value(); live != nil && worker != nil {

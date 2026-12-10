@@ -3,6 +3,7 @@ package daemon
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"path/filepath"
 	"testing"
 
@@ -102,11 +103,21 @@ func TestWorkerModelUsageUsesDurableSessionWriter(t *testing.T) {
 	}
 }
 
+func TestWireAgentEngineDoesNotBypassFailedInboxAdmission(t *testing.T) {
+	engine := &WiredAgentEngine{}
+	failure := errors.New("mailbox failed")
+	fallback := false
+	WireAgentEngine(engine, EngineWiring{InboxEnabled: func() bool { return true }, AdmitInboxNotice: func(core.KernelNotice) (bool, error) { return false, failure }, AdmitKernelNotice: func(core.KernelNotice) error { fallback = true; return nil }})
+	if err := engine.WorkerCallbacks().KernelNotice(core.KernelNotice{}); !errors.Is(err, failure) || fallback {
+		t.Fatalf("failure=%v fallback=%t", err, fallback)
+	}
+}
+
 func TestWireAgentEngineFallsBackWhenInboxAdmissionRejects(t *testing.T) {
 	engine := &WiredAgentEngine{}
 	kernel := 0
 	bash := 0
-	WireAgentEngine(engine, EngineWiring{InboxEnabled: func() bool { return true }, AdmitInboxNotice: func(core.KernelNotice) bool { return false }, AdmitKernelNotice: func(core.KernelNotice) { kernel++ }, WithdrawBashNotice: func(core.BashConsumedNotice) error { bash++; return nil }})
+	WireAgentEngine(engine, EngineWiring{InboxEnabled: func() bool { return true }, AdmitInboxNotice: func(core.KernelNotice) (bool, error) { return false, nil }, AdmitKernelNotice: func(core.KernelNotice) error { kernel++; return nil }, WithdrawBashNotice: func(core.BashConsumedNotice) error { bash++; return nil }})
 	callbacks := engine.WorkerCallbacks()
 	callbacks.KernelNotice(core.KernelNotice{})
 	callbacks.BashConsumed(core.BashConsumedNotice{})
@@ -117,7 +128,7 @@ func TestWireAgentEngineFallsBackWhenInboxAdmissionRejects(t *testing.T) {
 func TestWireAgentEngineDropsNoticesForClosedSession(t *testing.T) {
 	engine := &WiredAgentEngine{}
 	kernel := 0
-	WireAgentEngine(engine, EngineWiring{SessionClosed: func() bool { return true }, AdmitKernelNotice: func(core.KernelNotice) { kernel++ }})
+	WireAgentEngine(engine, EngineWiring{SessionClosed: func() bool { return true }, AdmitKernelNotice: func(core.KernelNotice) error { kernel++; return nil }})
 	engine.WorkerCallbacks().KernelNotice(core.KernelNotice{})
 	if kernel != 0 {
 		t.Fatalf("closed session received %d notices", kernel)
@@ -130,8 +141,8 @@ func TestWireAgentEngineRechecksClosedAfterInboxRejects(t *testing.T) {
 	WireAgentEngine(engine, EngineWiring{
 		SessionClosed:     func() bool { closedChecks++; return closedChecks > 1 },
 		InboxEnabled:      func() bool { return true },
-		AdmitInboxNotice:  func(core.KernelNotice) bool { return false },
-		AdmitKernelNotice: func(core.KernelNotice) { kernel++ },
+		AdmitInboxNotice:  func(core.KernelNotice) (bool, error) { return false, nil },
+		AdmitKernelNotice: func(core.KernelNotice) error { kernel++; return nil },
 	})
 	engine.WorkerCallbacks().KernelNotice(core.KernelNotice{})
 	if closedChecks != 2 || kernel != 0 {
@@ -173,7 +184,7 @@ func TestWireAgentEngineInstallsCallbacksOnAgentSessionEngine(t *testing.T) {
 		GoalAdmissionProbe: func() bool { calls++; return true }, GoalAdmission: func(any) error { calls++; return nil }, GoalQueuePurge: func() error { calls++; return nil },
 		LateAgentMessage: func(string, string) { calls++ }, RegisteredJobsProbe: func() bool { calls++; return true },
 		SummaryDelta: func(string) { calls++ }, RefinementCompletion: func(RefinementPending) { calls++ },
-		AdmitKernelNotice: func(core.KernelNotice) { calls++ }, WithdrawBashNotice: func(core.BashConsumedNotice) error { calls++; return nil }, ProgressNote: func(string, uint64) { calls++ },
+		AdmitKernelNotice: func(core.KernelNotice) error { calls++; return nil }, WithdrawBashNotice: func(core.BashConsumedNotice) error { calls++; return nil }, ProgressNote: func(string, uint64) { calls++ },
 	})
 	engine.AdmitAutonomous("")
 	engine.PurgeAutonomousQueue()
