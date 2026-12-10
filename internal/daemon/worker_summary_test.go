@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"reflect"
-	"strings"
 	"testing"
 	"time"
 
@@ -54,17 +53,6 @@ func TestConnectionStateDefaultsThinkingLevel(t *testing.T) {
 	got := (connectionModelDetails{}).capture(nil, nil)
 	if got.thinkingLevel != "default" {
 		t.Fatalf("thinking level = %q, want default", got.thinkingLevel)
-	}
-}
-
-func TestCompactActionLabel(t *testing.T) {
-	if got := compactActionLabel("  alpha\t beta\n"); got != "alpha beta" {
-		t.Fatalf("got %q", got)
-	}
-	input := strings.Repeat("界", 157) + "   tail"
-	got := compactActionLabel(input)
-	if want := strings.Repeat("界", 157) + "..."; got != want {
-		t.Fatalf("got %q, want %q", got, want)
 	}
 }
 
@@ -178,7 +166,7 @@ func TestEmitActionUpdateSuppressesUnchangedProjection(t *testing.T) {
 	events := worker.Events.Subscribe()
 	snapshot := SessionActionSnapshot{QueuedCount: 1, Steering: []string{"do this"}, FollowUps: []string{}}
 
-	worker.emitActionUpdate(&snapshot)
+	worker.emitActionUpdateRaw(&snapshot)
 	first := <-events
 	if first.OutboundType != "session_event" {
 		t.Fatalf("outbound type = %q", first.OutboundType)
@@ -198,7 +186,7 @@ func TestEmitActionUpdateSuppressesUnchangedProjection(t *testing.T) {
 		t.Fatalf("unexpected first event: %s", first.Payload)
 	}
 
-	worker.emitActionUpdate(&snapshot)
+	worker.emitActionUpdateRaw(&snapshot)
 	select {
 	case duplicate := <-events:
 		t.Fatalf("unchanged projection emitted duplicate: %s", duplicate.Payload)
@@ -206,24 +194,13 @@ func TestEmitActionUpdateSuppressesUnchangedProjection(t *testing.T) {
 	}
 
 	changed := SessionActionSnapshot{QueuedCount: 1, Steering: []string{"changed"}, FollowUps: []string{}}
-	worker.emitActionUpdate(&changed)
+	worker.emitActionUpdateRaw(&changed)
 	second := <-events
 	if err := json.Unmarshal(second.Payload, &envelope); err != nil {
 		t.Fatal(err)
 	}
 	if envelope.Event.Type != "session_action_update" || envelope.Meta.Sequence != 2 {
 		t.Fatalf("unexpected changed event: %s", second.Payload)
-	}
-}
-
-func TestProjectSummaryStatus(t *testing.T) {
-	lifecycle, activity, active := projectSummaryStatus(summaryProjection{Busy: true, HasRunningSubagents: true, HasQueued: true, MessageCount: 4})
-	if lifecycle != "live" || activity != "working" || !active {
-		t.Fatalf("got %q %q %v", lifecycle, activity, active)
-	}
-	lifecycle, activity, active = projectSummaryStatus(summaryProjection{HasRunningSubagents: true, MessageCount: 1})
-	if lifecycle != "live" || activity != "working" || active {
-		t.Fatalf("got %q %q %v", lifecycle, activity, active)
 	}
 }
 
@@ -250,10 +227,7 @@ func TestPublishedSessionSummaryCapturesLiveValues(t *testing.T) {
 func TestFreshWorkerDoesNotEmitUnchangedEmptyActionSnapshot(t *testing.T) {
 	worker := NewWorker(WorkerConfig{}, nil)
 	before := worker.Events.CurrentSeq()
-	worker.mutateCoreForTest(t, func(core *SessionCore) {
-		snapshot := sessionSnapshot(core)
-		worker.emitActionUpdateLocked(&snapshot)
-	})
+	worker.emitActionUpdateFresh()
 	if after := worker.Events.CurrentSeq(); after != before {
 		t.Fatalf("unchanged empty action snapshot emitted an event: sequence %d -> %d", before, after)
 	}

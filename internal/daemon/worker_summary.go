@@ -5,8 +5,6 @@ import (
 	"context"
 	"encoding/json"
 	"path/filepath"
-	"strings"
-	"unicode/utf8"
 
 	"github.com/csmoke66/beehive/internal/core"
 	"github.com/csmoke66/beehive/internal/types"
@@ -217,11 +215,6 @@ func (d connectionModelDetails) capture(engine SessionEngine, userBash *UserBash
 	return inputs
 }
 
-// emitActionUpdate broadcasts a queue projection only when it changes.
-func (w *Worker) emitActionUpdate(snapshot *SessionActionSnapshot) {
-	w.emitActionUpdateRaw(snapshot)
-}
-
 func (w *Worker) emitActionUpdateRaw(snapshot *SessionActionSnapshot) {
 	loop, release := w.acquireSessionLoop()
 	defer release()
@@ -236,13 +229,6 @@ func (w *Worker) emitActionUpdateRaw(snapshot *SessionActionSnapshot) {
 		return w.prepareActionUpdateLocked(session, snapshot)
 	})
 	if err != nil {
-		slogDaemonError("prepare session action update", err)
-	}
-}
-
-// emitActionUpdateLocked is used by legacy lock-held queue transitions.
-func (w *Worker) emitActionUpdateLocked(snapshot *SessionActionSnapshot) {
-	if err := w.prepareActionUpdateLocked(w.Core, snapshot); err != nil {
 		slogDaemonError("prepare session action update", err)
 	}
 }
@@ -272,39 +258,6 @@ func (w *Worker) emitActionUpdateFresh() { w.emitActionUpdateRaw(nil) }
 func mustJSON(value any) []byte {
 	encoded, _ := json.Marshal(value)
 	return encoded
-}
-
-// compactActionLabel collapses whitespace and limits an active queue label to 160 runes.
-func compactActionLabel(text string) string {
-	compact := strings.Join(strings.Fields(text), " ")
-	if utf8.RuneCountInString(compact) <= 160 {
-		return compact
-	}
-	runes := []rune(compact)
-	return strings.TrimRight(string(runes[:157]), " ") + "..."
-}
-
-// summaryProjection contains the live values needed to derive summary status fields.
-type summaryProjection struct {
-	Busy, Compacting, HasQueued, HasRunningSubagents bool
-	MessageCount                                     int
-	RuntimeKind                                      string
-}
-
-// projectSummaryStatus mirrors the shared lifecycle/activity/active decision used by roster rows.
-func projectSummaryStatus(p summaryProjection) (lifecycle, activity string, active bool) {
-	streaming := p.Busy
-	lifecycle = "draft"
-	if p.RuntimeKind == "subagent" || p.MessageCount != 0 || streaming {
-		lifecycle = "live"
-	}
-	if streaming || p.Compacting || p.HasRunningSubagents {
-		activity = "working"
-	} else {
-		activity = "idle"
-	}
-	active = streaming || p.Compacting || p.HasQueued
-	return
 }
 
 // sessionSnapshot projects the two queue lanes into their stable client-visible text form.
