@@ -3,7 +3,6 @@ package ai
 import (
 	"encoding/json"
 	"sync"
-	"time"
 )
 
 type WebSocketDebugStats struct {
@@ -118,41 +117,6 @@ func RecordRequestStats(sessionID string, reused, useCachedContext bool, request
 	}
 	codexSessionState.Stats[sessionID] = s
 }
-func ClearContinuation(sessionID string, connectionID uint64) {
-	codexSessionState.mu.Lock()
-	defer codexSessionState.mu.Unlock()
-	delete(codexSessionState.Continuations[sessionID], connectionID)
-}
-func TakeContinuationFor(sessionID string, connectionID uint64) json.RawMessage {
-	codexSessionState.mu.Lock()
-	defer codexSessionState.mu.Unlock()
-	value := codexSessionState.Continuations[sessionID][connectionID]
-	delete(codexSessionState.Continuations[sessionID], connectionID)
-	return value
-}
-func SetContinuation(sessionID string, connectionID uint64, value json.RawMessage) {
-	codexSessionState.mu.Lock()
-	defer codexSessionState.mu.Unlock()
-	if codexSessionState.Continuations[sessionID] == nil {
-		codexSessionState.Continuations[sessionID] = map[uint64]json.RawMessage{}
-	}
-	codexSessionState.Continuations[sessionID][connectionID] = append(json.RawMessage(nil), value...)
-}
-
-func RegisterCodexConnection(sessionID string, connectionID uint64) *CachedCodexConnection {
-	codexSessionState.mu.Lock()
-	defer codexSessionState.mu.Unlock()
-	entry := &CachedCodexConnection{Close: make(chan struct{}, 1), ConnectionID: connectionID}
-	codexSessionState.Connections[sessionID] = entry
-	return entry
-}
-func SetCodexConnectionBusy(sessionID string, busy bool) {
-	codexSessionState.mu.Lock()
-	defer codexSessionState.mu.Unlock()
-	if entry := codexSessionState.Connections[sessionID]; entry != nil {
-		entry.Busy = busy
-	}
-}
 func CloseWebsocketSessions(sessionID *string) {
 	codexSessionState.mu.Lock()
 	defer codexSessionState.mu.Unlock()
@@ -173,32 +137,6 @@ func CloseWebsocketSessions(sessionID *string) {
 		closeEntry(key)
 	}
 }
-func ScheduleSessionWebsocketExpiry(sessionID string) {
-	codexSessionState.mu.Lock()
-	entry := codexSessionState.Connections[sessionID]
-	if entry == nil {
-		codexSessionState.mu.Unlock()
-		return
-	}
-	entry.Generation++
-	generation := entry.Generation
-	codexSessionState.mu.Unlock()
-	go func() {
-		time.Sleep(time.Duration(SessionWebsocketCacheTTLMS) * time.Millisecond)
-		codexSessionState.mu.Lock()
-		defer codexSessionState.mu.Unlock()
-		entry := codexSessionState.Connections[sessionID]
-		if entry == nil || entry.Generation != generation || entry.Busy {
-			return
-		}
-		select {
-		case entry.Close <- struct{}{}:
-		default:
-		}
-		delete(codexSessionState.Connections, sessionID)
-	}()
-}
-
 func ClearFailedFallback(sessionID string) {
 	codexSessionState.mu.Lock()
 	defer codexSessionState.mu.Unlock()
