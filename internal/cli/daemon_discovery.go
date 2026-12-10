@@ -249,9 +249,6 @@ func DiscoverDaemons(root DaemonStateRoot) []DaemonInfo {
 	return discoverDaemonsWithApp(root, runtime.GOOS == "windows", AppName)
 }
 func discoverDaemons(root DaemonStateRoot) []DaemonInfo { return DiscoverDaemons(root) }
-func discoverDaemonsWith(root DaemonStateRoot, namedPipes bool) []DaemonInfo {
-	return discoverDaemonsWithApp(root, namedPipes, AppName)
-}
 func discoverDaemonsWithApp(root DaemonStateRoot, namedPipes bool, app string) []DaemonInfo {
 	processBySocket := make(map[string]DiscoveredDaemonProcess)
 	for _, p := range scanListeningDaemonsApp(root, app) {
@@ -363,9 +360,6 @@ func sortDaemons(infos []DaemonInfo) {
 		}
 		return a.SocketPath < b.SocketPath
 	})
-}
-func evaluateShutdownQuietPeriod(nowMS uint64, quietSinceMS *uint64) bool {
-	return quietSinceMS != nil && nowMS >= *quietSinceMS && nowMS-*quietSinceMS >= 1000
 }
 func DiscoverDaemonInfos(app, root, defaultSocket string) []DaemonInfo {
 	state := DaemonStateRoot{Path: root, AgentDir: root, DefaultSocketPath: defaultSocket}

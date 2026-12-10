@@ -9,7 +9,6 @@ import (
 	"io"
 	"net"
 	"os"
-	"path/filepath"
 	"strings"
 	"sync/atomic"
 	"time"
@@ -187,7 +186,6 @@ func nodeConnectError(err error, path string) string {
 	}
 	return err.Error()
 }
-func daemonSocketPath(dir, name string) string { return filepath.Join(dir, name) }
 
 func daemonEndpointDetails(socket string) string {
 	return fmt.Sprintf("Socket: %s. Daemon log: %s.", socket, daemon.DaemonLogPath(socket, GetAgentDir()))

@@ -11,7 +11,7 @@ func TestRejectedOAuthRecovery(t *testing.T) {
 		t.Run(scenario, func(t *testing.T) {
 			oauth := &testAuthOAuth{fail: scenario == "failure"}
 			store := NewInMemoryAuthStorageWithoutEnv(AuthStorageData{}, oauth)
-			old := AuthCredential{Type: "oauth", Access: "old-secret", Refresh: authStringPointer("old-refresh"), Expires: time.Now().Add(time.Hour).UnixMilli()}
+			old := AuthCredential{Type: "oauth", Access: "old-secret", Refresh: new("old-refresh"), Expires: time.Now().Add(time.Hour).UnixMilli()}
 			store.Set("provider", old)
 			if scenario == "runtime" {
 				store.SetRuntimeAPIKey("provider", "runtime")

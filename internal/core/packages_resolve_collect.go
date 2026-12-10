@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"slices"
 )
 
 func packageFilterForEntry(raw json.RawMessage) *PackageFilter {
@@ -59,7 +60,7 @@ func collectPackageResources(root string, a *ResourceAccumulator, filter *Packag
 			enabled := applyPatterns(files, *requested, root)
 			for _, p := range files {
 				var disabled *DisabledBy
-				if !sliceContainsString(enabled, p) {
+				if !slices.Contains(enabled, p) {
 					d := DisabledBySettings
 					disabled = &d
 				}
@@ -126,7 +127,7 @@ func addManifestPackageResources(root string, typ ResourceType, a *ResourceAccum
 	files := filesFromPackageManifest(entries, root, typ)
 	enabled := applyPatterns(files, overridePatterns(entries), root)
 	for _, p := range files {
-		if sliceContainsString(enabled, p) {
+		if slices.Contains(enabled, p) {
 			a.mapFor(typ).Add(p, meta, nil)
 		}
 	}

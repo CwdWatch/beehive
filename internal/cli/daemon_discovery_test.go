@@ -63,7 +63,7 @@ func TestDiscoveryReportsOrphanSocketInFixtureRoot(t *testing.T) {
 }
 func TestNamedPipeDiscoveryDoesNotReportAbsentEndpoint(t *testing.T) {
 	root := fixtureDaemonRoot(t.TempDir())
-	if got := discoverDaemonsWith(root, true); len(got) != 0 {
+	if got := discoverDaemonsWithApp(root, true, AppName); len(got) != 0 {
 		t.Fatalf("unexpected endpoint: %#v", got)
 	}
 }
@@ -85,11 +85,5 @@ func TestDaemonTableIsPlainWhenStdoutIsPiped(t *testing.T) {
 	want := "socket    pid  version  status   sessions  uptime\né.sock *                current                  \n\n* default background service"
 	if got != want {
 		t.Fatalf("table = %q, want %q", got, want)
-	}
-}
-func TestShutdownQuietPeriodRequiresFullInterval(t *testing.T) {
-	since := uint64(1000)
-	if evaluateShutdownQuietPeriod(1999, &since) || !evaluateShutdownQuietPeriod(2000, &since) || evaluateShutdownQuietPeriod(999, &since) {
-		t.Fatal("incorrect quiet-period decision")
 	}
 }

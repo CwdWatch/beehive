@@ -38,27 +38,27 @@ func loadSkillFromFile(file, source string) (*Skill, []ResourceDiagnostic) {
 	var ds []ResourceDiagnostic
 	raw, e := os.ReadFile(file)
 	if e != nil {
-		return nil, []ResourceDiagnostic{WarningDiagnostic(e.Error(), skillStringPtr(file))}
+		return nil, []ResourceDiagnostic{WarningDiagnostic(e.Error(), new(file))}
 	}
 	if !utf8.Valid(raw) {
-		return nil, []ResourceDiagnostic{WarningDiagnostic("stream did not contain valid UTF-8", skillStringPtr(file))}
+		return nil, []ResourceDiagnostic{WarningDiagnostic("stream did not contain valid UTF-8", new(file))}
 	}
 	fm, _, e := ParseFrontmatter(string(raw))
 	if e != nil {
-		return nil, []ResourceDiagnostic{WarningDiagnostic("invalid YAML frontmatter: "+e.Error(), skillStringPtr(file))}
+		return nil, []ResourceDiagnostic{WarningDiagnostic("invalid YAML frontmatter: "+e.Error(), new(file))}
 	}
 	dir := filepath.Dir(file)
 	parent := filepath.Base(dir)
 	desc, _ := fm["description"].(string)
 	for _, msg := range ValidateSkillDescription(desc) {
-		ds = append(ds, WarningDiagnostic(msg, skillStringPtr(file)))
+		ds = append(ds, WarningDiagnostic(msg, new(file)))
 	}
 	name, _ := fm["name"].(string)
 	if name == "" {
 		name = parent
 	}
 	for _, msg := range ValidateSkillName(name, parent) {
-		ds = append(ds, WarningDiagnostic(msg, skillStringPtr(file)))
+		ds = append(ds, WarningDiagnostic(msg, new(file)))
 	}
 	if strings.TrimSpace(desc) == "" {
 		return nil, ds
@@ -69,11 +69,11 @@ func loadSkillFromFile(file, source string) (*Skill, []ResourceDiagnostic) {
 		if info, e := os.Stat(pp); e == nil && info.Mode().IsRegular() {
 			imp := pythonImportName(name)
 			if !validPythonImportName(imp) {
-				ds = append(ds, WarningDiagnostic("python skill import name \""+imp+"\" is invalid", skillStringPtr(pp)))
+				ds = append(ds, WarningDiagnostic("python skill import name \""+imp+"\" is invalid", new(pp)))
 			} else {
 				pkg := filepath.Join(dir, "src", imp, "__init__.py")
 				if info, e := os.Stat(pkg); e != nil || !info.Mode().IsRegular() {
-					ds = append(ds, WarningDiagnostic("python skill package src/"+imp+"/__init__.py not found", skillStringPtr(pp)))
+					ds = append(ds, WarningDiagnostic("python skill package src/"+imp+"/__init__.py not found", new(pp)))
 				} else {
 					py = &SkillPythonMetadata{ImportName: imp, PackagePath: dir, PyprojectPath: pp}
 				}
@@ -160,4 +160,3 @@ func loadSkillsFromDir(dir, source string, includeRootFiles bool, matcher *Ignor
 	}
 	return result, matcher
 }
-func skillStringPtr(s string) *string { return &s }

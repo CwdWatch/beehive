@@ -9,7 +9,7 @@ func TestHeartbeatPauseEditResumeAndClear(t *testing.T) {
 	store := NewAgentCronJobStore(t.TempDir() + "/jobs.json")
 	job, err := store.CreateHeartbeat(CreateAgentCronJobInput{
 		ActiveSessionID: "live-1", SessionID: "session-1", SessionFile: "/work/session.jsonl", Cwd: "/work",
-		Prompt: "continue", ScheduleText: "every 5m", Now: ptrUint64(now),
+		Prompt: "continue", ScheduleText: "every 5m", Now: new(now),
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -59,7 +59,7 @@ func TestHeartbeatChangeListenersTrackCatalog(t *testing.T) {
 	store.OnHeartbeatChange(func() { changes++ })
 	input := CreateAgentCronJobInput{
 		ActiveSessionID: "live-1", SessionID: "session-1", SessionFile: "/work/session.jsonl", Cwd: "/work",
-		Prompt: "continue", ScheduleText: "every 5m", Now: ptrUint64(now),
+		Prompt: "continue", ScheduleText: "every 5m", Now: new(now),
 	}
 	if _, err := store.Create(input); err != nil {
 		t.Fatal(err)
@@ -107,7 +107,7 @@ func TestHeartbeatChangeListenersTrackCatalog(t *testing.T) {
 	artifactStore.OnHeartbeatChange(func() { artifactChanges++ })
 	artifactInput := CreateAgentCronJobInput{
 		ActiveSessionID: "live-2", SessionID: "session-2", SessionFile: "/work/session-2.jsonl", Cwd: "/work",
-		Prompt: "continue", ScheduleText: "every 5m", Now: ptrUint64(now),
+		Prompt: "continue", ScheduleText: "every 5m", Now: new(now),
 	}
 	artifactJob, err := artifactStore.CreateHeartbeat(artifactInput)
 	if err != nil {

@@ -122,9 +122,3 @@ func waitAbort(signal *AbortSignal, done <-chan struct{}) bool {
 		return true
 	}
 }
-func normalizedProvisionerError(err error) string {
-	if err == nil {
-		return ""
-	}
-	return strings.TrimSpace(err.Error())
-}

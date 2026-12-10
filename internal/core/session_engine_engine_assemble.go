@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"os"
+	"slices"
 	"strings"
 	"weak"
 
@@ -37,8 +38,8 @@ func snapshotSettings(settings *SettingsManager) (SettingsSnapshot, error) {
 		prefix = nil
 	}
 	compact := current.compaction
-	reserve := ptrU64(DefaultReserveTokens)
-	keep := ptrU64(DefaultKeepRecentTokens)
+	reserve := new(DefaultReserveTokens)
+	keep := new(DefaultKeepRecentTokens)
 	callable := true
 	if compact != nil {
 		if compact.ReserveTokens != nil {
@@ -57,7 +58,6 @@ func snapshotSettings(settings *SettingsManager) (SettingsSnapshot, error) {
 	}
 	return SettingsSnapshot{KernelShellPath: shell, KernelCommandPrefix: prefix, RefinementSettings: settings.Reopen(), ServiceTierPreference: settings.GetDefaultServiceTier(), Compaction: CompactionRuntimeSettings{Enabled: true, ReserveTokens: *reserve, KeepRecentTokens: *keep}, CompactAgentCallable: callable, AutoRefineGates: NewAutoRefineGates(auto.Enabled, auto.TurnInterval, auto.Compact, auto.CooldownMs), RequestTiming: settings.GetRequestTiming(), FactoryAllowedModels: settings.GetAllowedModels(), PythonCellTimeoutMS: settings.GetPythonCellTimeoutMs(), WebSearchProvider: settings.GetWebSearchProvider()}, nil
 }
-func ptrU64(v uint64) *uint64 { return &v }
 
 type McpSetup struct {
 	Manager                        *MCPManager
@@ -78,7 +78,7 @@ func prepareMCP(ctx context.Context, config *SessionEngineConfig, settings *Sett
 	all = append(all, overrides...)
 	generic := append([]string(nil), config.GenericMCPServers...)
 	for _, s := range servers {
-		if !sliceContainsString(generic, s) {
+		if !slices.Contains(generic, s) {
 			generic = append(generic, s)
 		}
 	}

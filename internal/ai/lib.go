@@ -26,7 +26,7 @@ func SearchClaudeWeb(token, query string, numResults uint64) (string, error) {
 }
 
 func SearchChatGPTWeb(ctx context.Context, token, query string, numResults uint64) (string, error) {
-	return searchChatGPTWeb(ctx, token, query, numResults)
+	return searchChatGPTWebAt(ctx, token, query, numResults, DefaultCodexBaseURL)
 }
 
 func GetWebSocketDebugStats(sessionID string) *WebSocketDebugStats {

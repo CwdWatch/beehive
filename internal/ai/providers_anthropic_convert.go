@@ -87,11 +87,6 @@ func convertContentBlocks(content []UserContentBlock) any {
 	}
 	return blocks
 }
-func anthropicRawBlock(raw json.RawMessage) map[string]any {
-	var v map[string]any
-	_ = json.Unmarshal(raw, &v)
-	return v
-}
 func remoteCompactionReplay(user *UserMessage, model *Model) (json.RawMessage, *string, bool) {
 	if user == nil {
 		return nil, nil, false

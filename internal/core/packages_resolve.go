@@ -202,6 +202,3 @@ func settingsResourceArray(s *Settings, t ResourceType) []string {
 	}
 	return append([]string(nil), s.prompts...)
 }
-func topLevelMetadata(source MetadataSource, scope SourceScope) PathMetadata {
-	return PathMetadata{Source: source, Scope: scope, Origin: TopLevelOrigin}
-}

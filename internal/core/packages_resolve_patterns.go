@@ -4,6 +4,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"sort"
 	"strings"
 )
@@ -184,7 +185,7 @@ func applyPatterns(paths []string, patterns []string, base string) []string {
 		result = kept
 	}
 	for _, p := range paths {
-		if !sliceContainsString(result, p) && matchesAnyExactPattern(p, forceIncludes, base) {
+		if !slices.Contains(result, p) && matchesAnyExactPattern(p, forceIncludes, base) {
 			result = append(result, p)
 		}
 	}

@@ -85,7 +85,7 @@ func streamAnthropic(model Model, input Context, options *AnthropicOptions) *Ass
 		}
 		if apiKey == nil || *apiKey == "" {
 			output.StopReason = types.StopReasonError
-			output.ErrorMessage = stringPointer("Missing Anthropic API key")
+			output.ErrorMessage = new("Missing Anthropic API key")
 			emitAnthropicEvent(writer, "error", map[string]any{"reason": "error", "error": output})
 			writer.End(&output)
 			return
@@ -109,7 +109,7 @@ func streamAnthropic(model Model, input Context, options *AnthropicOptions) *Ass
 		body, err := json.Marshal(buildParams(model, input, isOAuth, options, cache))
 		if err != nil {
 			output.StopReason = types.StopReasonError
-			output.ErrorMessage = stringPointer(err.Error())
+			output.ErrorMessage = new(err.Error())
 			emitAnthropicEvent(writer, "error", map[string]any{"reason": "error", "error": output})
 			writer.End(&output)
 			return
@@ -122,7 +122,7 @@ func streamAnthropic(model Model, input Context, options *AnthropicOptions) *Ass
 		req, err := http.NewRequestWithContext(ctx, http.MethodPost, strings.TrimRight(model.BaseURL, "/")+"/v1/messages", bytes.NewReader(body))
 		if err != nil {
 			output.StopReason = types.StopReasonError
-			output.ErrorMessage = stringPointer(err.Error())
+			output.ErrorMessage = new(err.Error())
 			emitAnthropicEvent(writer, "error", map[string]any{"reason": "error", "error": output})
 			writer.End(&output)
 			return
@@ -143,7 +143,7 @@ func streamAnthropic(model Model, input Context, options *AnthropicOptions) *Ass
 			} else {
 				output.StopReason = types.StopReasonError
 			}
-			output.ErrorMessage = stringPointer(err.Error())
+			output.ErrorMessage = new(err.Error())
 			emitAnthropicEvent(writer, "error", map[string]any{"reason": ErrorReason(output.StopReason), "error": output})
 			writer.End(&output)
 			return
@@ -168,7 +168,7 @@ func streamAnthropic(model Model, input Context, options *AnthropicOptions) *Ass
 		if response.StatusCode >= 400 {
 			raw, _ := io.ReadAll(response.Body)
 			output.StopReason = types.StopReasonError
-			output.ErrorMessage = stringPointer(anthropicHTTPError(response.StatusCode, string(raw)))
+			output.ErrorMessage = new(anthropicHTTPError(response.StatusCode, string(raw)))
 			headers := make(map[string]string, len(response.Header))
 			for key := range response.Header {
 				headers[key] = response.Header.Get(key)
@@ -197,7 +197,7 @@ func streamAnthropic(model Model, input Context, options *AnthropicOptions) *Ass
 			payload := strings.Join(data, "\n")
 			if eventName == "error" {
 				output.StopReason = types.StopReasonError
-				output.ErrorMessage = stringPointer(anthropicSSEErrorMessage(payload, requestID))
+				output.ErrorMessage = new(anthropicSSEErrorMessage(payload, requestID))
 				emitAnthropicEvent(writer, "error", map[string]any{"reason": "error", "error": output})
 				return false
 			}
@@ -205,7 +205,7 @@ func streamAnthropic(model Model, input Context, options *AnthropicOptions) *Ass
 				var event map[string]json.RawMessage
 				if json.Unmarshal([]byte(payload), &event) != nil {
 					output.StopReason = types.StopReasonError
-					output.ErrorMessage = stringPointer("Could not parse Anthropic SSE event " + eventName)
+					output.ErrorMessage = new("Could not parse Anthropic SSE event " + eventName)
 					emitAnthropicEvent(writer, "error", map[string]any{"reason": "error", "error": output})
 					return false
 				}
@@ -248,14 +248,14 @@ func streamAnthropic(model Model, input Context, options *AnthropicOptions) *Ass
 		}
 		if ctx.Err() != nil {
 			output.StopReason = types.StopReasonAborted
-			output.ErrorMessage = stringPointer(ctx.Err().Error())
+			output.ErrorMessage = new(ctx.Err().Error())
 		} else if err := scanner.Err(); err != nil {
 			output.StopReason = types.StopReasonError
-			output.ErrorMessage = stringPointer(err.Error())
+			output.ErrorMessage = new(err.Error())
 		}
 		if sawStart && !sawStop && output.StopReason != types.StopReasonError && output.StopReason != types.StopReasonAborted {
 			output.StopReason = types.StopReasonError
-			output.ErrorMessage = stringPointer("Anthropic stream ended before message_stop")
+			output.ErrorMessage = new("Anthropic stream ended before message_stop")
 		}
 		if output.StopReason == types.StopReasonError || output.StopReason == types.StopReasonAborted {
 			settleAnthropicToolCalls(&output, &state)
@@ -442,7 +442,7 @@ func handleAnthropicEvent(event map[string]json.RawMessage, out *AssistantMessag
 			if err != nil {
 				out.StopReason = types.StopReasonError
 				out.StopReasonRaw = &stopReason
-				out.ErrorMessage = stringPointer(err.Error())
+				out.ErrorMessage = new(err.Error())
 				return false
 			}
 			out.StopReason = reason
@@ -452,7 +452,7 @@ func handleAnthropicEvent(event map[string]json.RawMessage, out *AssistantMessag
 			if reason == types.StopReasonError && out.ErrorMessage == nil {
 				// Without a message the session reports "Unknown error" and retries a refusal
 				// that will not change.
-				out.ErrorMessage = stringPointer(StreamFailureFromStopReason(&stopReason, nil).Message)
+				out.ErrorMessage = new(StreamFailureFromStopReason(&stopReason, nil).Message)
 			}
 			if stopReason == "refusal" {
 				failure := StreamFailureFromStopReason(&stopReason, nil)
@@ -500,8 +500,6 @@ func handleAnthropicEvent(event map[string]json.RawMessage, out *AssistantMessag
 	}
 	return true
 }
-
-func stringPointer(s string) *string { return &s }
 
 func settleAnthropicToolCalls(output *AssistantMessage, state *anthropicBlockState) {
 	for i := range output.Content {

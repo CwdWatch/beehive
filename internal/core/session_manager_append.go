@@ -159,9 +159,8 @@ func setAssistantUsage(entry *types.FileEntry, usage types.Usage) {
 	entry.Fields.Set("message", mustMarshalObject(message))
 }
 func (m *SessionManager) AppendSessionInfo(name string) (string, error) {
-	return m.appendTyped("session_info", types.SessionInfoEntry{Name: sessionStringPointer(strings.TrimSpace(name))})
+	return m.appendTyped("session_info", types.SessionInfoEntry{Name: new(strings.TrimSpace(name))})
 }
-func sessionStringPointer(s string) *string { return &s }
 func (m *SessionManager) AppendSessionState(status types.SessionStateStatus) (string, error) {
 	return m.appendTyped("session_state", map[string]any{"state": map[string]string{"status": string(status)}})
 }

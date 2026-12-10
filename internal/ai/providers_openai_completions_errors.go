@@ -4,8 +4,6 @@ import (
 	"bytes"
 	"encoding/json"
 	"fmt"
-	"strconv"
-	"strings"
 )
 
 type openAICompletionHTTPError struct {
@@ -32,35 +30,6 @@ func openaiHTTPError(status uint16, body string, headers map[string]string) erro
 		Body:    body,
 		Headers: copiedHeaders,
 	}
-}
-
-func openrouterRawMetadata(err error) *string {
-	httpErr, ok := err.(*openAICompletionHTTPError)
-	if !ok {
-		return nil
-	}
-	var body any
-	if json.Unmarshal([]byte(httpErr.Body), &body) != nil {
-		return nil
-	}
-	root, ok := body.(map[string]any)
-	if !ok {
-		return nil
-	}
-	apiError, ok := root["error"].(map[string]any)
-	if !ok {
-		return nil
-	}
-	metadata, ok := apiError["metadata"].(map[string]any)
-	if !ok {
-		return nil
-	}
-	raw, ok := metadata["raw"]
-	if !ok || !jsTruthy(raw) {
-		return nil
-	}
-	value := jsString(raw)
-	return &value
 }
 
 func OpenAISDKErrorMessage(status uint16, body string) string {
@@ -128,34 +97,5 @@ func jsTruthy(v any) bool {
 		return x != 0
 	default:
 		return true
-	}
-}
-
-func jsString(v any) string {
-	switch x := v.(type) {
-	case string:
-		return x
-	case nil:
-		return ""
-	case map[string]any:
-		return "[object Object]"
-	case []any:
-		a := make([]string, len(x))
-		for i, v := range x {
-			if v != nil {
-				a[i] = jsString(v)
-			}
-		}
-		return strings.Join(a, ",")
-	case json.Number:
-		f, err := x.Float64()
-		if err != nil {
-			return x.String()
-		}
-		return strconv.FormatFloat(f, 'f', -1, 64)
-	case float64:
-		return strconv.FormatFloat(x, 'f', -1, 64)
-	default:
-		return fmt.Sprint(v)
 	}
 }

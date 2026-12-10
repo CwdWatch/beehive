@@ -28,7 +28,7 @@ func (s *AgentCronJobStore) ListRlmHeartbeats(activeSessionID string, includeIna
 func (s *AgentCronJobStore) CreateRlmHeartbeat(input CreateAgentCronJobInput) (AgentCronJob, error) {
 	delivery := input.DeliveryMode
 	if delivery == nil {
-		delivery = deliveryModePtr(DefaultHeartbeatDeliveryMode)
+		delivery = new(DefaultHeartbeatDeliveryMode)
 	}
 	return s.insertJob(input, newCronJob{Source: "rlm_heartbeat", DeliveryMode: delivery, EmptyPromptError: "RLM heartbeat instruction cannot be empty", NotRecurringError: "RLM heartbeat schedule must be recurring"})
 }

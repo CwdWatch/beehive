@@ -79,7 +79,7 @@ func (d *GoalDriver) progressGate(session *SessionManager, turn *agent.Assistant
 				if err := d.recordFailedTurn(session, failure, stringPointerOrNil(kind)); err != nil {
 					return false, err
 				}
-				d.countedNoProgressTurnMS = int64Pointer(turn.Timestamp)
+				d.countedNoProgressTurnMS = new(turn.Timestamp)
 				return false, nil
 			}
 			return true, nil
@@ -87,13 +87,13 @@ func (d *GoalDriver) progressGate(session *SessionManager, turn *agent.Assistant
 	}
 	if thisGoal && newTurn {
 		if ProviderStreamFailureKind(turn) == "rate_limit" {
-			d.countedNoProgressTurnMS = int64Pointer(turn.Timestamp)
+			d.countedNoProgressTurnMS = new(turn.Timestamp)
 			d.noProgressBackoffUntilMS = 0
 			d.parkedRefusalUntilMS = nowMillis() + continuationNoProgressBackoffBaseMS
 			return false, nil
 		}
 		if TurnProducedNoOutput(turn) || activity == TurnWithoutTools {
-			d.countedNoProgressTurnMS = int64Pointer(turn.Timestamp)
+			d.countedNoProgressTurnMS = new(turn.Timestamp)
 			if d.noProgressStreak < math.MaxUint32 {
 				d.noProgressStreak++
 			}
@@ -113,8 +113,8 @@ func (d *GoalDriver) progressGate(session *SessionManager, turn *agent.Assistant
 			}
 			d.noProgressBackoffUntilMS = nowMillis() + delay
 			next := d.state
-			next.NoProgressStreak = uint32Pointer(d.noProgressStreak)
-			next.NoProgressTurnMs = int64Pointer(turn.Timestamp)
+			next.NoProgressStreak = new(d.noProgressStreak)
+			next.NoProgressTurnMs = new(turn.Timestamp)
 			if err := d.setState(session, next); err != nil {
 				return false, err
 			}
@@ -124,10 +124,10 @@ func (d *GoalDriver) progressGate(session *SessionManager, turn *agent.Assistant
 			d.noProgressStreak = 0
 			d.noProgressBackoffUntilMS = 0
 			d.parkedRefusalUntilMS = 0
-			d.countedNoProgressTurnMS = int64Pointer(turn.Timestamp)
+			d.countedNoProgressTurnMS = new(turn.Timestamp)
 			next := d.state
-			next.NoProgressStreak = uint32Pointer(0)
-			next.NoProgressTurnMs = int64Pointer(turn.Timestamp)
+			next.NoProgressStreak = new(uint32(0))
+			next.NoProgressTurnMs = new(turn.Timestamp)
 			if err := d.setState(session, next); err != nil {
 				return false, err
 			}
@@ -142,5 +142,3 @@ func stringPointerOrNil(s string) *string {
 	}
 	return &s
 }
-func int64Pointer(v int64) *int64    { return &v }
-func uint32Pointer(v uint32) *uint32 { return &v }

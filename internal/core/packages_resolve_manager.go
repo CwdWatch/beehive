@@ -1,10 +1,9 @@
 package core
 
 import (
-	"encoding/json"
 	"fmt"
 	"os"
-	"strings"
+	"slices"
 )
 
 func (m *PackageManager) Resolve() (ResolvedPaths, error) { return m.ResolveWithOnMissing(nil) }
@@ -77,7 +76,7 @@ func (m *PackageManager) ResolveWithOnMissing(policy func(string) MissingSourceA
 			meta := PathMetadata{Source: LocalResourceSource, Scope: SourceScope(scope), Origin: TopLevelOrigin, BaseDir: base}
 			for _, path := range paths {
 				var disabled *DisabledBy
-				if !sliceContainsString(enabled, path) {
+				if !slices.Contains(enabled, path) {
 					reason := DisabledBySettings
 					disabled = &reason
 				}
@@ -161,10 +160,6 @@ func collectFilesFromPaths(paths []string, typ ResourceType) []string {
 	return files
 }
 
-func collectPackageResourceFiles(path string, typ ResourceType) []string {
-	return collectFilesFromPaths([]string{path}, typ)
-}
-
 func (m *PackageManager) installMissing(source string, scope SourceScope, policy func(string) MissingSourceAction) (bool, error) {
 	if PackagesOffline() {
 		return false, nil
@@ -209,6 +204,3 @@ func (m *PackageManager) packageFilter(pkg ConfiguredPackage) *PackageFilter {
 	}
 	return nil
 }
-
-func packageEntryFilter(raw json.RawMessage) *PackageFilter       { return packageFilterForEntry(raw) }
-func (m *PackageManager) packageDescription(source string) string { return strings.TrimSpace(source) }

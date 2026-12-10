@@ -121,7 +121,7 @@ func forkedBranchEntries(entries []types.FileEntry) []types.FileEntry {
 func resolveDroppedAncestor(dropped map[string]*string, resolved map[string]*string, start string) *string {
 	path := make([]string, 0)
 	seen := make(map[string]bool)
-	current := sessionStringPointer(start)
+	current := new(start)
 	for current != nil {
 		id := *current
 		if answer, ok := resolved[id]; ok {
@@ -131,12 +131,12 @@ func resolveDroppedAncestor(dropped map[string]*string, resolved map[string]*str
 			return answer
 		}
 		if seen[id] {
-			return sessionStringPointer(id)
+			return new(id)
 		}
 		seen[id] = true
 		next, ok := dropped[id]
 		if !ok {
-			answer := sessionStringPointer(id)
+			answer := new(id)
 			for _, node := range path {
 				resolved[node] = answer
 			}
@@ -278,7 +278,7 @@ func (m *SessionManager) NewSession(options NewSessionOptions) *string {
 		v := uint64(0)
 		depth = &v
 	}
-	header := types.SessionHeader{Version: ptrUint32(CurrentSessionVersion), ID: sessionID, Timestamp: timestamp, Cwd: m.cwd, ParentSession: options.ParentSession, RlmDepth: depth, Git: toTypesGit(git)}
+	header := types.SessionHeader{Version: new(CurrentSessionVersion), ID: sessionID, Timestamp: timestamp, Cwd: m.cwd, ParentSession: options.ParentSession, RlmDepth: depth, Git: toTypesGit(git)}
 	entry, err := makeSessionFileEntry("session", entryBase{}, header)
 	if err != nil {
 		panic(err)
@@ -302,7 +302,6 @@ func (m *SessionManager) NewSession(options NewSessionOptions) *string {
 	result := *path
 	return &result
 }
-func ptrUint32(v uint32) *uint32 { return &v }
 func toTypesGit(git *GitContext) *types.GitContext {
 	if git == nil {
 		return nil
@@ -341,7 +340,7 @@ func (m *SessionManager) MaterializeSessionFile(sessionDir *string) string {
 			depth = *previous.RlmDepth
 		}
 	}
-	headerPayload := types.SessionHeader{Version: ptrUint32(CurrentSessionVersion), ID: id, Timestamp: timestamp, Cwd: m.cwd, ParentSession: parent, RlmDepth: &depth, Git: toTypesGit(git)}
+	headerPayload := types.SessionHeader{Version: new(CurrentSessionVersion), ID: id, Timestamp: timestamp, Cwd: m.cwd, ParentSession: parent, RlmDepth: &depth, Git: toTypesGit(git)}
 	header, err := makeSessionFileEntry("session", entryBase{}, headerPayload)
 	if err != nil {
 		panic(err)

@@ -48,7 +48,7 @@ func TestResolveAuxiliaryModelFallbackConditions(t *testing.T) {
 	}{
 		{"unknown selector", `{"auxiliaryModel":"missing/model"}`, nil},
 		{"allowlist refusal", `{"auxiliaryModel":"deepseek/aux-model","allowedModels":["other/model"]}`, nil},
-		{"too small window", `{"auxiliaryModel":"deepseek/aux-model"}`, ptrU64(128001)},
+		{"too small window", `{"auxiliaryModel":"deepseek/aux-model"}`, new(uint64(128001))},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {

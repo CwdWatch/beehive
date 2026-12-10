@@ -223,7 +223,7 @@ func CompleteWithProviderRetry(ctx context.Context, p ProviderRetryPolicy, attem
 			return m, nil
 		}
 		if ctx.Err() != nil {
-			return ptrAssistant(WithStopReasonAborted(*m)), nil
+			return new(WithStopReasonAborted(*m)), nil
 		}
 		if retries >= max || IsAgentLifecycleFailure(m) || IsUnsupportedToolFailure(m) || IsPermanentProviderFailureKind(ProviderStreamFailureKind(m), retries, ProviderStreamFailureStatus(m)) {
 			return m, nil
@@ -239,10 +239,9 @@ func CompleteWithProviderRetry(ctx context.Context, p ProviderRetryPolicy, attem
 		select {
 		case <-ctx.Done():
 			timer.Stop()
-			return ptrAssistant(WithStopReasonAborted(*m)), nil
+			return new(WithStopReasonAborted(*m)), nil
 		case <-timer.C:
 		}
 		retries++
 	}
 }
-func ptrAssistant(m agent.AssistantMessage) *agent.AssistantMessage { return &m }

@@ -107,26 +107,9 @@ func (s *CodexCallbackServer) accept() {
 
 func (s *CodexCallbackServer) serve(conn net.Conn) {
 	defer conn.Close()
-	request, err := ReadRequestHead(conn)
-	if err != nil {
-		writeOAuthCallbackResponse(conn, http.StatusBadRequest, ErrorPage("Callback route not found.", nil))
+	query, ok := oauthCallbackQuery(conn, CodexCallbackPath)
+	if !ok {
 		return
-	}
-	line := strings.SplitN(request, "\n", 2)[0]
-	fields := strings.Fields(line)
-	if len(fields) < 2 {
-		writeOAuthCallbackResponse(conn, http.StatusBadRequest, ErrorPage("Callback route not found.", nil))
-		return
-	}
-	target := fields[1]
-	path := strings.SplitN(target, "?", 2)[0]
-	if path != CodexCallbackPath {
-		writeOAuthCallbackResponse(conn, http.StatusNotFound, ErrorPage("Callback route not found.", nil))
-		return
-	}
-	query := ""
-	if _, raw, ok := strings.Cut(target, "?"); ok {
-		query = raw
 	}
 	state := QueryParam(query, "state")
 	if state == nil || *state != s.state {
@@ -140,6 +123,31 @@ func (s *CodexCallbackServer) serve(conn net.Conn) {
 	}
 	s.shared.Settle(&CodexCallbackCode{Code: *code})
 	writeOAuthCallbackResponse(conn, http.StatusOK, SuccessPage("OpenAI authentication completed. You can close this window."))
+}
+
+func oauthCallbackQuery(conn net.Conn, callbackPath string) (string, bool) {
+	request, err := ReadRequestHead(conn)
+	if err != nil {
+		writeOAuthCallbackResponse(conn, http.StatusBadRequest, ErrorPage("Callback route not found.", nil))
+		return "", false
+	}
+	line := strings.SplitN(request, "\n", 2)[0]
+	fields := strings.Fields(line)
+	if len(fields) < 2 {
+		writeOAuthCallbackResponse(conn, http.StatusBadRequest, ErrorPage("Callback route not found.", nil))
+		return "", false
+	}
+	target := fields[1]
+	path := strings.SplitN(target, "?", 2)[0]
+	if path != callbackPath {
+		writeOAuthCallbackResponse(conn, http.StatusNotFound, ErrorPage("Callback route not found.", nil))
+		return "", false
+	}
+	query := ""
+	if _, raw, ok := strings.Cut(target, "?"); ok {
+		query = raw
+	}
+	return query, true
 }
 
 func writeOAuthCallbackResponse(conn net.Conn, status int, body string) {

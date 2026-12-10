@@ -164,7 +164,7 @@ func SummaryCallWithRetry(compaction *SemanticCompaction, bill *SummaryBill, mod
 		usage = *first.Usage
 	}
 	if retry.Usage != nil {
-		addUsage(&usage, *retry.Usage)
+		AddAssistantUsage(&usage, *retry.Usage)
 	}
 	summary := retry.Summary
 	if retry.Truncated {
@@ -325,7 +325,7 @@ func SummarizeAttempt(attempt CompactionAttempt, options CompactOptions, bill *S
 					break
 				}
 				if history.Usage != nil {
-					addUsage(&slicedUsage, *history.Usage)
+					AddAssistantUsage(&slicedUsage, *history.Usage)
 				}
 				previous = &history.Summary
 			}
@@ -388,7 +388,7 @@ func FinishAttempt(attempt CompactionAttempt, options CompactOptions, history Su
 			copy := *slice.Usage
 			result.Usage = &copy
 		} else {
-			addUsage(result.Usage, *slice.Usage)
+			AddAssistantUsage(result.Usage, *slice.Usage)
 		}
 	}
 	details, _ := json.Marshal(attempt.Details)
@@ -400,19 +400,6 @@ func FinishAttempt(attempt CompactionAttempt, options CompactOptions, history Su
 		entry.HarnessStateFingerprint = &render.StateFingerprint
 	}
 	return PreparedCompaction{Result: result, Entry: entry}
-}
-
-func addUsage(total *types.Usage, usage types.Usage) {
-	total.Input = saturatingAdd(total.Input, usage.Input)
-	total.Output = saturatingAdd(total.Output, usage.Output)
-	total.CacheRead = saturatingAdd(total.CacheRead, usage.CacheRead)
-	total.CacheWrite = saturatingAdd(total.CacheWrite, usage.CacheWrite)
-	total.TotalTokens = saturatingAdd(total.TotalTokens, usage.TotalTokens)
-	total.Cost.Input += usage.Cost.Input
-	total.Cost.Output += usage.Cost.Output
-	total.Cost.CacheRead += usage.Cost.CacheRead
-	total.Cost.CacheWrite += usage.Cost.CacheWrite
-	total.Cost.Total += usage.Cost.Total
 }
 
 // CommitAttempt verifies that the active branch still contains the captured leaf before appending its compaction row.

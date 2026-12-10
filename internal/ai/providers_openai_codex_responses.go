@@ -709,25 +709,3 @@ func codexResponseContent(response map[string]any) []shared.AssistantContentBloc
 	}
 	return content
 }
-
-func codexResponseText(response map[string]any) string {
-	var out strings.Builder
-	items, _ := response["output"].([]any)
-	for _, item := range items {
-		message, ok := item.(map[string]any)
-		if !ok || message["type"] != "message" || message["role"] != "assistant" {
-			continue
-		}
-		parts, _ := message["content"].([]any)
-		for _, part := range parts {
-			block, ok := part.(map[string]any)
-			if !ok || block["type"] != "output_text" {
-				continue
-			}
-			if value, ok := block["text"].(string); ok {
-				out.WriteString(value)
-			}
-		}
-	}
-	return out.String()
-}

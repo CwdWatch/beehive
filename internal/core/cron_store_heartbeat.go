@@ -48,7 +48,6 @@ func (s *AgentCronJobStore) singleHeartbeat(activeSessionID string) (*AgentCronJ
 	job := jobs[0]
 	return &job, nil
 }
-func deliveryModePtr(mode DeliveryMode) *DeliveryMode { return &mode }
 func sameCronSchedule(left, right AgentCronSchedule) bool {
 	if left.Kind != right.Kind || left.Expression != right.Expression {
 		return false
@@ -62,7 +61,7 @@ func sameCronSchedule(left, right AgentCronSchedule) bool {
 func (s *AgentCronJobStore) CreateHeartbeat(input CreateAgentCronJobInput) (AgentCronJob, error) {
 	delivery := input.DeliveryMode
 	if delivery == nil {
-		delivery = deliveryModePtr(DefaultHeartbeatDeliveryMode)
+		delivery = new(DefaultHeartbeatDeliveryMode)
 	}
 	return s.insertJob(input, newCronJob{Source: "heartbeat", DeliveryMode: delivery, EmptyPromptError: "Heartbeat instruction cannot be empty", NotRecurringError: "Heartbeat schedule must be recurring"})
 }
@@ -167,7 +166,7 @@ func (s *AgentCronJobStore) EditHeartbeat(activeSessionID, id string, edit Heart
 			}
 			job.Prompt = prompt
 			job.Label = normalizeCronLabel(edit.Label)
-			job.DeliveryMode = deliveryModePtr(edit.DeliveryMode)
+			job.DeliveryMode = new(edit.DeliveryMode)
 			if !sameCronSchedule(job.Schedule, schedule) {
 				job.Schedule = schedule
 				if job.Status == JobStatusActive {

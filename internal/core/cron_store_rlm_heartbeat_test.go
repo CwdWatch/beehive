@@ -7,7 +7,7 @@ func TestRlmHeartbeatManagement(t *testing.T) {
 	store := NewAgentCronJobStore(t.TempDir() + "/jobs.json")
 	job, err := store.CreateRlmHeartbeat(CreateAgentCronJobInput{
 		ActiveSessionID: "live-1", SessionID: "session-1", SessionFile: "/work/session.jsonl", Cwd: "/work",
-		Prompt: "watch pods", ScheduleText: "every 10m", Now: ptrUint64(now),
+		Prompt: "watch pods", ScheduleText: "every 10m", Now: new(now),
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -47,7 +47,7 @@ func TestDeleteDuplicateRlmHeartbeatStopsEveryCopy(t *testing.T) {
 	store := NewAgentCronJobStore(path)
 	job, err := store.CreateRlmHeartbeat(CreateAgentCronJobInput{
 		ActiveSessionID: "live", SessionID: "session", SessionFile: "/work/session.jsonl", Cwd: "/work",
-		Prompt: "check", ScheduleText: "every 10m", Now: ptrUint64(now),
+		Prompt: "check", ScheduleText: "every 10m", Now: new(now),
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -72,7 +72,7 @@ func TestRlmHeartbeatUpdateDuplicatePersistedIDs(t *testing.T) {
 	store := NewAgentCronJobStore(path)
 	job, err := store.CreateRlmHeartbeat(CreateAgentCronJobInput{
 		ActiveSessionID: "live-1", SessionID: "session-1", SessionFile: "/work/session.jsonl", Cwd: "/work",
-		Prompt: "first", ScheduleText: "every 10m", Now: ptrUint64(now),
+		Prompt: "first", ScheduleText: "every 10m", Now: new(now),
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -98,12 +98,12 @@ func TestRlmHeartbeatEditAfterClockRollback(t *testing.T) {
 	store := NewAgentCronJobStore(t.TempDir() + "/jobs.json")
 	job, err := store.CreateRlmHeartbeat(CreateAgentCronJobInput{
 		ActiveSessionID: "live", SessionID: "session", SessionFile: "/work/session.jsonl", Cwd: "/work",
-		Prompt: "check", ScheduleText: "every 10m", Now: ptrUint64(now),
+		Prompt: "check", ScheduleText: "every 10m", Now: new(now),
 	})
 	if err != nil {
 		t.Fatal(err)
 	}
-	_, err = store.UpdateRlmHeartbeat("live", job.ID, RlmHeartbeatUpdate{Status: statusPtr(RlmHeartbeatPause), Now: ptrUint64(now - 1)})
+	_, err = store.UpdateRlmHeartbeat("live", job.ID, RlmHeartbeatUpdate{Status: statusPtr(RlmHeartbeatPause), Now: new(now - 1)})
 	if err != nil {
 		t.Fatal(err)
 	}

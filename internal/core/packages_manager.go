@@ -83,7 +83,7 @@ func (m *PackageManager) BundledSkillsDir() *string {
 	if m.bundledSkillsDir == "" {
 		return nil
 	}
-	return stringPointer(m.bundledSkillsDir)
+	return new(m.bundledSkillsDir)
 }
 func (m *PackageManager) EnableBuiltinSkills() bool { return m.settings.GetEnableBuiltinSkills() }
 func (m *PackageManager) ExtraBuiltinSkillOverrides() []string {
@@ -338,14 +338,10 @@ func (m *PackageManager) packageIdentityForInput(source string) string {
 	}
 }
 
-func (m *PackageManager) withPackageProgress(action ProgressAction, source string, operation func() error) error {
-	return m.withPackageProgressMessage(action, source, "Working on "+source+"...", operation)
-}
-
 func (m *PackageManager) withPackageProgressMessage(action ProgressAction, source, message string, operation func() error) error {
-	m.emitPackageProgress(ProgressEvent{Kind: ProgressStart, Action: action, Source: source, Message: stringPointer(message)})
+	m.emitPackageProgress(ProgressEvent{Kind: ProgressStart, Action: action, Source: source, Message: new(message)})
 	if err := operation(); err != nil {
-		m.emitPackageProgress(ProgressEvent{Kind: ProgressError, Action: action, Source: source, Message: stringPointer(err.Error())})
+		m.emitPackageProgress(ProgressEvent{Kind: ProgressError, Action: action, Source: source, Message: new(err.Error())})
 		return err
 	}
 	m.emitPackageProgress(ProgressEvent{Kind: ProgressComplete, Action: action, Source: source})

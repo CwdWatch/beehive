@@ -36,7 +36,6 @@ type packageOptions struct {
 	invalidOption, invalidArgument, missingOptionValue, conflictingOptions, source *string
 }
 
-func ptrValue(value string) *string { return &value }
 func parsePackageCommand(args []string) (packageCommand, packageOptions, bool) {
 	if len(args) == 0 {
 		return 0, packageOptions{}, false
@@ -69,29 +68,29 @@ func parsePackageCommand(args []string) (packageCommand, packageOptions, bool) {
 				i++
 				if extensionSource != nil {
 					if o.conflictingOptions == nil {
-						o.conflictingOptions = ptrValue("--extension can only be provided once")
+						o.conflictingOptions = new("--extension can only be provided once")
 					}
 				} else {
-					extensionSource = ptrValue(args[i])
+					extensionSource = new(args[i])
 				}
 			} else if o.missingOptionValue == nil {
-				o.missingOptionValue = ptrValue(arg)
+				o.missingOptionValue = new(arg)
 			}
 		case len(arg) > 0 && arg[0] == '-':
 			if o.invalidOption == nil {
-				o.invalidOption = ptrValue(arg)
+				o.invalidOption = new(arg)
 			}
 		default:
 			if o.source == nil {
-				o.source = ptrValue(arg)
+				o.source = new(arg)
 			} else if o.invalidArgument == nil {
-				o.invalidArgument = ptrValue(arg)
+				o.invalidArgument = new(arg)
 			}
 		}
 	}
 	if extensionSource != nil {
 		if o.source != nil && o.conflictingOptions == nil {
-			o.conflictingOptions = ptrValue("--extension cannot be combined with a positional source")
+			o.conflictingOptions = new("--extension cannot be combined with a positional source")
 		}
 		o.source = extensionSource
 	}
@@ -118,7 +117,7 @@ func packageFail(message string, hint *string) PackageCommandOutcome {
 	exit := 1
 	return PackageCommandOutcome{ExitCode: &exit}
 }
-func packageHint(command packageCommand) *string { return ptrValue("Usage: " + command.usage()) }
+func packageHint(command packageCommand) *string { return new("Usage: " + command.usage()) }
 func HandlePackageCommand(args []string) PackageCommandOutcome {
 	command, o, ok := parsePackageCommand(args)
 	if !ok {
@@ -133,7 +132,7 @@ func HandlePackageCommand(args []string) PackageCommandOutcome {
 		if *o.invalidOption == "-l" && (command == packageInstall || command == packageRemove) {
 			return packageFail("Option -l was removed. Use \"--local\".", nil)
 		}
-		return packageFail(fmt.Sprintf("Unknown option %s for %q.", *o.invalidOption, commandName), ptrValue(fmt.Sprintf("Use \"%s --help\" or \"%s\".", AppName, command.usage())))
+		return packageFail(fmt.Sprintf("Unknown option %s for %q.", *o.invalidOption, commandName), new(fmt.Sprintf("Use \"%s --help\" or \"%s\".", AppName, command.usage())))
 	}
 	if o.missingOptionValue != nil {
 		return packageFail("Missing value for "+*o.missingOptionValue+".", packageHint(command))

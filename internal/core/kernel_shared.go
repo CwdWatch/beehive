@@ -317,16 +317,6 @@ const TRANSCRIPT_READ_DISPLAY_MIME = TranscriptReadDisplayMIME
 const BASH_COMPLETED_REQUEST_TYPE = BashCompletedRequestType
 const END_TURN_REQUEST_TYPE = EndTurnRequestType
 
-func parseDiffDisplay(payload json.RawMessage) (*KernelDiffDisplay, bool) {
-	return ParseDiffDisplay(payload)
-}
-func parseAttachmentDisplay(payload json.RawMessage) (*KernelAttachment, *AttachmentOversized) {
-	return ParseAttachmentDisplay(payload)
-}
-func parseSentAgentMessage(payload json.RawMessage) (*KernelSentAgentMessage, bool) {
-	return ParseSentAgentMessage(payload)
-}
-
 type InternalExecuteResult struct {
 	result     ExecuteResult
 	doneFields json.RawMessage

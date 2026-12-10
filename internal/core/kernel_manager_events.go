@@ -342,12 +342,12 @@ func (i *Inner) dispatchDisplay(id *string, data json.RawMessage) {
 	execution.buffersMu.Lock()
 	defer execution.buffersMu.Unlock()
 	if payload, ok := obj[DiffDisplayMIME]; ok {
-		if diff, ok := parseDiffDisplay(payload); ok {
+		if diff, ok := ParseDiffDisplay(payload); ok {
 			execution.buffers.diffs = append(execution.buffers.diffs, *diff)
 		}
 	}
 	if payload, ok := obj[AttachmentDisplayMIME]; ok {
-		attachment, oversized := parseAttachmentDisplay(payload)
+		attachment, oversized := ParseAttachmentDisplay(payload)
 		if oversized != nil {
 			execution.buffers.attachmentOversized = true
 			if !execution.buffers.stderr.IsEmpty() {
@@ -360,7 +360,7 @@ func (i *Inner) dispatchDisplay(id *string, data json.RawMessage) {
 		}
 	}
 	if payload, ok := obj[AgentMessageDisplayMIME]; ok {
-		if message, ok := parseSentAgentMessage(payload); ok {
+		if message, ok := ParseSentAgentMessage(payload); ok {
 			execution.buffers.sentAgentMessages = append(execution.buffers.sentAgentMessages, *message)
 		}
 	}

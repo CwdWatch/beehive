@@ -64,11 +64,8 @@ func (k *KernelLifecycle) startingMut() *starting {
 func (k *KernelLifecycle) gracefulShutdownInFlight() bool {
 	return k.currentState.kind == lifecycleShuttingDown && k.currentState.shutdownGeneration == k.generationValue
 }
-func lifecycleRunningValue() Lifecycle { return Lifecycle{kind: lifecycleRunning} }
-func lifecycleIdleValue() Lifecycle    { return Lifecycle{kind: lifecycleIdle} }
-func lifecycleShuttingDownValue(generation uint64) Lifecycle {
-	return Lifecycle{kind: lifecycleShuttingDown, shutdownGeneration: generation}
-}
+func lifecycleRunningValue() Lifecycle    { return Lifecycle{kind: lifecycleRunning} }
+func lifecycleIdleValue() Lifecycle       { return Lifecycle{kind: lifecycleIdle} }
 func lifecycleDiscardingValue() Lifecycle { return Lifecycle{kind: lifecycleDiscarding} }
 func lifecycleDefunctValue() Lifecycle    { return Lifecycle{kind: lifecycleDefunct} }
 

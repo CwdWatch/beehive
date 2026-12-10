@@ -151,7 +151,7 @@ func (s *AgentSession) ConsumeCompactAutoRefine(ctx context.Context, model *type
 		state.PendingReview = outcome.Review
 		return nil, nil
 	}
-	state.LastReviewAt = uint64Pointer(NowMillis())
+	state.LastReviewAt = new(NowMillis())
 	state.SettledTurnsSinceReview = 0
 	if retained != nil && runErr == nil && outcome.Kind == AutoRefineRoundRan {
 		state.PendingReview = nil
@@ -164,4 +164,3 @@ func (s *AgentSession) ConsumeCompactAutoRefine(ctx context.Context, model *type
 	}
 	return nil, nil
 }
-func uint64Pointer(value uint64) *uint64 { return &value }

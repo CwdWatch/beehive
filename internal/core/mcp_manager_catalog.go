@@ -258,7 +258,7 @@ func (m *MCPManager) ResolveIntegrationsOverCatalog() { m.resolveIntegrationsOve
 func httpMcpConfig(url string, oauth bool) McpServerConfig {
 	var o *bool
 	if oauth {
-		o = strptrBool(true)
+		o = new(true)
 	}
 	return McpServerConfig{Type: "http", URL: url, OAuth: o}
 }
@@ -268,14 +268,6 @@ func disabledMcpConfig(config McpServerConfig) McpServerConfig {
 	}
 	disabled := false
 	return McpServerConfig{Type: "http", URL: config.URL, Enabled: &disabled}
-}
-func strptrBool(value bool) *bool { return &value }
-func (m *MCPManager) integrationEndpoint(server string) *string {
-	i, ok := m.integrations[server]
-	if !ok || i.Config.Type != "http" {
-		return nil
-	}
-	return strptr(i.Config.URL)
 }
 
 type McpConnectionHandles struct {
@@ -310,9 +302,6 @@ func (m *MCPManager) probe() func(string, string) (int, error) {
 		return m.probeOverride
 	}
 	return ProbeMcpEndpoint
-}
-func (m *MCPManager) probeEndpoint(endpoint, token string) (int, error) {
-	return m.probe()(endpoint, token)
 }
 func (m *MCPManager) GetAcpServerMap() map[string]AcpMcpServerConfig {
 	m.acpMu.RLock()

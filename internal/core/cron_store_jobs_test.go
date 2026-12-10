@@ -10,7 +10,7 @@ import (
 func TestSkippedOneShotRetriesInsteadOfCompleting(t *testing.T) {
 	const now uint64 = 1_700_000_000_000
 	store := NewAgentCronJobStore(t.TempDir() + "/jobs.json")
-	job, err := store.Create(CreateAgentCronJobInput{ActiveSessionID: "live", SessionID: "s", SessionFile: "/s", Cwd: "/", Prompt: "check", ScheduleText: "in 1m", Now: ptrUint64(now)})
+	job, err := store.Create(CreateAgentCronJobInput{ActiveSessionID: "live", SessionID: "s", SessionFile: "/s", Cwd: "/", Prompt: "check", ScheduleText: "in 1m", Now: new(now)})
 	if err != nil {
 		t.Fatal(err)
 	}

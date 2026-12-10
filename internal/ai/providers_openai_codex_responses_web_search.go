@@ -125,10 +125,6 @@ func MarshalSearchBody(model, query string, numResults uint64) ([]byte, error) {
 
 const maxChatGPTSearchResponseBytes = 2 * 1024 * 1024
 
-func searchChatGPTWeb(ctx context.Context, token, query string, numResults uint64) (string, error) {
-	return searchChatGPTWebAt(ctx, token, query, numResults, DefaultCodexBaseURL)
-}
-
 func searchChatGPTWebAt(ctx context.Context, token, query string, numResults uint64, baseURL string) (string, error) {
 	if ctx == nil {
 		ctx = context.Background()

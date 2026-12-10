@@ -154,7 +154,7 @@ func LoadResources(options ResourceLoaderOptions) (*LoadedResources, error) {
 	resources.SkillDiagnostics = append(resources.SkillDiagnostics, resolution.Resolved.Diagnostics...)
 	for _, path := range options.AdditionalSkillPaths {
 		if isLocalResourcePath(path) && !pathExists(path) && !hasDiagnosticPath(resources.SkillDiagnostics, path) {
-			resources.SkillDiagnostics = append(resources.SkillDiagnostics, ErrorDiagnostic("Skill path does not exist", stringPointer(path)))
+			resources.SkillDiagnostics = append(resources.SkillDiagnostics, ErrorDiagnostic("Skill path does not exist", new(path)))
 		}
 	}
 	resources.SkillStatuses = buildSkillStatuses(resources.Skills, demoted, resources.SkillDiagnostics, resolution.Resolved.Skills, filepath.Join(options.AgentDir, "settings.json"))
@@ -175,7 +175,7 @@ func LoadResources(options ResourceLoaderOptions) (*LoadedResources, error) {
 	}
 	for _, path := range options.AdditionalPromptPaths {
 		if isLocalResourcePath(path) && !pathExists(path) {
-			resources.SkillDiagnostics = append(resources.SkillDiagnostics, ErrorDiagnostic("Prompt template path does not exist", stringPointer(path)))
+			resources.SkillDiagnostics = append(resources.SkillDiagnostics, ErrorDiagnostic("Prompt template path does not exist", new(path)))
 		}
 	}
 	if !options.NoContextFiles {
@@ -184,7 +184,7 @@ func LoadResources(options ResourceLoaderOptions) (*LoadedResources, error) {
 	systemSource := options.SystemPrompt
 	if systemSource == nil {
 		if path := DiscoverSystemPromptFile(options.CWD, options.AgentDir); path != "" {
-			systemSource = stringPointer(path)
+			systemSource = new(path)
 		}
 	}
 	if systemSource != nil {

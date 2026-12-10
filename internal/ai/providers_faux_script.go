@@ -36,8 +36,8 @@ func ParseFauxScript(raw json.RawMessage) (FauxScript, error) {
 		return def
 	}
 	modelID := str("modelId", "faux-1")
-	modelName := fauxStringPtr(str("modelName", fauxModelName))
-	model := FauxModelDefinition{ID: modelID, Name: modelName, Reasoning: fauxBoolPtr(boolean("reasoning")), Input: []types.ModelInput{types.ModelInputText, types.ModelInputImage}, ContextWindow: fauxU64Ptr(uint("contextWindow", 128000)), MaxTokens: fauxU64Ptr(uint("maxTokens", 16384))}
+	modelName := new(str("modelName", fauxModelName))
+	model := FauxModelDefinition{ID: modelID, Name: modelName, Reasoning: new(boolean("reasoning")), Input: []types.ModelInput{types.ModelInputText, types.ModelInputImage}, ContextWindow: new(uint("contextWindow", 128000)), MaxTokens: new(uint("maxTokens", 16384))}
 	var rate *float64
 	var r float64
 	if json.Unmarshal(root["tokensPerSecond"], &r) == nil && r > 0 {
@@ -64,7 +64,7 @@ func parseFauxScriptStep(raw json.RawMessage) (FauxResponseStep, error) {
 	var blocks []json.RawMessage
 	var obj map[string]json.RawMessage
 	if len(raw) > 0 && raw[0] == '"' && json.Unmarshal(raw, &text) == nil {
-		return FauxResponseStep{Message: ptrAssistant(FauxAssistantTextMessage(text, FauxAssistantMessageOptions{}))}, nil
+		return FauxResponseStep{Message: new(FauxAssistantTextMessage(text, FauxAssistantMessageOptions{}))}, nil
 	}
 	if len(raw) == 0 || raw[0] != '{' {
 		return FauxResponseStep{}, fmt.Errorf("a faux script response must be a string or object")
@@ -167,9 +167,8 @@ func parseFauxContentBlock(raw json.RawMessage) (types.AssistantContentBlock, er
 	}
 }
 func RegisterFauxProviderFromScript(script FauxScript) *FauxProviderRegistration {
-	r := RegisterFauxProvider(RegisterFauxProviderOptions{Provider: fauxStringPtr("faux"), Models: []FauxModelDefinition{script.Model}, TokensPerSecond: script.TokensPerSecond})
+	r := RegisterFauxProvider(RegisterFauxProviderOptions{Provider: new("faux"), Models: []FauxModelDefinition{script.Model}, TokensPerSecond: script.TokensPerSecond})
 	r.SetResponses(script.Responses)
 	r.SetRepeatLastResponse(script.RepeatLastResponse)
 	return r
 }
-func ptrAssistant(m types.AssistantMessage) *types.AssistantMessage { return &m }

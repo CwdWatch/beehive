@@ -72,18 +72,6 @@ type HeartbeatSessionActivity struct {
 	UnfinishedActionCount                                                       int
 }
 
-func parseAmountUnit(s string) (uint64, string, bool) {
-	s = strings.TrimSpace(s)
-	i := 0
-	for i < len(s) && s[i] >= '0' && s[i] <= '9' {
-		i++
-	}
-	if i == 0 {
-		return 0, "", false
-	}
-	n, e := strconv.ParseUint(s[:i], 10, 64)
-	return n, strings.TrimSpace(s[i:]), e == nil
-}
 func unitMultiplier(unit string, seconds bool) uint64 {
 	switch strings.TrimSpace(unit) {
 	case "m", "min", "mins", "minute", "minutes":
@@ -558,9 +546,6 @@ func parseOffset(text string) (int64, bool) {
 func civilTime(timestampMs uint64) (uint32, uint32, uint32, uint32, uint32) {
 	t := time.UnixMilli(int64(timestampMs)).UTC()
 	return uint32(t.Minute()), uint32(t.Hour()), uint32(t.Day()), uint32(t.Month()), uint32(t.Weekday())
-}
-func nextCronRun(expression string, after uint64) (uint64, error) {
-	return nextCronRunAfter(expression, after)
 }
 func NextRunAtForSchedule(schedule AgentCronSchedule, after uint64) (*uint64, error) {
 	switch schedule.Kind {

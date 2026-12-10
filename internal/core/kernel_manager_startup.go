@@ -13,7 +13,6 @@ import (
 	"strconv"
 	"strings"
 	"sync"
-	"syscall"
 	"time"
 	"unicode/utf8"
 )
@@ -281,17 +280,6 @@ func (i *Inner) failStart(child *ChildHandle, cause error) error {
 	return fmt.Errorf("kernel startup failed: %w", cause)
 }
 
-func processTerminationSignal(state *os.ProcessState) (int, bool) {
-	if state == nil {
-		return 0, false
-	}
-	status, ok := state.Sys().(syscall.WaitStatus)
-	if !ok || !status.Signaled() {
-		return 0, false
-	}
-	return int(status.Signal()), true
-}
-
 func (i *Inner) watchChild(child *ChildHandle) {
 	waitErr := child.cmd.Wait()
 	child.exited <- waitErr
@@ -323,7 +311,7 @@ func (i *Inner) watchChild(child *ChildHandle) {
 			if value := child.cmd.ProcessState.ExitCode(); value >= 0 {
 				code = strconv.Itoa(value)
 			}
-			if value, ok := processTerminationSignal(child.cmd.ProcessState); ok {
+			if value, ok := TerminationSignalForState(child.cmd.ProcessState); ok {
 				signal = strconv.Itoa(value)
 			}
 		}
