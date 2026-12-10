@@ -16,6 +16,7 @@ import time
 import unittest
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import nullcontext
+from pathlib import Path
 from unittest import mock
 
 from rlm import bash
@@ -23,6 +24,18 @@ from rlm import bash
 # The package re-exports the bash() function under the same name, so reach the
 # module through sys.modules for internals.
 bash_module = sys.modules["rlm.bash"]
+
+
+def setUpModule():
+    # Never let a test open the developer's real ~/.beehive database.
+    from db_fixture import init_db
+
+    home = tempfile.TemporaryDirectory()
+    unittest.addModuleCleanup(home.cleanup)
+    init_db(Path(home.name), "internal/daemon/persistent_shells_db.go", "internal/core/journals_db.go")
+    patcher = mock.patch.dict(os.environ, {"BEEHIVE_CODING_AGENT_DIR": home.name})
+    patcher.start()
+    unittest.addModuleCleanup(patcher.stop)
 
 
 

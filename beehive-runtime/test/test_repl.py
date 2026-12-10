@@ -11,7 +11,10 @@ import tempfile
 import threading
 import time
 import unittest
+from pathlib import Path
 from unittest import mock
+
+from db_fixture import init_db
 
 SRC = os.path.join(os.path.dirname(__file__), "..", "src")
 
@@ -22,11 +25,17 @@ class ReplProcess:
     """Drives one `python -m rlm.repl` subprocess over the JSON-lines protocol."""
 
     def __init__(self, env: dict[str, str] | None = None) -> None:
+        caller_env = env or {}
         env = {
             **os.environ,
             "PYTHONPATH": SRC + os.pathsep + os.environ.get("PYTHONPATH", ""),
-            **(env or {}),
+            **caller_env,
         }
+        if "BEEHIVE_CODING_AGENT_DIR" not in caller_env:
+            # Never let a test kernel open the developer's real ~/.beehive database.
+            self._home = tempfile.TemporaryDirectory()
+            init_db(Path(self._home.name), "internal/daemon/persistent_shells_db.go")
+            env["BEEHIVE_CODING_AGENT_DIR"] = self._home.name
         self.spawned_at = time.monotonic()
         self.proc = subprocess.Popen(
             [sys.executable, "-m", "rlm.repl"],
