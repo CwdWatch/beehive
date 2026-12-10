@@ -754,6 +754,41 @@ print("PYGOAL" + "SUCCESS")
 		}
 	})
 	f.t = t
+	run("mailbox-inputs", "suspended mailbox queue survives worker kill", func(t *testing.T) {
+		f.t = t
+		session := create("suspended-input", nil)
+		active, path := id(session), session["sessionFile"].(string)
+		f.command(map[string]any{"type": "prompt", "activeSessionId": active, "message": "BLOCK_PARENT_TURN"})
+		nextRequestWith(t, requests, "BLOCK_PARENT_TURN")
+		f.command(map[string]any{"type": "prompt", "activeSessionId": active, "message": "PARKED_MAILBOX_INPUT", "streamingBehavior": "followUp"})
+		f.command(map[string]any{"type": "abort", "activeSessionId": active})
+		f.command(map[string]any{"type": "wait_for_idle", "activeSessionId": active})
+		queue := f.command(map[string]any{"type": "get_queue", "activeSessionId": active})["data"].(map[string]any)
+		if !strings.Contains(fmt.Sprint(queue["followUp"]), "PARKED_MAILBOX_INPUT") {
+			t.Fatalf("queue not parked before restart: %+v", queue)
+		}
+		worker, err := supervisor.registry.Resolve(active)
+		if err != nil {
+			t.Fatal(err)
+		}
+		descriptor := worker.DescriptorSnapshot()
+		if err := syscall.Kill(int(descriptor.PID), syscall.SIGKILL); err != nil {
+			t.Fatal(err)
+		}
+		restartAfterPrepared(t, stop, func(*Supervisor) {})
+		session = reopen(path)
+		active = id(session)
+		f.command(map[string]any{"type": "wait_for_idle", "activeSessionId": active})
+		queue = f.command(map[string]any{"type": "get_queue", "activeSessionId": active})["data"].(map[string]any)
+		if !strings.Contains(fmt.Sprint(queue["followUp"]), "PARKED_MAILBOX_INPUT") {
+			t.Fatalf("suspended input was delivered or lost after restart: %+v", queue)
+		}
+		f.command(map[string]any{"type": "resume_queue", "activeSessionId": active})
+		if body := nextRequestWith(t, requests, "PARKED_MAILBOX_INPUT"); strings.Count(body, "PARKED_MAILBOX_INPUT") != 1 {
+			t.Fatalf("wrong resumed delivery: %s", body)
+		}
+	})
+	f.t = t
 	run("mailbox-inputs", "legacy inputs import once", func(t *testing.T) {
 		f.t = t
 		session := create("legacy-import", nil)

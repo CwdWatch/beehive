@@ -8,6 +8,88 @@ import (
 	"testing"
 )
 
+func TestQueueCheckpointPersistsSuspensionWithoutSnapshot(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "recovery")
+	worker := NewWorker(WorkerConfig{ActiveSessionID: "active", RecoveryJournalPath: path}, nil)
+	worker.recoveryMu.Lock()
+	journal, err := worker.recoveryJournalLocked()
+	worker.recoveryMu.Unlock()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer worker.closeRecoveryJournal()
+	worker.Core.QueuedInputSuspended = true
+	worker.Core.setQueue(LaneFollowUp, []QueuedItem{{Message: "pending"}})
+	if err := worker.checkpointQueueRecovery(QueueCheckpoint{Operation: "queue_suspended"}); err != nil {
+		t.Fatal(err)
+	}
+	data, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if bytes.Contains(data, []byte(`"type":"queue_snapshot"`)) {
+		t.Fatalf("new queue snapshot was written: %s", data)
+	}
+	if got := journal.latest["active"].QueueSuspended; got == nil || !*got {
+		t.Fatal("suspension was not saved")
+	}
+}
+
+func TestRecoveryUsesLifecycleSuspensionWithoutSnapshot(t *testing.T) {
+	journal, err := OpenWorkerRecoveryJournal(filepath.Join(t.TempDir(), "recovery"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer journal.Close()
+	if got := recoverQueueSuspension(journal, "active", "session", true); !got {
+		t.Fatal("legacy suspension fallback lost")
+	}
+	if err := journal.RecordQueueState("active", "session", nil, false, "pause", true); err != nil {
+		t.Fatal(err)
+	}
+	if got := recoverQueueSuspension(journal, "active", "session", false); !got {
+		t.Fatal("durable suspension not restored")
+	}
+	if err := journal.RecordQueueState("active", "session", nil, false, "resume", false); err != nil {
+		t.Fatal(err)
+	}
+	if got := recoverQueueSuspension(journal, "active", "session", true); got {
+		t.Fatal("stale legacy suspension overrode resume")
+	}
+}
+
+func TestRecoveryJournalPreservesSuspensionAcrossTurnBoundaries(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "recovery")
+	journal, err := OpenWorkerRecoveryJournal(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := journal.RecordQueueState("active", "session", nil, true, "pause", true); err != nil {
+		t.Fatal(err)
+	}
+	if err := journal.RecordTurn("active", "session", nil, &WorkerTurnInFlight{ID: "turn", InputIDs: []string{"input"}}, true, "turn_started"); err != nil {
+		t.Fatal(err)
+	}
+	if err := journal.Close(); err != nil {
+		t.Fatal(err)
+	}
+	journal, err = OpenWorkerRecoveryJournal(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer journal.Close()
+	records := journal.GetLatest()
+	if len(records) != 1 || records[0].QueueSuspended == nil || !*records[0].QueueSuspended {
+		t.Fatalf("suspension lost: %+v", records)
+	}
+	if err := journal.RecordQueueState("active", "session", nil, false, "resume", false); err != nil {
+		t.Fatal(err)
+	}
+	if got := journal.GetLatest(); got[0].QueueSuspended == nil || *got[0].QueueSuspended {
+		t.Fatalf("resume not saved: %+v", got)
+	}
+}
+
 func TestRecoveryJournalKeepsInFlightTurnAcrossOtherRecords(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "recovery")
 	journal, err := OpenWorkerRecoveryJournal(path)
@@ -76,36 +158,6 @@ func TestRecoveryJournalRustRecordReopenAndReencode(t *testing.T) {
 	}
 }
 
-func TestJournalQueueSerdeOrderingAndOptionalPriority(t *testing.T) {
-	path := filepath.Join(t.TempDir(), "queue.jsonl")
-	j, err := OpenWorkerRecoveryJournal(path)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer j.Close()
-	items := []WorkerQueueItemRecord{
-		{Message: "none", Priority: json.RawMessage(`null`), QueueVisible: true, Policy: "queued"},
-		{Message: "unknown", Priority: json.RawMessage(`"future"`), QueueVisible: true, Policy: "queued"},
-	}
-	if err := j.RecordQueueSnapshot("a", items, nil, false); err != nil {
-		t.Fatal(err)
-	}
-	data, err := os.ReadFile(path)
-	if err != nil {
-		t.Fatal(err)
-	}
-	var fields map[string]json.RawMessage
-	if err := json.Unmarshal(data, &fields); err != nil {
-		t.Fatal(err)
-	}
-	got := bytes.Replace(data, append([]byte(`,"recorded_at":`), fields["recorded_at"]...), nil, 1)
-	got = bytes.TrimSpace(got)
-	want := `{"version":2,"type":"queue_snapshot","active_session_id":"a","steering":[{"message":"none","queue_visible":true,"policy":"queued","forced_batch":false},{"message":"unknown","priority":"background","queue_visible":true,"policy":"queued","forced_batch":false}],"follow_up":[],"suspended":false}`
-	if string(got) != want {
-		t.Fatalf("queue = %s, want %s", got, want)
-	}
-}
-
 func TestRecoveryJournalRustUnicodeLineSeparators(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "worker.jsonl")
 	journal, err := OpenWorkerRecoveryJournal(path)
@@ -143,7 +195,7 @@ func TestRecoveryJournalPersistsChangedSessionID(t *testing.T) {
 			}
 			for _, id := range []string{"old", "new"} {
 				if checkpoint {
-					err = journal.RecordQueueCheckpoint("active", id, nil, true, "prompt", nil, nil, false)
+					err = journal.RecordQueueState("active", id, nil, true, "prompt", false)
 				} else {
 					err = journal.Record("active", id, nil, true, "prompt")
 				}
@@ -225,34 +277,6 @@ func TestQueueSnapshotCompactionNormalizesCustomMessage(t *testing.T) {
 	}
 }
 
-func TestLiveQueueRecordsNormalizeCustomMessages(t *testing.T) {
-	path := filepath.Join(t.TempDir(), "worker.jsonl")
-	journal, err := OpenWorkerRecoveryJournal(path)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer journal.Close()
-	original := json.RawMessage(`{"z":1e0,"a":{"x":1,"x":2}}`)
-	steering := []WorkerQueueItemRecord{{Message: "first", CustomMessage: original}}
-	followUp := []WorkerQueueItemRecord{{Message: "second", CustomMessage: json.RawMessage("null")}}
-	if err := journal.RecordQueueSnapshot("a", steering, followUp, false); err != nil {
-		t.Fatal(err)
-	}
-	if err := journal.RecordQueueCheckpoint("a", "s", nil, true, "test", steering, followUp, false); err != nil {
-		t.Fatal(err)
-	}
-	data, err := os.ReadFile(path)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if bytes.Count(data, []byte(`"custom_message":{"z":1.0,"a":{"x":2}}`)) != 2 || bytes.Contains(data, []byte(`"custom_message":null`)) {
-		t.Fatalf("unexpected live queue records: %s", data)
-	}
-	if !bytes.Equal(steering[0].CustomMessage, original) || string(followUp[0].CustomMessage) != "null" {
-		t.Fatal("recording mutated caller-owned queue items")
-	}
-}
-
 func TestQueueSnapshotCompactionNormalizesMissingLanes(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "worker.jsonl")
 	fixture := `{"type":"queue_snapshot","version":2,"active_session_id":"a","follow_up":null}`
@@ -310,35 +334,6 @@ func TestJournalAppendDecodeAndTornTail(t *testing.T) {
 	}
 }
 
-func TestQueueSnapshotsSurviveCheckpointCompaction(t *testing.T) {
-	path := filepath.Join(t.TempDir(), "worker.jsonl")
-	journal, err := OpenWorkerRecoveryJournal(path)
-	if err != nil {
-		t.Fatal(err)
-	}
-	row := WorkerQueueItemRecord{Message: "go", QueueVisible: true, Policy: "queued", Images: []json.RawMessage{}}
-	if err = journal.RecordQueueCheckpoint("a", "session", nil, true, "prompt", []WorkerQueueItemRecord{row}, nil, false); err != nil {
-		t.Fatal(err)
-	}
-	if err = journal.RecordQueueCheckpoint("a", "session", nil, false, "idle", nil, nil, false); err != nil {
-		t.Fatal(err)
-	}
-	latest, err := journal.ReadQueueSnapshots()
-	if err != nil {
-		t.Fatal(err)
-	}
-	if got := latest["a"]; len(got.Steering) != 0 || len(got.FollowUp) != 0 {
-		t.Fatalf("unexpected last snapshot: %+v", got)
-	}
-	data, err := os.ReadFile(path)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if bytes.Contains(data, []byte("worker_queue_snapshot")) || !bytes.Contains(data, []byte(`"type":"queue_snapshot"`)) {
-		t.Fatalf("wrong queue record schema: %s", data)
-	}
-}
-
 func TestRecoveryJournalSerdeAndTornTail(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "recovery.jsonl")
 	fixture := `{"activeSessionId":"a","sessionId":"s","busy":true,"operation":"prompt","recordedAt":"now"}
@@ -387,4 +382,20 @@ func TestWorkerRecoveryRecordIgnoresDifferentlyCasedFields(t *testing.T) {
 	if len(records) != 1 || !records[0].Busy {
 		t.Fatalf("records = %+v, want Rust-compatible busy verdict", records)
 	}
+}
+
+// RecordQueueSnapshot writes a legacy fixture for migration tests.
+func (j *WorkerRecoveryJournal) RecordQueueSnapshot(activeSessionID string, steering, followUp []WorkerQueueItemRecord, suspended bool) error {
+	record := WorkerQueueSnapshotRecord{Version: queueSnapshotVersion, Type: queueSnapshotRecordType, ActiveSessionID: activeSessionID, Steering: steering, FollowUp: followUp, Suspended: suspended, RecordedAt: NowISO()}
+	if record.Steering == nil {
+		record.Steering = []WorkerQueueItemRecord{}
+	}
+	if record.FollowUp == nil {
+		record.FollowUp = []WorkerQueueItemRecord{}
+	}
+	if err := appendRecord(j.path, record); err != nil {
+		return err
+	}
+	j.queueSnapshots[activeSessionID] = record
+	return nil
 }

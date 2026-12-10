@@ -14,7 +14,7 @@ func recoverInFlightTurn(journal *WorkerRecoveryJournal, active string, store *S
 	}
 	var owner WorkerRecoveryRecord
 	for _, record := range journal.GetLatest() {
-		if record.InFlight != nil && (record.ActiveSessionID == active || record.SessionID == store.Header.ID) {
+		if record.InFlight != nil && record.SessionID == store.Header.ID {
 			owner = record
 			break
 		}

@@ -433,27 +433,26 @@ func (w *Worker) HandleCreate(ctx context.Context, payload json.RawMessage) Daem
 			return responseFailure(nil, command, err.Error(), nil)
 		}
 	}
-	var steering, followUp []QueuedItem
 	var suspended bool
-	w.recoveryMu.Lock()
-	var journalErr error
-	if w.recoveryJournalReady || opened {
-		var journal *WorkerRecoveryJournal
-		journal, journalErr = w.recoveryJournalLocked()
-		if journalErr == nil && journal != nil {
-			steering, followUp, suspended, journalErr = restoreQueueSnapshot(journal, w.Config.ActiveSessionID)
-			if !w.recoveryJournalReady {
-				closeErr := journal.Close()
-				w.recoveryJournal = nil
-				if journalErr == nil {
-					journalErr = closeErr
-				}
+	loadLegacy := func() ([]QueuedItem, []QueuedItem, error) {
+		if !opened {
+			return nil, nil, nil
+		}
+		w.recoveryMu.Lock()
+		defer w.recoveryMu.Unlock()
+		journal, err := w.recoveryJournalLocked()
+		var steering, followUp []QueuedItem
+		if err == nil && journal != nil {
+			steering, followUp, suspended, err = restoreQueueSnapshot(journal, w.Config.ActiveSessionID)
+		}
+		if !w.recoveryJournalReady && journal != nil {
+			closeErr := journal.Close()
+			w.recoveryJournal = nil
+			if err == nil {
+				err = closeErr
 			}
 		}
-	}
-	w.recoveryMu.Unlock()
-	if journalErr != nil {
-		return responseFailure(nil, command, journalErr.Error(), nil)
+		return steering, followUp, err
 	}
 	interruptedCompactionRequested, interruptedCompactionPersisted = persistInterruptedCompaction(store, fields["interruptedCompaction"])
 	if engine, ok := w.Engine.(*AgentSessionEngine); ok && store.Path != "" {
@@ -462,7 +461,7 @@ func (w *Worker) HandleCreate(ctx context.Context, payload json.RawMessage) Daem
 			return responseFailure(nil, command, err.Error(), nil)
 		}
 	}
-	mailbox, steering, followUp, err := openInputMailbox(store, steering, followUp)
+	mailbox, steering, followUp, err := openInputMailbox(store, loadLegacy)
 	if err != nil {
 		return responseFailure(nil, command, "Could not open input mailbox: "+err.Error(), nil)
 	}
@@ -470,7 +469,12 @@ func (w *Worker) HandleCreate(ctx context.Context, payload json.RawMessage) Daem
 		w.recoveryMu.Lock()
 		journal, journalErr := w.recoveryJournalLocked()
 		if journalErr == nil && journal != nil {
-			steering, followUp, journalErr = recoverInFlightTurn(journal, w.Config.ActiveSessionID, store, mailbox, steering, followUp)
+			delete(journal.queueSnapshots, w.Config.ActiveSessionID)
+			suspended = recoverQueueSuspension(journal, w.Config.ActiveSessionID, store.Header.ID, suspended)
+			journalErr = journal.RecordQueueState(w.Config.ActiveSessionID, store.Header.ID, &store.Path, len(steering) != 0 || len(followUp) != 0, "queue_state_recovered", suspended)
+			if journalErr == nil {
+				steering, followUp, journalErr = recoverInFlightTurn(journal, w.Config.ActiveSessionID, store, mailbox, steering, followUp)
+			}
 		}
 		if !w.recoveryJournalReady && journal != nil {
 			closeErr := journal.Close()

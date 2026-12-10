@@ -106,7 +106,7 @@ func (w *Worker) mutateQueueLane(lane Lane, index int, expected string, mutation
 			sessionID, sessionFile = w.Core.Store.Header.ID, &w.Core.Store.Path
 		}
 		busy := w.Core.Busy || len(steering) != 0 || len(followUp) != 0
-		if err := journal.RecordQueueCheckpoint(w.Core.ActiveSessionID, sessionID, sessionFile, busy, "queue_mutated", queueLaneRecords(steering), queueLaneRecords(followUp), false); err != nil {
+		if err := journal.RecordQueueState(w.Core.ActiveSessionID, sessionID, sessionFile, busy, "queue_mutated", false); err != nil {
 			return "", false, err
 		}
 	}

@@ -152,6 +152,7 @@ type WorkerTurnInFlight struct {
 
 // WorkerRecoveryRecord captures the last operation and busy state for one active session.
 type WorkerRecoveryRecord struct {
+	QueueSuspended  *bool               `json:"queueSuspended,omitempty"`
 	InFlight        *WorkerTurnInFlight `json:"inFlight,omitempty"`
 	ActiveSessionID string              `json:"activeSessionId"`
 	SessionID       string              `json:"sessionId"`
@@ -201,6 +202,9 @@ func parseWorkerRecords(path string) (map[string]WorkerRecoveryRecord, error) {
 			valid = false
 		}
 		if value, ok := fields["inFlight"]; ok && json.Unmarshal(value, &record.InFlight) != nil {
+			valid = false
+		}
+		if value, ok := fields["queueSuspended"]; ok && json.Unmarshal(value, &record.QueueSuspended) != nil {
 			valid = false
 		}
 		if valid {
@@ -336,10 +340,37 @@ func (j *WorkerRecoveryJournal) Close() error {
 	return err
 }
 
+// RecordQueueState persists worker queue suspension without serializing queued inputs.
+func (j *WorkerRecoveryJournal) RecordQueueState(activeSessionID, sessionID string, sessionFile *string, busy bool, operation string, suspended bool) error {
+	if previous, ok := j.latest[activeSessionID]; ok && previous.SessionID == sessionID && previous.Busy == busy && previous.Operation == operation && sameString(previous.SessionFile, sessionFile) && previous.QueueSuspended != nil && *previous.QueueSuspended == suspended {
+		return nil
+	}
+	at := NowISO()
+	previous := j.latest[activeSessionID]
+	if previous.SessionID != sessionID {
+		previous.InFlight = nil
+	}
+	rec := WorkerRecoveryRecord{ActiveSessionID: activeSessionID, SessionID: sessionID, SessionFile: cloneString(sessionFile), Busy: busy, Operation: operation, RecordedAt: &at, InFlight: previous.InFlight, QueueSuspended: &suspended}
+	if err := appendRecord(j.path, rec); err != nil {
+		return err
+	}
+	j.latest[activeSessionID] = rec
+	for _, entry := range j.latest {
+		if entry.Busy {
+			return nil
+		}
+	}
+	return j.compact()
+}
+
 // RecordTurn tracks the batch selected for an active turn in the lifecycle journal.
 func (j *WorkerRecoveryJournal) RecordTurn(activeSessionID, sessionID string, sessionFile *string, turn *WorkerTurnInFlight, busy bool, operation string) error {
 	at := NowISO()
-	rec := WorkerRecoveryRecord{ActiveSessionID: activeSessionID, SessionID: sessionID, SessionFile: cloneString(sessionFile), Busy: busy, Operation: operation, RecordedAt: &at, InFlight: turn}
+	previous := j.latest[activeSessionID]
+	if previous.SessionID != sessionID {
+		previous.QueueSuspended = nil
+	}
+	rec := WorkerRecoveryRecord{ActiveSessionID: activeSessionID, SessionID: sessionID, SessionFile: cloneString(sessionFile), Busy: busy, Operation: operation, RecordedAt: &at, InFlight: turn, QueueSuspended: previous.QueueSuspended}
 	if err := appendRecord(j.path, rec); err != nil {
 		return err
 	}
@@ -371,7 +402,11 @@ func (j *WorkerRecoveryJournal) Record(activeSessionID, sessionID string, sessio
 		return nil
 	}
 	recordedAt := NowISO()
-	record := WorkerRecoveryRecord{ActiveSessionID: activeSessionID, SessionID: sessionID, SessionFile: cloneString(sessionFile), Busy: busy, Operation: operation, RecordedAt: &recordedAt, InFlight: j.latest[activeSessionID].InFlight}
+	previous := j.latest[activeSessionID]
+	if previous.SessionID != sessionID {
+		previous.InFlight, previous.QueueSuspended = nil, nil
+	}
+	record := WorkerRecoveryRecord{ActiveSessionID: activeSessionID, SessionID: sessionID, SessionFile: cloneString(sessionFile), Busy: busy, Operation: operation, RecordedAt: &recordedAt, InFlight: previous.InFlight, QueueSuspended: previous.QueueSuspended}
 	if err := appendRecord(j.path, record); err != nil {
 		return err
 	}
@@ -612,93 +647,4 @@ func (j *WorkerRecoveryJournal) ReadQueueSnapshots() (map[string]WorkerQueueSnap
 		result[id] = snapshot
 	}
 	return result, nil
-}
-func normalizeQueueSnapshotItems(steering, followUp []WorkerQueueItemRecord) ([]WorkerQueueItemRecord, []WorkerQueueItemRecord, error) {
-	steering, followUp = cloneQueueItems(steering), cloneQueueItems(followUp)
-	for _, lane := range [][]WorkerQueueItemRecord{steering, followUp} {
-		for i := range lane {
-			priority := bytes.TrimSpace(lane[i].Priority)
-			if len(priority) == 0 || string(priority) == "null" {
-				lane[i].Priority = nil
-			} else {
-				var value QueuePriority
-				if err := json.Unmarshal(priority, &value); err != nil {
-					return nil, nil, err
-				}
-				lane[i].Priority, _ = json.Marshal(value)
-			}
-			raw := bytes.TrimSpace(lane[i].CustomMessage)
-			if len(raw) == 0 || string(raw) == "null" {
-				lane[i].CustomMessage = nil
-				continue
-			}
-			if !json.Valid(raw) {
-				return nil, nil, fmt.Errorf("invalid custom message JSON")
-			}
-			if err := types.ValidateSerdeJSONNumbers(raw); err != nil {
-				return nil, nil, err
-			}
-			value, err := types.NormalizeSerdeJSONValue(raw)
-			if err != nil {
-				return nil, nil, err
-			}
-			lane[i].CustomMessage = value
-		}
-	}
-	return steering, followUp, nil
-}
-
-func (j *WorkerRecoveryJournal) RecordQueueSnapshot(activeSessionID string, steering, followUp []WorkerQueueItemRecord, suspended bool) error {
-	steering, followUp, err := normalizeQueueSnapshotItems(steering, followUp)
-	if err != nil {
-		return err
-	}
-	record := WorkerQueueSnapshotRecord{Version: queueSnapshotVersion, Type: queueSnapshotRecordType, ActiveSessionID: activeSessionID, Steering: steering, FollowUp: followUp, Suspended: suspended, RecordedAt: NowISO()}
-	if record.Steering == nil {
-		record.Steering = []WorkerQueueItemRecord{}
-	}
-	if record.FollowUp == nil {
-		record.FollowUp = []WorkerQueueItemRecord{}
-	}
-	if err := appendRecord(j.path, record); err != nil {
-		return err
-	}
-	j.queueSnapshots[activeSessionID] = record
-	return nil
-}
-func (j *WorkerRecoveryJournal) RecordQueueCheckpoint(activeSessionID, sessionID string, sessionFile *string, busy bool, operation string, steering, followUp []WorkerQueueItemRecord, suspended bool) error {
-	steering, followUp, err := normalizeQueueSnapshotItems(steering, followUp)
-	if err != nil {
-		return err
-	}
-	item := WorkerQueueSnapshotRecord{Version: queueSnapshotVersion, Type: queueSnapshotRecordType, ActiveSessionID: activeSessionID, Steering: steering, FollowUp: followUp, Suspended: suspended, RecordedAt: NowISO()}
-	if item.Steering == nil {
-		item.Steering = []WorkerQueueItemRecord{}
-	}
-	if item.FollowUp == nil {
-		item.FollowUp = []WorkerQueueItemRecord{}
-	}
-	var verdict *WorkerRecoveryRecord
-	if previous, ok := j.latest[activeSessionID]; !ok || previous.SessionID != sessionID || previous.Busy != busy || previous.Operation != operation || !sameString(previous.SessionFile, sessionFile) {
-		verdictRecordedAt := NowISO()
-		verdict = &WorkerRecoveryRecord{ActiveSessionID: activeSessionID, SessionID: sessionID, SessionFile: cloneString(sessionFile), Busy: busy, Operation: operation, RecordedAt: &verdictRecordedAt, InFlight: j.latest[activeSessionID].InFlight}
-	}
-	batch := []any{item}
-	if verdict != nil {
-		batch = append(batch, verdict)
-	}
-	if err := appendRecords(j.path, batch); err != nil {
-		return err
-	}
-	j.queueSnapshots[activeSessionID] = item
-	if verdict == nil {
-		return nil
-	}
-	j.latest[activeSessionID] = *verdict
-	for _, entry := range j.latest {
-		if entry.Busy {
-			return nil
-		}
-	}
-	return j.compact()
 }

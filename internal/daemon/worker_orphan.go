@@ -28,7 +28,6 @@ func (w *Worker) RecordShutdownRecovery() error {
 	var activeID, sessionID string
 	var sessionFile *string
 	var busy, suspended bool
-	var steering, followUp []QueuedItem
 	if err := loop.Do(context.Background(), func(core *SessionCore) error {
 		if core == nil {
 			return fmt.Errorf("session core is unavailable")
@@ -43,12 +42,6 @@ func (w *Worker) RecordShutdownRecovery() error {
 		}
 		suspended = core.QueuedInputSuspended
 		busy = !suspended && (len(core.steeringItems()) > 0 || len(core.followUpItems()) > 0)
-		for _, item := range core.steeringItems() {
-			steering = append(steering, cloneQueuedItem(item))
-		}
-		for _, item := range core.followUpItems() {
-			followUp = append(followUp, cloneQueuedItem(item))
-		}
 		return nil
 	}); err != nil {
 		return fmt.Errorf("capture shutdown recovery: %w", err)
@@ -62,10 +55,7 @@ func (w *Worker) RecordShutdownRecovery() error {
 	if journal == nil {
 		return nil
 	}
-	if err := journal.RecordQueueSnapshot(activeID, queueLaneRecords(steering), queueLaneRecords(followUp), suspended); err != nil {
-		return fmt.Errorf("record shutdown input snapshot: %w", err)
-	}
-	if err := journal.Record(activeID, sessionID, sessionFile, busy, "shutdown"); err != nil {
+	if err := journal.RecordQueueState(activeID, sessionID, sessionFile, busy, "shutdown", suspended); err != nil {
 		return fmt.Errorf("record worker shutdown recovery: %w", err)
 	}
 	if !w.recoveryJournalReady {

@@ -348,13 +348,12 @@ func (w *Worker) resumeQueuedInput() {
 	w.recoveryMu.Lock()
 	w.lockCore()
 	if journal := w.recoveryJournal; journal != nil && w.Core.QueuedInputSuspended {
-		lanes := queueLanes(w.Core)
 		var sessionID string
 		var sessionFile *string
 		if w.Core.Store != nil {
 			sessionID, sessionFile = w.Core.Store.Header.ID, &w.Core.Store.Path
 		}
-		if err := journal.RecordQueueCheckpoint(w.Core.ActiveSessionID, sessionID, sessionFile, w.Core.Busy || len(lanes.Steering) != 0 || len(lanes.FollowUp) != 0, "queue_resumed", lanes.Steering, lanes.FollowUp, false); err != nil {
+		if err := journal.RecordQueueState(w.Core.ActiveSessionID, sessionID, sessionFile, w.Core.Busy || len(w.Core.steeringItems()) != 0 || len(w.Core.followUpItems()) != 0, "queue_resumed", false); err != nil {
 			w.unlockCore()
 			w.recoveryMu.Unlock()
 			log.Printf("beehive: queue resume checkpoint failed: %v", err)

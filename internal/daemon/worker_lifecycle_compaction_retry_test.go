@@ -48,9 +48,8 @@ func TestCompactionWaitFailureCanRetryAndResumeQueue(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer j.Close()
-	_, follow, suspended, err := restoreQueueSnapshot(j, "active")
-	if err != nil || suspended || len(follow) != 1 || follow[0].Message != "pending" {
-		t.Fatalf("replayed follow=%+v suspended=%v err=%v", follow, suspended, err)
+	if got := j.latest["active"].QueueSuspended; got == nil || *got {
+		t.Fatal("resume did not persist")
 	}
 }
 

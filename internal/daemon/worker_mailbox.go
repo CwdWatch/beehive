@@ -66,9 +66,9 @@ func (w *Worker) lockEngineAdmission(generation uint64) error {
 }
 
 // openInputMailbox recovers the mailbox before publishing the created session.
-func openInputMailbox(store *SessionFile, steering, followUp []QueuedItem) (*core.Mailbox, []QueuedItem, []QueuedItem, error) {
+func openInputMailbox(store *SessionFile, loadLegacy func() ([]QueuedItem, []QueuedItem, error)) (*core.Mailbox, []QueuedItem, []QueuedItem, error) {
 	if store.Path == "" {
-		return nil, steering, followUp, nil
+		return nil, nil, nil, nil
 	}
 	mailbox, err := core.OpenMailbox(store.Path + ".mailbox")
 	if err != nil {
@@ -112,7 +112,14 @@ func openInputMailbox(store *SessionFile, steering, followUp []QueuedItem) (*cor
 	if err := mailbox.DeliverMany(read); err != nil {
 		return fail(err)
 	}
+	var steering, followUp []QueuedItem
 	if !mailbox.LegacyImported("queue-snapshot") {
+		if loadLegacy != nil {
+			steering, followUp, err = loadLegacy()
+			if err != nil {
+				return fail(err)
+			}
+		}
 		for laneIndex, lane := range [][]QueuedItem{steering, followUp} {
 			for index, item := range lane {
 				data, err := json.Marshal(queueLaneRecords([]QueuedItem{item})[0])

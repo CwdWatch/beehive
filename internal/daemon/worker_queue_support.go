@@ -11,15 +11,10 @@ import (
 	"github.com/csmoke66/beehive/internal/core"
 )
 
-// QueueCheckpoint describes whether a queue journal update is admitting live
-// work or settling a mutation against the current lane state.
+// QueueCheckpoint describes a lifecycle update after a queue mutation.
 type QueueCheckpoint struct {
 	Admitted  bool
 	Operation string
-	// TurnStarted records a turn that has taken its input from the queue: a crash before the
-	// turn ends resumes it with the restart continuation prompt instead of replaying input the
-	// transcript already holds.
-	TurnStarted bool
 }
 
 func (w *Worker) checkpointTurnBoundary(turn *WorkerTurnInFlight, operation string) error {
@@ -47,8 +42,7 @@ func (w *Worker) checkpointTurnBoundary(turn *WorkerTurnInFlight, operation stri
 	return journal.RecordTurn(w.Core.ActiveSessionID, sessionID, sessionFile, turn, busy, operation)
 }
 
-// checkpointQueueRecovery records the lane snapshot and its busy verdict from
-// the same core-lock read, under the journal-before-core lock order.
+// checkpointQueueRecovery records suspension and the busy verdict from the same core-lock read.
 func (w *Worker) checkpointQueueRecovery(checkpoint QueueCheckpoint) error {
 	w.recoveryMu.Lock()
 	defer w.recoveryMu.Unlock()
@@ -62,11 +56,7 @@ func (w *Worker) checkpointQueueRecovery(checkpoint QueueCheckpoint) error {
 		w.unlockCore()
 		return nil
 	}
-	lanes := queueLanes(core)
-	if checkpoint.TurnStarted && journal.latest[core.ActiveSessionID].InFlight == nil {
-		lanes.Steering = append(queueLaneRecords([]QueuedItem{{Message: restartContinuationPrompt, Priority: PriorityHuman, Policy: TurnDirect}}), lanes.Steering...)
-	}
-	busy := checkpoint.Admitted || core.Busy || len(lanes.Steering) != 0 || len(lanes.FollowUp) != 0
+	busy := checkpoint.Admitted || core.Busy || len(core.steeringItems()) != 0 || len(core.followUpItems()) != 0
 	activeID := core.ActiveSessionID
 	sessionID := ""
 	var sessionFile *string
@@ -77,7 +67,7 @@ func (w *Worker) checkpointQueueRecovery(checkpoint QueueCheckpoint) error {
 	}
 	suspended := core.QueuedInputSuspended
 	w.unlockCore()
-	return journal.RecordQueueCheckpoint(activeID, sessionID, sessionFile, busy, checkpoint.Operation, lanes.Steering, lanes.FollowUp, suspended)
+	return journal.RecordQueueState(activeID, sessionID, sessionFile, busy, checkpoint.Operation, suspended)
 }
 
 // clearWithdrawnProgressNoteLocked removes a note only after its reported queue is empty.
