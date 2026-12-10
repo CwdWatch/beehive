@@ -169,7 +169,7 @@ def _strip_scope_prefix(id: str | None, global_: bool, group_: bool) -> tuple[st
 def _session_group_dir() -> Path:
     """The harness store of this session's group, resolved on every call.
 
-    The group is the label in ``<agent dir>/agents-view-groups/<root session id>``; a
+    The group label is stored in the database; a
     subagent's artifacts live under its root session's ``session-artifacts`` entry.
     """
     agent_dir = _agent_dir()
@@ -182,10 +182,12 @@ def _session_group_dir() -> Path:
             parts = ()
     label = ""
     if parts:
-        try:
-            label = (agent_dir / "agents-view-groups" / parts[0]).read_text(encoding="utf-8").strip()
-        except OSError:
-            label = ""
+        from . import db
+
+        with contextlib.closing(db.connect()) as conn:
+            row = conn.execute("SELECT label FROM agent_view_groups WHERE session_id = ?", (parts[0],)).fetchone()
+        if row:
+            label = row[0].strip()
     slug = re.sub(r"[^\w]+", "-", label).strip("-")
     if not slug:
         raise RuntimeError(

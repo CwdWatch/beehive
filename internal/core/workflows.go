@@ -1,8 +1,11 @@
 package core
 
 import (
+	"database/sql"
+
 	"encoding/json"
 	"fmt"
+	"github.com/csmoke66/beehive/internal/db"
 	"io"
 	"os"
 	"path/filepath"
@@ -275,20 +278,6 @@ func workflowProjectDir(cwd string, create bool) (string, error) {
 	}
 	return p, nil
 }
-func workflowUserDir(agent string) (string, error) {
-	p := filepath.Join(agent, "workflows")
-	fi, e := os.Stat(p)
-	if os.IsNotExist(e) {
-		return "", nil
-	}
-	if e != nil {
-		return "", e
-	}
-	if !fi.IsDir() {
-		return "", fmt.Errorf("workflow path is not a directory")
-	}
-	return p, nil
-}
 func workflowOperatorDir() (string, error) {
 	p := "/etc/beehive/workflows"
 	fi, e := os.Stat(p)
@@ -339,10 +328,6 @@ func LoadWorkflow(cwd, agentDir, name string) (Workflow, error) {
 	if e != nil {
 		return Workflow{}, fmt.Errorf("open operator workflow directory: %w", e)
 	}
-	user, e := workflowUserDir(agentDir)
-	if e != nil {
-		return Workflow{}, fmt.Errorf("open user workflow directory: %w", e)
-	}
 	if operator != "" {
 		w, e := readWorkflowDir(operator, file)
 		if e != nil {
@@ -356,7 +341,7 @@ func LoadWorkflow(cwd, agentDir, name string) (Workflow, error) {
 	if e != nil {
 		return Workflow{}, fmt.Errorf("open project workflow directory: %w", e)
 	}
-	for _, pair := range []struct{ dir, label string }{{project, "project"}, {user, "user"}} {
+	for _, pair := range []struct{ dir, label string }{{project, "project"}} {
 		if pair.dir == "" {
 			continue
 		}
@@ -371,7 +356,26 @@ func LoadWorkflow(cwd, agentDir, name string) (Workflow, error) {
 			return *w, nil
 		}
 	}
-	return Workflow{}, fmt.Errorf("workflow %q not found", name)
+	d, e := db.OpenHome(agentDir)
+	if e != nil {
+		return Workflow{}, e
+	}
+	var data string
+	e = d.QueryRow(`SELECT definition FROM workflows WHERE name = ?`, name).Scan(&data)
+	if e == sql.ErrNoRows {
+		return Workflow{}, fmt.Errorf("workflow %q not found", name)
+	}
+	if e != nil {
+		return Workflow{}, e
+	}
+	w, e := DecodeWorkflow([]byte(data))
+	if e != nil {
+		return Workflow{}, fmt.Errorf("load user workflow %q: %w", name, e)
+	}
+	if w.OverrideSubagentModels {
+		return Workflow{}, fmt.Errorf("overrideSubagentModels is only allowed in the protected operator workflow registry")
+	}
+	return *w, nil
 }
 func CreateWorkflow(cwd, name string, w Workflow) error {
 	file, e := workflowFilename(name)
@@ -422,16 +426,12 @@ func ListWorkflows(cwd, agentDir string) ([]string, error) {
 	if e != nil {
 		return nil, fmt.Errorf("open operator workflow directory: %w", e)
 	}
-	user, e := workflowUserDir(agentDir)
-	if e != nil {
-		return nil, fmt.Errorf("open user workflow directory: %w", e)
-	}
 	project, e := workflowProjectDir(cwd, false)
 	if e != nil {
 		return nil, fmt.Errorf("open project workflow directory: %w", e)
 	}
 	set := map[string]bool{}
-	for _, dir := range []string{op, project, user} {
+	for _, dir := range []string{op, project} {
 		if dir == "" {
 			continue
 		}
@@ -447,6 +447,25 @@ func ListWorkflows(cwd, agentDir string) ([]string, error) {
 				}
 			}
 		}
+	}
+	d, e := db.OpenHome(agentDir)
+	if e != nil {
+		return nil, e
+	}
+	rows, e := d.Query(`SELECT name FROM workflows`)
+	if e != nil {
+		return nil, e
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var name string
+		if e = rows.Scan(&name); e != nil {
+			return nil, e
+		}
+		set[name] = true
+	}
+	if e = rows.Err(); e != nil {
+		return nil, e
 	}
 	out := make([]string, 0, len(set))
 	for n := range set {
