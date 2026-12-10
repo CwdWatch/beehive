@@ -8,6 +8,39 @@ import (
 	"testing"
 )
 
+func TestRecoveryJournalKeepsInFlightTurnAcrossOtherRecords(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "recovery")
+	journal, err := OpenWorkerRecoveryJournal(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	turn := &WorkerTurnInFlight{ID: "turn", InputIDs: []string{"input"}}
+	if err := journal.RecordTurn("active", "session", nil, turn, true, "turn_started"); err != nil {
+		t.Fatal(err)
+	}
+	if err := journal.Record("active", "session", nil, true, "steer_queued"); err != nil {
+		t.Fatal(err)
+	}
+	if err := journal.Close(); err != nil {
+		t.Fatal(err)
+	}
+	journal, err = OpenWorkerRecoveryJournal(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer journal.Close()
+	records := journal.GetLatest()
+	if len(records) != 1 || records[0].InFlight == nil || records[0].InFlight.ID != "turn" || len(records[0].InFlight.InputIDs) != 1 || records[0].InFlight.InputIDs[0] != "input" {
+		t.Fatalf("lost in-flight turn: %+v", records)
+	}
+	if err := journal.RecordTurn("active", "session", nil, nil, false, "turn_end"); err != nil {
+		t.Fatal(err)
+	}
+	if got := journal.GetLatest(); len(got) != 1 || got[0].InFlight != nil {
+		t.Fatalf("turn not cleared: %+v", got)
+	}
+}
+
 // Rust serializes WorkerRecoveryRecord through serde_json::to_value, which leaves HTML characters unescaped.
 func TestRecoveryJournalRustRecordReopenAndReencode(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "worker.recovery.jsonl")

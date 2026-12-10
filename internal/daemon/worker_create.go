@@ -466,6 +466,25 @@ func (w *Worker) HandleCreate(ctx context.Context, payload json.RawMessage) Daem
 	if err != nil {
 		return responseFailure(nil, command, "Could not open input mailbox: "+err.Error(), nil)
 	}
+	if mailbox != nil {
+		w.recoveryMu.Lock()
+		journal, journalErr := w.recoveryJournalLocked()
+		if journalErr == nil && journal != nil {
+			steering, followUp, journalErr = recoverInFlightTurn(journal, w.Config.ActiveSessionID, store, mailbox, steering, followUp)
+		}
+		if !w.recoveryJournalReady && journal != nil {
+			closeErr := journal.Close()
+			w.recoveryJournal = nil
+			if journalErr == nil {
+				journalErr = closeErr
+			}
+		}
+		w.recoveryMu.Unlock()
+		if journalErr != nil {
+			mailbox.Close()
+			return responseFailure(nil, command, "Could not recover interrupted turn: "+journalErr.Error(), nil)
+		}
+	}
 	if engine, ok := w.Engine.(*AgentSessionEngine); ok {
 		steering, followUp, err = restoreInboxMailbox(mailbox, engine, store, steering, followUp)
 		if err != nil {

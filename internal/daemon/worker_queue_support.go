@@ -21,6 +21,31 @@ type QueueCheckpoint struct {
 	TurnStarted bool
 }
 
+func (w *Worker) checkpointTurnBoundary(turn *WorkerTurnInFlight, operation string) error {
+	if w == nil || w.Core == nil {
+		return nil
+	}
+	w.recoveryMu.Lock()
+	defer w.recoveryMu.Unlock()
+	if !w.recoveryJournalReady {
+		return nil
+	}
+	journal, err := w.recoveryJournalLocked()
+	if err != nil {
+		return err
+	}
+	w.lockCore()
+	defer w.unlockCore()
+	sessionID := ""
+	var sessionFile *string
+	if w.Core.Store != nil {
+		sessionID = w.Core.Store.Header.ID
+		sessionFile = &w.Core.Store.Path
+	}
+	busy := w.Core.Busy || len(w.Core.steeringItems()) != 0 || len(w.Core.followUpItems()) != 0
+	return journal.RecordTurn(w.Core.ActiveSessionID, sessionID, sessionFile, turn, busy, operation)
+}
+
 // checkpointQueueRecovery records the lane snapshot and its busy verdict from
 // the same core-lock read, under the journal-before-core lock order.
 func (w *Worker) checkpointQueueRecovery(checkpoint QueueCheckpoint) error {
@@ -37,7 +62,7 @@ func (w *Worker) checkpointQueueRecovery(checkpoint QueueCheckpoint) error {
 		return nil
 	}
 	lanes := queueLanes(core)
-	if checkpoint.TurnStarted {
+	if checkpoint.TurnStarted && journal.latest[core.ActiveSessionID].InFlight == nil {
 		lanes.Steering = append(queueLaneRecords([]QueuedItem{{Message: restartContinuationPrompt, Priority: PriorityHuman, Policy: TurnDirect}}), lanes.Steering...)
 	}
 	busy := checkpoint.Admitted || core.Busy || len(lanes.Steering) != 0 || len(lanes.FollowUp) != 0

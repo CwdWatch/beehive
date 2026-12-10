@@ -101,7 +101,8 @@ func runE2EWorkers(t *testing.T, group string) {
 	requests := make(chan string, 32)
 	stopProvider := make(chan struct{})
 	var spawnOnce, blockOnce, goalOnce, slashBusyOnce, goalAPIOnce, deleteOnce, nestedOnce, nestedChildOnce, siblingSetupOnce, siblingSendOnce, siblingPromptOnce, siblingAliasOnce atomic.Bool
-	var goalMailboxSetupOnce, goalMailboxBlockOnce, legacyInboxReadOnce, shutdownBlockOnce, unreadReadOnce, directKernelOnce, correlatedReadOnce, markerReadOnce atomic.Bool
+	var goalMailboxSetupOnce, goalMailboxBlockOnce, legacyInboxReadOnce, shutdownBlockOnce, unreadReadOnce, directKernelOnce, correlatedReadOnce, markerReadOnce, inFlightBlockOnce atomic.Bool
+	inFlightBlocked := make(chan struct{}, 1)
 	var directKernelFIFO atomic.Value
 	shutdownBlocked := make(chan struct{}, 1)
 	goalMailboxBlocked := make(chan struct{}, 1)
@@ -191,6 +192,11 @@ func runE2EWorkers(t *testing.T, group string) {
 		}
 		if strings.Contains(string(body), "SHUTDOWN_MAILBOX_BLOCK") && shutdownBlockOnce.CompareAndSwap(false, true) {
 			shutdownBlocked <- struct{}{}
+			<-r.Context().Done()
+			return
+		}
+		if strings.Contains(string(body), "INFLIGHT_KILL_SETUP") && inFlightBlockOnce.CompareAndSwap(false, true) {
+			inFlightBlocked <- struct{}{}
 			<-r.Context().Done()
 			return
 		}
@@ -509,6 +515,74 @@ print("PYGOAL" + "SUCCESS")
 		row := f.command(map[string]any{"type": "create", "sessionPath": path, "config": map[string]any{"provider": "openai", "model": "text"}})
 		return row["data"].(map[string]any)
 	}
+	f.t = t
+	run("mailbox", "inflight turn survives kill without queue snapshot", func(t *testing.T) {
+		f.t = t
+		session := create("inflight-kill", nil)
+		active, path := id(session), session["sessionFile"].(string)
+		f.command(map[string]any{"type": "prompt", "activeSessionId": active, "message": "INFLIGHT_KILL_SETUP", "admissionId": "inflight-input"})
+		select {
+		case <-inFlightBlocked:
+		case <-time.After(20 * time.Second):
+			t.Fatal("turn did not reach model")
+		}
+		worker, err := supervisor.registry.Resolve(active)
+		if err != nil {
+			t.Fatal(err)
+		}
+		descriptor := worker.DescriptorSnapshot()
+		records, err := ReadLatestWorkerRecords(descriptor.RecoveryJournalPath)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(records) != 1 || records[0].InFlight == nil || len(records[0].InFlight.InputIDs) != 1 {
+			t.Fatalf("missing in-flight lifecycle record: %+v", records)
+		}
+		if records[0].InFlight.InputIDs[0] != "supervisor-admission:inflight-input" {
+			t.Fatalf("wrong in-flight input: %+v", *records[0].InFlight)
+		}
+		if err := syscall.Kill(int(descriptor.PID), syscall.SIGKILL); err != nil {
+			t.Fatal(err)
+		}
+		for len(requests) > 0 {
+			<-requests
+		}
+		restartAfterPrepared(t, stop, func(*Supervisor) {
+			data, err := os.ReadFile(descriptor.RecoveryJournalPath)
+			if err != nil {
+				t.Fatal(err)
+			}
+			var retained []byte
+			for _, line := range bytes.SplitAfter(data, []byte("\n")) {
+				var record struct {
+					Type string `json:"type"`
+				}
+				if json.Unmarshal(bytes.TrimSpace(line), &record) == nil && record.Type != "queue_snapshot" {
+					retained = append(retained, line...)
+				}
+			}
+			if err := os.WriteFile(descriptor.RecoveryJournalPath, retained, 0600); err != nil {
+				t.Fatal(err)
+			}
+		})
+		reopen(path)
+		if nextRequestWith(t, requests, restartContinuationPrompt) == "" {
+			t.Fatal("in-flight turn did not resume without queue snapshot")
+		}
+		store, err := OpenSessionFile(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		count := 0
+		for _, row := range store.Entries {
+			if row.Type == "message" && strings.Contains(string(row.Fields["message"]), "INFLIGHT_KILL_SETUP") {
+				count++
+			}
+		}
+		if count != 1 {
+			t.Fatalf("original input appeared %d times", count)
+		}
+	})
 	f.t = t
 	run("mailbox", "shutdown continuation survives without queue snapshot", func(t *testing.T) {
 		f.t = t

@@ -2,6 +2,7 @@ package daemon
 
 import (
 	"context"
+	"path/filepath"
 	"reflect"
 	"sync"
 	"testing"
@@ -9,6 +10,75 @@ import (
 
 	"github.com/csmoke66/beehive/internal/core"
 )
+
+func TestTurnRunnerRetriesFailedStartCheckpointWithoutDuplicatingInput(t *testing.T) {
+	dir := t.TempDir()
+	worker := NewWorker(WorkerConfig{ActiveSessionID: "session", RecoveryJournalPath: filepath.Join(dir, "journal")}, nil)
+	journal, err := worker.recoveryJournalLocked()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer worker.closeRecoveryJournal()
+	worker.recoveryJournalReady = true
+	path := journal.path
+	journal.path = dir
+	mailbox, err := core.OpenMailbox(filepath.Join(dir, "mailbox"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	worker.mailbox = mailbox
+	input := core.Input{ID: "pending", Kind: "queue", Lane: "steering", Message: []byte(`{}`)}
+	if err := mailbox.Accept(&input); err != nil {
+		t.Fatal(err)
+	}
+	done := make(chan TurnSettle, 1)
+	worker.Core.setQueue(LaneSteering, []QueuedItem{{Message: "pending", InputID: input.ID, Priority: PriorityHuman, Done: done}})
+	work := make(chan struct{}, 1)
+	work <- struct{}{}
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	loop := newGuardedSessionLoop(ctx, worker.Core, func(fn func()) { worker.lockCore(); defer worker.unlockCore(); fn() })
+	retryReady, retryProceed := make(chan struct{}), make(chan struct{})
+	attempts, executions := 0, 0
+	runner := TurnRunner{Worker: worker, loop: loop, Work: work, BeforeExecute: func(Lane, []QueuedItem) error {
+		attempts++
+		if attempts == 2 {
+			close(retryReady)
+			<-retryProceed
+			journal.path = path
+		}
+		return worker.checkpointTurnBoundary(&WorkerTurnInFlight{ID: "turn", InputIDs: []string{input.ID}}, "turn_started")
+	}, Execute: func(context.Context, Lane, []QueuedItem) TurnSettle {
+		executions++
+		return TurnSettle{Kind: TurnCompleted}
+	}}
+	finished := make(chan error, 1)
+	go func() { finished <- runner.Run(ctx) }()
+	select {
+	case <-retryReady:
+	case err := <-finished:
+		t.Fatalf("runner stopped instead of retrying: %v", err)
+	case <-time.After(3 * time.Second):
+		t.Fatal("runner did not retry")
+	}
+	if executions != 0 || len(mailbox.Pending()) != 1 {
+		t.Fatal("failed checkpoint started or lost input")
+	}
+	close(retryProceed)
+	select {
+	case result := <-done:
+		if result.Kind != TurnCompleted {
+			t.Fatalf("unexpected result: %+v", result)
+		}
+	case <-time.After(3 * time.Second):
+		t.Fatal("retry did not finish")
+	}
+	cancel()
+	<-finished
+	if attempts != 2 || executions != 1 {
+		t.Fatalf("attempts=%d executions=%d", attempts, executions)
+	}
+}
 
 func TestTurnRunnerPicksAndSettlesQueuedBatch(t *testing.T) {
 	core := NewSessionCore("s")
@@ -365,7 +435,7 @@ func TestTurnRunnerSettlesOnSessionLoop(t *testing.T) {
 			<-finish
 			return TurnSettle{Kind: TurnCompleted}
 		},
-		AfterExecute: func(Lane, []QueuedItem, TurnSettle, bool) { settled <- struct{}{} },
+		AfterExecute: func(Lane, []QueuedItem, TurnSettle, bool) error { settled <- struct{}{}; return nil },
 	}
 	done := make(chan struct{})
 	go func() { runner.Run(ctx); close(done) }()

@@ -10,6 +10,19 @@ import (
 	"github.com/csmoke66/beehive/internal/core"
 )
 
+const turnCheckpointRetryDelay = 250 * time.Millisecond
+
+func waitTurnCheckpointRetry(ctx context.Context) bool {
+	timer := time.NewTimer(turnCheckpointRetryDelay)
+	defer timer.Stop()
+	select {
+	case <-timer.C:
+		return true
+	case <-ctx.Done():
+		return false
+	}
+}
+
 type TurnExecution func(context.Context, Lane, []QueuedItem) TurnSettle
 
 // promptRequest converts one admitted queue batch into the engine wire request.
@@ -47,8 +60,8 @@ type TurnRunner struct {
 	Execute TurnExecution
 	// BeforeExecute and AfterExecute expose the same admission/settle boundaries
 	// used by the worker to publish action state and roster updates.
-	BeforeExecute func(Lane, []QueuedItem)
-	AfterExecute  func(Lane, []QueuedItem, TurnSettle, bool)
+	BeforeExecute func(Lane, []QueuedItem) error
+	AfterExecute  func(Lane, []QueuedItem, TurnSettle, bool) error
 }
 
 func (r *TurnRunner) withCore(fn func(*SessionCore)) error {
@@ -435,7 +448,34 @@ func (r *TurnRunner) Run(ctx context.Context) error {
 				reviewOrigin = r.Worker.refinementOrigin()
 			}
 			if r.BeforeExecute != nil {
-				r.BeforeExecute(lane, batch)
+				if err := r.BeforeExecute(lane, batch); err != nil {
+					var restored []QueuedItem
+					for _, item := range batch {
+						if item.QueueKey != nil && *item.QueueKey == InboxLowPiggybackQueueKey {
+							continue
+						}
+						restored = append(restored, item)
+					}
+					if restoreErr := r.withCore(func(core *SessionCore) {
+						var remaining []QueuedItem
+						if lane == LaneFollowUp {
+							remaining = core.followUpItems()
+						} else {
+							remaining = core.steeringItems()
+						}
+						core.setQueue(lane, append(restored, remaining...))
+						core.Busy = false
+						core.ActiveAction = nil
+						clear(core.RunningAdmissionIDs)
+					}); restoreErr != nil {
+						return errors.Join(err, restoreErr)
+					}
+					log.Printf("turn start checkpoint failed; retrying: %v", err)
+					if !waitTurnCheckpointRetry(ctx) {
+						return nil
+					}
+					continue
+				}
 			}
 			settle := TurnSettle{Kind: TurnFailed, Text: "turn executor is unavailable"}
 			if r.Execute != nil {
@@ -449,7 +489,16 @@ func (r *TurnRunner) Run(ctx context.Context) error {
 				autoRefineEngine.noteSettledTurnSinceAutoRefineReview()
 			}
 			if r.AfterExecute != nil {
-				r.AfterExecute(lane, batch, settle, moreQueued)
+				for {
+					err := r.AfterExecute(lane, batch, settle, moreQueued)
+					if err == nil {
+						break
+					}
+					log.Printf("turn end checkpoint failed; retrying: %v", err)
+					if !waitTurnCheckpointRetry(ctx) {
+						return nil
+					}
+				}
 			}
 			if backgroundOnly {
 				if err := r.countIgnoredWake(); err != nil {

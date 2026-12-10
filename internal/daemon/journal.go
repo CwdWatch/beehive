@@ -144,14 +144,21 @@ func tailIsTorn(path string) (bool, error) {
 	return tail[0] != '\n', nil
 }
 
+// WorkerTurnInFlight identifies the admitted batch of an unfinished turn.
+type WorkerTurnInFlight struct {
+	ID       string   `json:"id"`
+	InputIDs []string `json:"inputIds"`
+}
+
 // WorkerRecoveryRecord captures the last operation and busy state for one active session.
 type WorkerRecoveryRecord struct {
-	ActiveSessionID string  `json:"activeSessionId"`
-	SessionID       string  `json:"sessionId"`
-	SessionFile     *string `json:"sessionFile,omitempty"`
-	Busy            bool    `json:"busy"`
-	Operation       string  `json:"operation"`
-	RecordedAt      *string `json:"recordedAt"`
+	InFlight        *WorkerTurnInFlight `json:"inFlight,omitempty"`
+	ActiveSessionID string              `json:"activeSessionId"`
+	SessionID       string              `json:"sessionId"`
+	SessionFile     *string             `json:"sessionFile,omitempty"`
+	Busy            bool                `json:"busy"`
+	Operation       string              `json:"operation"`
+	RecordedAt      *string             `json:"recordedAt"`
 }
 
 func parseWorkerRecords(path string) (map[string]WorkerRecoveryRecord, error) {
@@ -191,6 +198,9 @@ func parseWorkerRecords(path string) (map[string]WorkerRecoveryRecord, error) {
 			}
 		}
 		if value, ok := fields["sessionFile"]; ok && json.Unmarshal(value, &record.SessionFile) != nil {
+			valid = false
+		}
+		if value, ok := fields["inFlight"]; ok && json.Unmarshal(value, &record.InFlight) != nil {
 			valid = false
 		}
 		if valid {
@@ -326,6 +336,22 @@ func (j *WorkerRecoveryJournal) Close() error {
 	return err
 }
 
+// RecordTurn tracks the batch selected for an active turn in the lifecycle journal.
+func (j *WorkerRecoveryJournal) RecordTurn(activeSessionID, sessionID string, sessionFile *string, turn *WorkerTurnInFlight, busy bool, operation string) error {
+	at := NowISO()
+	rec := WorkerRecoveryRecord{ActiveSessionID: activeSessionID, SessionID: sessionID, SessionFile: cloneString(sessionFile), Busy: busy, Operation: operation, RecordedAt: &at, InFlight: turn}
+	if err := appendRecord(j.path, rec); err != nil {
+		return err
+	}
+	j.latest[activeSessionID] = rec
+	for _, entry := range j.latest {
+		if entry.Busy {
+			return nil
+		}
+	}
+	return j.compact()
+}
+
 func (j *WorkerRecoveryJournal) GetLatest() []WorkerRecoveryRecord {
 	ids := make([]string, 0, len(j.latest))
 	for id := range j.latest {
@@ -345,7 +371,7 @@ func (j *WorkerRecoveryJournal) Record(activeSessionID, sessionID string, sessio
 		return nil
 	}
 	recordedAt := NowISO()
-	record := WorkerRecoveryRecord{ActiveSessionID: activeSessionID, SessionID: sessionID, SessionFile: cloneString(sessionFile), Busy: busy, Operation: operation, RecordedAt: &recordedAt}
+	record := WorkerRecoveryRecord{ActiveSessionID: activeSessionID, SessionID: sessionID, SessionFile: cloneString(sessionFile), Busy: busy, Operation: operation, RecordedAt: &recordedAt, InFlight: j.latest[activeSessionID].InFlight}
 	if err := appendRecord(j.path, record); err != nil {
 		return err
 	}
@@ -655,7 +681,7 @@ func (j *WorkerRecoveryJournal) RecordQueueCheckpoint(activeSessionID, sessionID
 	var verdict *WorkerRecoveryRecord
 	if previous, ok := j.latest[activeSessionID]; !ok || previous.SessionID != sessionID || previous.Busy != busy || previous.Operation != operation || !sameString(previous.SessionFile, sessionFile) {
 		verdictRecordedAt := NowISO()
-		verdict = &WorkerRecoveryRecord{ActiveSessionID: activeSessionID, SessionID: sessionID, SessionFile: cloneString(sessionFile), Busy: busy, Operation: operation, RecordedAt: &verdictRecordedAt}
+		verdict = &WorkerRecoveryRecord{ActiveSessionID: activeSessionID, SessionID: sessionID, SessionFile: cloneString(sessionFile), Busy: busy, Operation: operation, RecordedAt: &verdictRecordedAt, InFlight: j.latest[activeSessionID].InFlight}
 	}
 	batch := []any{item}
 	if verdict != nil {

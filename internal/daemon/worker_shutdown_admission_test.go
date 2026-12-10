@@ -31,21 +31,23 @@ func TestShutdownAfterPickupBeforeTurnCancellationInstallation(t *testing.T) {
 	var sink *WorkerTurnEventSink
 	loop := newGuardedSessionLoop(ctx, w.Core, func(fn func()) { w.lockCore(); defer w.unlockCore(); fn() })
 	runner := &TurnRunner{Worker: w, loop: loop, Work: w.Work,
-		BeforeExecute: func(Lane, []QueuedItem) {
+		BeforeExecute: func(Lane, []QueuedItem) error {
 			close(picked)
 			select {
 			case <-resume:
 			case <-ctx.Done():
 			}
+			return nil
 		},
 		Execute: func(ctx context.Context, lane Lane, batch []QueuedItem) TurnSettle {
 			return w.executeTurn(ctx, lane, batch, &sink)
 		},
-		AfterExecute: func(_ Lane, _ []QueuedItem, settle TurnSettle, more bool) {
+		AfterExecute: func(_ Lane, _ []QueuedItem, settle TurnSettle, more bool) error {
 			w.signalStateChanged()
 			if sink != nil {
 				sink.CloseRunBoundary(settle, more)
 			}
+			return nil
 		},
 	}
 	go runner.Run(ctx)

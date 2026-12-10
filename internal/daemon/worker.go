@@ -10,6 +10,8 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/google/uuid"
+
 	"github.com/csmoke66/beehive/internal/core"
 	"github.com/csmoke66/beehive/internal/types"
 )
@@ -257,13 +259,26 @@ func (w *Worker) Start(ctx context.Context) error {
 	}
 	loop, releaseLoop := w.acquireSessionLoop()
 	var activeTurnSink *WorkerTurnEventSink
-	runner := &TurnRunner{Worker: w, loop: loop, Work: w.Work, Paused: w.inputPauses.Paused, BeforeExecute: func(_ Lane, batch []QueuedItem) {
+	runner := &TurnRunner{Worker: w, loop: loop, Work: w.Work, Paused: w.inputPauses.Paused, BeforeExecute: func(_ Lane, batch []QueuedItem) error {
+		turn := &WorkerTurnInFlight{ID: uuid.NewString()}
+		for _, item := range batch {
+			if item.InputID != "" {
+				turn.InputIDs = append(turn.InputIDs, item.InputID)
+			}
+			turn.InputIDs = append(turn.InputIDs, item.InputIDs...)
+		}
+		if err := w.checkpointTurnBoundary(turn, "turn_started"); err != nil {
+			return err
+		}
+		if err := w.checkpointQueueRecovery(QueueCheckpoint{Admitted: true, Operation: "turn_started", TurnStarted: true}); err != nil {
+			return err
+		}
 		if engine, ok := w.Engine.(*AgentSessionEngine); ok {
 			engine.beginChildTurn()
 		}
-		w.checkpointQueueRecovery(QueueCheckpoint{Admitted: true, Operation: "turn_started", TurnStarted: true})
 		w.signalStateChanged()
-	}, AfterExecute: func(_ Lane, batch []QueuedItem, settle TurnSettle, moreQueued bool) {
+		return nil
+	}, AfterExecute: func(_ Lane, batch []QueuedItem, settle TurnSettle, moreQueued bool) error {
 		for _, item := range batch {
 			if item.AdmissionID != nil {
 				w.promptAdmissions.clear(*item.AdmissionID)
@@ -273,9 +288,15 @@ func (w *Worker) Start(ctx context.Context) error {
 			activeTurnSink.CloseRunBoundary(settle, moreQueued)
 			activeTurnSink = nil
 		}
-		w.checkpointQueueRecovery(QueueCheckpoint{Operation: "turn_end"})
+		if err := w.checkpointTurnBoundary(nil, "turn_end"); err != nil {
+			return err
+		}
+		if err := w.checkpointQueueRecovery(QueueCheckpoint{Operation: "turn_end"}); err != nil {
+			return err
+		}
 		w.reportChildTurnEnd(runCtx, batch, settle)
 		w.signalStateChanged()
+		return nil
 	}, Execute: func(ctx context.Context, lane Lane, batch []QueuedItem) TurnSettle {
 		return w.executeTurn(ctx, lane, batch, &activeTurnSink)
 	}}
