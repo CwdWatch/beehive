@@ -13,11 +13,14 @@ func TestAttachReplayNonemptyWireOrder(t *testing.T) {
 	store.appendIndexedEntry(SessionStoreEntry{Type: "message", ID: id, Fields: map[string]json.RawMessage{"message": json.RawMessage(`{"role":"user","content":"hello"}`)}})
 	store.appendIndexedEntry(SessionStoreEntry{Type: "message", ID: "second", ParentID: &id, Fields: map[string]json.RawMessage{"message": json.RawMessage(`{"role":"assistant","content":"reply"}`)}})
 	store.LeafID = "second"
+	store.publishStoreState()
 	w := NewWorker(WorkerConfig{ActiveSessionID: "active"}, nil)
 	setCreatedForTest(w)
+	w.lockCore()
 	w.Core.Store = store
 	w.Core.Generation = "generation"
 	w.Core.LastEventSequence = 9
+	w.unlockCore()
 	response := w.HandleAttach(json.RawMessage(`{"clientId":"client","capabilities":[],"resumeCursor":{"generation":"generation","sequence":4}}`))
 	encoded, err := json.Marshal(response.Data)
 	if err != nil {

@@ -115,7 +115,6 @@ type sessionSummaryStoreInputs struct {
 }
 
 type summaryInputSnapshot struct {
-	Core                 SessionCore
 	StorePresent         bool
 	SessionName          *string
 	FirstMessage         *string

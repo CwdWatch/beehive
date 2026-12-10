@@ -3,8 +3,10 @@ package daemon
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"time"
 
 	"github.com/csmoke66/beehive/internal/types"
@@ -13,7 +15,8 @@ import (
 const attachTailMessageBudget = 512
 
 type attachInputSnapshot struct {
-	core          SessionCore
+	core          *SessionSnapshot
+	store         *sessionFileSnapshot
 	summary       summaryInputSnapshot
 	connection    capturedConnectionState
 	messages      []json.RawMessage
@@ -21,59 +24,81 @@ type attachInputSnapshot struct {
 	lastUser      *uint64
 }
 
-// attachInputsCapture resolves model metadata before taking the worker lock,
-// then captures summary and connection values against one stable selection.
-func (w *Worker) attachInputsCapture(clientCaps []string) attachInputSnapshot {
+// attachInputsCapture reads immutable core, transcript, and engine facts against a stable selection.
+func (w *Worker) attachInputsCapture(clientCaps []string) (attachInputSnapshot, error) {
 	for {
 		details := readConnectionModelDetails(w.Engine)
-		w.lockCore()
-		if details.identity != workerModelIdentity(w.Engine) {
-			w.unlockCore()
-			continue
+		core := w.coreSnapshot()
+		store := core.attachStore
+		if core.storeSlot != nil && store == nil {
+			return attachInputSnapshot{}, fmt.Errorf("Session store snapshot is not available")
 		}
-		var core SessionCore
-		var messages []json.RawMessage
+		messages := []json.RawMessage{}
 		var historyBefore *string
 		var lastUser *uint64
-		if w.Core != nil {
-			core = cloneSessionCore(w.Core)
-			messages = []json.RawMessage{}
-			if core.Store != nil && WantsWindowed(clientCaps) {
-				page := core.Store.TranscriptPage(TranscriptPage{From: "end", Limit: attachTailMessageBudget})
+		inputs := summaryInputSnapshot{Model: details.model}
+		if store != nil {
+			pos := store.leafIndex
+			reverse := func(yield func(int, SessionStoreEntry) bool) {
+				for pos >= 0 {
+					current := pos
+					parent := store.chain[current].parent
+					if parent == current {
+						pos = -1
+					} else {
+						pos = parent
+					}
+					if !yield(current, store.entries[current]) {
+						return
+					}
+				}
+			}
+			if WantsWindowed(clientCaps) {
+				stopped := false
+				entries := func(yield func(SessionStoreEntry) bool) {
+					if stopped {
+						return
+					}
+					for pos, entry := range reverse {
+						if store.windowed && pos < store.windowLoadedEntries && store.windowRetainedIDs != nil && !store.windowRetainedIDs[entry.ID] {
+							stopped = true
+							return
+						}
+						if !yield(entry) {
+							return
+						}
+					}
+				}
+				page := collectTranscriptTail(entries, attachTailMessageBudget, nil, len(store.entries), store.windowed)
 				messages = page.Messages
 				if page.More && page.FirstEntryID != nil {
 					historyBefore = page.FirstEntryID
-					lastUser = core.Store.LastUserPromptMS()
+					if store.HasLastUserPrompt {
+						value := store.LastUserPromptMS
+						lastUser = &value
+					}
 				}
-			} else if core.Store != nil {
-				messages = core.Store.Messages()
-				if messages == nil {
-					messages = []json.RawMessage{}
+			} else {
+				for _, entry := range reverse {
+					if entry.Type == "message" {
+						if message, ok := entry.Fields["message"]; ok {
+							messages = append(messages, message)
+						}
+					}
 				}
+				slices.Reverse(messages)
 			}
+			for i, message := range messages {
+				messages[i] = append(json.RawMessage(nil), message...)
+			}
+			inputs.StorePresent = true
+			capturePublishedSessionSummaryInputs(&inputs, store)
 		}
 		connection := details.capture(w.Engine, w.userBash)
-		summary := summaryInputSnapshot{
-			Core: core, Model: details.model, ThinkingLevel: connection.thinkingLevel,
-			BashRunning: connection.isBashRunning,
-		}
-		if core.Store != nil {
-			captureSessionSummaryInputs(&summary, core.Store)
-		}
-		if engine, ok := w.Engine.(*AgentSessionEngine); ok {
-			summary.ModelFallbackMessage = engine.ModelFallbackMessage()
-			summary.QuotaParked = engine.IsQuotaParked(time.Now())
-			summary.SubagentsRunning = engine.HasRunningSubagents()
-			summary.ProgressNote = engine.ProgressNote()
-			summary.RetainedToolOutput = engine.RetainedToolOutput()
-		}
-		stable := details.identity == workerModelIdentity(w.Engine)
-		w.unlockCore()
-		if stable {
-			return attachInputSnapshot{
-				core: core, summary: summary, connection: connection,
-				messages: messages, historyBefore: historyBefore, lastUser: lastUser,
-			}
+		inputs.ThinkingLevel, inputs.BashRunning = connection.thinkingLevel, connection.isBashRunning
+		captureSummaryEngineInputs(&inputs, w.Engine)
+		if details.identity == workerModelIdentity(w.Engine) {
+			return attachInputSnapshot{core: core, store: store, summary: inputs, connection: connection, messages: messages, historyBefore: historyBefore, lastUser: lastUser}, nil
 		}
 	}
 }
@@ -128,18 +153,23 @@ func (w *Worker) HandleAttach(payload json.RawMessage) DaemonResponse {
 		w.attachedCount.Store(int64(len(w.attachedClients)))
 		w.clientMu.Unlock()
 	}
-	captured := w.attachInputsCapture(clientCaps)
+	captured, err := w.attachInputsCapture(clientCaps)
+	if err != nil {
+		return responseFailure(nil, command, err.Error(), nil)
+	}
 	core := captured.core
 	messages := captured.messages
 	historyBefore, lastUser := captured.historyBefore, captured.lastUser
-	summary := attachSessionSummaryWithInputs(w, core, captured.summary)
-	if core.Store != nil {
+	facts := core.summary
+	facts.actions = core.sessionActions()
+	summary := attachSessionSummaryFromFacts(w, facts, captured.summary)
+	if captured.store != nil {
 		if engine, ok := w.Engine.(*AgentSessionEngine); ok {
 			engine.modelRegistryMu.RLock()
 			registry := engine.modelRegistry
 			engine.modelRegistryMu.RUnlock()
-			sessionID := core.Store.SessionID()
-			w.contextTree.PokeRefresh(context.Background(), &sessionID, core.Store.Path, func(ctx context.Context, id, file string) (*CachedContextTreeWalk, error) {
+			sessionID := captured.store.SessionID
+			w.contextTree.PokeRefresh(context.Background(), &sessionID, captured.store.Path, func(ctx context.Context, id, file string) (*CachedContextTreeWalk, error) {
 				return walkContextTreeChildren(w.Config.AgentDir, id, nil, file, registry)
 			})
 		}
@@ -194,7 +224,10 @@ func (w *Worker) HandleAttach(payload json.RawMessage) DaemonResponse {
 }
 
 func attachConnectionState(captured attachInputSnapshot) any {
-	core, inputs := captured.core, captured.connection
+	core, inputs, store := captured.core, captured.connection, captured.store
+	if core == nil {
+		core = &SessionSnapshot{}
+	}
 	serviceTier := "auto"
 	if core.ActiveServiceTier != nil {
 		serviceTier = *core.ActiveServiceTier
@@ -207,23 +240,30 @@ func attachConnectionState(captured attachInputSnapshot) any {
 		IsBashRunning: inputs.isBashRunning, RetryAttempt: 0,
 		SteeringMode: core.SteeringMode, FollowUpMode: core.FollowUpMode,
 		AutoCompactionEnabled: core.AutoCompactionEnabled,
-		SessionActions:        sessionSnapshot(&core), Goal: inputs.goal,
+		SessionActions:        core.sessionActions(), Goal: inputs.goal,
 		ScopedModels: append([]json.RawMessage{}, core.ScopedModels...), ActiveToolNames: []string{},
 	}
-	if inputs.modelContextWindow != nil && core.Store != nil {
-		if usage := StoreContextUsage(core.Store, inputs.modelContextWindow); usage != nil {
-			state.ContextUsage = rawJSON(contextUsageWire(usage))
+	if store != nil {
+		if inputs.modelContextWindow != nil {
+			if usage := store.contextUsage(inputs.modelContextWindow); usage != nil {
+				state.ContextUsage = rawJSON(contextUsageWire(usage))
+			}
 		}
-	}
-	if core.Store != nil {
-		state.SessionID = core.Store.SessionID()
-		state.SessionName = core.Store.SessionName()
-		state.LeafID = core.Store.ActiveLeafID()
-		state.MessageCount = uint32(core.Store.MessageCount())
-		state.CompactionCount = uint32(core.Store.CompactionCount())
-		if core.Store.Path != "" {
-			state.SessionFile = &core.Store.Path
-			dir := filepath.Dir(core.Store.Path)
+		state.SessionID = store.SessionID
+		if store.HasName {
+			name := store.Name
+			state.SessionName = &name
+		}
+		if store.HasActiveLeaf {
+			leaf := store.ActiveLeafID
+			state.LeafID = &leaf
+		}
+		state.MessageCount = uint32(store.MessageCount)
+		state.CompactionCount = uint32(store.CompactionCount)
+		if store.Path != "" {
+			path := store.Path
+			state.SessionFile = &path
+			dir := filepath.Dir(path)
 			state.SessionDir = &dir
 		}
 	}
@@ -307,7 +347,7 @@ func attachSessionSummary(w *Worker, core SessionCore) SessionSummary {
 	for {
 		details := readConnectionModelDetails(w.Engine)
 		connection := details.capture(w.Engine, w.userBash)
-		inputs := summaryInputSnapshot{Core: core, Model: details.model, ThinkingLevel: connection.thinkingLevel, BashRunning: connection.isBashRunning}
+		inputs := summaryInputSnapshot{Model: details.model, ThinkingLevel: connection.thinkingLevel, BashRunning: connection.isBashRunning}
 		if core.Store != nil {
 			captureSessionSummaryInputs(&inputs, core.Store)
 		}

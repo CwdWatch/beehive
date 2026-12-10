@@ -52,18 +52,23 @@ func TestSessionFilePublishedSnapshot(t *testing.T) {
 				want.HasLastUserPrompt = true
 			}
 			actual := *got
+			actual.entries, actual.chain, actual.leafIndex, actual.windowLoadedEntries, actual.windowRetainedIDs, actual.windowed = nil, nil, 0, 0, nil, false
 			actual.contextTokens, actual.contextHasCompaction, actual.contextPostUsagePositive = 0, false, false
 			if !reflect.DeepEqual(actual, want) {
 				t.Fatalf("snapshot = %+v, want %+v", actual, want)
 			}
 		}
 		check()
-		s.AppendEntry("session_info", map[string]json.RawMessage{"name": json.RawMessage(`"renamed"`)}, "")
+		if _, err := s.PersistEntry("session_info", map[string]json.RawMessage{"name": json.RawMessage(`"renamed"`)}, ""); err != nil {
+			t.Fatal(err)
+		}
 		check()
 		s.RecordAnthropicWarningShown()
 		check()
 		first := s.LeafID
-		s.AppendMessage(json.RawMessage(`{"role":"user","timestamp":3,"content":"new"}`), "")
+		if _, err := s.PersistEntry("message", map[string]json.RawMessage{"message": json.RawMessage(`{"role":"user","timestamp":3,"content":"new"}`)}, ""); err != nil {
+			t.Fatal(err)
+		}
 		check()
 		if err := s.BranchTo(&first); err != nil {
 			t.Fatal(err)
@@ -252,4 +257,108 @@ func TestPublishedGoalAndLeafFollowActiveBranch(t *testing.T) {
 		t.Fatal(err)
 	}
 	check()
+}
+
+func TestPublishedTranscriptViewSurvivesAttributionAndAppend(t *testing.T) {
+	s := NewSessionFile("/work", nil, 0)
+	target := s.AppendMessage(json.RawMessage(`{"role":"assistant","usage":{"input":5,"totalTokens":5}}`), "")
+	held := s.publishedSnapshot()
+	original := append(json.RawMessage(nil), held.entries[0].Fields["message"]...)
+	appended, replace := make(chan struct{}), make(chan struct{})
+	done := make(chan error, 1)
+	go func() {
+		_, err := s.AppendChildUsageOnce("report", target, Usage{Input: 3, TotalTokens: 3}, nil)
+		if err == nil {
+			s.AppendMessage(json.RawMessage(`{"role":"user","content":"new"}`), "")
+		}
+		close(appended)
+		<-replace
+		if err == nil {
+			err = s.ReplaceWithBranch(&target)
+		}
+		done <- err
+	}()
+	for range 100 {
+		_ = bytes.Equal(held.entries[0].Fields["message"], original)
+	}
+	<-appended
+	beforeReplace := s.publishedSnapshot()
+	close(replace)
+	for range 100 {
+		_ = len(beforeReplace.entries)
+	}
+	if err := <-done; err != nil {
+		t.Fatal(err)
+	}
+	if len(held.entries) != 1 || !bytes.Equal(held.entries[0].Fields["message"], original) {
+		t.Fatalf("held transcript changed: %s", held.entries[0].Fields["message"])
+	}
+	if len(beforeReplace.entries) != 3 || len(s.publishedSnapshot().entries) != 1 {
+		t.Fatal("branch replacement changed a held view")
+	}
+}
+
+func TestPublishedTranscriptViewWaitsForPersistence(t *testing.T) {
+	s := NewSessionFile("/work", nil, 0)
+	s.Path = filepath.Join(t.TempDir(), "session.jsonl")
+	if err := s.Rewrite(); err != nil {
+		t.Fatal(err)
+	}
+	s.AppendMessage(json.RawMessage(`{"role":"user","content":"pending"}`), "")
+	if got := len(s.publishedSnapshot().entries); got != 0 {
+		t.Fatalf("published %d entries before persistence", got)
+	}
+	if err := s.PersistAppended(0); err != nil {
+		t.Fatal(err)
+	}
+	if got := len(s.publishedSnapshot().entries); got != 1 {
+		t.Fatalf("published %d entries after persistence", got)
+	}
+	s.childUsageRecovery.pending = &UnconfirmedChildRow{}
+	s.pushChildUsageEntry(SessionStoreEntry{Type: "child_usage_attributed", ID: "unconfirmed", ParentID: s.ActiveLeafID()})
+	s.publishStoreState()
+	if got := len(s.publishedSnapshot().entries); got != 1 {
+		t.Fatalf("published %d entries before attribution confirmation", got)
+	}
+	s.childUsageRecovery.pending = nil
+	s.publishStoreState()
+	if got := len(s.publishedSnapshot().entries); got != 2 {
+		t.Fatalf("published %d entries after attribution confirmation", got)
+	}
+}
+
+func TestPublishedTranscriptViewWaitsForBranchRewrite(t *testing.T) {
+	s := NewSessionFile("/work", nil, 0)
+	s.Path = filepath.Join(t.TempDir(), "session.jsonl")
+	if err := s.Rewrite(); err != nil {
+		t.Fatal(err)
+	}
+	first, err := s.PersistEntry("message", map[string]json.RawMessage{"message": json.RawMessage(`{"role":"user","content":"first"}`)}, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.PersistEntry("message", map[string]json.RawMessage{"message": json.RawMessage(`{"role":"user","content":"second"}`)}, ""); err != nil {
+		t.Fatal(err)
+	}
+	held := s.publishedSnapshot()
+	if err := s.ReplaceWithBranch(&first); err != nil {
+		t.Fatal(err)
+	}
+	if got := len(s.publishedSnapshot().entries); got != 2 {
+		t.Fatalf("published branch with %d entries before rewrite", got)
+	}
+	if err := s.PersistAppended(0); err == nil {
+		t.Fatal("appended to a staged branch replacement")
+	}
+	done := make(chan error, 1)
+	go func() { done <- s.Rewrite() }()
+	for range 100 {
+		_ = len(held.entries)
+	}
+	if err := <-done; err != nil {
+		t.Fatal(err)
+	}
+	if len(held.entries) != 2 || len(s.publishedSnapshot().entries) != 1 {
+		t.Fatal("rewrite changed held view or failed to publish replacement")
+	}
 }

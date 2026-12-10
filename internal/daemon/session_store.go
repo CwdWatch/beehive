@@ -223,6 +223,9 @@ type SessionFile struct {
 	chain              []sessionChainLink
 	LeafID             string
 	leafCleared        bool
+	pendingStart       int
+	hasPending         bool
+	pendingRewrite     bool
 	childUsageRecovery ChildUsageRecovery
 }
 

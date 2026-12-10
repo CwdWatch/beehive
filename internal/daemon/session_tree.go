@@ -257,6 +257,9 @@ func (s *SessionFile) ReplaceWithBranch(leafID *string) error {
 		}
 	}
 	labels := NewLabelState(s.Entries)
+	if s.Path != "" {
+		s.hasPending, s.pendingRewrite, s.pendingStart = true, true, 0
+	}
 	kept := path[:0]
 	for _, e := range path {
 		if e.Type != "label" {

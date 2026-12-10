@@ -44,9 +44,11 @@ func TestHandleAttachFiltersRoutedClientCapabilities(t *testing.T) {
 func TestHandleAttachEmptyStoreMessagesAndReplay(t *testing.T) {
 	w := NewWorker(WorkerConfig{ActiveSessionID: "active"}, nil)
 	setCreatedForTest(w)
-	w.Core.Store = &SessionFile{}
+	w.lockCore()
+	w.Core.Store = NewSessionFile("", nil, 0)
 	w.Core.Generation = "generation"
 	w.Core.LastEventSequence = 4
+	w.unlockCore()
 	response := w.HandleAttach(json.RawMessage(`{"capabilities":[],"resumeCursor":{"generation":"generation","sequence":4}}`))
 	if !response.Success {
 		t.Fatalf("attach failed: %#v", response)
@@ -95,11 +97,14 @@ func TestHandleAttachBoundedWindowOmitsAbsentPromptTime(t *testing.T) {
 		previous = &id
 	}
 	store.LeafID = *previous
+	store.publishStoreState()
 	w := NewWorker(WorkerConfig{ActiveSessionID: "active"}, nil)
 	setCreatedForTest(w)
+	w.lockCore()
 	w.Core.Store = store
 	w.Core.Generation = "generation"
 	w.Core.LastEventSequence = 4
+	w.unlockCore()
 	response := w.HandleAttach(json.RawMessage(`{"capabilities":["windowed_snapshot","slim_attach"],"resumeCursor":{"generation":"generation","sequence":4}}`))
 	if !response.Success {
 		t.Fatalf("attach failed: %#v", response)
@@ -136,7 +141,9 @@ func TestHandleAttachEmptyRetainedWindowOmitsPromptTime(t *testing.T) {
 	store.SetWindowView(SessionWindowView{RetainedIDs: map[string]bool{}, LastUserPromptMS: &stamp})
 	w := NewWorker(WorkerConfig{ActiveSessionID: "active"}, nil)
 	setCreatedForTest(w)
+	w.lockCore()
 	w.Core.Store = store
+	w.unlockCore()
 	response := w.HandleAttach(json.RawMessage(`{"capabilities":["windowed_snapshot"]}`))
 	if !response.Success {
 		t.Fatalf("attach failed: %#v", response)
@@ -177,15 +184,23 @@ func TestConnectionReleaseDropsAllItsAttaches(t *testing.T) {
 
 func TestAttachInputsCaptureSharesCoreAndLiveEngineValues(t *testing.T) {
 	w := NewWorker(WorkerConfig{ActiveSessionID: "active"}, nil)
+	w.lockCore()
 	w.Core.CWD = "/workspace"
+	w.unlockCore()
 	if _, ok := w.userBash.Claim(); !ok {
 		t.Fatal("user bash claim failed")
 	}
 	defer w.userBash.Release()
 
-	captured := w.attachInputsCapture(nil)
-	if captured.core.ActiveSessionID != captured.summary.Core.ActiveSessionID || captured.core.CWD != captured.summary.Core.CWD {
-		t.Fatalf("summary and connection core snapshots differ: %#v %#v", captured.core, captured.summary.Core)
+	captured, err := w.attachInputsCapture(nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	facts := captured.core.summary
+	facts.actions = captured.core.sessionActions()
+	summary := attachSessionSummaryFromFacts(w, facts, captured.summary)
+	if captured.core.ActiveSessionID != summary.ID || captured.core.CWD != summary.Cwd {
+		t.Fatalf("summary and connection core snapshots differ: %#v %#v", captured.core, summary)
 	}
 	if !captured.connection.isBashRunning || !captured.summary.BashRunning {
 		t.Fatalf("bash state was not captured consistently: %#v", captured)
@@ -235,9 +250,17 @@ func TestHandleDetachReleasesClientLeases(t *testing.T) {
 func TestAttachSessionSummaryPathlessStore(t *testing.T) {
 	store := &SessionFile{Header: SessionHeader{ID: "session", Timestamp: "2023-01-02T03:04:05.000Z"}}
 	worker := NewWorker(WorkerConfig{ActiveSessionID: "active"}, nil)
+	store.publishStoreState()
+	worker.lockCore()
 	worker.Core.Store = store
-	captured := worker.attachInputsCapture(nil)
-	summary := attachSessionSummaryWithInputs(worker, captured.core, captured.summary)
+	worker.unlockCore()
+	captured, err := worker.attachInputsCapture(nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	facts := captured.core.summary
+	facts.actions = captured.core.sessionActions()
+	summary := attachSessionSummaryFromFacts(worker, facts, captured.summary)
 	if summary.SessionFile == nil || *summary.SessionFile != "" || summary.Modified != nil {
 		t.Fatalf("pathless summary: sessionFile=%v modified=%v", summary.SessionFile, summary.Modified)
 	}
@@ -269,9 +292,17 @@ func TestAttachSessionSummaryUsesStoreActivityAndFileUsage(t *testing.T) {
 		LeafID: "assistant",
 	}
 	worker := NewWorker(WorkerConfig{ActiveSessionID: "active"}, nil)
+	store.publishStoreState()
+	worker.lockCore()
 	worker.Core.Store = store
-	captured := worker.attachInputsCapture(nil)
-	summary := attachSessionSummaryWithInputs(worker, captured.core, captured.summary)
+	worker.unlockCore()
+	captured, err := worker.attachInputsCapture(nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	facts := captured.core.summary
+	facts.actions = captured.core.sessionActions()
+	summary := attachSessionSummaryFromFacts(worker, facts, captured.summary)
 
 	wantModified := modified.Format("2006-01-02T15:04:05.000Z")
 	if summary.Modified == nil || *summary.Modified != wantModified {
@@ -304,7 +335,10 @@ func TestAttachSessionSummaryUsesStoreActivityAndFileUsage(t *testing.T) {
 	if usage, ok := data.Snapshot.Summary["usage"]; ok {
 		t.Fatalf("path-backed store with no file usage reported in-memory usage: %s", usage)
 	}
+	worker.lockCore()
 	store.Path = ""
+	store.publishStoreState()
+	worker.unlockCore()
 	response = worker.HandleAttach(json.RawMessage(`{}`))
 	encoded, err = json.Marshal(response.Data)
 	if err != nil {
@@ -321,7 +355,8 @@ func TestAttachSessionSummaryUsesStoreActivityAndFileUsage(t *testing.T) {
 
 func TestAttachConnectionStateKeepsCapturedEngineGoal(t *testing.T) {
 	captured := attachInputSnapshot{
-		core:       SessionCore{ActiveSessionID: "active", Store: &SessionFile{}},
+		core:       &SessionSnapshot{ActiveSessionID: "active"},
+		store:      &sessionFileSnapshot{},
 		connection: capturedConnectionState{goal: json.RawMessage(`{"status":"active"}`)},
 	}
 	state, err := json.Marshal(attachConnectionState(captured))
@@ -336,5 +371,87 @@ func TestAttachConnectionStateKeepsCapturedEngineGoal(t *testing.T) {
 	}
 	if string(decoded.Goal) != `{"status":"active"}` {
 		t.Fatalf("goal = %s, want captured engine goal", decoded.Goal)
+	}
+}
+
+func TestAttachDoesNotWaitForWorkerLock(t *testing.T) {
+	w := NewWorker(WorkerConfig{ActiveSessionID: "active"}, nil)
+	store := NewSessionFile("/work", nil, 0)
+	store.AppendMessage(json.RawMessage(`{"role":"user","content":"committed"}`), "")
+	w.lockCore()
+	w.Core.Created, w.Core.Store = true, store
+	w.unlockCore()
+	w.lockCore()
+	store.AppendMessage(json.RawMessage(`{"role":"user","content":"later"}`), "")
+	done := make(chan DaemonResponse, 1)
+	go func() { done <- w.HandleAttach(json.RawMessage(`{"clientId":"client"}`)) }()
+	select {
+	case response := <-done:
+		w.unlockCore()
+		if !response.Success {
+			t.Fatal(response.Error)
+		}
+		encoded, err := json.Marshal(response.Data)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var decoded struct {
+			Snapshot struct {
+				Messages []json.RawMessage `json:"messages"`
+			} `json:"snapshot"`
+		}
+		if err := json.Unmarshal(encoded, &decoded); err != nil {
+			t.Fatal(err)
+		}
+		if len(decoded.Snapshot.Messages) != 1 || string(decoded.Snapshot.Messages[0]) != `{"role":"user","content":"committed"}` {
+			t.Fatalf("snapshot messages = %s", encoded)
+		}
+		next := w.HandleAttach(json.RawMessage(`{"clientId":"client"}`))
+		encoded, err = json.Marshal(next.Data)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := json.Unmarshal(encoded, &decoded); err != nil {
+			t.Fatal(err)
+		}
+		if len(decoded.Snapshot.Messages) != 2 {
+			t.Fatalf("updated snapshot messages = %s", encoded)
+		}
+	case <-time.After(5 * time.Second):
+		w.unlockCore()
+		<-done
+		t.Fatal("attach waited for worker lock")
+	}
+}
+
+func TestAttachWindowViewDoesNotAliasRetainedIDs(t *testing.T) {
+	store := NewSessionFile("/work", nil, 0)
+	first := store.AppendMessage(json.RawMessage(`{"role":"user","content":"first"}`), "")
+	second := store.AppendMessage(json.RawMessage(`{"role":"assistant","content":"second"}`), "")
+	ids := map[string]bool{first: true, second: true}
+	store.SetWindowView(SessionWindowView{LoadedEntries: 2, RetainedIDs: ids})
+	w := NewWorker(WorkerConfig{ActiveSessionID: "active"}, nil)
+	w.lockCore()
+	w.Core.Created, w.Core.Store = true, store
+	w.unlockCore()
+	delete(ids, first)
+	response := w.HandleAttach(json.RawMessage(`{"capabilities":["windowed_snapshot"]}`))
+	if !response.Success {
+		t.Fatal(response.Error)
+	}
+	encoded, err := json.Marshal(response.Data)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var decoded struct {
+		Snapshot struct {
+			Messages []json.RawMessage `json:"messages"`
+		} `json:"snapshot"`
+	}
+	if err := json.Unmarshal(encoded, &decoded); err != nil {
+		t.Fatal(err)
+	}
+	if len(decoded.Snapshot.Messages) != 2 {
+		t.Fatalf("retained transcript changed: %s", encoded)
 	}
 }

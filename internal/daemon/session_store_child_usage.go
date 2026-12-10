@@ -72,6 +72,9 @@ func addChildUsage(target, child Usage) Usage {
 // A retry is idempotent, and an ambiguous failed write is resolved only against
 // the frozen row and file prefix captured before the append.
 func (s *SessionFile) AppendChildUsageOnce(rowID, targetID string, child Usage, origin *ChildUsageOrigin) (ChildUsageAppendResult, error) {
+	if s.pendingRewrite {
+		return ChildUsageAppendResult{}, fmt.Errorf("session branch replacement requires rewrite")
+	}
 	if rowID == "" {
 		return ChildUsageAppendResult{}, fmt.Errorf("attribution ID must not be empty")
 	}
@@ -135,6 +138,7 @@ func (s *SessionFile) AppendChildUsageOnce(rowID, targetID string, child Usage, 
 	entry := SessionStoreEntry{Type: "child_usage_attributed", ID: rowID, ParentID: s.ActiveLeafID(), Timestamp: NowISO(), Fields: fields}
 	if s.Path == "" {
 		s.pushChildUsageEntry(entry)
+		s.publishStoreAppend(entry)
 		return ChildUsageAppendResult{Created: true, Usage: aggregate}, nil
 	}
 	if _, err := os.Stat(s.Path); os.IsNotExist(err) {
@@ -142,6 +146,8 @@ func (s *SessionFile) AppendChildUsageOnce(rowID, targetID string, child Usage, 
 			return ChildUsageAppendResult{}, err
 		}
 		s.pushChildUsageEntry(entry)
+		s.hasPending = false
+		s.publishStoreState()
 		return ChildUsageAppendResult{Created: true, Usage: aggregate}, nil
 	} else if err != nil {
 		return ChildUsageAppendResult{}, err
@@ -158,6 +164,7 @@ func (s *SessionFile) AppendChildUsageOnce(rowID, targetID string, child Usage, 
 		return ChildUsageAppendResult{}, err
 	}
 	s.childUsageRecovery.pending = nil
+	s.publishStoreAppend(entry)
 	return ChildUsageAppendResult{Created: true, Usage: aggregate}, nil
 }
 
@@ -352,6 +359,7 @@ func (s *SessionFile) recoverChildUsageWrite(mode childUsageRecoveryMode) error 
 			return fmt.Errorf("attribution confirmation file changed")
 		}
 		s.childUsageRecovery.pending = nil
+		s.publishStoreState()
 	}
 	return nil
 }
@@ -362,8 +370,6 @@ func (s *SessionFile) confirmChildUsageWrite() error {
 func (s *SessionFile) pushChildUsageEntry(entry SessionStoreEntry) {
 	s.appendIndexedEntry(entry)
 	s.LeafID = entry.ID
-	s.publishStoreAppend(entry)
-	foldChildUsageAttributions(s.Entries)
 }
 func sameChildUsageOrigin(a, b *ChildUsageOrigin) bool {
 	if a == nil || b == nil {

@@ -11,6 +11,12 @@ import (
 // sessionFileSnapshot is an immutable, independently published view of store facts.
 // It need not represent the same instant as a worker or engine snapshot.
 type sessionFileSnapshot struct {
+	entries                                        []SessionStoreEntry
+	chain                                          []sessionChainLink
+	leafIndex                                      int
+	windowLoadedEntries                            int
+	windowRetainedIDs                              map[string]bool
+	windowed                                       bool
 	Path, SessionID, LeafID                        string
 	ActiveLeafID                                   string
 	HasActiveLeaf                                  bool
@@ -63,7 +69,26 @@ func (s *SessionFile) publishedSnapshot() *sessionFileSnapshot { return s.publis
 
 // publishStoreState is used after hydration or branch changes, not on the append path.
 func (s *SessionFile) publishStoreState() {
+	if s.hasPending || s.childUsageRecovery.pending != nil {
+		return
+	}
+	if len(s.chain) != len(s.Entries) {
+		s.byID, s.chain = indexSessionEntries(s.Entries)
+	}
 	snap := &sessionFileSnapshot{Path: s.Path, SessionID: s.SessionID(), LeafID: s.LeafID, MessageCount: s.MessageCount(), CompactionCount: s.CompactionCount(), Created: s.Header.Timestamp, AnthropicWarning: s.AnthropicWarningShown(), Goal: rawJSON(GoalStateInSessionStore(s))}
+	snap.entries = s.Entries[:len(s.Entries):len(s.Entries)]
+	snap.chain = s.chain[:len(s.chain):len(s.chain)]
+	snap.leafIndex = -1
+	if s.ActiveLeafID() != nil {
+		if pos, ok := s.byID[s.LeafID]; ok {
+			snap.leafIndex = pos
+		}
+	}
+	window, windowed := s.windowView()
+	snap.windowed = windowed
+	if windowed {
+		snap.windowLoadedEntries, snap.windowRetainedIDs = window.LoadedEntries, window.RetainedIDs
+	}
 	if leaf := s.ActiveLeafID(); leaf != nil {
 		snap.ActiveLeafID, snap.HasActiveLeaf = *leaf, true
 	}
@@ -95,76 +120,101 @@ func (s *SessionFile) publishStoreState() {
 }
 
 func (s *SessionFile) publishStoreAppend(e SessionStoreEntry) {
+	s.publishStoreAppends([]SessionStoreEntry{e})
+}
+
+// publishStoreAppends folds only rows confirmed durable, then publishes one view.
+func (s *SessionFile) publishStoreAppends(entries []SessionStoreEntry) {
 	old := s.published.Load()
+	if s.hasPending || s.childUsageRecovery.pending != nil {
+		return
+	}
 	if old == nil {
 		s.publishStoreState()
+		return
+	}
+	if old.Path != s.Path || len(old.entries)+len(entries) != len(s.Entries) {
 		return
 	}
 	if s.usageScan == nil {
 		s.publishStoreState()
 		return
 	}
-	s.usageScan.foldStoreEntry(e.Type, e.ID, e.Fields)
 	snap := *old
-	snap.OwnUsage = SessionUsageSummaryFrom(s.usageScan.totals().Own)
-	if WarningShownRow(e) {
-		snap.AnthropicWarning = true
-	}
-	if e.Type == "child_usage_attributed" {
-		snap.contextTokens, snap.contextHasCompaction, snap.contextPostUsagePositive = 0, false, false
-		for _, entry := range s.Branch() {
-			snap.foldContext(entry)
+	snap.entries = s.Entries[:len(s.Entries):len(s.Entries)]
+	snap.chain = s.chain[:len(s.chain):len(s.chain)]
+	snap.leafIndex = -1
+	if s.ActiveLeafID() != nil {
+		if pos, ok := s.byID[s.LeafID]; ok {
+			snap.leafIndex = pos
 		}
-	} else {
-		snap.foldContext(e)
 	}
 	snap.Path, snap.SessionID, snap.LeafID = s.Path, s.SessionID(), s.LeafID
 	snap.ActiveLeafID, snap.HasActiveLeaf = "", false
 	if leaf := s.ActiveLeafID(); leaf != nil {
 		snap.ActiveLeafID, snap.HasActiveLeaf = *leaf, true
 	}
-	if state := goalStateFromStoreEntry(e); state != nil {
-		snap.Goal = rawJSON(state)
-	}
 	snap.Created = s.Header.Timestamp
 	snap.ParentPath, snap.HasParentPath = "", false
 	if p := s.Header.ParentSession; p != nil {
 		snap.ParentPath, snap.HasParentPath = *p, true
 	}
-	if e.Type == "session_info" {
-		snap.Name = strings.TrimSpace(rawStringValue(e.Fields["name"]))
-		snap.HasName = snap.Name != ""
-	}
-	if raw, ok := entryMessageRaw(e); ok && messageRoleValue(raw) == "user" && !snap.HasFirstMessage {
-		if _, windowed := s.windowView(); !windowed {
-			if text := messageContentText(rawObject(raw)["content"]); text != "" {
-				snap.FirstMessage, snap.HasFirstMessage = text, true
+	recalculateContext := false
+	for _, e := range entries {
+		s.usageScan.foldStoreEntry(e.Type, e.ID, e.Fields)
+		if WarningShownRow(e) {
+			snap.AnthropicWarning = true
+		}
+		if e.Type == "child_usage_attributed" {
+			recalculateContext = true
+		} else if !recalculateContext {
+			snap.foldContext(e)
+		}
+		if state := goalStateFromStoreEntry(e); state != nil {
+			snap.Goal = rawJSON(state)
+		}
+		if e.Type == "session_info" {
+			snap.Name = strings.TrimSpace(rawStringValue(e.Fields["name"]))
+			snap.HasName = snap.Name != ""
+		}
+		if raw, ok := entryMessageRaw(e); ok && messageRoleValue(raw) == "user" && !snap.HasFirstMessage {
+			if _, windowed := s.windowView(); !windowed {
+				if text := messageContentText(rawObject(raw)["content"]); text != "" {
+					snap.FirstMessage, snap.HasFirstMessage = text, true
+				}
+			}
+		}
+		if raw, ok := displayMessage(e); ok {
+			if ts := MessageTimestampMS(raw); ts != nil {
+				snap.LastActivityMS, snap.HasLastActivity = *ts, true
+			}
+		}
+		if e.Type == "message" {
+			snap.MessageCount++
+		}
+		if e.Type == "compaction" {
+			snap.CompactionCount++
+		}
+		if raw, ok := entryMessageRaw(e); ok && messageRoleValue(raw) == "user" {
+			snap.LastUserPromptMS, snap.HasLastUserPrompt = 0, false
+			if ts := MessageTimestampMS(raw); ts != nil {
+				snap.LastUserPromptMS, snap.HasLastUserPrompt = *ts, true
+			} else if t, err := time.Parse(time.RFC3339Nano, rawStringValue(rawObject(raw)["timestamp"])); err == nil && t.UnixMilli() > 0 {
+				snap.LastUserPromptMS, snap.HasLastUserPrompt = uint64(t.UnixMilli()), true
 			}
 		}
 	}
-	if raw, ok := displayMessage(e); ok {
-		if ts := MessageTimestampMS(raw); ts != nil {
-			snap.LastActivityMS, snap.HasLastActivity = *ts, true
+	if recalculateContext {
+		snap.contextTokens, snap.contextHasCompaction, snap.contextPostUsagePositive = 0, false, false
+		for _, entry := range s.Branch() {
+			snap.foldContext(entry)
 		}
 	}
-	if e.Type == "message" {
-		snap.MessageCount++
-	}
-	if e.Type == "compaction" {
-		snap.CompactionCount++
-	}
-	if raw, ok := entryMessageRaw(e); ok && messageRoleValue(raw) == "user" {
-		snap.LastUserPromptMS, snap.HasLastUserPrompt = 0, false
-		if ts := MessageTimestampMS(raw); ts != nil {
-			snap.LastUserPromptMS, snap.HasLastUserPrompt = *ts, true
-		} else if t, err := time.Parse(time.RFC3339Nano, rawStringValue(rawObject(raw)["timestamp"])); err == nil && t.UnixMilli() > 0 {
-			snap.LastUserPromptMS, snap.HasLastUserPrompt = uint64(t.UnixMilli()), true
-		}
-	}
+	snap.OwnUsage = SessionUsageSummaryFrom(s.usageScan.totals().Own)
 	s.published.Store(&snap)
 }
 
 // cloneSessionFile makes a detached shallow copy without copying atomic state.
 func cloneSessionFile(s *SessionFile) *SessionFile {
-	return &SessionFile{Path: s.Path, Header: s.Header, Entries: s.Entries, byID: s.byID, chain: s.chain, LeafID: s.LeafID, leafCleared: s.leafCleared, childUsageRecovery: s.childUsageRecovery}
+	return &SessionFile{Path: s.Path, Header: s.Header, Entries: s.Entries, byID: s.byID, chain: s.chain, LeafID: s.LeafID, leafCleared: s.leafCleared, pendingStart: s.pendingStart, hasPending: s.hasPending, pendingRewrite: s.pendingRewrite, childUsageRecovery: s.childUsageRecovery}
 }

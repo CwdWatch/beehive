@@ -14,9 +14,14 @@ func (s *SessionFile) AppendEntry(kind string, fields map[string]json.RawMessage
 	id := s.nextEntryID()
 	parent := s.ActiveLeafID()
 	e := SessionStoreEntry{Type: kind, ID: id, ParentID: parent, Timestamp: timestamp, Fields: fields}
+	if s.Path != "" && !s.hasPending {
+		s.pendingStart, s.hasPending = len(s.Entries), true
+	}
 	s.appendIndexedEntry(e)
 	s.LeafID = id
-	s.publishStoreAppend(e)
+	if s.Path == "" {
+		s.publishStoreAppend(e)
+	}
 	return id
 }
 
@@ -195,6 +200,13 @@ func (s *SessionFile) ancestorAt(position, depth int) int {
 
 // appendIndexedEntry links a row without changing the selected leaf.
 func (s *SessionFile) appendIndexedEntry(entry SessionStoreEntry) {
+	fields := make(map[string]json.RawMessage, len(entry.Fields))
+	for key, value := range entry.Fields {
+		fields[key] = append(json.RawMessage(nil), value...)
+	}
+	entry.Fields = fields
+	entry.ParentID = cloneString(entry.ParentID)
+	entry.fieldOrder = append([]string(nil), entry.fieldOrder...)
 	if s.byID == nil || len(s.chain) != len(s.Entries) {
 		s.byID, s.chain = indexSessionEntries(s.Entries)
 	}
@@ -211,7 +223,14 @@ func (s *SessionFile) appendIndexedEntry(entry SessionStoreEntry) {
 				if target.Type == "message" && json.Unmarshal(target.Fields["message"], &envelope) == nil && envelope.Role == "assistant" && json.Unmarshal(target.Fields["message"], &message) == nil && message != nil {
 					message["usage"] = aggregate
 					if encoded, err := json.Marshal(message); err == nil {
-						target.Fields["message"] = encoded
+						s.Entries = append([]SessionStoreEntry(nil), s.Entries...)
+						target = &s.Entries[position]
+						fields := make(map[string]json.RawMessage, len(target.Fields))
+						for key, value := range target.Fields {
+							fields[key] = value
+						}
+						fields["message"] = encoded
+						target.Fields = fields
 					}
 				}
 			}

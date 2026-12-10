@@ -3,6 +3,7 @@ package daemon
 import (
 	"encoding/json"
 	"fmt"
+	"maps"
 	"regexp"
 	"slices"
 	"sort"
@@ -484,6 +485,10 @@ func (s *SessionFile) transcriptTail(limit int, before *string) *TranscriptPageR
 		}
 		entries = s.reverseIndexedEntries(position, window.indexedFloor)
 	}
+	return collectTranscriptTail(entries, limit, before, len(s.Entries), windowed)
+}
+
+func collectTranscriptTail(entries func(func(SessionStoreEntry) bool), limit int, before *string, entryCount int, windowed bool) *TranscriptPageRows {
 	var reversed []transcriptDisplayRow
 	exclusive := 0
 	if before != nil {
@@ -509,7 +514,7 @@ func (s *SessionFile) transcriptTail(limit int, before *string) *TranscriptPageR
 		}
 		return transcriptDisplayRow{}, false
 	}
-	limit = min(max(limit, 0), len(s.Entries))
+	limit = min(max(limit, 0), entryCount)
 	for len(reversed)-exclusive < limit {
 		row, ok := next()
 		if !ok {
@@ -1062,6 +1067,7 @@ var sessionWindowViews sync.Map // map[*SessionFile]SessionWindowView
 
 // SetWindowView installs validated retained-prefix metadata for a store.
 func (s *SessionFile) SetWindowView(window SessionWindowView) {
+	window.RetainedIDs = maps.Clone(window.RetainedIDs)
 	window.indexedFloor = 0
 	if window.RetainedIDs != nil && window.LoadedEntries > len(s.Entries) {
 		window.indexedFloor = -1

@@ -10,6 +10,8 @@ import (
 // SessionSnapshot contains copied session fields. Callers must not mutate it.
 type SessionSnapshot struct {
 	ActiveSessionID            string
+	Generation                 string
+	LastEventSequence          uint64
 	CWD                        string
 	Busy                       bool
 	Created                    bool
@@ -24,6 +26,7 @@ type SessionSnapshot struct {
 	AutoCompactionEnabled      bool
 	ScopedModels               []json.RawMessage
 	storeSlot                  *atomic.Pointer[sessionFileSnapshot]
+	attachStore                *sessionFileSnapshot
 	queueView                  *SessionActionSnapshot
 	activeAction               *SessionActionActive
 	summary                    summaryCoreFacts
@@ -74,7 +77,7 @@ func snapshotSessionCore(core *SessionCore) *SessionSnapshot {
 	if core == nil {
 		return &SessionSnapshot{}
 	}
-	s := &SessionSnapshot{ActiveSessionID: core.ActiveSessionID, CWD: core.CWD, Busy: core.Busy, Created: core.Created, Compacting: core.Compacting, SteeringCount: len(core.steeringItems()), FollowUpCount: len(core.followUpItems()), QueuedInputSuspended: core.QueuedInputSuspended, ShutdownRequested: core.ShutdownRequested, ActiveServiceTier: cloneString(core.ActiveServiceTier), SteeringMode: core.SteeringMode, FollowUpMode: core.FollowUpMode, AutoCompactionEnabled: core.AutoCompactionEnabled}
+	s := &SessionSnapshot{ActiveSessionID: core.ActiveSessionID, Generation: core.Generation, LastEventSequence: core.LastEventSequence, CWD: core.CWD, Busy: core.Busy, Created: core.Created, Compacting: core.Compacting, SteeringCount: len(core.steeringItems()), FollowUpCount: len(core.followUpItems()), QueuedInputSuspended: core.QueuedInputSuspended, ShutdownRequested: core.ShutdownRequested, ActiveServiceTier: cloneString(core.ActiveServiceTier), SteeringMode: core.SteeringMode, FollowUpMode: core.FollowUpMode, AutoCompactionEnabled: core.AutoCompactionEnabled}
 	s.summary = snapshotSummaryCore(core)
 	if core.ScopedModels != nil {
 		s.ScopedModels = make([]json.RawMessage, len(core.ScopedModels))
@@ -89,6 +92,7 @@ func snapshotSessionCore(core *SessionCore) *SessionSnapshot {
 		s.SessionFilePath = core.Store.Path
 		// The core snapshot holds only the store's independent atomic publisher.
 		s.storeSlot = &core.Store.published
+		s.attachStore = core.Store.publishedSnapshot()
 	}
 	return s
 }

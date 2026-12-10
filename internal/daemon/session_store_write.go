@@ -127,6 +127,9 @@ func (s *SessionFile) PersistEntry(kind string, fields map[string]json.RawMessag
 }
 
 func (s *SessionFile) persistEntryOrdered(kind string, fields map[string]json.RawMessage, order []string, timestamp string) (string, error) {
+	if s.pendingRewrite {
+		return "", fmt.Errorf("session branch replacement requires rewrite")
+	}
 	if err := s.confirmChildUsageWrite(); err != nil {
 		return "", err
 	}
@@ -195,6 +198,7 @@ func (s *SessionFile) Rewrite() error {
 	if err := s.rewriteWithEntry(nil); err != nil {
 		return err
 	}
+	s.hasPending, s.pendingRewrite = false, false
 	s.publishStoreState()
 	return nil
 }
@@ -259,6 +263,9 @@ func (s *SessionFile) rewriteWithEntry(extra *SessionStoreEntry) error {
 // PersistAppended durably writes entries added since start. The store must have
 // been created or loaded from the same path before this call.
 func (s *SessionFile) PersistAppended(start int) error {
+	if s.pendingRewrite {
+		return fmt.Errorf("session branch replacement requires rewrite")
+	}
 	if err := s.confirmChildUsageWrite(); err != nil {
 		return err
 	}
@@ -307,5 +314,9 @@ func (s *SessionFile) PersistAppended(start int) error {
 	if closeErr != nil {
 		return fmt.Errorf("close session file: %w", closeErr)
 	}
+	if s.hasPending && start <= s.pendingStart {
+		s.hasPending = false
+	}
+	s.publishStoreAppends(s.Entries[start:])
 	return nil
 }
