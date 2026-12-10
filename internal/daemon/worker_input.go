@@ -722,98 +722,112 @@ func (w *Worker) HandleAbortAndSendQueued() DaemonResponse {
 }
 
 func (w *Worker) requestAbort(sendQueued bool) error {
-	if w == nil || w.Core == nil {
+	if w == nil {
 		return nil
 	}
 	w.recoveryMu.Lock()
-	w.lockCore()
-	core := w.Core
-	var ids []string
-	visible := 0
-	for _, lane := range [][]QueuedItem{core.steeringItems(), core.followUpItems()} {
-		for _, item := range lane {
-			if item.QueueVisible {
-				visible++
-			} else if item.InputID != "" {
-				ids = append(ids, item.InputID)
-			}
+	loop, release := w.acquireSessionLoop()
+	defer release()
+	var cancel context.CancelFunc
+	var resume, present bool
+	var completions []chan TurnSettle
+	err := loop.Do(context.Background(), func(session *SessionCore) error {
+		if session == nil {
+			return nil
 		}
-	}
-	resume := sendQueued && !core.ShutdownRequested && visible > 0
-	var sessionID string
-	var sessionFile *string
-	if core.Store != nil {
-		sessionID, sessionFile = core.Store.Header.ID, &core.Store.Path
-	}
-	journal := w.recoveryJournal
-	if journal != nil {
-		if err := journal.RecordQueueState(core.ActiveSessionID, sessionID, sessionFile, core.Busy || visible > 0, "queue_purged", !resume); err != nil {
-			w.unlockCore()
-			w.recoveryMu.Unlock()
-			return fmt.Errorf("could not persist abort suspension: %w", err)
-		}
-	}
-	if w.mailbox != nil {
-		if err := w.mailbox.WithdrawMany(ids); err != nil {
-			if journal != nil {
-				rollbackErr := journal.RecordQueueState(core.ActiveSessionID, sessionID, sessionFile, core.Busy || len(core.steeringItems()) != 0 || len(core.followUpItems()) != 0, "abort_rollback", core.QueuedInputSuspended)
-				if rollbackErr != nil {
-					err = errors.Join(err, fmt.Errorf("restore suspension state: %w", rollbackErr))
+		present = true
+		var ids []string
+		visible := 0
+		for _, lane := range [][]QueuedItem{session.steeringItems(), session.followUpItems()} {
+			for _, item := range lane {
+				if item.QueueVisible {
+					visible++
+				} else if item.InputID != "" {
+					ids = append(ids, item.InputID)
 				}
 			}
-			w.unlockCore()
-			w.recoveryMu.Unlock()
-			return fmt.Errorf("could not persist abort: %w", err)
 		}
-	}
-	core.AbortRequested = true
-	core.TurnCancelled = true
-	core.QueuedInputSuspended = true
-	cancel := w.turnCancel
-	cancelInvisible := func(lane []QueuedItem) []QueuedItem {
-		kept := make([]QueuedItem, 0, len(lane))
-		for _, item := range lane {
-			if item.QueueVisible {
-				kept = append(kept, item)
-			} else {
+		resume = sendQueued && !session.ShutdownRequested && visible > 0
+		var sessionID string
+		var sessionFile *string
+		if session.Store != nil {
+			sessionID, sessionFile = session.Store.Header.ID, &session.Store.Path
+		}
+		journal := w.recoveryJournal
+		if journal != nil {
+			if err := journal.RecordQueueState(session.ActiveSessionID, sessionID, sessionFile, session.Busy || visible > 0, "queue_purged", !resume); err != nil {
+				return fmt.Errorf("could not persist abort suspension: %w", err)
+			}
+		}
+		if w.mailbox != nil {
+			if err := w.mailbox.WithdrawMany(ids); err != nil {
+				if journal != nil {
+					rollbackErr := journal.RecordQueueState(session.ActiveSessionID, sessionID, sessionFile, session.Busy || len(session.steeringItems()) != 0 || len(session.followUpItems()) != 0, "abort_rollback", session.QueuedInputSuspended)
+					if rollbackErr != nil {
+						err = errors.Join(err, fmt.Errorf("restore suspension state: %w", rollbackErr))
+					}
+				}
+				return fmt.Errorf("could not persist abort: %w", err)
+			}
+		}
+		session.AbortRequested = true
+		session.TurnCancelled = true
+		session.QueuedInputSuspended = true
+		cancel = w.turnCancel
+		cancelInvisible := func(lane []QueuedItem) []QueuedItem {
+			kept := make([]QueuedItem, 0, len(lane))
+			for _, item := range lane {
+				if item.QueueVisible {
+					kept = append(kept, item)
+					continue
+				}
 				if item.AdmissionID != nil {
 					w.promptAdmissions.clear(*item.AdmissionID)
 				}
 				if item.Done != nil {
-					select {
-					case item.Done <- TurnSettle{Kind: TurnWithdrawn, Text: PromptAbortedBeforeDelivery}:
-					default:
+					completions = append(completions, item.Done)
+				}
+			}
+			return kept
+		}
+		session.setQueue(LaneSteering, cancelInvisible(session.steeringItems()))
+		session.setQueue(LaneFollowUp, cancelInvisible(session.followUpItems()))
+		if sendQueued {
+			armed := false
+			session.mutateQueue(LaneSteering, func(steering []QueuedItem) {
+				for i := range steering {
+					item := &steering[i]
+					if item.QueueVisible && item.AgentMessage == nil && len(item.CustomMessage) == 0 {
+						item.ForcedBatch = true
+						armed = true
 					}
 				}
+			})
+			if armed {
+				session.ForcedAllSteering = true
 			}
 		}
-		return kept
-	}
-	core.setQueue(LaneSteering, cancelInvisible(core.steeringItems()))
-	core.setQueue(LaneFollowUp, cancelInvisible(core.followUpItems()))
-	if sendQueued {
-		armed := false
-		core.mutateQueue(LaneSteering, func(steering []QueuedItem) {
-			for i := range steering {
-				item := &steering[i]
-				if item.QueueVisible && item.AgentMessage == nil && len(item.CustomMessage) == 0 {
-					item.ForcedBatch = true
-					armed = true
-				}
-			}
-		})
-		if armed {
-			core.ForcedAllSteering = true
+		if resume {
+			session.QueuedInputSuspended = false
 		}
-	}
-	if resume {
-		core.QueuedInputSuspended = false
-	}
-	close(w.stateChanged)
-	w.stateChanged = make(chan struct{})
-	w.unlockCore()
+		w.clearWithdrawnProgressNoteLocked()
+		close(w.stateChanged)
+		w.stateChanged = make(chan struct{})
+		return nil
+	})
 	w.recoveryMu.Unlock()
-	w.clearWithdrawnProgressNote()
+	if err != nil {
+		return err
+	}
+	if !present {
+		return nil
+	}
+	for _, done := range completions {
+		select {
+		case done <- TurnSettle{Kind: TurnWithdrawn, Text: PromptAbortedBeforeDelivery}:
+		default:
+		}
+	}
 	if engine, ok := w.Engine.(interface{ AbortCompaction() bool }); ok {
 		engine.AbortCompaction()
 	}
