@@ -7,11 +7,50 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 	"unicode/utf8"
 
 	"github.com/csmoke66/beehive/internal/agent"
 	"github.com/csmoke66/beehive/internal/core"
 )
+
+func TestWorkerChildrenReadDoesNotWaitForCoreMutex(t *testing.T) {
+	worker := NewWorker(WorkerConfig{ActiveSessionID: "active"}, nil)
+	setCreatedForTest(worker)
+	worker.Mu.Lock()
+	done := make(chan DaemonResponse, 1)
+	go func() { done <- worker.DispatchCommand(context.Background(), "get_rlm_children", nil) }()
+	select {
+	case response := <-done:
+		if response.Success {
+			t.Fatal("expected unavailable engine")
+		}
+	case <-time.After(time.Second):
+		worker.Mu.Unlock()
+		t.Fatal("children read waited for core mutex")
+	}
+	worker.Mu.Unlock()
+}
+
+func TestWorkerSteeringProbeDoesNotWaitForCoreMutex(t *testing.T) {
+	worker := NewWorker(WorkerConfig{ActiveSessionID: "active"}, nil)
+	worker.lockCore()
+	worker.Core.setQueue(LaneSteering, []QueuedItem{{Message: "queued"}})
+	worker.unlockCore()
+	worker.Mu.Lock()
+	done := make(chan bool, 1)
+	go func() { done <- workerHasQueuedSteering(worker) }()
+	select {
+	case queued := <-done:
+		if !queued {
+			t.Fatal("queued steering not observed")
+		}
+	case <-time.After(time.Second):
+		worker.Mu.Unlock()
+		t.Fatal("steering probe waited for core mutex")
+	}
+	worker.Mu.Unlock()
+}
 
 func TestWorkerPromptSegmentEditUpdatesLiveAndPersistedPrompt(t *testing.T) {
 	artifacts := t.TempDir()

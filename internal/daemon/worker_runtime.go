@@ -32,14 +32,7 @@ func RunWorker(ctx context.Context) error {
 	}
 
 	var worker *Worker
-	queuedSteeringProbe := func() bool {
-		if worker == nil {
-			return false
-		}
-		worker.lockCore()
-		defer worker.unlockCore()
-		return worker.Core != nil && len(worker.Core.steeringItems()) != 0
-	}
+	queuedSteeringProbe := func() bool { return workerHasQueuedSteering(worker) }
 	engine, err := workerEngineFromConfig(config, queuedSteeringProbe)
 	if err != nil {
 		return fmt.Errorf("start session engine: %w", err)
@@ -68,6 +61,10 @@ func RunWorker(ctx context.Context) error {
 		}()
 	}
 	return worker.serve(runCtx)
+}
+
+func workerHasQueuedSteering(worker *Worker) bool {
+	return worker != nil && worker.coreSnapshot().SteeringCount != 0
 }
 
 // dumpGoroutinesOnSignal writes every goroutine's stack to out on SIGUSR1 without stopping the
