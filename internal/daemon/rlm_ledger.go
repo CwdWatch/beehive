@@ -1,9 +1,12 @@
 package daemon
 
 import (
-	"bufio"
+	"context"
+	"database/sql"
+
 	"encoding/json"
 	"fmt"
+	"github.com/csmoke66/beehive/internal/db"
 	"math"
 	"os"
 	"path/filepath"
@@ -88,13 +91,7 @@ type DeletedModelUsage struct {
 	Cost       float64
 }
 type RLMChildLedger struct {
-	mu                       sync.Mutex
-	seedMu                   sync.Mutex
-	seedAttempted            bool
 	cacheMu                  sync.Mutex
-	cacheInfo                os.FileInfo
-	cacheEdges               []ReplayLedgerEdge
-	cacheErrors              []error
 	deletedCacheKey          string
 	deletedCache             map[string][]DeletedChildUsage
 	deletedCacheValid        bool
@@ -126,7 +123,6 @@ func NewRLMChildLedger(agentDir, sessionsDir string) *RLMChildLedger {
 func (l *RLMChildLedger) LedgerPath() string { return l.path }
 
 func (l *RLMChildLedger) Warm() {
-	l.seedOnce()
 	_, _, _ = l.Read()
 }
 
@@ -389,282 +385,68 @@ func (l *RLMChildLedger) Append(record map[string]any) error {
 }
 
 func (l *RLMChildLedger) appendRecord(record map[string]any, wire any) error {
-	l.seedOnce()
-	l.mu.Lock()
-	defer l.mu.Unlock()
-	if err := os.MkdirAll(filepath.Dir(l.path), 0700); err != nil {
+	d, err := db.OpenHome(l.agentDir)
+	if err != nil {
 		return err
 	}
-	record["v"] = 1
-	if op, _ := record["op"].(string); op == "spawn" {
-		childID, _ := record["childId"].(string)
-		parent, _ := record["parent"].(string)
-		child, _ := record["child"].(string)
-		name, _ := record["name"].(string)
-		depth, _ := record["depth"].(uint32)
-		if depth == 0 {
-			switch value := record["depth"].(type) {
-			case int:
-				if value > 0 && uint64(value) <= uint64(^uint32(0)) {
-					depth = uint32(value)
-				}
-			case uint64:
-				if value > 0 && value <= uint64(^uint32(0)) {
-					depth = uint32(value)
-				}
-			case float64:
-				if value >= 1 && value <= float64(^uint32(0)) && value == float64(uint32(value)) {
-					depth = uint32(value)
+	return d.Tx(context.Background(), func(tx *sql.Tx) error {
+		record["v"] = 1
+		if op, _ := record["op"].(string); op == "spawn" {
+			childID, _ := record["childId"].(string)
+			parent, _ := record["parent"].(string)
+			child, _ := record["child"].(string)
+			name, _ := record["name"].(string)
+			depth, _ := record["depth"].(uint32)
+			if depth == 0 {
+				switch value := record["depth"].(type) {
+				case int:
+					if value > 0 && uint64(value) <= uint64(^uint32(0)) {
+						depth = uint32(value)
+					}
+				case uint64:
+					if value > 0 && value <= uint64(^uint32(0)) {
+						depth = uint32(value)
+					}
+				case float64:
+					if value >= 1 && value <= float64(^uint32(0)) && value == float64(uint32(value)) {
+						depth = uint32(value)
+					}
 				}
 			}
+			if childID == "" || parent == "" || child == "" || name == "" || depth == 0 {
+				return fmt.Errorf("RLM ledger: invalid spawn for %s (depth %d)", childID, depth)
+			}
+			canonicalChild := CanonicalSessionPath(child)
+			edges, _, err := readLedgerRows(tx, l.path)
+			if err != nil {
+				return err
+			}
+			for _, edge := range edges {
+				if !edge.Deleted && CanonicalSessionPath(edge.Child) == canonicalChild && edge.ChildID != childID {
+					return fmt.Errorf("RLM ledger: duplicate child session path %s (already %s)", canonicalChild, edge.ChildID)
+				}
+			}
+			record["parent"], record["child"] = CanonicalSessionPath(parent), canonicalChild
+			if spawn, ok := wire.(*spawnLedgerRecord); ok {
+				spawn.Parent, spawn.Child = record["parent"].(string), canonicalChild
+			}
 		}
-		if childID == "" || parent == "" || child == "" || name == "" || depth == 0 {
-			return fmt.Errorf("RLM ledger: invalid spawn for %s (depth %d)", childID, depth)
-		}
-		canonicalChild := CanonicalSessionPath(child)
-		edges, _, err := l.readUnlocked()
+		payload, err := json.Marshal(wire)
 		if err != nil {
 			return err
 		}
-		for _, edge := range edges {
-			if !edge.Deleted && CanonicalSessionPath(edge.Child) == canonicalChild && edge.ChildID != childID {
-				return fmt.Errorf("RLM ledger: duplicate child session path %s (already %s)", canonicalChild, edge.ChildID)
-			}
-		}
-		record["parent"], record["child"] = CanonicalSessionPath(parent), canonicalChild
-		if spawn, ok := wire.(*spawnLedgerRecord); ok {
-			spawn.Parent, spawn.Child = record["parent"].(string), canonicalChild
-		}
-	}
-	payload, err := json.Marshal(wire)
-	if err != nil {
+		_, err = tx.Exec(`INSERT INTO rlm_ledger_events (ledger_key, payload) VALUES (?, ?)`, filepath.Base(l.path), string(payload))
 		return err
-	}
-	payload = append(payload, '\n')
-	f, err := os.OpenFile(l.path, os.O_CREATE|os.O_RDWR|os.O_APPEND, 0600)
-	if err != nil {
-		return err
-	}
-	stat, err := f.Stat()
-	if err != nil {
-		_ = f.Close()
-		return err
-	}
-	if stat.Size() == 0 {
-		header, marshalErr := json.Marshal(map[string]any{"v": 1, "op": "meta", "at": NowISO(), "sessionsDir": CanonicalSessionPath(l.sessionsDir)})
-		if marshalErr != nil {
-			_ = f.Close()
-			return marshalErr
-		}
-		header = append(header, '\n')
-		headerN, headerErr := f.Write(header)
-		if headerErr != nil || headerN != len(header) {
-			_ = f.Close()
-			if headerErr != nil {
-				return headerErr
-			}
-			return fmt.Errorf("short RLM ledger header append")
-		}
-	} else {
-		last := []byte{0}
-		if _, err = f.ReadAt(last, stat.Size()-1); err != nil {
-			_ = f.Close()
-			return err
-		}
-		if last[0] != '\n' {
-			payload = append([]byte{'\n'}, payload...)
-		}
-	}
-	n, writeErr := f.Write(payload)
-	if writeErr == nil && n != len(payload) {
-		writeErr = fmt.Errorf("short RLM ledger append")
-	}
-	if writeErr == nil {
-		writeErr = f.Sync()
-	}
-	closeErr := f.Close()
-	if writeErr != nil {
-		return writeErr
-	}
-	l.cacheMu.Lock()
-	l.cacheInfo = nil
-	l.cacheEdges = nil
-	l.cacheErrors = nil
-	l.deletedCacheValid = false
-	l.deletedCache = nil
-	l.cacheMu.Unlock()
-	return closeErr
+	})
 }
 
-func (l *RLMChildLedger) readUnlocked() ([]ReplayLedgerEdge, []error, error) {
-	return l.Read()
-}
-
-// seedOnce imports old per-parent registries only when no ledger exists.
-func (l *RLMChildLedger) seedOnce() {
-	l.seedMu.Lock()
-	defer l.seedMu.Unlock()
-	if l.seedAttempted {
-		return
-	}
-	l.seedAttempted = true
-	if _, err := os.Stat(l.path); err == nil {
-		return
-	}
-	entries, err := os.ReadDir(l.sessionsDir)
-	if err != nil {
-		return
-	}
-	type queued struct {
-		path  string
-		depth uint32
-	}
-	queue := make([]queued, 0)
-	for _, entry := range entries {
-		path := filepath.Join(l.sessionsDir, entry.Name())
-		if !entry.IsDir() && filepath.Ext(path) == ".jsonl" {
-			queue = append(queue, queued{path: path})
-		}
-	}
-	sort.Slice(queue, func(i, j int) bool { return queue[i].path < queue[j].path })
-	visited := map[string]bool{}
-	for _, item := range queue {
-		visited[CanonicalSessionPath(item.path)] = true
-	}
-	var records []any
-	for len(queue) > 0 {
-		item := queue[len(queue)-1]
-		queue = queue[:len(queue)-1]
-		for _, entry := range ReadLegacyRLMSubagentRegistry(item.path) {
-			if entry.Status == "deleted" || entry.ChildID == "" {
-				continue
-			}
-			child := CanonicalSessionPath(entry.SessionFile)
-			if visited[child] {
-				continue
-			}
-			visited[child] = true
-			depth := entry.RLMDepth
-			if depth == 0 {
-				depth = item.depth + 1
-			}
-			records = append(records, map[string]any{"v": 1, "op": "spawn", "at": NowISO(), "childId": entry.ChildID, "parent": CanonicalSessionPath(item.path), "child": child, "depth": depth, "name": entry.SessionName})
-			queue = append(queue, queued{path: entry.SessionFile, depth: depth})
-		}
-	}
-	if len(records) == 0 {
-		return
-	}
-	payload, err := json.Marshal(map[string]any{"v": 1, "op": "meta", "at": NowISO(), "sessionsDir": CanonicalSessionPath(l.sessionsDir)})
-	if err != nil {
-		return
-	}
-	data := append(payload, '\n')
-	for _, record := range records {
-		line, marshalErr := json.Marshal(record)
-		if marshalErr != nil {
-			return
-		}
-		data = append(data, line...)
-		data = append(data, '\n')
-	}
-	if int64(len(data)) > RLM_LEDGER_MAX_BYTES || len(records)+1 > RLM_LEDGER_MAX_RECORDS {
-		return
-	}
-	if err = os.MkdirAll(filepath.Dir(l.path), 0700); err != nil {
-		return
-	}
-	temp, err := os.CreateTemp(filepath.Dir(l.path), "ledger-seed-*.tmp")
-	if err != nil {
-		return
-	}
-	name := temp.Name()
-	defer os.Remove(name)
-	if _, err = temp.Write(data); err != nil {
-		_ = temp.Close()
-		return
-	}
-	if err = temp.Sync(); err != nil {
-		_ = temp.Close()
-		return
-	}
-	if err = temp.Close(); err != nil {
-		return
-	}
-	_ = os.Link(name, l.path)
-}
-
-// Read replays bounded ledger records, skipping malformed lines but failing closed on size/count limits.
-func cloneReplayEdges(edges []ReplayLedgerEdge) []ReplayLedgerEdge {
-	out := make([]ReplayLedgerEdge, len(edges))
-	copy(out, edges)
-	for i := range out {
-		if edges[i].Factory != nil {
-			factory := *edges[i].Factory
-			out[i].Factory = &factory
-		}
-		if edges[i].Usage != nil {
-			usage := *edges[i].Usage
-			if usage.CostBreakdown != nil {
-				cost := *usage.CostBreakdown
-				usage.CostBreakdown = &cost
-			}
-			out[i].Usage = &usage
-		}
-		out[i].ByModel = slices.Clone(edges[i].ByModel)
-	}
-	return out
-}
-
+// Read replays bounded ledger records, skipping malformed records.
 func (l *RLMChildLedger) Read() ([]ReplayLedgerEdge, []error, error) {
-	l.seedOnce()
-	stat, err := os.Stat(l.path)
-	if os.IsNotExist(err) {
-		return nil, nil, nil
-	}
+	d, err := db.OpenHome(l.agentDir)
 	if err != nil {
 		return nil, nil, err
 	}
-	l.cacheMu.Lock()
-	if l.cacheInfo != nil && os.SameFile(l.cacheInfo, stat) && l.cacheInfo.Size() == stat.Size() && l.cacheInfo.ModTime() == stat.ModTime() {
-		edges, errs := cloneReplayEdges(l.cacheEdges), append([]error(nil), l.cacheErrors...)
-		l.cacheMu.Unlock()
-		return edges, errs, nil
-	}
-	l.cacheMu.Unlock()
-	if stat.Size() > RLM_LEDGER_MAX_BYTES {
-		return nil, nil, fmt.Errorf("RLM ledger exceeds size limit")
-	}
-	f, err := os.Open(l.path)
-	if err != nil {
-		return nil, nil, err
-	}
-	defer f.Close()
-	scanner := bufio.NewScanner(f)
-	scanner.Buffer(make([]byte, 4096), int(RLM_LEDGER_MAX_BYTES))
-	data := make([]byte, 0, stat.Size())
-	count := 0
-	for scanner.Scan() {
-		line := scanner.Bytes()
-		if strings.TrimSpace(string(line)) != "" {
-			count++
-			if count > RLM_LEDGER_MAX_RECORDS {
-				return nil, nil, fmt.Errorf("RLM ledger exceeds record limit")
-			}
-		}
-		data = append(data, line...)
-		data = append(data, '\n')
-	}
-	if err := scanner.Err(); err != nil {
-		return nil, nil, err
-	}
-	edges, errs := ReplayLedger(data)
-	l.cacheMu.Lock()
-	l.cacheInfo = stat
-	l.cacheEdges = cloneReplayEdges(edges)
-	l.cacheErrors = append([]error(nil), errs...)
-	l.cacheMu.Unlock()
-	return edges, errs, nil
+	return readLedgerRows(d.DB, l.path)
 }
 
 // EdgesWithDeletedChildren returns replayed topology and the deleted usage facts grouped by parent.
@@ -719,11 +501,11 @@ func mergeDeletedModels(left, right []ModelUsageSummary) []ModelUsageSummary {
 
 func (l *RLMChildLedger) foldDeletedChildren(edges []ReplayLedgerEdge) (map[string][]DeletedChildUsage, error) {
 	var key strings.Builder
-	ledgerInfo, ledgerErr := os.Stat(l.path)
-	if ledgerErr != nil && !os.IsNotExist(ledgerErr) {
-		return nil, ledgerErr
+	ledgerJSON, err := json.Marshal(edges)
+	if err != nil {
+		return nil, err
 	}
-	fmt.Fprintf(&key, "ledger|%v\n", ledgerInfo)
+	fmt.Fprintf(&key, "ledger|%s\n", ledgerJSON)
 	for _, edge := range edges {
 		if !edge.Deleted {
 			continue

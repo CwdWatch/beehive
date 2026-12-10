@@ -538,12 +538,12 @@ func (s *SupervisorChildSessions) completeChildDisplay(r *ChildRecord) {
 	if !ok || v.Kind != "done" {
 		return
 	}
-	entry := ReadRLMSubagentDisplay(r.SessionDir)
+	entry := ReadRLMSubagentDisplay(s.agentDir, r.SessionDir)
 	if entry == nil || entry.ChildID != r.ChildID || entry.Status != "running" {
 		return
 	}
 	entry.Status = "completed"
-	if _, err := WriteRLMSubagentDisplay(*entry); err != nil {
+	if _, err := WriteRLMSubagentDisplay(s.agentDir, *entry); err != nil {
 		fmt.Fprintf(os.Stderr, "bh-daemon: RLM child display completion failed: %v\n", err)
 	}
 }

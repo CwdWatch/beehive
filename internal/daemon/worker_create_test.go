@@ -293,7 +293,7 @@ func TestReseedCreateRLMChildrenFromLiveLedger(t *testing.T) {
 	if err := ledger.Append(map[string]any{"op": "spawn", "childId": "sub-b", "parent": parentFile, "child": filepath.Join(sessionsDir, "child-b.jsonl"), "depth": 1, "name": "finished", "at": "now"}); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := WriteRLMSubagentDisplay(RLMSubagentDisplayEntry{Type: "rlm_subagent", ChildID: "sub-a", SessionName: "worker", SessionDir: sessionsDir, SessionFile: childFile, Status: "running"}); err != nil {
+	if _, err := WriteRLMSubagentDisplay(agentDir, RLMSubagentDisplayEntry{Type: "rlm_subagent", ChildID: "sub-a", SessionName: "worker", SessionDir: sessionsDir, SessionFile: childFile, Status: "running"}); err != nil {
 		t.Fatal(err)
 	}
 	engine := &AgentSessionEngine{config: AgentEngineConfig{AgentDir: agentDir, SupervisorLink: &SupervisorLinkConfig{SocketPath: socket}}, children: NewSupervisorChildSessions(nil, "", "", "")}

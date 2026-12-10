@@ -35,14 +35,14 @@ func InactiveLifecycle(state *string, messageCount int) string {
 }
 
 // RLMChildMetadataForEdge hydrates display-only metadata without changing ledger topology.
-func RLMChildMetadataForEdge(edge RLMChildLedgerEdge, registryCache map[string][]LegacyRLMSubagentEntry) RLMChildMetadata {
-	if display := ReadRLMSubagentDisplay(filepath.Dir(edge.Child)); display != nil && display.ChildID == edge.ChildID {
+func RLMChildMetadataForEdge(agentDir string, edge RLMChildLedgerEdge, registryCache map[string][]LegacyRLMSubagentEntry) RLMChildMetadata {
+	if display := ReadRLMSubagentDisplay(agentDir, filepath.Dir(edge.Child)); display != nil && display.ChildID == edge.ChildID {
 		return RLMChildMetadata{SpawnCode: display.SpawnCode, RLMParentNodeID: display.RLMParentNodeID}
 	}
 	parent := edge.Parent
 	registry, ok := registryCache[parent]
 	if !ok {
-		registry = ReadLegacyRLMSubagentRegistry(parent)
+		registry = readImportedLegacyRegistry(agentDir, parent)
 		registryCache[parent] = registry
 	}
 	for _, entry := range registry {
@@ -100,7 +100,7 @@ func WalkPassiveRLMChildren(ledger *RLMChildLedger, roots []RosterWalkRoot) ([]P
 				continue
 			}
 			edgeView := RLMChildLedgerEdge{ChildID: edge.ChildID, Parent: edge.Parent, Child: edge.Child, Depth: edge.Depth, Name: edge.Name}
-			metadata := RLMChildMetadataForEdge(edgeView, cache)
+			metadata := RLMChildMetadataForEdge(ledger.agentDir, edgeView, cache)
 			var parentActive *string
 			if id, ok := residents[CanonicalSessionPath(edge.Parent)]; ok {
 				value := id

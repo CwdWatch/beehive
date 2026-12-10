@@ -467,7 +467,7 @@ func (s *Supervisor) HandleList(ctx context.Context, commandID, typeName string,
 						activeID = &parentID
 					}
 					edgeView := RLMChildLedgerEdge{ChildID: edge.ChildID, Parent: edge.Parent, Child: edge.Child, Depth: edge.Depth, Name: edge.Name}
-					row := PassiveChildSummary(PassiveRLMChild{Edge: edgeView, Info: sessionInfoMap(info), Metadata: RLMChildMetadataForEdge(edgeView, metadataCache), ParentActiveSessionID: activeID})
+					row := PassiveChildSummary(PassiveRLMChild{Edge: edgeView, Info: sessionInfoMap(info), Metadata: RLMChildMetadataForEdge(s.options.AgentDir, edgeView, metadataCache), ParentActiveSessionID: activeID})
 					summaries = append(summaries, row)
 					emitted[child] = struct{}{}
 				}
@@ -657,7 +657,7 @@ func (s *Supervisor) recordRlmChildAdmission(ctx context.Context, command Daemon
 	_ = json.Unmarshal(payload.RuntimeMetadata["prompt"], &display.Prompt)
 	_ = json.Unmarshal(payload.RuntimeMetadata["spawnCode"], &display.SpawnCode)
 	_ = json.Unmarshal(payload.RuntimeMetadata["model"], &display.Model)
-	if written, err := WriteRLMSubagentDisplay(display); err != nil {
+	if written, err := WriteRLMSubagentDisplay(s.options.AgentDir, display); err != nil {
 		return fmt.Errorf("persist RLM subagent display: %w", err)
 	} else if !written {
 		s.logLine("skipped RLM subagent display: deleted tombstone exists")

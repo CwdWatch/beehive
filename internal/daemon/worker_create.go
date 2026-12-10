@@ -756,7 +756,7 @@ func reseedCreateRLMChildren(engine *AgentSessionEngine, parentFile string) {
 		if sessionID == "" {
 			continue
 		}
-		display := ReadRLMSubagentDisplay(filepath.Dir(childFile))
+		display := ReadRLMSubagentDisplay(engine.config.AgentDir, filepath.Dir(childFile))
 		if display != nil && display.ChildID != edge.ChildID {
 			display = nil
 		}

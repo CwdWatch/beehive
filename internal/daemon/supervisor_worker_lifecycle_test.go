@@ -497,14 +497,14 @@ func TestTombstoneRLMChildWritesLedgerBeforeDisplayTombstone(t *testing.T) {
 	parent := "parent"
 	prompt := "spawn"
 	display := RLMSubagentDisplayEntry{Type: "rlm_subagent", ChildID: "child", SessionName: "worker", SessionDir: dir, SessionFile: sessionFile, RLMParentNodeID: &parent, Prompt: &prompt, Status: "running", CreatedAt: 7}
-	if _, err := WriteRLMSubagentDisplay(display); err != nil {
+	if _, err := WriteRLMSubagentDisplay(dir, display); err != nil {
 		t.Fatal(err)
 	}
 	ops := &childTombstoneOpsFake{sessionFile: sessionFile, sessionDir: dir, descriptorID: "child"}
-	if err := TombstoneRLMChild(context.Background(), ops, &ResidentWorker{}, "", "deleted"); err != nil {
+	if err := TombstoneRLMChild(context.Background(), ops, &ResidentWorker{}, dir, "", "deleted"); err != nil {
 		t.Fatal(err)
 	}
-	got := ReadRLMSubagentDisplay(dir)
+	got := ReadRLMSubagentDisplay(dir, dir)
 	if got == nil || got.Status != "deleted" || got.ChildID != "child" || got.SessionName != "worker" || got.RLMParentNodeID == nil || *got.RLMParentNodeID != "parent" || got.CreatedAt != 7 {
 		t.Fatalf("tombstone %+v", got)
 	}
