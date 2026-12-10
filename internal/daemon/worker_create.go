@@ -461,7 +461,7 @@ func (w *Worker) HandleCreate(ctx context.Context, payload json.RawMessage) Daem
 			return responseFailure(nil, command, err.Error(), nil)
 		}
 	}
-	mailbox, steering, followUp, err := openInputMailbox(store, loadLegacy)
+	mailbox, steering, followUp, err := openInputMailbox(store, loadLegacy, w.Config.AgentDir)
 	if err != nil {
 		return responseFailure(nil, command, "Could not open input mailbox: "+err.Error(), nil)
 	}

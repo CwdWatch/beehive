@@ -162,7 +162,7 @@ func TestParkedRowRecoveryRecognizesPersistedTranscript(t *testing.T) {
 	if err := store.Rewrite(); err != nil {
 		t.Fatal(err)
 	}
-	mailbox, err := core.OpenMailbox(store.Path + ".mailbox")
+	mailbox, err := openTestMailbox(store.Path + ".mailbox")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -177,7 +177,7 @@ func TestParkedRowRecoveryRecognizesPersistedTranscript(t *testing.T) {
 	if err := mailbox.Close(); err != nil {
 		t.Fatal(err)
 	}
-	reopened, _, _, err := openInputMailbox(store, nil)
+	reopened, _, _, err := openTestInputMailbox(store, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -195,7 +195,7 @@ func TestRestoredActionsSurviveMailboxReopen(t *testing.T) {
 	}
 	worker := NewWorker(WorkerConfig{ActiveSessionID: "s1"}, nil)
 	setCreatedForTest(worker)
-	mailbox, err := core.OpenMailbox(store.Path + ".mailbox")
+	mailbox, err := openTestMailbox(store.Path + ".mailbox")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -219,7 +219,7 @@ func TestRestoredActionsSurviveMailboxReopen(t *testing.T) {
 	if err := mailbox.Close(); err != nil {
 		t.Fatal(err)
 	}
-	reopened, steering, follow, err := openInputMailbox(store, nil)
+	reopened, steering, follow, err := openTestInputMailbox(store, nil)
 	if err != nil {
 		t.Fatal(err)
 	}

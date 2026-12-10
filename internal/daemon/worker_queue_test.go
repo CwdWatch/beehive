@@ -15,7 +15,7 @@ import (
 
 func TestConsumedDirectKernelNoticeWithdrawsMailboxInput(t *testing.T) {
 	worker := NewWorker(WorkerConfig{}, nil)
-	mailbox, err := core.OpenMailbox(filepath.Join(t.TempDir(), "mailbox"))
+	mailbox, err := openTestMailbox(filepath.Join(t.TempDir(), "mailbox"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -35,7 +35,7 @@ func TestConsumedDirectKernelNoticeWithdrawsMailboxInput(t *testing.T) {
 
 func TestAutonomousAdmissionRejectedWhilePurgeInProgress(t *testing.T) {
 	worker := NewWorker(WorkerConfig{}, nil)
-	mailbox, err := core.OpenMailbox(filepath.Join(t.TempDir(), "mailbox"))
+	mailbox, err := openTestMailbox(filepath.Join(t.TempDir(), "mailbox"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -60,7 +60,7 @@ func TestAutonomousAdmissionRejectedWhilePurgeInProgress(t *testing.T) {
 
 func TestAutonomousPurgeRejectsPreviouslyTakenAdmission(t *testing.T) {
 	worker := NewWorker(WorkerConfig{}, nil)
-	mailbox, err := core.OpenMailbox(filepath.Join(t.TempDir(), "mailbox"))
+	mailbox, err := openTestMailbox(filepath.Join(t.TempDir(), "mailbox"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -86,7 +86,7 @@ func TestAutonomousPurgeRejectsPreviouslyTakenAdmission(t *testing.T) {
 
 func TestKernelNoticeRechecksClosedStateOnSessionLoop(t *testing.T) {
 	worker := NewWorker(WorkerConfig{ActiveSessionID: "session"}, nil)
-	mailbox, err := core.OpenMailbox(filepath.Join(t.TempDir(), "mailbox"))
+	mailbox, err := openTestMailbox(filepath.Join(t.TempDir(), "mailbox"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -117,7 +117,7 @@ func TestKernelNoticeRechecksClosedStateOnSessionLoop(t *testing.T) {
 func TestGoalAdmissionEventCannotFollowReplacement(t *testing.T) {
 	worker := NewWorker(WorkerConfig{ActiveSessionID: "session"}, nil)
 	worker.Core.Generation = "old"
-	mailbox, err := core.OpenMailbox(filepath.Join(t.TempDir(), "mailbox"))
+	mailbox, err := openTestMailbox(filepath.Join(t.TempDir(), "mailbox"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -188,7 +188,7 @@ func TestKernelAndGoalAdmissionWaitForSessionLoop(t *testing.T) {
 	for _, kind := range []string{"kernel", "goal", "budget"} {
 		t.Run(kind, func(t *testing.T) {
 			worker := NewWorker(WorkerConfig{ActiveSessionID: "session"}, nil)
-			mailbox, err := core.OpenMailbox(filepath.Join(t.TempDir(), "mailbox"))
+			mailbox, err := openTestMailbox(filepath.Join(t.TempDir(), "mailbox"))
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -287,7 +287,7 @@ func TestDrainedInboxNoticeWaitsForSessionLoop(t *testing.T) {
 
 func TestAutonomousFollowUpWaitsForSessionLoop(t *testing.T) {
 	worker := NewWorker(WorkerConfig{ActiveSessionID: "session"}, nil)
-	mailbox, err := core.OpenMailbox(filepath.Join(t.TempDir(), "mailbox"))
+	mailbox, err := openTestMailbox(filepath.Join(t.TempDir(), "mailbox"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -326,7 +326,7 @@ func TestAutonomousFollowUpWaitsForSessionLoop(t *testing.T) {
 
 func TestAutonomousFollowUpRefusesFailedMailbox(t *testing.T) {
 	worker := NewWorker(WorkerConfig{}, nil)
-	mailbox, err := core.OpenMailbox(filepath.Join(t.TempDir(), "mailbox"))
+	mailbox, err := openTestMailbox(filepath.Join(t.TempDir(), "mailbox"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -344,7 +344,7 @@ func TestAutonomousFollowUpRefusesFailedMailbox(t *testing.T) {
 
 func TestKernelNoticeRefusesFailedMailbox(t *testing.T) {
 	worker := NewWorker(WorkerConfig{}, nil)
-	mailbox, err := core.OpenMailbox(filepath.Join(t.TempDir(), "mailbox"))
+	mailbox, err := openTestMailbox(filepath.Join(t.TempDir(), "mailbox"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -446,7 +446,7 @@ func TestRecoveryCheckpointsWaitForSessionLoop(t *testing.T) {
 
 func TestQueueMutationWaitsForSessionLoop(t *testing.T) {
 	worker := NewWorker(WorkerConfig{ActiveSessionID: "session"}, nil)
-	mailbox, err := core.OpenMailbox(filepath.Join(t.TempDir(), "mailbox"))
+	mailbox, err := openTestMailbox(filepath.Join(t.TempDir(), "mailbox"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -573,7 +573,7 @@ func TestParsePromptImagesKeepsPresentEmptyPayloadFields(t *testing.T) {
 
 func TestGoalFollowUpRefusesFailedMailbox(t *testing.T) {
 	worker := NewWorker(WorkerConfig{ActiveSessionID: "session"}, nil)
-	mailbox, err := core.OpenMailbox(filepath.Join(t.TempDir(), "mailbox"))
+	mailbox, err := openTestMailbox(filepath.Join(t.TempDir(), "mailbox"))
 	if err != nil {
 		t.Fatal(err)
 	}

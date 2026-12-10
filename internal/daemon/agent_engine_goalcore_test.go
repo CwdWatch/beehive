@@ -59,7 +59,7 @@ func TestGoalAdmissionFailureRollsBackMint(t *testing.T) {
 	engine := &AgentSessionEngine{goalContinuation: &GoalContinuationGate{}}
 	engine.AdoptHandles(session)
 	worker := NewWorker(WorkerConfig{ActiveSessionID: "active"}, engine)
-	mailbox, err := core.OpenMailbox(filepath.Join(dir, "mailbox"))
+	mailbox, err := openTestMailbox(filepath.Join(dir, "mailbox"))
 	if err != nil {
 		t.Fatal(err)
 	}

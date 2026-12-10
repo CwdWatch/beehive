@@ -94,7 +94,7 @@ func (w *Worker) runSessionReplacement(ctx context.Context, command string, targ
 		}
 	}
 	file := target.File
-	mailbox, steering, followUp, err := openInputMailbox(file, nil)
+	mailbox, steering, followUp, err := openInputMailbox(file, nil, w.Config.AgentDir)
 	if err != nil {
 		return fail(fmt.Errorf("Could not open input mailbox: %w", err))
 	}

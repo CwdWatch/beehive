@@ -1,17 +1,18 @@
 package core
 
 import (
-	"bufio"
+	"context"
 	"crypto/rand"
-	"crypto/sha256"
+	"database/sql"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
-	"os"
-	"path/filepath"
+	"maps"
+	"slices"
 	"time"
+
+	"github.com/csmoke66/beehive/internal/db"
 )
 
 // Input is one durable input to a session. Message contains custom message JSON.
@@ -35,96 +36,44 @@ type mailboxRecord struct {
 	State  string   `json:"state,omitempty"`
 	IDs    []string `json:"ids,omitempty"`
 }
-type mailboxLine struct {
-	Record   json.RawMessage `json:"record"`
-	Checksum string          `json:"checksum"`
-}
 
-// Mailbox is a durable single-writer input log. It is not goroutine-safe.
+// Mailbox is a durable single-owner input queue. It is not goroutine-safe.
 type Mailbox struct {
-	path     string
-	file     *os.File
-	order    []string
-	pending  map[string]Input
-	seen     map[string]string
-	imports  map[string]bool
-	notified map[string]bool
-	failed   error
-	write    func(*os.File, []byte) (int, error)
-	syncFile func(*os.File) error
-	rename   func(string, string) error
-	syncDir  func(string) error
+	db        *db.DB
+	sessionID string
+	order     []string
+	pending   map[string]Input
+	seen      map[string]string
+	imports   map[string]bool
+	notified  map[string]bool
+	closed    bool
 }
 
-func syncMailboxDir(path string) error {
-	d, err := os.Open(path)
-	if err != nil {
-		return err
+// OpenMailboxDB opens a mailbox and recovers its pending inputs from the database.
+func OpenMailboxDB(d *db.DB, sessionID string) (*Mailbox, error) {
+	if d == nil || sessionID == "" {
+		return nil, errors.New("mailbox requires database and session ID")
 	}
-	defer d.Close()
-	return d.Sync()
-}
-
-// OpenMailbox opens or creates a mailbox, recovering its pending inputs.
-func OpenMailbox(path string) (*Mailbox, error) {
-	f, err := os.OpenFile(path, os.O_RDWR|os.O_CREATE|os.O_EXCL, 0600)
-	if errors.Is(err, os.ErrExist) {
-		f, err = os.OpenFile(path, os.O_RDWR, 0600)
-	}
+	m := &Mailbox{db: d, sessionID: sessionID, pending: map[string]Input{}, seen: map[string]string{}, imports: map[string]bool{}, notified: map[string]bool{}}
+	rows, err := d.Query(`SELECT payload FROM mailbox_events WHERE session_id = ? ORDER BY seq`, sessionID)
 	if err != nil {
 		return nil, err
 	}
-	m := &Mailbox{path: path, file: f, pending: map[string]Input{}, seen: map[string]string{}, imports: map[string]bool{}, notified: map[string]bool{}, write: (*os.File).Write, syncFile: (*os.File).Sync, rename: os.Rename, syncDir: syncMailboxDir}
-	// Sync even for an existing file: a previous create may have failed its directory sync.
-	if err = m.syncDir(filepath.Dir(path)); err != nil {
-		f.Close()
-		return nil, err
-	}
-	if err = m.load(); err != nil {
-		f.Close()
-		return nil, err
-	}
-	return m, nil
-}
-
-func (m *Mailbox) load() error {
-	r := bufio.NewReader(m.file)
-	var offset int64
-	for {
-		line, err := r.ReadBytes('\n')
-		if err != nil && err != io.EOF {
-			return err
-		}
-		if err == io.EOF {
-			if len(line) > 0 {
-				if e := m.file.Truncate(offset); e != nil {
-					return e
-				}
-				if e := m.file.Sync(); e != nil {
-					return e
-				}
-			}
-			break
-		}
-		var envelope mailboxLine
-		if e := json.Unmarshal(line, &envelope); e != nil {
-			return fmt.Errorf("mailbox at %d: %w", offset, e)
-		}
-		sum := sha256.Sum256(envelope.Record)
-		if hex.EncodeToString(sum[:]) != envelope.Checksum {
-			return fmt.Errorf("mailbox at %d: checksum mismatch", offset)
+	defer rows.Close()
+	for rows.Next() {
+		var payload string
+		if err := rows.Scan(&payload); err != nil {
+			return nil, err
 		}
 		var record mailboxRecord
-		if e := json.Unmarshal(envelope.Record, &record); e != nil {
-			return fmt.Errorf("mailbox at %d: %w", offset, e)
+		if err := json.Unmarshal([]byte(payload), &record); err != nil {
+			return nil, err
 		}
-		if e := m.apply(record); e != nil {
-			return fmt.Errorf("mailbox at %d: %w", offset, e)
+		if err := m.apply(record); err != nil {
+			return nil, err
 		}
-		offset += int64(len(line))
 	}
-	_, err := m.file.Seek(0, io.SeekEnd)
-	return err
+	return m, rows.Err()
 }
 
 func (m *Mailbox) apply(r mailboxRecord) error {
@@ -269,35 +218,11 @@ func (m *Mailbox) apply(r mailboxRecord) error {
 	return nil
 }
 
-func encodeMailboxRecord(r mailboxRecord) ([]byte, error) {
-	b, err := json.Marshal(r)
-	if err != nil {
-		return nil, err
-	}
-	sum := sha256.Sum256(b)
-	line, err := json.Marshal(mailboxLine{Record: b, Checksum: hex.EncodeToString(sum[:])})
-	if err != nil {
-		return nil, err
-	}
-	return append(line, '\n'), nil
-}
 func (m *Mailbox) append(r mailboxRecord) error {
-	if m.failed != nil {
-		return fmt.Errorf("mailbox requires reopening: %w", m.failed)
+	if m.closed {
+		return errors.New("mailbox is closed")
 	}
-	b, err := encodeMailboxRecord(r)
-	if err != nil {
-		return err
-	}
-	n, err := m.write(m.file, b)
-	if err == nil && n != len(b) {
-		err = io.ErrShortWrite
-	}
-	if err == nil {
-		err = m.syncFile(m.file)
-	}
-	if err != nil {
-		m.failed = err
+	if err := appendMailboxRecord(m.db, m.sessionID, r); err != nil {
 		return err
 	}
 	return m.apply(r)
@@ -315,9 +240,6 @@ func (m *Mailbox) Accept(item *Input) error {
 		}
 		item.ID = hex.EncodeToString(b[:])
 	}
-	if m.failed != nil {
-		return fmt.Errorf("mailbox requires reopening: %w", m.failed)
-	}
 	if m.seen[item.ID] != "" {
 		return nil
 	}
@@ -331,9 +253,6 @@ func (m *Mailbox) Accept(item *Input) error {
 // AcceptBatch assigns missing IDs and durably accepts all new inputs in one record.
 // Retrying previously accepted IDs is a no-op.
 func (m *Mailbox) AcceptBatch(items []*Input) error {
-	if m.failed != nil {
-		return fmt.Errorf("mailbox requires reopening: %w", m.failed)
-	}
 	inputs := make([]Input, 0, len(items))
 	ids := make(map[string]bool, len(items))
 	for _, item := range items {
@@ -377,6 +296,63 @@ func (m *Mailbox) RestoreLegacyUnread(input Input) error {
 	return m.append(mailboxRecord{Action: "restored_unread", Input: &input})
 }
 
+// RestoreLegacyUnreadMany restores unread inputs and records their import marker atomically.
+func (m *Mailbox) RestoreLegacyUnreadMany(inputs []Input, marker string) error {
+	if m.closed {
+		return errors.New("mailbox is closed")
+	}
+	if marker == "" {
+		return errors.New("empty legacy source")
+	}
+	if m.imports[marker] {
+		return nil
+	}
+	staged := *m
+	staged.order = slices.Clone(m.order)
+	staged.pending = maps.Clone(m.pending)
+	staged.seen = maps.Clone(m.seen)
+	staged.imports = maps.Clone(m.imports)
+	staged.notified = maps.Clone(m.notified)
+	var records []mailboxRecord
+	for _, input := range inputs {
+		if input.ID == "" || input.Kind != "inbox" {
+			return errors.New("invalid legacy inbox input")
+		}
+		var r mailboxRecord
+		switch staged.seen[input.ID] {
+		case "":
+			r = mailboxRecord{Action: "accepted", Input: &input}
+		case "delivered":
+			r = mailboxRecord{Action: "restored_unread", Input: &input}
+		default:
+			continue
+		}
+		input.Message = append(json.RawMessage(nil), input.Message...)
+		input.Images = append(json.RawMessage(nil), input.Images...)
+		r.Input = &input
+		if err := staged.apply(r); err != nil {
+			return err
+		}
+		records = append(records, r)
+	}
+	records = append(records, mailboxRecord{Action: "imported", ID: marker})
+	if err := staged.apply(records[len(records)-1]); err != nil {
+		return err
+	}
+	if err := m.db.Tx(context.Background(), func(tx *sql.Tx) error {
+		for _, r := range records {
+			if err := insertMailboxRecord(tx, m.sessionID, r); err != nil {
+				return err
+			}
+		}
+		return nil
+	}); err != nil {
+		return err
+	}
+	*m = staged
+	return nil
+}
+
 // AcceptReplacing admits an input and withdraws the given pending IDs in one durable record.
 func (m *Mailbox) AcceptReplacing(item *Input, ids []string) error {
 	if len(ids) == 0 {
@@ -384,9 +360,6 @@ func (m *Mailbox) AcceptReplacing(item *Input, ids []string) error {
 	}
 	if item == nil || item.ID == "" {
 		return errors.New("replacement input requires an id")
-	}
-	if m.failed != nil {
-		return fmt.Errorf("mailbox requires reopening: %w", m.failed)
 	}
 	if m.seen[item.ID] != "" {
 		return nil
@@ -551,112 +524,8 @@ func (m *Mailbox) Recover(transcriptHasID func(string) bool) error {
 	return nil
 }
 
-// Compact atomically replaces the log with pending inputs and settled ID markers.
-func (m *Mailbox) Compact() error {
-	if m.failed != nil {
-		return fmt.Errorf("mailbox requires reopening: %w", m.failed)
-	}
-	dir := filepath.Dir(m.path)
-	f, err := os.CreateTemp(dir, ".mailbox-*")
-	if err != nil {
-		return err
-	}
-	name := f.Name()
-	defer os.Remove(name)
-	for _, item := range m.Pending() {
-		b, e := encodeMailboxRecord(mailboxRecord{Action: "accepted", Input: &item})
-		if e != nil {
-			f.Close()
-			return e
-		}
-		n, e := m.write(f, b)
-		if e == nil && n != len(b) {
-			e = io.ErrShortWrite
-		}
-		if e != nil {
-			f.Close()
-			return e
-		}
-	}
-	if len(m.notified) > 0 {
-		ids := make([]string, 0, len(m.notified))
-		for id := range m.notified {
-			ids = append(ids, id)
-		}
-		b, e := encodeMailboxRecord(mailboxRecord{Action: "consumed", IDs: ids})
-		if e != nil {
-			f.Close()
-			return e
-		}
-		n, e := m.write(f, b)
-		if e == nil && n != len(b) {
-			e = io.ErrShortWrite
-		}
-		if e != nil {
-			f.Close()
-			return e
-		}
-	}
-	for source := range m.imports {
-		b, e := encodeMailboxRecord(mailboxRecord{Action: "imported", ID: source})
-		if e != nil {
-			f.Close()
-			return e
-		}
-		n, e := m.write(f, b)
-		if e == nil && n != len(b) {
-			e = io.ErrShortWrite
-		}
-		if e != nil {
-			f.Close()
-			return e
-		}
-	}
-	for id, state := range m.seen {
-		if state == "accepted" {
-			continue
-		}
-		b, e := encodeMailboxRecord(mailboxRecord{Action: "settled", ID: id, State: state})
-		if e != nil {
-			f.Close()
-			return e
-		}
-		n, e := m.write(f, b)
-		if e == nil && n != len(b) {
-			e = io.ErrShortWrite
-		}
-		if e != nil {
-			f.Close()
-			return e
-		}
-	}
-	if err = m.syncFile(f); err != nil {
-		f.Close()
-		return err
-	}
-	if err = f.Close(); err != nil {
-		return err
-	}
-	if err = m.rename(name, m.path); err != nil {
-		return err
-	}
-	// After rename any failure requires reopening, never append to the old inode.
-	m.failed = errors.New("compaction interrupted after rename")
-	if err = m.syncDir(dir); err != nil {
-		return err
-	}
-	newFile, err := os.OpenFile(m.path, os.O_RDWR|os.O_APPEND, 0600)
-	if err != nil {
-		return err
-	}
-	if err = m.file.Close(); err != nil {
-		newFile.Close()
-		return err
-	}
-	m.file = newFile
-	m.failed = nil
-	return nil
-}
+// Compact is unnecessary because SQLite owns storage compaction.
+func (m *Mailbox) Compact() error { return nil }
 
-// Close closes the mailbox file.
-func (m *Mailbox) Close() error { return m.file.Close() }
+// Close releases the mailbox. The database handle is shared by the process.
+func (m *Mailbox) Close() error { m.closed = true; return nil }

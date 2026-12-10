@@ -67,7 +67,7 @@ func TestHeartbeatInboxRefusesFailedMailboxAppend(t *testing.T) {
 	inbox := core.NewMemorySessionInbox()
 	engine.SetInbox(inbox)
 	worker := NewWorker(WorkerConfig{}, engine)
-	mailbox, err := core.OpenMailbox(filepath.Join(t.TempDir(), "mailbox"))
+	mailbox, err := openTestMailbox(filepath.Join(t.TempDir(), "mailbox"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -90,7 +90,7 @@ func TestAgentInboxRefusesFailedMailboxAppend(t *testing.T) {
 	inbox := core.NewMemorySessionInbox()
 	engine.SetInbox(inbox)
 	worker := NewWorker(WorkerConfig{}, engine)
-	mailbox, err := core.OpenMailbox(filepath.Join(t.TempDir(), "mailbox"))
+	mailbox, err := openTestMailbox(filepath.Join(t.TempDir(), "mailbox"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -219,7 +219,7 @@ func TestConsumedBashCompletionRefusesFailedMailbox(t *testing.T) {
 	inbox := core.NewMemorySessionInbox()
 	engine.SetInbox(inbox)
 	worker := NewWorker(WorkerConfig{}, engine)
-	mailbox, err := core.OpenMailbox(filepath.Join(t.TempDir(), "mailbox"))
+	mailbox, err := openTestMailbox(filepath.Join(t.TempDir(), "mailbox"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -243,7 +243,7 @@ func TestConsumedBashCompletionWithdrawsMailboxInput(t *testing.T) {
 	inbox := core.NewMemorySessionInbox()
 	engine.SetInbox(inbox)
 	worker := NewWorker(WorkerConfig{}, engine)
-	mailbox, err := core.OpenMailbox(filepath.Join(t.TempDir(), "mailbox"))
+	mailbox, err := openTestMailbox(filepath.Join(t.TempDir(), "mailbox"))
 	if err != nil {
 		t.Fatal(err)
 	}
