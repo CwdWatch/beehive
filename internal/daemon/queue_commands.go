@@ -50,12 +50,14 @@ func (w *Worker) HandleMutateQueuedMessage(payload map[string]any) map[string]an
 	if indexValue <= uint64(^uint(0)>>1) {
 		index = int(indexValue)
 	}
-	status, changed := w.mutateQueueLane(lane, index, expected, mutation, kind)
+	status, changed, err := w.mutateQueueLane(lane, index, expected, mutation, kind)
+	if err != nil {
+		return map[string]any{"success": false, "error": "Could not persist queue mutation: " + err.Error()}
+	}
 	if !changed {
 		return map[string]any{"success": true, "data": map[string]any{"status": status}}
 	}
-	w.resumeQueuedInput()
-	w.checkpointQueueRecovery(QueueCheckpoint{Operation: "queue_mutated"})
+	w.wakeQueuedInput()
 	w.emitActionUpdateFresh()
 	if kind != "move" {
 		w.notifyInboxWork()
@@ -63,30 +65,55 @@ func (w *Worker) HandleMutateQueuedMessage(payload map[string]any) map[string]an
 	return map[string]any{"success": true, "data": map[string]any{"status": status}}
 }
 
-func (w *Worker) mutateQueueLane(lane Lane, index int, expected string, mutation map[string]any, kind string) (string, bool) {
+func (w *Worker) mutateQueueLane(lane Lane, index int, expected string, mutation map[string]any, kind string) (string, bool, error) {
+	w.recoveryMu.Lock()
+	defer w.recoveryMu.Unlock()
 	w.lockCore()
 	defer w.unlockCore()
-	queue := &w.Core.Steering
+	steering := append([]QueuedItem(nil), w.Core.Steering...)
+	followUp := append([]QueuedItem(nil), w.Core.FollowUp...)
+	queue := &steering
 	if lane == LaneFollowUp {
-		queue = &w.Core.FollowUp
+		queue = &followUp
+	}
+	var done chan TurnSettle
+	if kind == "delete" && index >= 0 && index < len(*queue) {
+		done = (*queue)[index].Done
+		(*queue)[index].Done = nil
 	}
 	status := mutateQueuedLane(queue, index, expected, mutation, kind, QueuedPromptDeleted)
 	if status != "applied" {
-		return status, false
+		return status, false, nil
 	}
 	if kind == "replace" {
 		if target, ok := queueWireLane(mutation["lane"]); ok && target != lane {
 			item := (*queue)[index]
 			*queue = append((*queue)[:index], (*queue)[index+1:]...)
-			dest := &w.Core.Steering
+			dest := &steering
 			if target == LaneFollowUp {
-				dest = &w.Core.FollowUp
+				dest = &followUp
 			}
 			*dest = EnqueuePriority(*dest, item)
 		}
 	}
+	if journal := w.recoveryJournal; journal != nil {
+		var sessionID string
+		var sessionFile *string
+		if w.Core.Store != nil {
+			sessionID, sessionFile = w.Core.Store.Header.ID, &w.Core.Store.Path
+		}
+		busy := w.Core.Busy || len(steering) != 0 || len(followUp) != 0
+		if err := journal.RecordQueueCheckpoint(w.Core.ActiveSessionID, sessionID, sessionFile, busy, "queue_mutated", queueLaneRecords(steering), queueLaneRecords(followUp), false); err != nil {
+			return "", false, err
+		}
+	}
+	w.Core.Steering, w.Core.FollowUp = steering, followUp
+	w.Core.QueuedInputSuspended = false
 	w.clearWithdrawnProgressNoteLocked()
-	return status, true
+	if done != nil {
+		done <- TurnSettle{Kind: TurnWithdrawn, Text: QueuedPromptDeleted}
+	}
+	return status, true, nil
 }
 
 // mutateQueuedLane validates the exact preview observed by the client before applying a mutation.
