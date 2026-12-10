@@ -441,6 +441,12 @@ print("PYGOAL" + "SUCCESS")
 		config := map[string]any{"cwd": dir, "provider": "openai", "model": "text"}
 		command := map[string]any{"type": "create", "name": name, "config": config}
 		if parent != nil {
+			parentID := parent["sessionId"].(string)
+			childDir, err := core.RlmChildSessionDir(dir, &parentID, name)
+			if err != nil {
+				t.Fatal(err)
+			}
+			config["sessionDir"] = childDir
 			config["parentSessionPath"] = parent["sessionFile"]
 			config["rlmDepth"] = 1
 			command["runtimeMetadata"] = map[string]any{"kind": "subagent", "rlmChildId": name, "parentActiveSessionId": parent["activeSessionId"], "parentSessionId": parent["sessionId"], "parentSessionFile": parent["sessionFile"]}
