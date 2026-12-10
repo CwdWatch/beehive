@@ -148,7 +148,7 @@ func TestBranchSummaryDoesNotBlockSessionLoop(t *testing.T) {
 	}
 }
 
-func TestBranchSummaryCancellationDoesNotWaitForBusySessionLoop(t *testing.T) {
+func TestBranchSummaryCancellationWaitsForSessionLoop(t *testing.T) {
 	store := NewSessionFile(t.TempDir(), nil, 0)
 	target := store.AppendMessage(json.RawMessage(`{"role":"user","content":"first"}`), NowISO())
 	store.AppendMessage(json.RawMessage(`{"role":"user","content":"second"}`), NowISO())
@@ -171,18 +171,19 @@ func TestBranchSummaryCancellationDoesNotWaitForBusySessionLoop(t *testing.T) {
 	defer release()
 	aborted := make(chan struct{})
 	go func() { w.AbortBranchSummary(); close(aborted) }()
-	cancelled := false
 	select {
 	case <-aborted:
-		cancelled = true
-	case <-time.After(2 * time.Second):
+		t.Fatal("abort completed while session loop was held")
+	default:
 	}
 	release()
-	if !started || !cancelled {
-		cancel()
-		<-aborted
-		<-done
-		t.Fatalf("summary start=%v, abort=%v while lock held", started, cancelled)
+	select {
+	case <-aborted:
+	case <-time.After(2 * time.Second):
+		t.Fatal("abort did not finish after session loop was released")
+	}
+	if !started {
+		t.Fatal("summary did not start")
 	}
 	response := <-done
 	if !response.Success {
@@ -241,18 +242,16 @@ func TestOldBranchSummaryDoesNotClearReplacementCancellation(t *testing.T) {
 	release := w.holdSessionLoopForTest(t)
 	defer release()
 	go func() { w.AbortBranchSummary(); close(aborted) }()
-	var ready bool
 	select {
 	case <-aborted:
-		ready = true
-	case <-time.After(2 * time.Second):
+		t.Fatal("abort completed while session loop was held")
+	default:
 	}
 	release()
-	if !ready {
-		<-aborted
-		cancel()
-		<-newDone
-		t.Fatal("abort waited for busy session loop")
+	select {
+	case <-aborted:
+	case <-time.After(2 * time.Second):
+		t.Fatal("abort did not finish after session loop was released")
 	}
 	select {
 	case response := <-newDone:

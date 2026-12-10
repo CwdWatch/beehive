@@ -11,7 +11,7 @@ import (
 	"github.com/csmoke66/beehive/internal/core"
 )
 
-func TestAgentMessageWithdrawalDoesNotWaitForBusySessionLoop(t *testing.T) {
+func TestAgentMessageWithdrawalWaitsForSessionLoop(t *testing.T) {
 	for _, pause := range []bool{false, true} {
 		name := "clear"
 		if pause {
@@ -46,17 +46,22 @@ func TestAgentMessageWithdrawalDoesNotWaitForBusySessionLoop(t *testing.T) {
 				}
 			}()
 			select {
+			case <-done:
+				t.Fatal("command completed while session loop was held")
+			default:
+			}
+			release()
+			select {
 			case response := <-done:
 				if !response.Success {
 					t.Fatalf("response: %+v", response)
 				}
 			case <-ctx.Done():
-				t.Fatal("agent-message withdrawal waited for busy session loop")
+				t.Fatal("command did not finish after session loop was released")
 			}
 			if loop.Snapshot().SteeringCount != 0 || worker.agentMessages.Paused() != pause {
 				t.Fatal("agent messages were not withdrawn")
 			}
-			release()
 		})
 	}
 }

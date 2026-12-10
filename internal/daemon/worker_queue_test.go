@@ -184,7 +184,7 @@ func TestGoalAdmissionEventCannotFollowReplacement(t *testing.T) {
 	}
 }
 
-func TestKernelAndGoalAdmissionDoNotWaitForWorkerLock(t *testing.T) {
+func TestKernelAndGoalAdmissionWaitForSessionLoop(t *testing.T) {
 	for _, kind := range []string{"kernel", "goal", "budget"} {
 		t.Run(kind, func(t *testing.T) {
 			worker := NewWorker(WorkerConfig{ActiveSessionID: "session"}, nil)
@@ -214,18 +214,23 @@ func TestKernelAndGoalAdmissionDoNotWaitForWorkerLock(t *testing.T) {
 				result <- worker.AdmitGoalFollowUp(GoalTurnEndWork{Text: "continue", BudgetLimit: kind == "budget"})
 			}()
 			select {
+			case <-result:
+				t.Fatal("command completed while session loop was held")
+			default:
+			}
+			release()
+			select {
 			case err := <-result:
 				if err != nil {
 					t.Fatal(err)
 				}
 			case <-ctx.Done():
-				t.Fatal("admission waited for busy session loop")
+				t.Fatal("command did not finish after session loop was released")
 			}
 			snapshot := loop.Snapshot()
 			if len(mailbox.Pending()) != 1 || kind == "goal" && snapshot.FollowUpCount != 1 || kind != "goal" && snapshot.SteeringCount != 1 {
 				t.Fatal("input was not durably admitted to its lane")
 			}
-			release()
 		})
 	}
 }
@@ -244,7 +249,7 @@ func TestDrainedInboxNoticeRejectsReplacedEngine(t *testing.T) {
 	}
 }
 
-func TestDrainedInboxNoticeDoesNotWaitForBusySessionLoop(t *testing.T) {
+func TestDrainedInboxNoticeWaitsForSessionLoop(t *testing.T) {
 	inbox := core.NewMemorySessionInbox()
 	engine := &AgentSessionEngine{inbox: inbox}
 	worker := NewWorker(WorkerConfig{ActiveSessionID: "session"}, engine)
@@ -262,20 +267,25 @@ func TestDrainedInboxNoticeDoesNotWaitForBusySessionLoop(t *testing.T) {
 	result := make(chan bool, 1)
 	go func() { result <- worker.WithdrawDrainedInboxNotice(engine, inbox) }()
 	select {
+	case <-result:
+		t.Fatal("command completed while session loop was held")
+	default:
+	}
+	release()
+	select {
 	case changed := <-result:
 		if !changed {
 			t.Fatal("inbox row was not withdrawn")
 		}
 	case <-ctx.Done():
-		t.Fatal("inbox withdrawal waited for busy session loop")
+		t.Fatal("command did not finish after session loop was released")
 	}
 	if loop.Snapshot().SteeringCount != 0 {
 		t.Fatal("drained inbox row remains queued")
 	}
-	release()
 }
 
-func TestAutonomousFollowUpDoesNotWaitForBusySessionLoop(t *testing.T) {
+func TestAutonomousFollowUpWaitsForSessionLoop(t *testing.T) {
 	worker := NewWorker(WorkerConfig{ActiveSessionID: "session"}, nil)
 	mailbox, err := core.OpenMailbox(filepath.Join(t.TempDir(), "mailbox"))
 	if err != nil {
@@ -296,17 +306,22 @@ func TestAutonomousFollowUpDoesNotWaitForBusySessionLoop(t *testing.T) {
 	result := make(chan error, 1)
 	go func() { result <- worker.AdmitAutonomousFollowUp("continue") }()
 	select {
+	case <-result:
+		t.Fatal("command completed while session loop was held")
+	default:
+	}
+	release()
+	select {
 	case err := <-result:
 		if err != nil {
 			t.Fatal(err)
 		}
 	case <-ctx.Done():
-		t.Fatal("autonomous admission waited for busy session loop")
+		t.Fatal("command did not finish after session loop was released")
 	}
 	if loop.Snapshot().FollowUpCount != 1 || len(mailbox.Pending()) != 1 {
 		t.Fatal("autonomous input was not admitted")
 	}
-	release()
 }
 
 func TestAutonomousFollowUpRefusesFailedMailbox(t *testing.T) {
@@ -382,7 +397,7 @@ func TestWithdrawBashCompletionClearsNoteOnlyWhenIdleQueueEmpties(t *testing.T) 
 	}
 }
 
-func TestRecoveryCheckpointsDoNotWaitForWorkerLock(t *testing.T) {
+func TestRecoveryCheckpointsWaitForSessionLoop(t *testing.T) {
 	worker := NewWorker(WorkerConfig{ActiveSessionID: "session", RecoveryJournalPath: filepath.Join(t.TempDir(), "journal")}, nil)
 	worker.Core.QueuedInputSuspended = true
 	worker.recoveryJournalReady = true
@@ -410,21 +425,26 @@ func TestRecoveryCheckpointsDoNotWaitForWorkerLock(t *testing.T) {
 		result <- worker.checkpointQueueRecovery(QueueCheckpoint{Operation: "queue_suspended"})
 	}()
 	select {
+	case <-result:
+		t.Fatal("command completed while session loop was held")
+	default:
+	}
+	release()
+	select {
 	case err := <-result:
 		if err != nil {
 			t.Fatal(err)
 		}
 	case <-ctx.Done():
-		t.Fatal("recovery checkpoint waited for busy session loop")
+		t.Fatal("command did not finish after session loop was released")
 	}
 	record := journal.latest["session"]
 	if record.InFlight == nil || record.InFlight.ID != "turn" || record.QueueSuspended == nil || !*record.QueueSuspended {
 		t.Fatalf("checkpoint = %+v", record)
 	}
-	release()
 }
 
-func TestQueueMutationDoesNotWaitForBusySessionLoop(t *testing.T) {
+func TestQueueMutationWaitsForSessionLoop(t *testing.T) {
 	worker := NewWorker(WorkerConfig{ActiveSessionID: "session"}, nil)
 	mailbox, err := core.OpenMailbox(filepath.Join(t.TempDir(), "mailbox"))
 	if err != nil {
@@ -456,12 +476,18 @@ func TestQueueMutationDoesNotWaitForBusySessionLoop(t *testing.T) {
 		result <- err
 	}()
 	select {
+	case <-result:
+		t.Fatal("command completed while session loop was held")
+	default:
+	}
+	release()
+	select {
 	case err := <-result:
 		if err != nil {
 			t.Fatal(err)
 		}
 	case <-ctx.Done():
-		t.Fatal("queue mutation waited for busy session loop")
+		t.Fatal("command did not finish after session loop was released")
 	}
 	if got := loop.Snapshot().sessionActions().Steering; len(got) != 1 || got[0] != "updated" {
 		t.Fatalf("queue = %v", got)
@@ -470,7 +496,6 @@ func TestQueueMutationDoesNotWaitForBusySessionLoop(t *testing.T) {
 	if len(pending) != 1 || !strings.Contains(string(pending[0].Message), "updated") {
 		t.Fatalf("mailbox = %+v", pending)
 	}
-	release()
 }
 
 func TestQueueMoveRequiresAnIntegerDirection(t *testing.T) {
@@ -606,7 +631,7 @@ func TestInboxNoticeWithoutWakePersistsWithoutQueueRow(t *testing.T) {
 	}
 }
 
-func TestInboxReminderAdmissionDoesNotWaitForBusySessionLoop(t *testing.T) {
+func TestInboxReminderAdmissionWaitsForSessionLoop(t *testing.T) {
 	worker := NewWorker(WorkerConfig{ActiveSessionID: "session"}, nil)
 	inbox := core.NewMemorySessionInbox()
 	inbox.Push(core.InboxNotice{Class: core.InboxClassAgentMessage, Text: "urgent", Meta: map[string]any{"priority": "high"}}, 1)
@@ -625,13 +650,18 @@ func TestInboxReminderAdmissionDoesNotWaitForBusySessionLoop(t *testing.T) {
 	go func() { worker.AdmitInboxReminder(inbox, engine); close(done) }()
 	select {
 	case <-done:
+		t.Fatal("command completed while session loop was held")
+	default:
+	}
+	release()
+	select {
+	case <-done:
 	case <-ctx.Done():
-		t.Fatal("reminder admission waited for busy session loop")
+		t.Fatal("command did not finish after session loop was released")
 	}
 	if got := loop.Snapshot().SteeringCount; got != 1 {
 		t.Fatalf("reminder queue count = %d", got)
 	}
-	release()
 }
 
 func TestInboxReminderAdmissionCoalescesAndPreservesUnreadMail(t *testing.T) {
