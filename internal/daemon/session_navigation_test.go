@@ -278,11 +278,11 @@ func TestFailedWorkerReplacementReleasesTargetLease(t *testing.T) {
 	if response.Success {
 		t.Fatal("replacement succeeded without teardown support")
 	}
-	if _, err := os.Stat(lease.directory); !os.IsNotExist(err) {
-		t.Fatalf("target lease remained after failed replacement: %v", err)
+	if LiveLeaseOwnerFor(lease.home, lease.SessionPath) != nil {
+		t.Fatal("target lease remained after failed replacement")
 	}
-	if _, err := os.Stat(current.directory); err != nil {
-		t.Fatalf("current session lost its lease: %v", err)
+	if LiveLeaseOwnerFor(current.home, current.SessionPath) == nil {
+		t.Fatal("current session lost its lease")
 	}
 }
 
