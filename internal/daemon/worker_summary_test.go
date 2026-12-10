@@ -6,6 +6,7 @@ import (
 	"reflect"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/csmoke66/beehive/internal/types"
 )
@@ -229,5 +230,36 @@ func TestSummarySnapshotDoesNotAliasMutableCore(t *testing.T) {
 	}
 	if snapshot.Core.ParentSessionID == nil || *snapshot.Core.ParentSessionID != "parent" {
 		t.Fatalf("parent alias: %+v", snapshot.Core.ParentSessionID)
+	}
+}
+
+type blockedSummaryEngine struct {
+	*ScriptedEngine
+	started, release chan struct{}
+}
+
+func (e *blockedSummaryEngine) EffectiveThinkingLevel() string {
+	close(e.started)
+	<-e.release
+	return "default"
+}
+
+func TestSummaryEngineReadDoesNotHoldWorkerLock(t *testing.T) {
+	engine := &blockedSummaryEngine{ScriptedEngine: &ScriptedEngine{}, started: make(chan struct{}), release: make(chan struct{})}
+	w := NewWorker(WorkerConfig{ActiveSessionID: "session"}, engine)
+	done := make(chan struct{})
+	go func() { _ = w.summaryInputsAndSnapshot(); close(done) }()
+	<-engine.started
+	acquired := make(chan struct{})
+	go func() { w.lockCore(); close(acquired); w.unlockCore() }()
+	select {
+	case <-acquired:
+		close(engine.release)
+		<-done
+	case <-time.After(5 * time.Second):
+		close(engine.release)
+		<-done
+		<-acquired
+		t.Fatal("summary engine read held worker lock")
 	}
 }
