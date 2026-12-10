@@ -8,10 +8,6 @@ import (
 )
 
 type RLMChildMetadata struct{ SpawnCode, RLMParentNodeID, ParentSessionID *string }
-type RosterWalkRoot struct {
-	SessionFile     string
-	ActiveSessionID *string
-}
 type RLMChildLedgerEdge struct {
 	ChildID, Parent, Child string
 	Depth                  uint32
@@ -56,61 +52,6 @@ func RLMChildMetadataForEdge(agentDir string, edge RLMChildLedgerEdge, registryC
 		}
 	}
 	return RLMChildMetadata{}
-}
-
-// WalkPassiveRLMChildren follows live ledger edges from saved and resident roots.
-func WalkPassiveRLMChildren(ledger *RLMChildLedger, roots []RosterWalkRoot) ([]PassiveRLMChild, error) {
-	edges, err := ledger.LiveEdges()
-	if err != nil {
-		return nil, err
-	}
-	byParent := map[string][]RlmLedgerEdge{}
-	for _, edge := range edges {
-		key := CanonicalSessionPath(edge.Parent)
-		byParent[key] = append(byParent[key], edge)
-	}
-	residents := map[string]string{}
-	visited := map[string]bool{}
-	queue := make([]string, 0, len(roots))
-	for _, root := range roots {
-		key := CanonicalSessionPath(root.SessionFile)
-		queue = append(queue, key)
-		visited[key] = true
-		if root.ActiveSessionID != nil {
-			residents[key] = *root.ActiveSessionID
-		}
-	}
-	cache := map[string][]LegacyRLMSubagentEntry{}
-	walked := []PassiveRLMChild{}
-	for len(queue) > 0 {
-		parent := queue[0]
-		queue = queue[1:]
-		for _, edge := range byParent[parent] {
-			childPath := CanonicalSessionPath(edge.Child)
-			if visited[childPath] {
-				continue
-			}
-			visited[childPath] = true
-			if _, resident := residents[childPath]; resident {
-				queue = append(queue, childPath)
-				continue
-			}
-			info, ok := ReadSessionInfo(childPath)
-			if !ok {
-				continue
-			}
-			edgeView := RLMChildLedgerEdge{ChildID: edge.ChildID, Parent: edge.Parent, Child: edge.Child, Depth: edge.Depth, Name: edge.Name}
-			metadata := RLMChildMetadataForEdge(ledger.agentDir, edgeView, cache)
-			var parentActive *string
-			if id, ok := residents[CanonicalSessionPath(edge.Parent)]; ok {
-				value := id
-				parentActive = &value
-			}
-			walked = append(walked, PassiveRLMChild{Edge: edgeView, Info: sessionInfoMap(info), Metadata: metadata, ParentActiveSessionID: parentActive})
-			queue = append(queue, childPath)
-		}
-	}
-	return walked, nil
 }
 
 type passiveSummary map[string]any
@@ -158,13 +99,6 @@ func PassiveChildSummary(child PassiveRLMChild) passiveSummary {
 	}
 	return passiveSummary(row)
 }
-func rosterStringPointer(v any) *string {
-	s, ok := v.(string)
-	if !ok {
-		return nil
-	}
-	return &s
-}
 func rosterIntValue(v any) int {
 	switch n := v.(type) {
 	case int:
@@ -176,13 +110,4 @@ func rosterIntValue(v any) int {
 	default:
 		return 0
 	}
-}
-func PassiveChildInfo(child PassiveRLMChild) map[string]any {
-	info := map[string]any{}
-	for k, v := range child.Info {
-		info[k] = v
-	}
-	info["parentSessionPath"] = filepath.Clean(child.Edge.Parent)
-	info["rlmDepth"] = child.Edge.Depth
-	return info
 }

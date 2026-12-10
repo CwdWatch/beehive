@@ -191,33 +191,6 @@ func ContextUsage(branch []SessionStoreEntry, contextWindow *uint64) map[string]
 }
 
 // KeptRegionMessages returns active-branch message payloads from the latest compaction boundary.
-func KeptRegionMessages(store *SessionFile) ([]json.RawMessage, int) {
-	chain := store.BranchBridged()
-	boundary := -1
-	for i := len(chain) - 1; i >= 0; i-- {
-		if chain[i].Type == "compaction" {
-			boundary = i
-			id := usageRawString(chain[i].Fields["firstKeptEntryId"])
-			if id != "" {
-				for j, e := range chain {
-					if e.ID == id {
-						boundary = j
-						break
-					}
-				}
-			}
-			break
-		}
-	}
-	out := make([]json.RawMessage, 0)
-	for i, e := range chain {
-		if i >= boundary && e.Type == "message" {
-			out = append(out, e.Fields["message"])
-		}
-	}
-	return out, boundary
-}
-
 // StoreContextUsage computes context usage for a whole store.
 func StoreContextUsage(store *SessionFile, contextWindow *uint64) map[string]any {
 	return ContextUsage(store.Branch(), contextWindow)

@@ -65,17 +65,6 @@ func EmitChildUsage(record *ChildUsageRecord, reportID string, sink ChildUsageSi
 	}
 }
 
-// ReplayRetiredUsage retries pending intervals without advancing failed cursors.
-func ReplayRetiredUsage(records []*ChildUsageRecord, sink ChildUsageSink) int {
-	persisted := 0
-	for _, record := range records {
-		if EmitChildUsage(record, "replay:"+uuid.NewString(), sink) {
-			persisted++
-		}
-	}
-	return persisted
-}
-
 const (
 	followupUsageStartGrace  = 30 * time.Second
 	followupUsageStartPoll   = 2 * time.Second
