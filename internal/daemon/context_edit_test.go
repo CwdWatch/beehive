@@ -7,6 +7,15 @@ import (
 	"time"
 )
 
+// ApplyEditedContext validates, appends a compaction cut and edited messages, then rebuilds the live context.
+func ApplyEditedContext(store *SessionFile, messages []json.RawMessage, current []json.RawMessage, now time.Time, rebuild func([]SessionStoreEntry) error) (bool, error) {
+	parsed, err := parseEditedContext(messages)
+	if err != nil {
+		return false, err
+	}
+	return applyEditedContext(store, messages, parsed, current, now, rebuild)
+}
+
 func TestApplyEditedContextKeepsExactNumbersInMemory(t *testing.T) {
 	store := NewSessionFile(t.TempDir(), nil, 0)
 	current := json.RawMessage(`{"role":"custom","customType":"record","content":"sample","display":true,"details":{"recordId":9007199254740992},"timestamp":42}`)
