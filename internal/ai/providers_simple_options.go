@@ -91,13 +91,6 @@ func AdjustMaxTokensForThinking(baseMax, modelMax uint64, level ModelThinkingLev
 	}
 	return sum, budget, nil
 }
-func AdjustMaxTokensForThinkingCompat(baseMax, modelMax uint64, level ModelThinkingLevel, custom *ThinkingBudgets) (uint64, uint64) {
-	max, budget, err := AdjustMaxTokensForThinking(baseMax, modelMax, level, custom)
-	if err != nil {
-		return 0, 0
-	}
-	return max, budget
-}
 func adjustMaxTokensForThinking(baseMax *uint64, modelMax uint64, level ModelThinkingLevel, custom *ThinkingBudgets) (uint64, uint64, error) {
 	if baseMax == nil {
 		return 0, 0, fmt.Errorf("base max tokens are missing")

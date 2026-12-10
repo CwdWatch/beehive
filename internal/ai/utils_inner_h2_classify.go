@@ -56,7 +56,6 @@ func classifyH2Shape(shape H2ErrorShape) H2Failure {
 	}
 	return H2Failure{Kind: H2FailureProtocol}
 }
-func ClassifyH2Shape(shape H2ErrorShape) H2Failure { return classifyH2Shape(shape) }
 
 // H2TransportError records the transport library's observable classification of an h2 failure.
 type H2TransportError struct {

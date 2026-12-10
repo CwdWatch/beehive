@@ -118,10 +118,6 @@ func NormalizeResponsesIDPart(part string) string {
 	return strings.TrimRight(s, "_")
 }
 
-func ConvertResponsesMessages(input Context, includeSystemPrompt bool) []any {
-	return ConvertResponsesMessagesForModel(Model{}, input, nil, includeSystemPrompt)
-}
-
 func openAIResponsesToolCallProviders() []string {
 	return []string{"openai", "openai-codex"}
 }

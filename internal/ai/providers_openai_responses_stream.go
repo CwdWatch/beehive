@@ -304,13 +304,6 @@ func parseResponsesSSEEvent(data string) (map[string]any, error) {
 	}
 	return event, nil
 }
-func (s *ResponsesStreamState) ConsumeJSON(data []byte) error {
-	event, err := parseResponsesSSEEvent(string(data))
-	if err != nil {
-		return err
-	}
-	return s.HandleResponsesEvent(event)
-}
 
 // ResponsesStreamProcessor is the Responses event-to-assistant-message adapter. It keeps the
 // provider's output item state while publishing the same incremental event stream as other providers.
