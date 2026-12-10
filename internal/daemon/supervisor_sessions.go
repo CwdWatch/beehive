@@ -155,15 +155,6 @@ func SavedSessionRow(info SessionInfo, persistentShells map[string][]any, factor
 	return row
 }
 
-// CountFactorySpecs reads the durable factory-entry count for a saved session.
-func CountFactorySpecs(info SessionInfo) (int, error) {
-	home, err := AgentDir()
-	if err != nil {
-		return 0, err
-	}
-	return countFactorySpecsForHome(home, info)
-}
-
 func countFactorySpecsForHome(home string, info SessionInfo) (int, error) {
 	dir := core.SessionArtifactDirForHome(home, info.ID)
 	if dir == nil {
@@ -177,21 +168,6 @@ func StoredFactorySpecCount(sessionArtifactDir string) (int, error) {
 	localHarnessDir := core.GetLocalHarnessStateDir(sessionArtifactDir)
 	state := core.LoadHarnessState(localHarnessDir, core.HarnessScopeLocal)
 	return len(state.Entries[core.RefinementKindFactory]), nil
-}
-
-// StoredFactorySpecs collects factory counts off the serving path for one catalog page.
-func StoredFactorySpecs(infos []SessionInfo) (map[string]int, error) {
-	result := make(map[string]int)
-	for _, info := range infos {
-		count, err := CountFactorySpecs(info)
-		if err != nil {
-			return nil, fmt.Errorf("read saved-session factory specs: %w", err)
-		}
-		if count > 0 {
-			result[info.ID] = count
-		}
-	}
-	return result, nil
 }
 
 func (s *Supervisor) liveSessionFiles() map[string]struct{} {
