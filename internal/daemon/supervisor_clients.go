@@ -107,11 +107,11 @@ func ClientCommandDomain(command json.RawMessage) string {
 		return "transport"
 	case isSavedSessionCommand(kind):
 		return "saved-session"
-	case isLiveSessionCommand(kind):
+	case LiveSessionCommand(kind):
 		return "live-session"
 	case isAttachCommand(kind):
 		return "attach"
-	case isScheduleCommand(kind):
+	case ScheduleCommand(kind):
 		return "schedule"
 	default:
 		return "worker-route"
