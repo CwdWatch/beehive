@@ -2,10 +2,24 @@ package daemon
 
 import (
 	"encoding/json"
+	"errors"
+	"strings"
 	"testing"
 
 	"github.com/csmoke66/beehive/internal/types"
 )
+
+func TestModelSwitchControllerReportsPersistenceFailures(t *testing.T) {
+	diskErr := errors.New("disk failure")
+	model := ModelSwitchController{SwitchModel: func(types.Model) bool { return true }, PersistModelChange: func(string, string) error { return diskErr }}
+	if result := model.applyModel("set_model", types.Model{Provider: "p", ID: "m"}, nil); result.Success || !strings.Contains(result.Error, diskErr.Error()) {
+		t.Fatalf("model result: %+v", result)
+	}
+	thinking := ModelSwitchController{SwitchThinking: func(string) (string, bool) { return "high", true }, CurrentThinking: func() string { return "low" }, PersistThinkingChange: func(string) error { return diskErr }}
+	if result := thinking.SetThinkingLevel(json.RawMessage(`{"level":"high"}`)); result.Success || !strings.Contains(result.Error, diskErr.Error()) {
+		t.Fatalf("thinking result: %+v", result)
+	}
+}
 
 func TestModelSwitchControllerPersistsAndNotifiesAfterSwitch(t *testing.T) {
 	var calls []string

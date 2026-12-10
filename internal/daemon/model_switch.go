@@ -2,6 +2,7 @@ package daemon
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"strings"
 	"sync"
@@ -122,17 +123,21 @@ func (c *ModelSwitchController) applyModel(command string, model types.Model, sc
 			}
 		}
 	}
+	var persistErr error
 	if c.PersistModelChange != nil {
-		_ = c.PersistModelChange(model.Provider, model.ID)
+		persistErr = errors.Join(persistErr, c.PersistModelChange(model.Provider, model.ID))
 	}
 	if c.PersistModelDefaults != nil {
-		_ = c.PersistModelDefaults(model.Provider, model.ID)
+		persistErr = errors.Join(persistErr, c.PersistModelDefaults(model.Provider, model.ID))
 	}
 	if c.ClampServiceTier != nil {
 		c.ClampServiceTier()
 	}
 	if c.PushRoster != nil {
 		c.PushRoster()
+	}
+	if persistErr != nil {
+		return ModelSwitchResult{Error: fmt.Sprintf("Model changed but could not be fully persisted: %v", persistErr)}
 	}
 	return ModelSwitchResult{Success: true}
 }
@@ -167,16 +172,20 @@ func (c *ModelSwitchController) SetThinkingLevel(payload json.RawMessage) ModelS
 	if !supported {
 		return ModelSwitchResult{Error: "This session does not support thinking levels"}
 	}
+	var persistErr error
 	if effective != previous {
 		if c.PersistThinkingChange != nil {
-			_ = c.PersistThinkingChange(effective)
+			persistErr = errors.Join(persistErr, c.PersistThinkingChange(effective))
 		}
 		if (c.ModelSupportsReasoning == nil || c.ModelSupportsReasoning() || effective != "off") && c.PersistThinkingDefault != nil {
-			_ = c.PersistThinkingDefault(effective)
+			persistErr = errors.Join(persistErr, c.PersistThinkingDefault(effective))
 		}
 	}
 	if effective != previous && c.PushRoster != nil {
 		c.PushRoster()
+	}
+	if persistErr != nil {
+		return ModelSwitchResult{Error: fmt.Sprintf("Thinking level changed but could not be fully persisted: %v", persistErr)}
 	}
 	return ModelSwitchResult{Success: true}
 }

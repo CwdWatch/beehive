@@ -82,18 +82,19 @@ func (w *Worker) HandleGetAvailableModels() DaemonResponse {
 
 // workerModelSwitch builds the switch transaction directly from the live worker and engine.
 func (w *Worker) workerModelSwitch(e *AgentSessionEngine) *ModelSwitchController {
-	persistEntry := func(kind string, fields map[string]any) (cwd string) {
-		w.lockCore()
-		defer w.unlockCore()
-		if w.Core == nil {
-			return ""
-		}
-		if w.Core.Store != nil {
-			if _, err := w.Core.Store.PersistEntry(kind, sessionEntryFields(fields), NowISO()); err != nil {
-				slogDaemonError("persist "+kind, err)
+	persistEntry := func(kind string, fields map[string]any) error {
+		loop, release := w.acquireSessionLoop()
+		defer release()
+		return loop.Do(context.Background(), func(session *SessionCore) error {
+			if session == nil {
+				return errors.New("session core is unavailable")
 			}
-		}
-		return w.Core.CWD
+			if session.Store != nil {
+				_, err := session.Store.PersistEntry(kind, sessionEntryFields(fields), NowISO())
+				return err
+			}
+			return nil
+		})
 	}
 	settings := func() *core.SettingsManager {
 		return core.NewSettingsManager(core.NewFileSettingsStorage(w.coreSnapshot().CWD, w.Config.AgentDir))
@@ -135,8 +136,7 @@ func (w *Worker) workerModelSwitch(e *AgentSessionEngine) *ModelSwitchController
 			return e.switchResolvedModel(model)
 		},
 		PersistModelChange: func(provider, id string) error {
-			persistEntry("model_change", map[string]any{"provider": provider, "modelId": id})
-			return nil
+			return persistEntry("model_change", map[string]any{"provider": provider, "modelId": id})
 		},
 		PersistModelDefaults: func(provider, id string) error {
 			return settings().SetDefaultModelAndProvider(provider, id)
@@ -144,8 +144,7 @@ func (w *Worker) workerModelSwitch(e *AgentSessionEngine) *ModelSwitchController
 		ClampServiceTier: w.clampServiceTierForModel,
 		PushRoster:       func() { w.PushRosterDelta() },
 		PersistThinkingChange: func(level string) error {
-			persistEntry("thinking_level_change", map[string]any{"thinkingLevel": level})
-			return nil
+			return persistEntry("thinking_level_change", map[string]any{"thinkingLevel": level})
 		},
 		PersistThinkingDefault: func(level string) error {
 			parsed := types.ThinkingLevelFromStr(level)
@@ -172,28 +171,54 @@ func (w *Worker) clampServiceTierForModel() {
 	if !ok {
 		return
 	}
-	w.lockCore()
+	loop, release := w.acquireSessionLoop()
+	defer release()
+	var preferred *string
+	if err := loop.Do(context.Background(), func(session *SessionCore) error {
+		if session == nil {
+			return errors.New("session core is unavailable")
+		}
+		preferred = cloneString(session.ServiceTier)
+		return nil
+	}); err != nil {
+		slogDaemonError("read service tier", err)
+		return
+	}
+	var model types.Model
+	var modelErr error
+	if preferred != nil && *preferred != string(types.ServiceTierDefault) {
+		model, modelErr = e.SessionModel()
+	}
 	var clamped *types.ServiceTier
-	if w.Core.ServiceTier != nil {
-		tier := types.ServiceTier(*w.Core.ServiceTier)
-		clamped = &tier
-		if tier != types.ServiceTierDefault {
-			model, err := e.SessionModel()
-			if err != nil || !types.SupportsServiceTier(&model, tier) {
+	var changed bool
+	if err := loop.Do(context.Background(), func(session *SessionCore) error {
+		if session == nil {
+			return errors.New("session core is unavailable")
+		}
+		if (preferred == nil) != (session.ServiceTier == nil) || preferred != nil && *preferred != *session.ServiceTier {
+			return errors.New("service tier changed during model resolution")
+		}
+		if session.ServiceTier != nil {
+			tier := types.ServiceTier(*session.ServiceTier)
+			clamped = &tier
+			if tier != types.ServiceTierDefault && (modelErr != nil || !types.SupportsServiceTier(&model, tier)) {
 				fallback := types.ServiceTierDefault
 				clamped = &fallback
 			}
 		}
+		previous := session.ActiveServiceTier
+		session.ActiveServiceTier = nil
+		if clamped != nil {
+			value := string(*clamped)
+			session.ActiveServiceTier = &value
+		}
+		e.ConfigureServiceTier(clamped)
+		changed = (previous == nil) != (clamped == nil) || previous != nil && clamped != nil && *previous != string(*clamped)
+		return nil
+	}); err != nil {
+		slogDaemonError("clamp service tier", err)
+		return
 	}
-	previous := w.Core.ActiveServiceTier
-	w.Core.ActiveServiceTier = nil
-	if clamped != nil {
-		value := string(*clamped)
-		w.Core.ActiveServiceTier = &value
-	}
-	e.ConfigureServiceTier(clamped)
-	changed := (previous == nil) != (clamped == nil) || previous != nil && clamped != nil && *previous != string(*clamped)
-	w.unlockCore()
 	if changed {
 		wire := "auto"
 		if clamped != nil {
@@ -206,25 +231,44 @@ func (w *Worker) clampServiceTierForModel() {
 // reseedServiceTierForReplacement re-seeds the tier like a create: the file's service-tier row,
 // else the settings default, then re-clamps for the replacement's model.
 func (w *Worker) reseedServiceTierForReplacement() {
-	w.lockCore()
-	cwd := w.Core.CWD
+	loop, release := w.acquireSessionLoop()
+	defer release()
+	var cwd string
 	var restored *string
-	hasRestored := false
-	if store := w.Core.Store; store != nil && store.HasServiceTier() {
-		hasRestored = true
-		var tier *string
-		if json.Unmarshal(store.RestoredSettings().ServiceTier, &tier) == nil {
-			restored = tier
+	var hasRestored bool
+	var source *SessionFile
+	var generation string
+	if err := loop.Do(context.Background(), func(session *SessionCore) error {
+		if session == nil {
+			return errors.New("session core is unavailable")
 		}
+		cwd, source, generation = session.CWD, session.Store, session.Generation
+		if source != nil && source.HasServiceTier() {
+			hasRestored = true
+			var tier *string
+			if json.Unmarshal(source.RestoredSettings().ServiceTier, &tier) == nil {
+				restored = tier
+			}
+		}
+		return nil
+	}); err != nil {
+		slogDaemonError("read replacement service tier", err)
+		return
 	}
-	w.unlockCore()
 	if !hasRestored {
 		value := string(core.NewSettingsManager(core.NewFileSettingsStorage(cwd, w.Config.AgentDir)).GetDefaultServiceTier())
 		restored = &value
 	}
-	w.lockCore()
-	w.Core.ServiceTier = restored
-	w.unlockCore()
+	if err := loop.Do(context.Background(), func(session *SessionCore) error {
+		if session == nil || session.Store != source || session.Generation != generation {
+			return errors.New("session changed while restoring service tier")
+		}
+		session.ServiceTier = restored
+		return nil
+	}); err != nil {
+		slogDaemonError("restore service tier", err)
+		return
+	}
 	w.clampServiceTierForModel()
 }
 func (w *Worker) HandleSetModel(payload json.RawMessage) DaemonResponse {
