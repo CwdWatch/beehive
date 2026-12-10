@@ -169,8 +169,8 @@ func TestConnectionReleaseDropsAllItsAttaches(t *testing.T) {
 			}
 		}
 		w.ReleaseConnection(token)
-		if len(w.Core.AttachedClientIDs) != 0 {
-			t.Errorf("token %q left attached clients: %v", token, w.Core.AttachedClientIDs)
+		if len(w.attachedClients) != 0 {
+			t.Errorf("token %q left attached clients: %v", token, w.attachedClients)
 		}
 	}
 }
@@ -197,15 +197,14 @@ func TestAttachInputsCaptureSharesCoreAndLiveEngineValues(t *testing.T) {
 
 func TestHandleDetachReleasesOnlyItsConnectionRetention(t *testing.T) {
 	w := NewWorker(WorkerConfig{ActiveSessionID: "active"}, nil)
-	w.Core.AttachedClientIDs = []string{"shared"}
-	w.attachments["one"] = []string{"shared"}
-	w.attachments["two"] = []string{"shared"}
+	w.RetainSessionClients("one", []string{"shared"})
+	w.RetainSessionClients("two", []string{"shared"})
 	response := w.HandleDetach(json.RawMessage(`{"clientId":"shared","connectionToken":"one"}`))
 	if !response.Success || response.Type != "detach" {
 		t.Fatalf("unexpected detach response: %#v", response)
 	}
-	if len(w.Core.AttachedClientIDs) != 1 || w.Core.AttachedClientIDs[0] != "shared" {
-		t.Fatalf("shared attachment released early: %v", w.Core.AttachedClientIDs)
+	if len(w.attachedClients) != 1 || w.attachedClients[0] != "shared" {
+		t.Fatalf("shared attachment released early: %v", w.attachedClients)
 	}
 	if _, ok := w.attachments["one"]; ok {
 		t.Fatal("detached connection retention remains")

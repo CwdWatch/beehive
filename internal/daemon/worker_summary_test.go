@@ -188,7 +188,7 @@ func TestProjectSummaryStatus(t *testing.T) {
 	}
 }
 
-func TestSummaryInputsAndSnapshotCapturesLiveValuesWithCore(t *testing.T) {
+func TestPublishedSessionSummaryCapturesLiveValues(t *testing.T) {
 	worker := NewWorker(WorkerConfig{ActiveSessionID: "active"}, nil)
 	setCreatedForTest(worker)
 	worker.lockCore()
@@ -199,11 +199,11 @@ func TestSummaryInputsAndSnapshotCapturesLiveValuesWithCore(t *testing.T) {
 	}
 	defer worker.userBash.Release()
 
-	captured := worker.summaryInputsAndSnapshot()
-	if captured.Core.ActiveSessionID != "active" || captured.Core.CWD != "/workspace" {
-		t.Fatalf("core snapshot = %#v", captured.Core)
+	captured, ok := worker.publishedSessionSummary()
+	if !ok || captured.ID != "active" || captured.Cwd != "/workspace" {
+		t.Fatalf("core summary = %#v", captured)
 	}
-	if captured.ThinkingLevel != "default" || !captured.BashRunning {
+	if captured.ThinkingLevel == nil || *captured.ThinkingLevel != "default" || captured.IsBashRunning == nil || !*captured.IsBashRunning {
 		t.Fatalf("live summary inputs = %#v", captured)
 	}
 }
@@ -228,16 +228,19 @@ func TestSummarySnapshotDoesNotAliasMutableCore(t *testing.T) {
 	w.Core.ParentSessionID = &parent
 	w.Core.setQueue(LaneSteering, []QueuedItem{{Message: "original"}})
 	w.unlockCore()
-	snapshot := w.summaryInputsAndSnapshot()
+	snapshot, ok := w.publishedSessionSummary()
+	if !ok {
+		t.Fatal("summary not available")
+	}
 	w.lockCore()
 	w.Core.mutateQueue(LaneSteering, func(items []QueuedItem) { items[0].Message = "changed" })
 	*w.Core.ParentSessionID = "changed"
 	w.unlockCore()
-	if got := snapshot.Core.steeringItems()[0].Message; got != "original" {
+	if got := snapshot.SessionActions.Steering[0]; got != "original" {
 		t.Fatalf("queue alias: %q", got)
 	}
-	if snapshot.Core.ParentSessionID == nil || *snapshot.Core.ParentSessionID != "parent" {
-		t.Fatalf("parent alias: %+v", snapshot.Core.ParentSessionID)
+	if snapshot.ParentSessionID == nil || *snapshot.ParentSessionID != "parent" {
+		t.Fatalf("parent alias: %+v", snapshot.ParentSessionID)
 	}
 }
 
@@ -256,7 +259,7 @@ func TestSummaryEngineReadDoesNotHoldWorkerLock(t *testing.T) {
 	engine := &blockedSummaryEngine{ScriptedEngine: &ScriptedEngine{}, started: make(chan struct{}), release: make(chan struct{})}
 	w := NewWorker(WorkerConfig{ActiveSessionID: "session"}, engine)
 	done := make(chan struct{})
-	go func() { _ = w.summaryInputsAndSnapshot(); close(done) }()
+	go func() { _, _ = w.publishedSessionSummary(); close(done) }()
 	<-engine.started
 	acquired := make(chan struct{})
 	go func() { w.lockCore(); close(acquired); w.unlockCore() }()
@@ -313,4 +316,58 @@ func TestConnectionStateDoesNotWaitForWorkerLock(t *testing.T) {
 		t.Fatal("connection-state reader waited for worker lock")
 	}
 	w.unlockCore()
+}
+
+func TestGetStateDoesNotWaitForWorkerLock(t *testing.T) {
+	w := NewWorker(WorkerConfig{ActiveSessionID: "session"}, nil)
+	store := NewSessionFile("/work", nil, 0)
+	w.lockCore()
+	w.Core.Created, w.Core.CWD, w.Core.Store = true, "/work", store
+	parent, epoch := "parent", "epoch"
+	w.Core.ParentSessionID, w.Core.CompactionEpoch = &parent, &epoch
+	w.Core.Enqueue(LaneSteering, QueuedItem{Message: "queued"})
+	w.unlockCore()
+	w.lockCore()
+	done := make(chan DaemonResponse, 1)
+	go func() { done <- w.HandleGetState() }()
+	select {
+	case response := <-done:
+		w.unlockCore()
+		if !response.Success {
+			t.Fatal(response.Error)
+		}
+		var state struct {
+			CWD             string                `json:"cwd"`
+			IsSessionActive bool                  `json:"isSessionActive"`
+			SessionActions  SessionActionSnapshot `json:"sessionActions"`
+		}
+		raw, err := json.Marshal(response.Data)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := json.Unmarshal(raw, &state); err != nil {
+			t.Fatal(err)
+		}
+		if state.CWD != "/work" || !state.IsSessionActive || !reflect.DeepEqual(state.SessionActions.Steering, []string{"queued"}) {
+			t.Fatalf("state = %+v", state)
+		}
+		value := response.Data.(struct {
+			SessionSummary
+			DaybreakBlue bool `json:"daybreakBlue"`
+		})
+		*value.ParentSessionID = "changed"
+		*value.ContextHealth.CompactionEpoch = "changed"
+		value.SessionActions.Steering[0] = "changed"
+		again := w.HandleGetState().Data.(struct {
+			SessionSummary
+			DaybreakBlue bool `json:"daybreakBlue"`
+		})
+		if *again.ParentSessionID != "parent" || *again.ContextHealth.CompactionEpoch != "epoch" || !reflect.DeepEqual(again.SessionActions.Steering, []string{"queued"}) {
+			t.Fatal("state response aliases published facts")
+		}
+	case <-time.After(5 * time.Second):
+		w.unlockCore()
+		<-done
+		t.Fatal("get_state waited for worker lock")
+	}
 }

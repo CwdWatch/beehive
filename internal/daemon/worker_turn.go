@@ -113,7 +113,7 @@ func (r *TurnRunner) passivationSnapshot() turnPassivationSnapshot {
 	state := r.Core
 	return turnPassivationSnapshot{
 		valid:        true,
-		attached:     len(state.AttachedClientIDs) == 0,
+		attached:     w.attachedCount.Load() == 0,
 		compacting:   state.Compacting,
 		shutdown:     state.ShutdownRequested,
 		queued:       len(state.steeringItems()) > 0 || len(state.followUpItems()) > 0 || len(state.PendingNextTurn) > 0 || state.QueuedInputSuspended || w.inputPauses.Paused(),

@@ -121,11 +121,12 @@ func (w *Worker) HandleAttach(payload json.RawMessage) DaemonResponse {
 	if token := attachString(request.ConnectionToken); token != nil {
 		w.RetainSessionClients(*token, []string{clientID})
 	} else {
-		w.lockCore()
-		if w.Core != nil && !containsString(w.Core.AttachedClientIDs, clientID) {
-			w.Core.AttachedClientIDs = append(w.Core.AttachedClientIDs, clientID)
+		w.clientMu.Lock()
+		if !containsString(w.attachedClients, clientID) {
+			w.attachedClients = append(w.attachedClients, clientID)
 		}
-		w.unlockCore()
+		w.attachedCount.Store(int64(len(w.attachedClients)))
+		w.clientMu.Unlock()
 	}
 	captured := w.attachInputsCapture(clientCaps)
 	core := captured.core
@@ -256,20 +257,19 @@ func (w *Worker) HandleDetach(payload json.RawMessage) DaemonResponse {
 	if token := attachString(request.ConnectionToken); token != nil {
 		w.ReleaseSessionClients(*token)
 	}
-	w.lockCore()
-	if w.Core != nil {
-		stillHeld := false
-		for _, ids := range w.attachments {
-			if containsString(ids, clientID) {
-				stillHeld = true
-				break
-			}
-		}
-		if !stillHeld {
-			w.Core.AttachedClientIDs = removeString(w.Core.AttachedClientIDs, clientID)
+	w.clientMu.Lock()
+	stillHeld := false
+	for _, ids := range w.attachments {
+		if containsString(ids, clientID) {
+			stillHeld = true
+			break
 		}
 	}
-	w.unlockCore()
+	if !stillHeld {
+		w.attachedClients = removeString(w.attachedClients, clientID)
+	}
+	w.attachedCount.Store(int64(len(w.attachedClients)))
+	w.clientMu.Unlock()
 	select {
 	case w.Work <- struct{}{}:
 	default:
@@ -311,16 +311,44 @@ func attachSessionSummary(w *Worker, core SessionCore) SessionSummary {
 		if core.Store != nil {
 			captureSessionSummaryInputs(&inputs, core.Store)
 		}
-		if engine, ok := w.Engine.(*AgentSessionEngine); ok {
-			inputs.ModelFallbackMessage = engine.ModelFallbackMessage()
-			inputs.QuotaParked = engine.IsQuotaParked(time.Now())
-			inputs.SubagentsRunning = engine.HasRunningSubagents()
-			inputs.ProgressNote = engine.ProgressNote()
-			inputs.RetainedToolOutput = engine.RetainedToolOutput()
-		}
+		captureSummaryEngineInputs(&inputs, w.Engine)
 		if details.identity == workerModelIdentity(w.Engine) {
 			return attachSessionSummaryWithInputs(w, core, inputs)
 		}
+	}
+}
+
+// publishedSessionSummary reads detached core, queue, and store facts without the worker lock.
+func (w *Worker) publishedSessionSummary() (SessionSummary, bool) {
+	for {
+		details := readConnectionModelDetails(w.Engine)
+		snapshot := w.coreSnapshot()
+		connection := details.capture(w.Engine, w.userBash)
+		inputs := summaryInputSnapshot{Model: details.model, ThinkingLevel: connection.thinkingLevel, BashRunning: connection.isBashRunning}
+		store := snapshot.storeSnapshot()
+		if snapshot.storeSlot != nil && store == nil {
+			return SessionSummary{}, false
+		}
+		if store != nil {
+			inputs.StorePresent = true
+			capturePublishedSessionSummaryInputs(&inputs, store)
+		}
+		captureSummaryEngineInputs(&inputs, w.Engine)
+		if details.identity == workerModelIdentity(w.Engine) {
+			facts := snapshot.summary
+			facts.actions = snapshot.sessionActions()
+			return attachSessionSummaryFromFacts(w, facts, inputs), true
+		}
+	}
+}
+
+func captureSummaryEngineInputs(inputs *summaryInputSnapshot, engine SessionEngine) {
+	if agent, ok := engine.(*AgentSessionEngine); ok {
+		inputs.ModelFallbackMessage = agent.ModelFallbackMessage()
+		inputs.QuotaParked = agent.IsQuotaParked(time.Now())
+		inputs.SubagentsRunning = agent.HasRunningSubagents()
+		inputs.ProgressNote = agent.ProgressNote()
+		inputs.RetainedToolOutput = agent.RetainedToolOutput()
 	}
 }
 
@@ -459,7 +487,42 @@ func capturePublishedSessionSummaryInputs(inputs *summaryInputSnapshot, publishe
 	stored.AnthropicWarning = &warning
 }
 
+// summaryCoreFacts contains only immutable scalar facts needed for a session summary.
+type summaryCoreFacts struct {
+	activeSessionID, cwd, runtimeKind                  string
+	busy, compacting, runningTools, storePresent       bool
+	queuedCount, attachedClients                       int
+	rlmDepth                                           uint32
+	toolUseCount                                       uint64
+	parentActiveSessionID, parentSessionID, rlmChildID *string
+	compactionActiveMS                                 uint64
+	compactionActiveSince                              time.Time
+	compactionEpoch                                    *string
+	actions                                            SessionActionSnapshot
+}
+
+func snapshotSummaryCore(core *SessionCore) summaryCoreFacts {
+	if core == nil {
+		return summaryCoreFacts{}
+	}
+	return summaryCoreFacts{
+		activeSessionID: core.ActiveSessionID, cwd: core.CWD, runtimeKind: core.RuntimeKind,
+		busy: core.Busy, compacting: core.Compacting, runningTools: len(core.RunningToolCalls) > 0, storePresent: core.Store != nil,
+		queuedCount: len(core.steeringItems()) + len(core.followUpItems()),
+		rlmDepth:    core.RLMDepth, toolUseCount: core.ToolUseCount,
+		parentActiveSessionID: cloneString(core.ParentActiveSessionID), parentSessionID: cloneString(core.ParentSessionID), rlmChildID: cloneString(core.RLMChildID),
+		compactionActiveMS: core.CompactionActiveMS, compactionActiveSince: core.CompactionActiveSince, compactionEpoch: cloneString(core.CompactionEpoch),
+	}
+}
+
 func attachSessionSummaryWithInputs(w *Worker, core SessionCore, inputs summaryInputSnapshot) SessionSummary {
+	facts := snapshotSummaryCore(&core)
+	facts.actions = sessionSnapshot(&core)
+	return attachSessionSummaryFromFacts(w, facts, inputs)
+}
+
+func attachSessionSummaryFromFacts(w *Worker, facts summaryCoreFacts, inputs summaryInputSnapshot) SessionSummary {
+	facts.attachedClients = int(w.attachedCount.Load())
 	count := 0
 	sessionID := ""
 	var sessionFile, sessionName *string
@@ -484,15 +547,15 @@ func attachSessionSummaryWithInputs(w *Worker, core SessionCore, inputs summaryI
 	fallback, progress := inputs.ModelFallbackMessage, inputs.ProgressNote
 	quotaParked, subagentsRunning := inputs.QuotaParked, inputs.SubagentsRunning
 	messageCount := uint32(count)
-	lifecycle := activeLifecycle(core.RuntimeKind, count == 0, core.Busy)
+	lifecycle := activeLifecycle(facts.runtimeKind, count == 0, facts.busy)
 	activity := "idle"
-	if core.Busy || core.Compacting || subagentsRunning {
+	if facts.busy || facts.compacting || subagentsRunning {
 		activity = "working"
 	}
-	active := core.Busy || core.Compacting || len(core.steeringItems())+len(core.followUpItems()) > 0
-	activeSessionID, runtimeKind := core.ActiveSessionID, core.RuntimeKind
-	rlfDepth := core.RLMDepth
-	toolCount := core.ToolUseCount
+	active := facts.busy || facts.compacting || facts.queuedCount > 0
+	activeSessionID, runtimeKind := facts.activeSessionID, facts.runtimeKind
+	rlfDepth := facts.rlmDepth
+	toolCount := facts.toolUseCount
 	toolCountPtr := (*uint64)(nil)
 	if toolCount > 0 {
 		toolCountPtr = &toolCount
@@ -500,9 +563,9 @@ func attachSessionSummaryWithInputs(w *Worker, core SessionCore, inputs summaryI
 	workerPID, workerState, unfinished, registeredCron := uint32(os.Getpid()), "ready", uint32(0), false
 	bashRunning := inputs.BashRunning
 	var contextHealth *ContextHealthSnapshot
-	if core.Store != nil || inputs.StorePresent {
-		activeMS, accruingAsOf := core.CompactionClock()
-		health := &ContextHealthSnapshot{ActiveMsSinceCompaction: activeMS, AccruingAsOfMs: accruingAsOf, CompactionEpoch: core.CompactionEpochID()}
+	if facts.storePresent || inputs.StorePresent {
+		activeMS, accruingAsOf := compactionClockAt(facts.compactionActiveMS, facts.compactionActiveSince, time.Now(), uint64(time.Now().UnixMilli()))
+		health := &ContextHealthSnapshot{ActiveMsSinceCompaction: activeMS, AccruingAsOfMs: accruingAsOf, CompactionEpoch: cloneString(facts.compactionEpoch)}
 		if retained := inputs.RetainedToolOutput; retained != nil {
 			health.ToolOutputTokens, health.ToolResultsSinceRelease = &retained.Tokens, &retained.ResultsSinceRelease
 			health.LastReleaseKind = retained.LastRelease
@@ -516,15 +579,15 @@ func attachSessionSummaryWithInputs(w *Worker, core SessionCore, inputs summaryI
 	sequence := w.rosterDeltaSequence.Load()
 	rosterDeltaSequence := &sequence
 	return SessionSummary{
-		ID: core.ActiveSessionID, Lifecycle: lifecycle, Activity: activity, IsSessionActive: active,
+		ID: facts.activeSessionID, Lifecycle: lifecycle, Activity: activity, IsSessionActive: active,
 		HasRegisteredCronJob: &registeredCron, RlmDepth: &rlfDepth, ActiveSessionID: &activeSessionID,
-		SessionID: sessionID, SessionFile: sessionFile, SessionName: sessionName, Cwd: core.CWD,
-		ThinkingLevel: &thinking, IsStreaming: core.Busy, IsCompacting: core.Compacting,
-		IsQuotaParked: &quotaParked, IsBashRunning: &bashRunning, IsRunningTools: core.Busy && len(core.RunningToolCalls) > 0,
-		HasRunningSubagents: subagentsRunning, AttachedClients: uint32(len(core.AttachedClientIDs)), MessageCount: messageCount,
-		SessionActions: sessionSnapshot(&core), Created: created, Modified: modified, LastActivityAt: lastActivityAt, FirstMessage: firstMessage,
+		SessionID: sessionID, SessionFile: sessionFile, SessionName: sessionName, Cwd: facts.cwd,
+		ThinkingLevel: &thinking, IsStreaming: facts.busy, IsCompacting: facts.compacting,
+		IsQuotaParked: &quotaParked, IsBashRunning: &bashRunning, IsRunningTools: facts.busy && facts.runningTools,
+		HasRunningSubagents: subagentsRunning, AttachedClients: uint32(facts.attachedClients), MessageCount: messageCount,
+		SessionActions: facts.actions, Created: created, Modified: modified, LastActivityAt: lastActivityAt, FirstMessage: firstMessage,
 		ProgressNote: progress, ToolUseCount: toolCountPtr, ContextHealth: contextHealth, ParentSessionPath: parentSessionPath,
-		ParentActiveSessionID: core.ParentActiveSessionID, ParentSessionID: core.ParentSessionID, RlmChildID: core.RLMChildID,
+		ParentActiveSessionID: cloneString(facts.parentActiveSessionID), ParentSessionID: cloneString(facts.parentSessionID), RlmChildID: cloneString(facts.rlmChildID),
 		Usage: usage, WorkerState: &workerState, WorkerPid: &workerPID, RosterDeltaSequence: rosterDeltaSequence, WorkerInstanceID: workerInstanceID,
 		Model: model, ModelFallbackMessage: fallback, RuntimeKind: &runtimeKind, UnfinishedActionCount: &unfinished,
 		AnthropicWarningShown: anthropicWarning,

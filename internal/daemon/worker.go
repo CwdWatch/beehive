@@ -88,6 +88,9 @@ type Worker struct {
 	connectionListenerClose func() error
 	connectionServeClosed   chan struct{}
 	connectionClosing       bool
+	clientMu                sync.Mutex
+	attachedClients         []string
+	attachedCount           atomic.Int64
 	attachments             map[string][]string
 	releasedTokens          map[string]struct{}
 	connectionSinks         map[string]*ConnectionSink
@@ -414,8 +417,8 @@ func (w *Worker) RegisterConnection(token string, sink *ConnectionSink) bool {
 	if token == "" || sink == nil {
 		return false
 	}
-	w.lockCore()
-	defer w.unlockCore()
+	w.clientMu.Lock()
+	defer w.clientMu.Unlock()
 	if _, released := w.releasedTokens[token]; released {
 		return false
 	}
@@ -425,8 +428,8 @@ func (w *Worker) RegisterConnection(token string, sink *ConnectionSink) bool {
 
 // RetainSessionClients binds attached client IDs to a connection token.
 func (w *Worker) RetainSessionClients(token string, clientIDs []string) bool {
-	w.lockCore()
-	defer w.unlockCore()
+	w.clientMu.Lock()
+	defer w.clientMu.Unlock()
 	if _, released := w.releasedTokens[token]; released {
 		return false
 	}
@@ -434,16 +437,17 @@ func (w *Worker) RetainSessionClients(token string, clientIDs []string) bool {
 		if !containsString(w.attachments[token], id) {
 			w.attachments[token] = append(w.attachments[token], id)
 		}
-		if w.Core != nil && !containsString(w.Core.AttachedClientIDs, id) {
-			w.Core.AttachedClientIDs = append(w.Core.AttachedClientIDs, id)
+		if !containsString(w.attachedClients, id) {
+			w.attachedClients = append(w.attachedClients, id)
 		}
 	}
+	w.attachedCount.Store(int64(len(w.attachedClients)))
 	return true
 }
 
 // ReleaseSessionClients drops attach retention without retiring the connection token.
 func (w *Worker) ReleaseSessionClients(token string) {
-	w.lockCore()
+	w.clientMu.Lock()
 	ids := w.attachments[token]
 	delete(w.attachments, token)
 	retained := make(map[string]struct{})
@@ -452,14 +456,13 @@ func (w *Worker) ReleaseSessionClients(token string) {
 			retained[id] = struct{}{}
 		}
 	}
-	if w.Core != nil {
-		for _, id := range ids {
-			if _, held := retained[id]; !held {
-				w.Core.AttachedClientIDs = removeString(w.Core.AttachedClientIDs, id)
-			}
+	for _, id := range ids {
+		if _, held := retained[id]; !held {
+			w.attachedClients = removeString(w.attachedClients, id)
 		}
 	}
-	w.unlockCore()
+	w.attachedCount.Store(int64(len(w.attachedClients)))
+	w.clientMu.Unlock()
 	select {
 	case w.Work <- struct{}{}:
 	default:
@@ -468,9 +471,9 @@ func (w *Worker) ReleaseSessionClients(token string) {
 
 // ReleaseConnection retires its sink and removes only client attachments no other connection holds.
 func (w *Worker) ReleaseConnection(token string) {
-	w.lockCore()
+	w.clientMu.Lock()
 	if _, done := w.releasedTokens[token]; done {
-		w.unlockCore()
+		w.clientMu.Unlock()
 		return
 	}
 	w.releasedTokens[token] = struct{}{}
@@ -484,9 +487,9 @@ func (w *Worker) ReleaseConnection(token string) {
 			retained[id] = struct{}{}
 		}
 	}
-	if w.Core != nil && len(ids) > 0 {
-		attached := w.Core.AttachedClientIDs[:0]
-		for _, id := range w.Core.AttachedClientIDs {
+	if len(ids) > 0 {
+		attached := w.attachedClients[:0]
+		for _, id := range w.attachedClients {
 			if _, held := retained[id]; held {
 				attached = append(attached, id)
 			} else {
@@ -502,9 +505,10 @@ func (w *Worker) ReleaseConnection(token string) {
 				}
 			}
 		}
-		w.Core.AttachedClientIDs = attached
+		w.attachedClients = attached
 	}
-	w.unlockCore()
+	w.attachedCount.Store(int64(len(w.attachedClients)))
+	w.clientMu.Unlock()
 	if sink != nil {
 		sink.MarkClosed()
 	}
@@ -512,14 +516,14 @@ func (w *Worker) ReleaseConnection(token string) {
 
 // CleanupConnections closes every registered outbound sink before shutdown proceeds.
 func (w *Worker) CleanupConnections() {
-	w.lockCore()
+	w.clientMu.Lock()
 	sinks := make([]*ConnectionSink, 0, len(w.connectionSinks))
 	tokens := make([]string, 0, len(w.connectionSinks))
 	for token, sink := range w.connectionSinks {
 		tokens = append(tokens, token)
 		sinks = append(sinks, sink)
 	}
-	w.unlockCore()
+	w.clientMu.Unlock()
 	for _, token := range tokens {
 		w.ReleaseConnection(token)
 	}
@@ -625,12 +629,6 @@ func cloneSessionCore(core *SessionCore) SessionCore {
 	for i, item := range core.followUpItems() {
 		copy.queues.followUp[i] = cloneQueuedItem(item)
 		copy.queues.followUp[i].Done = nil
-	}
-	if core.AttachedClientIDs != nil {
-		copy.AttachedClientIDs = make([]string, len(core.AttachedClientIDs))
-		for i, id := range core.AttachedClientIDs {
-			copy.AttachedClientIDs[i] = id
-		}
 	}
 	if core.RunningToolCalls != nil {
 		copy.RunningToolCalls = make(map[string]struct{}, len(core.RunningToolCalls))
