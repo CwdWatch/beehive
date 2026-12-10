@@ -2305,6 +2305,33 @@ print("PYGOAL" + "SUCCESS")
 			t.Fatalf("warning setting: %+v", summary)
 		}
 	})
+	run("goals-restart", "session rename persists through worker commands", func(t *testing.T) {
+		f.t = t
+		session := create("rename-original", nil)
+		active, path := id(session), session["sessionFile"].(string)
+		f.command(map[string]any{"type": "rename", "activeSessionId": active, "name": "renamed-first"})
+		f.command(map[string]any{"type": "set_session_name", "activeSessionId": active, "name": "renamed-second", "renamedBy": "parent"})
+		summary := f.command(map[string]any{"type": "get_state", "activeSessionId": active})["data"].(map[string]any)
+		if summary["sessionName"] != "renamed-second" {
+			t.Fatalf("renamed session summary: %+v", summary)
+		}
+		store, err := OpenSessionFile(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		names, notice := 0, false
+		for _, entry := range store.Entries {
+			if entry.Type == "session_info" {
+				names++
+			}
+			if entry.Type == "custom_message" && rawStringValue(entry.Fields["customType"]) == sessionRenamedCustomType && strings.Contains(rawStringValue(entry.Fields["content"]), "renamed-second` by parent") {
+				notice = true
+			}
+		}
+		if names < 2 || !notice {
+			t.Fatalf("rename persistence: names=%d notice=%v", names, notice)
+		}
+	})
 	run("goals-restart", "goal waits for child", func(t *testing.T) {
 		f.t = t
 		defer releaseGoal.Do(func() { close(releaseGoalChild) })

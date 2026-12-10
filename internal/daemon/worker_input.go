@@ -1279,51 +1279,68 @@ func (w *Worker) HandleRename(command string, payload json.RawMessage) DaemonRes
 	if strings.TrimSpace(name) == "" {
 		return responseFailure(nil, command, "Session name cannot be empty", nil)
 	}
-	w.lockCore()
-	var previous *string
-	if store := w.Core.Store; store != nil {
-		previous = store.SessionName()
-		if _, err := store.PersistEntry("session_info", sessionEntryFields(map[string]any{"name": name}), NowISO()); err != nil {
-			w.unlockCore()
-			return responseFailure(nil, command, err.Error(), nil)
+	w.replacementGate.Lock()
+	defer w.replacementGate.Unlock()
+	loop, release := w.acquireSessionLoop()
+	defer release()
+	var noticeErr error
+	err := loop.Do(context.Background(), func(session *SessionCore) error {
+		if session == nil || !session.Created {
+			return fmt.Errorf("Session is still initializing")
 		}
-	}
-	summary := attachSessionSummary(w, *w.Core)
-	var notice map[string]any
-	if previous != nil && *previous != name {
-		content := fmt.Sprintf("Session renamed `%s` -> `%s`", *previous, name)
-		if request.RenamedBy == "parent" {
-			content += " by parent"
-		}
-		notice = map[string]any{"customType": sessionRenamedCustomType, "content": content, "display": true}
-		if store := w.Core.Store; store != nil {
-			_, _ = store.persistEntryOrdered("custom_message", sessionEntryFields(map[string]any{"customType": sessionRenamedCustomType, "content": content, "display": true, "details": nil}), []string{"customType", "content", "display", "details"}, NowISO())
-		}
-	}
-	if event, err := json.Marshal(map[string]any{"type": "session_info_changed", "name": name}); err == nil {
-		if err := w.enqueueSessionEventLocked(w.Core, event); err != nil {
-			slogDaemonError("queue session info event", err)
-		}
-	} else {
-		slogDaemonError("encode session info event", err)
-	}
-	if notice != nil {
-		for _, eventType := range []string{"message_start", "message_end"} {
-			if event, err := json.Marshal(map[string]any{"type": eventType, "message": notice}); err == nil {
-				if err := w.enqueueSessionEventLocked(w.Core, event); err != nil {
-					slogDaemonError("queue session rename event", err)
-				}
-			} else {
-				slogDaemonError("encode session rename event", err)
+		var previous *string
+		if store := session.Store; store != nil {
+			previous = store.SessionName()
+			if _, err := store.PersistEntry("session_info", sessionEntryFields(map[string]any{"name": name}), NowISO()); err != nil {
+				return err
 			}
 		}
+		var notice map[string]any
+		if previous != nil && *previous != name {
+			content := fmt.Sprintf("Session renamed `%s` -> `%s`", *previous, name)
+			if request.RenamedBy == "parent" {
+				content += " by parent"
+			}
+			notice = map[string]any{"customType": sessionRenamedCustomType, "content": content, "display": true}
+			if store := session.Store; store != nil {
+				_, noticeErr = store.persistEntryOrdered("custom_message", sessionEntryFields(map[string]any{"customType": sessionRenamedCustomType, "content": content, "display": true, "details": nil}), []string{"customType", "content", "display", "details"}, NowISO())
+			}
+		}
+		event, err := json.Marshal(map[string]any{"type": "session_info_changed", "name": name})
+		if err == nil {
+			err = w.enqueueSessionEventLocked(session, event)
+		}
+		if err != nil {
+			noticeErr = errors.Join(noticeErr, err)
+		}
+		if notice != nil {
+			for _, eventType := range []string{"message_start", "message_end"} {
+				event, err := json.Marshal(map[string]any{"type": eventType, "message": notice})
+				if err == nil {
+					err = w.enqueueSessionEventLocked(session, event)
+				}
+				if err != nil {
+					noticeErr = errors.Join(noticeErr, err)
+				}
+			}
+		}
+		return nil
+	})
+	if err != nil {
+		return responseFailure(nil, command, err.Error(), nil)
 	}
-	w.unlockCore()
+	summary, ok := w.publishedSessionSummary()
+	if !ok {
+		return responseFailure(nil, command, "Session renamed but its summary is unavailable", nil)
+	}
 	if engine, ok := w.Engine.(*AgentSessionEngine); ok {
 		var value map[string]any
 		if raw, err := json.Marshal(summary); err == nil && json.Unmarshal(raw, &value) == nil {
 			engine.SetSessionSummary(value)
 		}
+	}
+	if noticeErr != nil {
+		return responseFailure(nil, command, fmt.Sprintf("Session renamed but could not fully persist or publish its notice: %v", noticeErr), nil)
 	}
 	return responseSuccess(nil, command, summary)
 }
