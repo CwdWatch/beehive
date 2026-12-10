@@ -26,7 +26,19 @@ func TestSessionFilePublishedSnapshot(t *testing.T) {
 		check := func() {
 			t.Helper()
 			got := s.publishedSnapshot()
-			want := sessionFileSnapshot{Path: s.Path, SessionID: s.SessionID(), LeafID: s.LeafID, MessageCount: s.MessageCount(), CompactionCount: s.CompactionCount()}
+			want := sessionFileSnapshot{Path: s.Path, SessionID: s.SessionID(), LeafID: s.LeafID, MessageCount: s.MessageCount(), CompactionCount: s.CompactionCount(), Created: s.Header.Timestamp, AnthropicWarning: s.AnthropicWarningShown()}
+			if p := s.Header.ParentSession; p != nil {
+				want.ParentPath, want.HasParentPath = *p, true
+			}
+			if p := s.SessionName(); p != nil {
+				want.Name, want.HasName = *p, true
+			}
+			if p := s.FirstMessage(); p != nil {
+				want.FirstMessage, want.HasFirstMessage = *p, true
+			}
+			if p := s.ScanMessageScalars().LastTimestampMS; p != nil {
+				want.LastActivityMS, want.HasLastActivity = *p, true
+			}
 			if ts := s.LastUserPromptTimestamp(); ts != nil {
 				want.LastUserPromptMS = *ts
 				want.HasLastUserPrompt = true
@@ -35,6 +47,10 @@ func TestSessionFilePublishedSnapshot(t *testing.T) {
 				t.Fatalf("snapshot = %+v, want %+v", *got, want)
 			}
 		}
+		check()
+		s.AppendEntry("session_info", map[string]json.RawMessage{"name": json.RawMessage(`"renamed"`)}, "")
+		check()
+		s.RecordAnthropicWarningShown()
 		check()
 		first := s.LeafID
 		s.AppendMessage(json.RawMessage(`{"role":"user","timestamp":3,"content":"new"}`), "")
@@ -65,5 +81,22 @@ func TestSessionFilePublishedSnapshotConcurrent(t *testing.T) {
 		default:
 			_ = s.publishedSnapshot().MessageCount
 		}
+	}
+}
+
+func TestSessionFilePublishedSummaryFromEmpty(t *testing.T) {
+	parent := "/work/parent"
+	s := NewSessionFile("/work", &parent, 0)
+	first := s.AppendMessage(json.RawMessage(`{"role":"user","timestamp":123,"content":"hello"}`), "")
+	s.AppendEntry("session_info", map[string]json.RawMessage{"name": json.RawMessage(`"named"`)}, "")
+	got := s.publishedSnapshot()
+	if got.FirstMessage != "hello" || !got.HasFirstMessage || got.Name != "named" || !got.HasName || got.LastActivityMS != 123 || !got.HasLastActivity || got.ParentPath != parent || !got.HasParentPath {
+		t.Fatalf("snapshot: %+v", got)
+	}
+	if err := s.BranchTo(&first); err != nil {
+		t.Fatal(err)
+	}
+	if got := s.publishedSnapshot(); got.Name != "named" || got.FirstMessage != "hello" {
+		t.Fatalf("branch snapshot: %+v", got)
 	}
 }

@@ -1,21 +1,41 @@
 package daemon
 
-import "time"
+import (
+	"strings"
+	"time"
+)
 
 // sessionFileSnapshot is an immutable, independently published view of store facts.
 // It need not represent the same instant as a worker or engine snapshot.
 type sessionFileSnapshot struct {
-	Path, SessionID, LeafID       string
-	MessageCount, CompactionCount int
-	LastUserPromptMS              uint64
-	HasLastUserPrompt             bool
+	Path, SessionID, LeafID                 string
+	MessageCount, CompactionCount           int
+	LastUserPromptMS                        uint64
+	HasLastUserPrompt                       bool
+	Name, FirstMessage, Created, ParentPath string
+	HasName, HasFirstMessage, HasParentPath bool
+	LastActivityMS                          uint64
+	HasLastActivity                         bool
+	AnthropicWarning                        bool
 }
 
 func (s *SessionFile) publishedSnapshot() *sessionFileSnapshot { return s.published.Load() }
 
 // publishStoreState is used after hydration or branch changes, not on the append path.
 func (s *SessionFile) publishStoreState() {
-	snap := &sessionFileSnapshot{Path: s.Path, SessionID: s.SessionID(), LeafID: s.LeafID, MessageCount: s.MessageCount(), CompactionCount: s.CompactionCount()}
+	snap := &sessionFileSnapshot{Path: s.Path, SessionID: s.SessionID(), LeafID: s.LeafID, MessageCount: s.MessageCount(), CompactionCount: s.CompactionCount(), Created: s.Header.Timestamp, AnthropicWarning: s.AnthropicWarningShown()}
+	if p := s.Header.ParentSession; p != nil {
+		snap.ParentPath, snap.HasParentPath = *p, true
+	}
+	if p := s.SessionName(); p != nil {
+		snap.Name, snap.HasName = *p, true
+	}
+	if p := s.FirstMessage(); p != nil {
+		snap.FirstMessage, snap.HasFirstMessage = *p, true
+	}
+	if p := s.ScanMessageScalars().LastTimestampMS; p != nil {
+		snap.LastActivityMS, snap.HasLastActivity = *p, true
+	}
 	if ts := s.LastUserPromptTimestamp(); ts != nil {
 		snap.LastUserPromptMS = *ts
 		snap.HasLastUserPrompt = true
@@ -31,6 +51,27 @@ func (s *SessionFile) publishStoreAppend(e SessionStoreEntry) {
 	}
 	snap := *old
 	snap.Path, snap.SessionID, snap.LeafID = s.Path, s.SessionID(), s.LeafID
+	snap.Created = s.Header.Timestamp
+	snap.ParentPath, snap.HasParentPath = "", false
+	if p := s.Header.ParentSession; p != nil {
+		snap.ParentPath, snap.HasParentPath = *p, true
+	}
+	if e.Type == "session_info" {
+		snap.Name = strings.TrimSpace(rawStringValue(e.Fields["name"]))
+		snap.HasName = snap.Name != ""
+	}
+	if raw, ok := entryMessageRaw(e); ok && messageRoleValue(raw) == "user" && !snap.HasFirstMessage {
+		if _, windowed := s.windowView(); !windowed {
+			if text := messageContentText(rawObject(raw)["content"]); text != "" {
+				snap.FirstMessage, snap.HasFirstMessage = text, true
+			}
+		}
+	}
+	if raw, ok := displayMessage(e); ok {
+		if ts := MessageTimestampMS(raw); ts != nil {
+			snap.LastActivityMS, snap.HasLastActivity = *ts, true
+		}
+	}
 	if e.Type == "message" {
 		snap.MessageCount++
 	}
