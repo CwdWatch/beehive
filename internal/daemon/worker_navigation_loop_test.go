@@ -23,12 +23,7 @@ func (e *navigationAbortProbe) AbortInFlightTurn() { e.aborted <- struct{}{} }
 
 func installNavigationLoop(t *testing.T, w *Worker) *sessionLoop {
 	t.Helper()
-	loopCtx, stopLoop := context.WithCancel(context.Background())
-	loop := newGuardedSessionLoop(loopCtx, w.Core, func(fn func()) { fn(); w.publishLocked() })
-	w.sessionMu.Lock()
-	w.sessionLoop, w.sessionCancel = loop, stopLoop
-	w.sessionMu.Unlock()
-	_, releaseLoop := w.acquireSessionLoop()
+	loop, releaseLoop := w.acquireSessionLoop()
 	t.Cleanup(releaseLoop)
 	return loop
 }
@@ -62,9 +57,9 @@ func holdNavigationLoop(t *testing.T, ctx context.Context, w *Worker) func() {
 
 func TestNavigationSnapshotRunsOnSessionLoop(t *testing.T) {
 	w := NewWorker(WorkerConfig{ActiveSessionID: "session"}, nil)
-	w.lockCore()
-	w.Core.Store = NewSessionFile("/work", nil, 0)
-	w.unlockCore()
+	w.mutateCoreForTest(t, func(core *SessionCore) {
+		core.Store = NewSessionFile("/work", nil, 0)
+	})
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
 	unblock := holdNavigationLoop(t, ctx, w)
@@ -96,9 +91,9 @@ func TestNavigationSnapshotRunsOnSessionLoop(t *testing.T) {
 func TestNavigationTurnInterruptionRunsOnSessionLoop(t *testing.T) {
 	engine := &navigationAbortProbe{ScriptedEngine: &ScriptedEngine{}, aborted: make(chan struct{}, 1)}
 	w := NewWorker(WorkerConfig{ActiveSessionID: "session"}, engine)
-	w.lockCore()
-	w.Core.Busy = true
-	w.unlockCore()
+	w.mutateCoreForTest(t, func(core *SessionCore) {
+		core.Busy = true
+	})
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
 	unblock := holdNavigationLoop(t, ctx, w)
@@ -118,9 +113,9 @@ func TestNavigationTurnInterruptionRunsOnSessionLoop(t *testing.T) {
 			t.Fatal("turn was not interrupted")
 		}
 	}
-	w.lockCore()
-	w.Core.Busy = false
-	w.unlockCore()
+	w.mutateCoreForTest(t, func(core *SessionCore) {
+		core.Busy = false
+	})
 	if err := <-done; err != nil {
 		t.Fatal(err)
 	}
@@ -195,10 +190,10 @@ func (e *navigationReplacementProbe) ReseedRlmChildren(context.Context) error   
 func TestReplacementInstallsCoreOnSessionLoop(t *testing.T) {
 	engine := &navigationReplacementProbe{ScriptedEngine: &ScriptedEngine{}, teardown: make(chan struct{}), teardownRelease: make(chan struct{})}
 	w := NewWorker(WorkerConfig{ActiveSessionID: "session", AgentDir: t.TempDir()}, engine)
-	w.lockCore()
-	w.Core.Created = true
-	w.Core.Store = NewSessionFile("/old", nil, 0)
-	w.unlockCore()
+	w.mutateCoreForTest(t, func(core *SessionCore) {
+		core.Created = true
+		core.Store = NewSessionFile("/old", nil, 0)
+	})
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
 	loop := installNavigationLoop(t, w)
@@ -239,16 +234,19 @@ func TestReplacementTeardownMarksCoreOnSessionLoop(t *testing.T) {
 	engine := &navigationReplacementProbe{ScriptedEngine: &ScriptedEngine{}, teardown: make(chan struct{})}
 	w := NewWorker(WorkerConfig{ActiveSessionID: "session"}, engine)
 	canceled := make(chan struct{}, 1)
-	w.lockCore()
-	w.Core.Busy = true
+	w.mutateCoreForTest(t, func(core *SessionCore) {
+		core.Busy = true
+		core.Enqueue(LaneSteering, QueuedItem{Message: "queued"})
+	})
+	aborted := make(chan struct{})
 	engine.abort = func() {
-		w.lockCore()
-		w.Core.Busy = false
-		w.unlockCore()
+		close(aborted)
 		canceled <- struct{}{}
 	}
-	w.Core.Enqueue(LaneSteering, QueuedItem{Message: "queued"})
-	w.unlockCore()
+	go func() {
+		<-aborted
+		w.mutateCoreForTest(t, func(core *SessionCore) { core.Busy = false })
+	}()
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
 	unblock := holdNavigationLoop(t, ctx, w)
@@ -291,9 +289,9 @@ func TestReplacementWithdrawalFailureKeepsQueue(t *testing.T) {
 		t.Fatal(err)
 	}
 	w := NewWorker(WorkerConfig{ActiveSessionID: "session", AgentDir: dir}, nil)
-	w.lockCore()
-	w.Core.Created, w.Core.Store = true, store
-	w.unlockCore()
+	w.mutateCoreForTest(t, func(core *SessionCore) {
+		core.Created, core.Store = true, store
+	})
 	w.recoveryMu.Lock()
 	w.mailbox = mailbox
 	w.recoveryMu.Unlock()
@@ -368,9 +366,9 @@ func TestOldGoalAdmissionRejectedDuringReplacement(t *testing.T) {
 				w.mailbox = oldMailbox
 				w.recoveryMu.Unlock()
 			}
-			w.lockCore()
-			w.Core.Created, w.Core.Store = true, old
-			w.unlockCore()
+			w.mutateCoreForTest(t, func(core *SessionCore) {
+				core.Created, core.Store = true, old
+			})
 			ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 			defer cancel()
 			replaced := make(chan DaemonResponse, 1)
@@ -422,18 +420,18 @@ func TestReplacementDoesNotDeadlockTurnEndAdmission(t *testing.T) {
 	dir := t.TempDir()
 	engine := &navigationReplacementProbe{ScriptedEngine: &ScriptedEngine{}, teardown: make(chan struct{})}
 	w := NewWorker(WorkerConfig{ActiveSessionID: "session", AgentDir: dir}, engine)
-	w.lockCore()
-	w.Core.Created, w.Core.Busy, w.Core.Store = true, true, NewSessionFile(dir, nil, 0)
-	w.unlockCore()
+	w.mutateCoreForTest(t, func(core *SessionCore) {
+		core.Created, core.Busy, core.Store = true, true, NewSessionFile(dir, nil, 0)
+	})
 	abort := make(chan struct{})
 	engine.abort = func() { close(abort) }
 	admitted := make(chan error, 1)
 	go func() {
 		<-abort
 		err := w.AdmitGoalFollowUp(GoalTurnEndWork{Text: "turn-end continuation"})
-		w.lockCore()
-		w.Core.Busy = false
-		w.unlockCore()
+		w.mutateCoreForTest(t, func(core *SessionCore) {
+			core.Busy = false
+		})
 		admitted <- err
 	}()
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
@@ -456,9 +454,9 @@ func TestFailedReplacementKeepsOldEngineGeneration(t *testing.T) {
 	dir := t.TempDir()
 	engine := &navigationReplacementProbe{ScriptedEngine: &ScriptedEngine{}, teardown: make(chan struct{}), teardownErr: errors.New("teardown failed")}
 	w := NewWorker(WorkerConfig{ActiveSessionID: "session", AgentDir: dir}, engine)
-	w.lockCore()
-	w.Core.Created, w.Core.Store = true, NewSessionFile(dir, nil, 0)
-	w.unlockCore()
+	w.mutateCoreForTest(t, func(core *SessionCore) {
+		core.Created, core.Store = true, NewSessionFile(dir, nil, 0)
+	})
 	generation := w.replacementGeneration.Load()
 	response := w.runSessionReplacement(context.Background(), "switch_session", &preparedReplacement{File: NewSessionFile(dir, nil, 0)})
 	if response.Success {
@@ -476,9 +474,9 @@ func TestOldEngineAdmissionsRejectedAfterReplacement(t *testing.T) {
 	dir := t.TempDir()
 	engine := &navigationReplacementProbe{ScriptedEngine: &ScriptedEngine{}, teardown: make(chan struct{})}
 	w := NewWorker(WorkerConfig{ActiveSessionID: "session", AgentDir: dir}, engine)
-	w.lockCore()
-	w.Core.Created, w.Core.Store = true, NewSessionFile(dir, nil, 0)
-	w.unlockCore()
+	w.mutateCoreForTest(t, func(core *SessionCore) {
+		core.Created, core.Store = true, NewSessionFile(dir, nil, 0)
+	})
 	old := w.workerEngineWiring(nil)
 	response := w.runSessionReplacement(context.Background(), "switch_session", &preparedReplacement{File: NewSessionFile(dir, nil, 0)})
 	if !response.Success {
@@ -504,9 +502,9 @@ func TestExternalDeliveryWaitsForSessionReplacement(t *testing.T) {
 	engine := &navigationReplacementProbe{ScriptedEngine: &ScriptedEngine{}, teardown: make(chan struct{}), teardownRelease: make(chan struct{})}
 	w := NewWorker(WorkerConfig{ActiveSessionID: "session", AgentDir: dir}, engine)
 	old, next := NewSessionFile(dir, nil, 0), NewSessionFile(dir, nil, 0)
-	w.lockCore()
-	w.Core.Created, w.Core.Store = true, old
-	w.unlockCore()
+	w.mutateCoreForTest(t, func(core *SessionCore) {
+		core.Created, core.Store = true, old
+	})
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
 	replaced := make(chan DaemonResponse, 1)

@@ -84,60 +84,6 @@ func TestRestoreSessionActionsValidatesBeforeReturningQueueItems(t *testing.T) {
 	}
 }
 
-func TestSessionCustomEventsDoNotWaitForWorkerLock(t *testing.T) {
-	for _, kind := range []string{"append", "refinement-row", "refinement-event"} {
-		t.Run(kind, func(t *testing.T) {
-			worker := NewWorker(WorkerConfig{ActiveSessionID: "active"}, nil)
-			worker.Core.Store = NewSessionFile(t.TempDir(), nil, 0)
-			worker.Core.Generation = "generation"
-			setCreatedForTest(worker)
-			origin := worker.refinementOrigin()
-			ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
-			defer cancel()
-			loopCtx, stopLoop := context.WithCancel(context.Background())
-			loop := newSessionLoop(loopCtx, worker.Core)
-			worker.sessionMu.Lock()
-			worker.sessionLoop, worker.sessionRefs = loop, 1
-			worker.sessionMu.Unlock()
-			defer func() { stopLoop(); <-loop.stopped }()
-			events, _, unsubscribe := worker.Events.SubscribeFrom()
-			defer unsubscribe()
-			worker.Mu.Lock()
-			locked := true
-			defer func() {
-				if locked {
-					worker.Mu.Unlock()
-				}
-			}()
-			done := make(chan struct{})
-			go func() {
-				row := map[string]any{"role": "custom", "customType": "note", "content": "notice", "display": true, "timestamp": 1}
-				switch kind {
-				case "append":
-					worker.HandleAppendCustomMessage(map[string]any{"message": row})
-				case "refinement-row":
-					worker.emitRefinementRowForGeneration(origin, row)
-				case "refinement-event":
-					worker.emitRefinementEventForGeneration(origin, map[string]any{"type": "refine_complete"})
-				}
-				close(done)
-			}()
-			select {
-			case <-done:
-			case <-ctx.Done():
-				t.Fatal("custom event waited for worker lock")
-			}
-			select {
-			case <-events:
-			case <-ctx.Done():
-				t.Fatal("custom event was not delivered")
-			}
-			worker.Mu.Unlock()
-			locked = false
-		})
-	}
-}
-
 func TestSessionCustomEventsFollowParkedStream(t *testing.T) {
 	for _, refine := range []bool{false, true} {
 		name := "custom-message"
@@ -190,19 +136,14 @@ func TestSessionCustomEventsFollowParkedStream(t *testing.T) {
 	}
 }
 
-func TestRefinementOriginDoesNotWaitForWorkerLock(t *testing.T) {
+func TestRefinementOriginDoesNotWaitForSessionLoop(t *testing.T) {
 	worker := NewWorker(WorkerConfig{ActiveSessionID: "session"}, nil)
 	worker.Core.Store = NewSessionFile(t.TempDir(), nil, 0)
 	worker.Core.Generation = "generation"
 	setCreatedForTest(worker)
 	want := &RefinementOrigin{SessionID: worker.Core.Store.SessionID(), Generation: "generation"}
-	worker.Mu.Lock()
-	locked := true
-	defer func() {
-		if locked {
-			worker.Mu.Unlock()
-		}
-	}()
+	release := worker.holdSessionLoopForTest(t)
+	defer release()
 	result := make(chan *RefinementOrigin, 1)
 	go func() { result <- worker.refinementOrigin() }()
 	select {
@@ -211,64 +152,7 @@ func TestRefinementOriginDoesNotWaitForWorkerLock(t *testing.T) {
 			t.Fatalf("origin=%+v want=%+v", got, want)
 		}
 	case <-time.After(2 * time.Second):
-		t.Fatal("refinement origin waited for worker lock")
-	}
-	worker.Mu.Unlock()
-	locked = false
-}
-
-func TestRestoreAdmissionsDoNotWaitForWorkerLock(t *testing.T) {
-	for _, nextTurn := range []bool{false, true} {
-		name := "actions"
-		if nextTurn {
-			name = "next-turn"
-		}
-		t.Run(name, func(t *testing.T) {
-			worker := NewWorker(WorkerConfig{ActiveSessionID: "session"}, nil)
-			setCreatedForTest(worker)
-			mailbox, err := core.OpenMailbox(filepath.Join(t.TempDir(), "mailbox"))
-			if err != nil {
-				t.Fatal(err)
-			}
-			defer mailbox.Close()
-			worker.mailbox = mailbox
-			ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
-			defer cancel()
-			loopCtx, stopLoop := context.WithCancel(context.Background())
-			loop := newSessionLoop(loopCtx, worker.Core)
-			worker.sessionMu.Lock()
-			worker.sessionLoop, worker.sessionRefs = loop, 1
-			worker.sessionMu.Unlock()
-			defer func() { stopLoop(); <-loop.stopped }()
-			worker.Mu.Lock()
-			locked := true
-			defer func() {
-				if locked {
-					worker.Mu.Unlock()
-				}
-			}()
-			done := make(chan map[string]any, 1)
-			go func() {
-				if nextTurn {
-					done <- worker.HandleRestoreNextTurn(map[string]any{"messages": []any{map[string]any{"customType": "note", "content": "parked"}}})
-					return
-				}
-				done <- worker.HandleRestoreActions(map[string]any{"snapshot": map[string]any{"formatVersion": 1, "actions": []any{map[string]any{"id": "one", "source": "interactive", "delivery": "follow_up", "payload": map[string]any{"kind": "turn", "text": "action"}}}}})
-			}()
-			select {
-			case response := <-done:
-				if response["success"] != true {
-					t.Fatalf("restore: %+v", response)
-				}
-			case <-ctx.Done():
-				t.Fatal("restore waited for worker lock")
-			}
-			if len(mailbox.Pending()) != 1 {
-				t.Fatalf("mailbox: %+v", mailbox.Pending())
-			}
-			worker.Mu.Unlock()
-			locked = false
-		})
+		t.Fatal("refinement origin waited for session loop")
 	}
 }
 

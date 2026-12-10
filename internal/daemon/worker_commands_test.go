@@ -14,10 +14,11 @@ import (
 	"github.com/csmoke66/beehive/internal/core"
 )
 
-func TestWorkerChildrenReadDoesNotWaitForCoreMutex(t *testing.T) {
+func TestWorkerChildrenReadDoesNotWaitForSessionLoop(t *testing.T) {
 	worker := NewWorker(WorkerConfig{ActiveSessionID: "active"}, nil)
 	setCreatedForTest(worker)
-	worker.Mu.Lock()
+	release := worker.holdSessionLoopForTest(t)
+	defer release()
 	done := make(chan DaemonResponse, 1)
 	go func() { done <- worker.DispatchCommand(context.Background(), "get_rlm_children", nil) }()
 	select {
@@ -26,18 +27,17 @@ func TestWorkerChildrenReadDoesNotWaitForCoreMutex(t *testing.T) {
 			t.Fatal("expected unavailable engine")
 		}
 	case <-time.After(time.Second):
-		worker.Mu.Unlock()
-		t.Fatal("children read waited for core mutex")
+		t.Fatal("children read waited for session loop")
 	}
-	worker.Mu.Unlock()
 }
 
-func TestWorkerSteeringProbeDoesNotWaitForCoreMutex(t *testing.T) {
+func TestWorkerSteeringProbeDoesNotWaitForSessionLoop(t *testing.T) {
 	worker := NewWorker(WorkerConfig{ActiveSessionID: "active"}, nil)
-	worker.lockCore()
-	worker.Core.setQueue(LaneSteering, []QueuedItem{{Message: "queued"}})
-	worker.unlockCore()
-	worker.Mu.Lock()
+	worker.mutateCoreForTest(t, func(core *SessionCore) {
+		core.setQueue(LaneSteering, []QueuedItem{{Message: "queued"}})
+	})
+	release := worker.holdSessionLoopForTest(t)
+	defer release()
 	done := make(chan bool, 1)
 	go func() { done <- workerHasQueuedSteering(worker) }()
 	select {
@@ -46,10 +46,8 @@ func TestWorkerSteeringProbeDoesNotWaitForCoreMutex(t *testing.T) {
 			t.Fatal("queued steering not observed")
 		}
 	case <-time.After(time.Second):
-		worker.Mu.Unlock()
-		t.Fatal("steering probe waited for core mutex")
+		t.Fatal("steering probe waited for session loop")
 	}
-	worker.Mu.Unlock()
 }
 
 func TestWorkerPromptSegmentEditUpdatesLiveAndPersistedPrompt(t *testing.T) {

@@ -15,9 +15,9 @@ func TestModelSwitchReportsTranscriptPersistenceFailure(t *testing.T) {
 	worker := NewWorker(WorkerConfig{AgentDir: dir}, engine)
 	store := NewSessionFile(dir, nil, 0)
 	store.Path = t.TempDir()
-	worker.lockCore()
-	worker.Core.Store = store
-	worker.unlockCore()
+	worker.mutateCoreForTest(t, func(core *SessionCore) {
+		core.Store = store
+	})
 	controller := worker.workerModelSwitch(engine)
 	if err := controller.PersistModelChange("provider", "model"); err == nil {
 		t.Fatal("model change swallowed transcript persistence failure")
@@ -31,9 +31,9 @@ func TestModelChangePersistenceWaitsForSessionLoop(t *testing.T) {
 		t.Fatal(err)
 	}
 	worker := NewWorker(WorkerConfig{AgentDir: dir}, engine)
-	worker.lockCore()
-	worker.Core.Store = NewSessionFile(dir, nil, 0)
-	worker.unlockCore()
+	worker.mutateCoreForTest(t, func(core *SessionCore) {
+		core.Store = NewSessionFile(dir, nil, 0)
+	})
 	ctx, cancel := context.WithCancel(context.Background())
 	loop := newSessionLoop(ctx, worker.Core)
 	worker.sessionMu.Lock()

@@ -16,11 +16,11 @@ func TestAttachReplayNonemptyWireOrder(t *testing.T) {
 	store.publishStoreState()
 	w := NewWorker(WorkerConfig{ActiveSessionID: "active"}, nil)
 	setCreatedForTest(w)
-	w.lockCore()
-	w.Core.Store = store
-	w.Core.Generation = "generation"
-	w.Core.LastEventSequence = 9
-	w.unlockCore()
+	w.mutateCoreForTest(t, func(core *SessionCore) {
+		core.Store = store
+		core.Generation = "generation"
+		core.LastEventSequence = 9
+	})
 	response := w.HandleAttach(json.RawMessage(`{"clientId":"client","capabilities":[],"resumeCursor":{"generation":"generation","sequence":4}}`))
 	encoded, err := json.Marshal(response.Data)
 	if err != nil {

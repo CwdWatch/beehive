@@ -14,9 +14,9 @@ func TestContextHealthDuringSessionAdoption(t *testing.T) {
 	engine := &AgentSessionEngine{modelSelection: NewModelSelectionState(EngineModelSelection{})}
 	worker := NewWorker(WorkerConfig{ActiveSessionID: "active"}, engine)
 	setCreatedForTest(worker)
-	worker.lockCore()
-	worker.Core.Store = NewSessionFile("", nil, 0)
-	worker.unlockCore()
+	worker.mutateCoreForTest(t, func(core *SessionCore) {
+		core.Store = NewSessionFile("", nil, 0)
+	})
 	built := &core.SessionEngine{ToolOutputStats: core.NewToolOutputAccounting().Stats}
 	engine.SetCoreSessionFactory(nil, func(context.Context, types.Model) (any, error) { return built, nil })
 	entered := make(chan struct{})

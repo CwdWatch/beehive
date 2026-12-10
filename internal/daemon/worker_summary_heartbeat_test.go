@@ -14,23 +14,23 @@ func TestHeartbeatListRegistersCurrentSessionArtifact(t *testing.T) {
 	session.Path = filepath.Join(dir, "sessions", "session.jsonl")
 	session.publishStoreState()
 	w := NewWorker(WorkerConfig{ActiveSessionID: "active"}, nil)
-	w.lockCore()
-	w.Core.Store = session
-	w.Core.Created = true
-	w.unlockCore()
+	w.mutateCoreForTest(t, func(core *SessionCore) {
+		core.Store = session
+		core.Created = true
+	})
 	store := &workerCronJobStore{AgentCronJobStore: core.NewSessionArtifactCronJobStore()}
 	hooks := NewQueueHooks(w)
 	w.scheduled = &workerScheduledJobs{store: store, hooks: hooks, jobs: NewScheduledJobs(store, hooks)}
-	w.lockCore()
+	release := w.holdSessionLoopForTest(t)
+	defer release()
 	done := make(chan map[string]any, 1)
 	go func() { done <- w.handleHeartbeatsList() }()
 	select {
 	case <-done:
-		w.unlockCore()
 	case <-time.After(5 * time.Second):
-		w.unlockCore()
+		release()
 		<-done
-		t.Fatal("heartbeats_list waited for worker lock")
+		t.Fatal("heartbeats_list waited for session loop")
 	}
 	want, ok := SessionArtifactDir(session.Path, session.SessionID())
 	if !ok {
