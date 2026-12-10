@@ -79,11 +79,11 @@ func TestWorkerWaitForIdleTracksBusyAndQueuedState(t *testing.T) {
 	defer cancel()
 	done := make(chan error, 1)
 	go func() { done <- worker.WaitForIdle(ctx) }()
-	worker.Mu.Lock()
+	worker.lockCore()
 	worker.Core.Busy = false
 	close(worker.stateChanged)
 	worker.stateChanged = make(chan struct{})
-	worker.Mu.Unlock()
+	worker.unlockCore()
 	select {
 	case err := <-done:
 		if err != nil {

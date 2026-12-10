@@ -84,10 +84,10 @@ func TestUpdateSnapshotDoesNotOverwriteNewerQueue(t *testing.T) {
 		}
 		runtime.Gosched()
 	}
-	w.Mu.Lock()
+	w.lockCore()
 	w.Core.Steering = []QueuedItem{{Message: "new input", Priority: PriorityHuman}}
 	err = w.recordInboxQueue(journal, "steer_queued", true, w.Core.Steering, w.Core.FollowUp)
-	w.Mu.Unlock()
+	w.unlockCore()
 	w.recoveryMu.Unlock()
 	if err != nil {
 		t.Fatal(err)

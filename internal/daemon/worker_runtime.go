@@ -36,8 +36,8 @@ func RunWorker(ctx context.Context) error {
 		if worker == nil {
 			return false
 		}
-		worker.Mu.Lock()
-		defer worker.Mu.Unlock()
+		worker.lockCore()
+		defer worker.unlockCore()
 		return worker.Core != nil && len(worker.Core.Steering) != 0
 	}
 	engine, err := workerEngineFromConfig(config, queuedSteeringProbe)

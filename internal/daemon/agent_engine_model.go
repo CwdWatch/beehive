@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"os"
 	"sync"
+	"sync/atomic"
 
 	"github.com/csmoke66/beehive/internal/agent"
 	"github.com/csmoke66/beehive/internal/ai"
@@ -24,16 +25,34 @@ type EngineModelSelection struct {
 
 // ModelSelectionState keeps immutable create-time defaults separate from live changes.
 type ModelSelectionState struct {
+	published         atomic.Pointer[modelSelectionSnapshot]
 	mu                sync.RWMutex
 	initial           EngineModelSelection
 	current           EngineModelSelection
 	effectiveThinking *string
 }
 
+type modelSelectionSnapshot struct {
+	current              EngineModelSelection
+	effectiveThinking    string
+	hasEffectiveThinking bool
+}
+
+func (s *ModelSelectionState) publishLocked() {
+	snap := &modelSelectionSnapshot{current: cloneModelSelection(s.current)}
+	if s.effectiveThinking != nil {
+		snap.effectiveThinking = *s.effectiveThinking
+		snap.hasEffectiveThinking = true
+	}
+	s.published.Store(snap)
+}
+
 // NewModelSelectionState initializes both current and restore-fallback selection.
 func NewModelSelectionState(selection EngineModelSelection) *ModelSelectionState {
 	copy := cloneModelSelection(selection)
-	return &ModelSelectionState{initial: copy, current: cloneModelSelection(copy)}
+	state := &ModelSelectionState{initial: copy, current: cloneModelSelection(copy)}
+	state.publishLocked()
+	return state
 }
 
 func cloneModelSelection(value EngineModelSelection) EngineModelSelection {
@@ -49,15 +68,17 @@ func cloneModelSelection(value EngineModelSelection) EngineModelSelection {
 
 // Current returns the active selection snapshot.
 func (s *ModelSelectionState) Current() EngineModelSelection {
-	s.mu.RLock()
-	defer s.mu.RUnlock()
-	return cloneModelSelection(s.current)
+	if snapshot := s.published.Load(); snapshot != nil {
+		return cloneModelSelection(snapshot.current)
+	}
+	return EngineModelSelection{}
 }
 
 // Configure replaces explicitly supplied fields; omitted values retain current configuration.
 func (s *ModelSelectionState) Configure(update EngineModelSelection) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	defer s.publishLocked()
 	mergeModelSelection(&s.current, update)
 	if update.Thinking != nil || update.Provider != nil || update.Model != nil {
 		s.effectiveThinking = nil
@@ -68,6 +89,7 @@ func (s *ModelSelectionState) Configure(update EngineModelSelection) {
 func (s *ModelSelectionState) ConfigureCreate(update EngineModelSelection) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	defer s.publishLocked()
 	mergeModelSelection(&s.current, update)
 	s.initial = cloneModelSelection(s.current)
 	s.effectiveThinking = nil
@@ -105,6 +127,7 @@ func mergeModelSelection(current *EngineModelSelection, update EngineModelSelect
 func (s *ModelSelectionState) restoreSelection(selection EngineModelSelection, thinking string, cached bool) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	defer s.publishLocked()
 	s.current = cloneModelSelection(selection)
 	s.effectiveThinking = nil
 	if cached {
@@ -116,6 +139,7 @@ func (s *ModelSelectionState) restoreSelection(selection EngineModelSelection, t
 func (s *ModelSelectionState) Restore() {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	defer s.publishLocked()
 	s.current = cloneModelSelection(s.initial)
 	s.effectiveThinking = nil
 }
@@ -124,6 +148,7 @@ func (s *ModelSelectionState) Restore() {
 func (s *ModelSelectionState) CacheEffectiveThinking(level string) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	defer s.publishLocked()
 	s.effectiveThinking = &level
 }
 
@@ -131,17 +156,16 @@ func (s *ModelSelectionState) CacheEffectiveThinking(level string) {
 func (s *ModelSelectionState) InvalidateEffectiveThinking() {
 	s.mu.Lock()
 	s.effectiveThinking = nil
+	s.publishLocked()
 	s.mu.Unlock()
 }
 
 // EffectiveThinking returns the cached resolved level, if any.
 func (s *ModelSelectionState) EffectiveThinking() (string, bool) {
-	s.mu.RLock()
-	defer s.mu.RUnlock()
-	if s.effectiveThinking == nil {
-		return "", false
+	if snapshot := s.published.Load(); snapshot != nil {
+		return snapshot.effectiveThinking, snapshot.hasEffectiveThinking
 	}
-	return *s.effectiveThinking, true
+	return "", false
 }
 
 // restoredModelResolution applies a restore decision only to the session file that produced it.

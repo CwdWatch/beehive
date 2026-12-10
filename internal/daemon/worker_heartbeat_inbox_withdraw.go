@@ -25,9 +25,9 @@ func (w *Worker) withdrawHeartbeat(jobID string, scope heartbeatWithdrawal) bool
 	if w.recoveryJournalReady {
 		journal, _ = w.recoveryJournalLocked()
 	}
-	w.Mu.Lock()
+	w.lockCore()
 	if w.Core == nil {
-		w.Mu.Unlock()
+		w.unlockCore()
 		return false
 	}
 	removed, changed := false, false
@@ -68,7 +68,7 @@ func (w *Worker) withdrawHeartbeat(jobID string, scope heartbeatWithdrawal) bool
 			_ = w.recordInboxQueue(journal, "queue_purged", busy, w.Core.Steering, w.Core.FollowUp)
 		}
 	}
-	w.Mu.Unlock()
+	w.unlockCore()
 	if changed {
 		w.notifyInboxWork()
 	}

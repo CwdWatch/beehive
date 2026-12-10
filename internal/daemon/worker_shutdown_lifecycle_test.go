@@ -18,11 +18,11 @@ func TestShutdownPersistsInterruptedTurnForRestart(t *testing.T) {
 	w.Core.Created = true
 	w.Core.Busy = true
 	w.turnCancel = func() {
-		w.Mu.Lock()
+		w.lockCore()
 		w.Core.Busy = false
 		close(w.stateChanged)
 		w.stateChanged = make(chan struct{})
-		w.Mu.Unlock()
+		w.unlockCore()
 	}
 	response := w.HandleShutdown(context.Background(), json.RawMessage(`{"daemonShutdown":true}`))
 	if !response.Success {

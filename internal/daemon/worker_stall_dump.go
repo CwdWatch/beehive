@@ -32,12 +32,8 @@ func (w *Worker) watchForStalledTurn(ctx context.Context, out io.Writer) {
 			return
 		case <-ticker.C:
 		}
-		w.Mu.Lock()
-		busy, path := w.Core.Busy, ""
-		if w.Core.Store != nil {
-			path = w.Core.Store.Path
-		}
-		w.Mu.Unlock()
+		snapshot := w.coreSnapshot()
+		busy, path := snapshot.Busy, snapshot.SessionFilePath
 		if path == "" {
 			continue
 		}

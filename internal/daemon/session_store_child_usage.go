@@ -362,6 +362,7 @@ func (s *SessionFile) confirmChildUsageWrite() error {
 func (s *SessionFile) pushChildUsageEntry(entry SessionStoreEntry) {
 	s.appendIndexedEntry(entry)
 	s.LeafID = entry.ID
+	s.publishStoreAppend(entry)
 	foldChildUsageAttributions(s.Entries)
 }
 func sameChildUsageOrigin(a, b *ChildUsageOrigin) bool {

@@ -180,12 +180,12 @@ func TestWorkerDisconnectReleasesAttachmentAndWakesRunner(t *testing.T) {
 	if _, err := readWorkerFrame(clientSide); err != nil {
 		t.Fatal(err)
 	}
-	worker.Mu.Lock()
+	worker.lockCore()
 	var token string
 	for id := range worker.connectionSinks {
 		token = id
 	}
-	worker.Mu.Unlock()
+	worker.unlockCore()
 	if token == "" || !worker.RetainSessionClients(token, []string{"client"}) {
 		t.Fatal("failed to retain connection attachment")
 	}
@@ -193,9 +193,9 @@ func TestWorkerDisconnectReleasesAttachmentAndWakesRunner(t *testing.T) {
 	if err := <-done; err != nil {
 		t.Fatal(err)
 	}
-	worker.Mu.Lock()
+	worker.lockCore()
 	attached := len(worker.Core.AttachedClientIDs)
-	worker.Mu.Unlock()
+	worker.unlockCore()
 	if attached != 0 {
 		t.Fatalf("disconnect left %d attached clients", attached)
 	}

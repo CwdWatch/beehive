@@ -7,12 +7,12 @@ import (
 )
 
 func (w *Worker) waitConnectionFlush(gate uint64, budget time.Duration) bool {
-	w.Mu.Lock()
+	w.lockCore()
 	sinks := make([]*ConnectionSink, 0, len(w.connectionSinks))
 	for _, sink := range w.connectionSinks {
 		sinks = append(sinks, sink)
 	}
-	w.Mu.Unlock()
+	w.unlockCore()
 	var failed atomic.Bool
 	var wait sync.WaitGroup
 	deadline := time.Now().Add(budget)

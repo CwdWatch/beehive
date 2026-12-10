@@ -231,9 +231,9 @@ func TestWorkerReplacementRetainsConfiguredChildScript(t *testing.T) {
 	if result := worker.HandleCreate(t.Context(), payload); !result.Success {
 		t.Fatal(responseError(result))
 	}
-	worker.Mu.Lock()
+	worker.lockCore()
 	worker.Core.Store = NewSessionFile(dir, nil, 0)
-	worker.Mu.Unlock()
+	worker.unlockCore()
 	if err := worker.RefreshReplacedSessionState(t.Context()); err != nil {
 		t.Fatal(err)
 	}

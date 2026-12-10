@@ -48,8 +48,8 @@ func (s *workerScheduledJobs) RemoveQueuedHeartbeatFollowUp(job core.AgentCronJo
 }
 
 func (w *Worker) sessionJobBinding() SessionJobBinding {
-	w.Mu.Lock()
-	defer w.Mu.Unlock()
+	w.lockCore()
+	defer w.unlockCore()
 	if w.Core == nil {
 		return SessionJobBinding{}
 	}
@@ -77,8 +77,8 @@ func (w *Worker) bindStoreArtifact(session SessionCore) bool {
 }
 
 func (w *Worker) sessionSnapshot() *SessionCore {
-	w.Mu.Lock()
-	defer w.Mu.Unlock()
+	w.lockCore()
+	defer w.unlockCore()
 	if w.Core == nil {
 		return &SessionCore{}
 	}
@@ -86,8 +86,8 @@ func (w *Worker) sessionSnapshot() *SessionCore {
 }
 
 func (w *Worker) runtimeKind() string {
-	w.Mu.Lock()
-	defer w.Mu.Unlock()
+	w.lockCore()
+	defer w.unlockCore()
 	if w.Core == nil {
 		return ""
 	}
@@ -95,8 +95,8 @@ func (w *Worker) runtimeKind() string {
 }
 
 func (w *Worker) Activity() core.HeartbeatSessionActivity {
-	w.Mu.Lock()
-	defer w.Mu.Unlock()
+	w.lockCore()
+	defer w.unlockCore()
 	if w.Core == nil {
 		return core.HeartbeatSessionActivity{}
 	}
@@ -158,9 +158,9 @@ func (w *Worker) QueueScheduledFire(ctx context.Context, job core.AgentCronJob) 
 		Policy:        TurnInjected,
 		Done:          make(chan TurnSettle, 1),
 	}
-	w.Mu.Lock()
+	w.lockCore()
 	if !w.Core.Created || w.Core.ShutdownRequested || job.Status != core.JobStatusActive {
-		w.Mu.Unlock()
+		w.unlockCore()
 		return ScheduledJobSkipped, nil
 	}
 	if core.IsHeartbeatCronJob(job) {
@@ -182,7 +182,7 @@ func (w *Worker) QueueScheduledFire(ctx context.Context, job core.AgentCronJob) 
 		w.Core.FollowUp = remove(w.Core.FollowUp)
 	}
 	w.Core.Enqueue(lane, item)
-	w.Mu.Unlock()
+	w.unlockCore()
 	w.signalStateChanged()
 	select {
 	case w.Work <- struct{}{}:
@@ -211,10 +211,10 @@ func (w *Worker) QueueScheduledFire(ctx context.Context, job core.AgentCronJob) 
 		}) {
 			return ScheduledJobSkipped, ctx.Err()
 		}
-		w.Mu.Lock()
+		w.lockCore()
 		_, running := w.Core.RunningAdmissionIDs[admissionID]
 		cancel := w.turnCancel
-		w.Mu.Unlock()
+		w.unlockCore()
 		if running && cancel != nil {
 			cancel()
 			<-item.Done
@@ -224,7 +224,7 @@ func (w *Worker) QueueScheduledFire(ctx context.Context, job core.AgentCronJob) 
 }
 
 func (w *Worker) withdrawScheduledItem(matches func(QueuedItem) bool) bool {
-	w.Mu.Lock()
+	w.lockCore()
 	removed := false
 	remove := func(queue []QueuedItem) []QueuedItem {
 		kept := queue[:0]
@@ -244,7 +244,7 @@ func (w *Worker) withdrawScheduledItem(matches func(QueuedItem) bool) bool {
 	w.Core.Steering = remove(w.Core.Steering)
 	w.Core.FollowUp = remove(w.Core.FollowUp)
 	w.clearWithdrawnProgressNoteLocked()
-	w.Mu.Unlock()
+	w.unlockCore()
 	if removed {
 		w.signalStateChanged()
 		w.checkpointQueueRecovery(QueueCheckpoint{Operation: "withdraw_scheduled_job"})

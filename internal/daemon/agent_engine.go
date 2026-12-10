@@ -33,7 +33,7 @@ type PromptContextBoundary struct {
 // AgentSessionEngine coordinates lazy session construction and turn seats.
 // Session construction is single-flight; callers share its result.
 type AgentSessionEngine struct {
-	lastGoalState           atomic.Pointer[types.GoalState]
+	goalDriver              atomic.Pointer[core.GoalDriver]
 	inboxMu                 sync.Mutex
 	inbox                   *core.SessionInbox
 	inboxArrivals           []core.InboxMessage
@@ -197,6 +197,7 @@ func (e *AgentSessionEngine) Session(ctx context.Context, build func(context.Con
 	e.building = flight
 	e.stateMu.Lock()
 	e.coreState.building = true
+	e.publishGoalDriverLocked()
 	e.stateMu.Unlock()
 	e.buildMu.Unlock()
 	session, err := build(ctx)
@@ -236,6 +237,7 @@ func (e *AgentSessionEngine) Session(ctx context.Context, build func(context.Con
 		e.stateMu.Lock()
 		e.session = session
 		e.coreState.building = false
+		e.publishGoalDriverLocked()
 		e.stateMu.Unlock()
 	}
 	e.buildMu.Unlock()
@@ -255,6 +257,7 @@ func (e *AgentSessionEngine) Session(ctx context.Context, build func(context.Con
 	if err != nil {
 		e.stateMu.Lock()
 		e.coreState.building = false
+		e.publishGoalDriverLocked()
 		e.stateMu.Unlock()
 	}
 	flight.session, flight.err = session, err

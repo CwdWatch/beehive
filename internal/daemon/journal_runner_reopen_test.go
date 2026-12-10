@@ -62,10 +62,10 @@ func TestJoinedRunnerRecoveryReopensSettledTurnAndPendingQueue(t *testing.T) {
 	case <-ctx.Done():
 		t.Fatal("turn did not emit")
 	}
-	w.Mu.Lock()
+	w.lockCore()
 	w.Core.QueuedInputSuspended = true
 	w.Core.FollowUp = append(w.Core.FollowUp, QueuedItem{Message: "pending user", Policy: TurnDirect, Priority: PriorityHuman})
-	w.Mu.Unlock()
+	w.unlockCore()
 	w.checkpointQueueRecovery(QueueCheckpoint{Admitted: true, Operation: "follow_up_queued"})
 	close(engine.release)
 	select {

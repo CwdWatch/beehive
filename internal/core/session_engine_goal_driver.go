@@ -26,6 +26,7 @@ const (
 )
 
 type GoalDriver struct {
+	published                  atomic.Pointer[types.GoalState]
 	state                      types.GoalState
 	accountedMessages          map[string]struct{}
 	owedContinuationForRLMWork bool
@@ -38,7 +39,63 @@ type GoalDriver struct {
 }
 
 func NewGoalDriver() *GoalDriver {
-	return &GoalDriver{state: types.EmptyGoalState(), accountedMessages: map[string]struct{}{}}
+	d := &GoalDriver{state: types.EmptyGoalState(), accountedMessages: map[string]struct{}{}}
+	d.publishState()
+	return d
+}
+
+func cloneGoalState(s types.GoalState) types.GoalState {
+	cloneString := func(p *string) *string {
+		if p == nil {
+			return nil
+		}
+		v := *p
+		return &v
+	}
+	cloneUint64 := func(p *uint64) *uint64 {
+		if p == nil {
+			return nil
+		}
+		v := *p
+		return &v
+	}
+	s.GoalID = cloneString(s.GoalID)
+	s.Objective = cloneString(s.Objective)
+	s.TokenBudget = cloneUint64(s.TokenBudget)
+	s.CreatedAt = cloneUint64(s.CreatedAt)
+	s.UpdatedAt = cloneUint64(s.UpdatedAt)
+	s.LastReason = cloneString(s.LastReason)
+	s.LastError = cloneString(s.LastError)
+	if s.NoProgressStreak != nil {
+		v := *s.NoProgressStreak
+		s.NoProgressStreak = &v
+	}
+	if s.NoProgressTurnMs != nil {
+		v := *s.NoProgressTurnMs
+		s.NoProgressTurnMs = &v
+	}
+	return s
+}
+
+func (d *GoalDriver) publishState() {
+	state := cloneGoalState(d.state)
+	d.published.Store(&state)
+}
+
+// PublishedState returns an independent snapshot without acquiring the goal lock.
+func (d *GoalDriver) PublishedState() types.GoalState {
+	if d == nil {
+		return types.EmptyGoalState()
+	}
+	state := d.published.Load()
+	if state == nil {
+		return types.EmptyGoalState()
+	}
+	copy := cloneGoalState(*state)
+	if copy.CreatedAt != nil {
+		copy.TimeUsedSeconds = CreationElapsedSeconds(copy.CreatedAt, uint64(time.Now().UnixMilli()))
+	}
+	return copy
 }
 func (d *GoalDriver) State() *types.GoalState { return &d.state }
 func (d *GoalDriver) StateWithCreationElapsed() types.GoalState {
@@ -80,6 +137,7 @@ func RestorePersistedGoalDriver(s types.GoalState) *GoalDriver {
 	return d
 }
 func (d *GoalDriver) RestoreFromPersisted(s types.GoalState) {
+	defer d.publishState()
 	d.state = NormalizeGoalState(s)
 	d.noProgressStreak = 0
 	if d.state.NoProgressStreak != nil {
@@ -91,6 +149,7 @@ func (d *GoalDriver) RestoreFromPersisted(s types.GoalState) {
 	d.ContinuationConsumed()
 }
 func (d *GoalDriver) ReloadFromBranch(session *SessionManager, rule GoalBranchReload) {
+	defer d.publishState()
 	prev := d.state
 	next := NormalizeGoalState(LatestPersistedGoalState(session))
 	if rule == GoalBranchReloadSameTimeline && next.GoalID != nil && prev.GoalID != nil && *next.GoalID == *prev.GoalID {
@@ -148,6 +207,7 @@ func (d *GoalDriver) SetState(session *SessionManager, next types.GoalState) err
 		d.ContinuationConsumed()
 	}
 	d.state = next
+	d.publishState()
 	return nil
 }
 func (d *GoalDriver) Start(session *SessionManager, objectiveText string, tokenBudget *uint64) (types.GoalState, error) {

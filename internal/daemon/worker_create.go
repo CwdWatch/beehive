@@ -292,6 +292,7 @@ func (w *Worker) HandleCreate(ctx context.Context, payload json.RawMessage) Daem
 			}
 		}
 	}
+	store.publishStoreState()
 	autoCompaction := true
 	var restoredScopedModels json.RawMessage
 	if opened {
@@ -454,7 +455,7 @@ func (w *Worker) HandleCreate(ctx context.Context, payload json.RawMessage) Daem
 			return responseFailure(nil, command, err.Error(), nil)
 		}
 	}
-	w.Mu.Lock()
+	w.lockCore()
 	w.Core.CWD, w.Core.Store, w.Core.Created = request.CWD, store, true
 	w.Core.Steering, w.Core.FollowUp, w.Core.QueuedInputSuspended = steering, followUp, suspended
 	w.Core.AutoCompactionEnabled = autoCompaction
@@ -493,7 +494,7 @@ func (w *Worker) HandleCreate(ctx context.Context, payload json.RawMessage) Daem
 		w.Core.RuntimeKind = "subagent"
 	}
 	w.Core.ToolUseCount = store.ToolCallCount()
-	w.Mu.Unlock()
+	w.unlockCore()
 	if engine, ok := w.Engine.(interface{ SetAutoCompactionEnabled(bool) }); ok {
 		engine.SetAutoCompactionEnabled(autoCompaction)
 	}
@@ -806,9 +807,9 @@ func (w *Worker) rebindCreateHerdrReporter(fields map[string]json.RawMessage, re
 	var reporter HerdrReporter
 	spawnedAsChild := request.RLMDepth != nil && *request.RLMDepth > 0
 	config, configured := HerdrConfigFromEnv(filtered)
-	w.Mu.Lock()
+	w.lockCore()
 	active := w.Core.Busy
-	w.Mu.Unlock()
+	w.unlockCore()
 	if configured && !spawnedAsChild {
 		generation := w.herdrGeneration.Add(1)
 		ref := NewHerdrSessionRef(optionalString(store.Path), workerCreateStringPointer(store.SessionID()))
@@ -863,9 +864,9 @@ func (w *Worker) wireCreateChildNotifiers() {
 		if childError := child.State.Error(); childError != nil {
 			row["error"] = *childError
 		}
-		w.Mu.Lock()
+		w.lockCore()
 		parentID := w.Core.RLMChildID
-		w.Mu.Unlock()
+		w.unlockCore()
 		if parentID != nil {
 			row["parentId"] = *parentID
 		}

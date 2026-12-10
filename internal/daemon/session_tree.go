@@ -164,6 +164,7 @@ func (s *SessionFile) BranchTo(id *string) error {
 	if id == nil {
 		s.LeafID = ""
 		s.leafCleared = true
+		s.publishStoreState()
 		return nil
 	}
 	if _, ok := s.Entry(*id); !ok {
@@ -171,6 +172,7 @@ func (s *SessionFile) BranchTo(id *string) error {
 	}
 	s.LeafID = *id
 	s.leafCleared = false
+	s.publishStoreState()
 	return nil
 }
 
@@ -284,6 +286,7 @@ func (s *SessionFile) ReplaceWithBranch(leafID *string) error {
 			parent = &id
 		}
 	}
+	s.publishStoreState()
 	return nil
 }
 

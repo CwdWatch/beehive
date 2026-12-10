@@ -52,6 +52,22 @@ type TurnRunner struct {
 	AfterExecute  func(Lane, []QueuedItem, TurnSettle, bool)
 }
 
+func (r *TurnRunner) lockCore() {
+	if r.Worker != nil {
+		r.Worker.lockCore()
+		return
+	}
+	r.Mu.Lock()
+}
+
+func (r *TurnRunner) unlockCore() {
+	if r.Worker != nil {
+		r.Worker.unlockCore()
+		return
+	}
+	r.Mu.Unlock()
+}
+
 func (r *TurnRunner) attachHeldLowNotice(batch []QueuedItem) []QueuedItem {
 	if r.Worker == nil || len(batch) == 0 {
 		return batch
@@ -89,8 +105,8 @@ func (r *TurnRunner) passivationSnapshot() turnPassivationSnapshot {
 	if r.Worker == nil || r.Core == nil || r.Mu == nil {
 		return turnPassivationSnapshot{}
 	}
-	r.Mu.Lock()
-	defer r.Mu.Unlock()
+	r.lockCore()
+	defer r.unlockCore()
 	w := r.Worker
 	state := r.Core
 	return turnPassivationSnapshot{
@@ -119,11 +135,11 @@ func (r *TurnRunner) idlePassivationWindow() (time.Duration, bool) {
 	}
 	// The Rust worker stamps activity at every park, initializing a new core's zero clock.
 	now := uint64(time.Now().UnixMilli())
-	r.Mu.Lock()
+	r.lockCore()
 	if r.Core != nil {
 		r.Core.LastActivityMS = now
 	}
-	r.Mu.Unlock()
+	r.unlockCore()
 	snapshot.lastActivity = now
 	if !snapshot.attached || r.Worker.userBash != nil && r.Worker.userBash.IsRunning() {
 		return 0, false
@@ -199,9 +215,9 @@ func (r *TurnRunner) countIgnoredWake() {
 	if inbox := engine.Inbox(); inbox != nil {
 		unread, _, _ = inbox.Count()
 	}
-	r.Mu.Lock()
+	r.lockCore()
 	paused := r.Core.SettleBackgroundWake(unread)
-	r.Mu.Unlock()
+	r.unlockCore()
 	if !paused {
 		return
 	}
@@ -212,8 +228,8 @@ func (r *TurnRunner) settleIdle(lane Lane, items []QueuedItem, settle TurnSettle
 	if r.Core == nil || r.Mu == nil {
 		return false
 	}
-	r.Mu.Lock()
-	defer r.Mu.Unlock()
+	r.lockCore()
+	defer r.unlockCore()
 	core := r.Core
 	if core.ShutdownRequested && !core.TurnCancelled {
 		var laneItems *[]QueuedItem
@@ -344,22 +360,22 @@ func (r *TurnRunner) Run(ctx context.Context) {
 			}
 		}
 		for {
-			r.Mu.Lock()
+			r.lockCore()
 			core := r.Core
 			if core == nil || core.ShutdownRequested {
-				r.Mu.Unlock()
+				r.unlockCore()
 				break
 			}
 			if core.QueuedInputSuspended || core.Compacting || core.HoldsBackgroundWakes() || (r.Paused != nil && r.Paused()) {
 				core.Busy = false
-				r.Mu.Unlock()
+				r.unlockCore()
 				break
 			}
 			lane := nextDeliveryLane(core)
 			batch := gatherDeliveryBatch(core, lane)
 			if len(batch) == 0 {
 				core.Busy = false
-				r.Mu.Unlock()
+				r.unlockCore()
 				break
 			}
 			batch = r.attachHeldLowNotice(batch)
@@ -387,7 +403,7 @@ func (r *TurnRunner) Run(ctx context.Context) {
 					core.RunningAdmissionIDs[*item.AdmissionID] = struct{}{}
 				}
 			}
-			r.Mu.Unlock()
+			r.unlockCore()
 			var autoRefineEngine *AgentSessionEngine
 			var reviewOrigin *RefinementOrigin
 			if r.Worker != nil {

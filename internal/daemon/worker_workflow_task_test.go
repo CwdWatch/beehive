@@ -197,7 +197,7 @@ type workflowLockProbe struct {
 
 func (e *workflowLockProbe) RebuildSessionContext(_ []types.FileEntry, _ core.GoalBranchReload) error {
 	if e.worker.Mu.TryLock() {
-		e.worker.Mu.Unlock()
+		e.worker.unlockCore()
 	} else {
 		e.locked = true
 	}

@@ -64,6 +64,7 @@ func isInjectedPromptItem(item QueuedItem) bool {
 type Worker struct {
 	Config                  WorkerConfig
 	Core                    *SessionCore
+	publishedCore           atomic.Pointer[SessionSnapshot]
 	Mu                      sync.Mutex
 	Events                  *EventPump
 	Work                    chan struct{}
@@ -155,7 +156,24 @@ func NewWorker(config WorkerConfig, engine SessionEngine) *Worker {
 		}
 		w.scheduled = &workerScheduledJobs{jobs: jobs, store: store, hooks: hooks}
 	}
+	w.publishedCore.Store(snapshotSessionCore(w.Core))
 	return w
+}
+
+func (w *Worker) lockCore() { w.Mu.Lock() }
+
+func (w *Worker) unlockCore() {
+	w.publishedCore.Store(snapshotSessionCore(w.Core))
+	w.Mu.Unlock()
+}
+
+func (w *Worker) coreSnapshot() *SessionSnapshot {
+	if snapshot := w.publishedCore.Load(); snapshot != nil {
+		return snapshot
+	}
+	w.lockCore()
+	w.unlockCore()
+	return w.publishedCore.Load()
 }
 
 // Start owns one serial turn loop until ctx is cancelled.
@@ -180,24 +198,24 @@ func (w *Worker) Start(ctx context.Context) error {
 		if engine, ok := w.Engine.(*AgentSessionEngine); ok {
 			engine.beginChildTurn()
 		}
-		w.Mu.Lock()
+		w.lockCore()
 		for _, item := range batch {
 			if item.AdmissionID != nil {
 				w.Core.RunningAdmissionIDs[*item.AdmissionID] = struct{}{}
 			}
 		}
-		w.Mu.Unlock()
+		w.unlockCore()
 		w.checkpointQueueRecovery(QueueCheckpoint{Admitted: true, Operation: "turn_started", TurnStarted: true})
 		w.signalStateChanged()
 	}, AfterExecute: func(_ Lane, batch []QueuedItem, settle TurnSettle, moreQueued bool) {
-		w.Mu.Lock()
+		w.lockCore()
 		for _, item := range batch {
 			if item.AdmissionID != nil {
 				delete(w.Core.RunningAdmissionIDs, *item.AdmissionID)
 				w.promptAdmissions.clear(*item.AdmissionID)
 			}
 		}
-		w.Mu.Unlock()
+		w.unlockCore()
 		if activeTurnSink != nil {
 			activeTurnSink.CloseRunBoundary(settle, moreQueued)
 			activeTurnSink = nil
@@ -235,9 +253,9 @@ func (w *Worker) executeTurn(ctx context.Context, lane Lane, batch []QueuedItem,
 		return sink.Finish(nil)
 	}
 	turnCtx, turnCancel := context.WithCancel(ctx)
-	w.Mu.Lock()
+	w.lockCore()
 	if w.Core.TurnCancelled || w.Core.ShutdownRequested {
-		w.Mu.Unlock()
+		w.unlockCore()
 		turnCancel()
 		return sink.Finish(nil)
 	}
@@ -248,8 +266,8 @@ func (w *Worker) executeTurn(ctx context.Context, lane Lane, batch []QueuedItem,
 		fileBacked = store.Path != ""
 		promptContextLeaf = store.ActiveLeafID()
 	}
-	w.Mu.Unlock()
-	defer func() { turnCancel(); w.Mu.Lock(); w.turnCancel = nil; w.Mu.Unlock() }()
+	w.unlockCore()
+	defer func() { turnCancel(); w.lockCore(); w.turnCancel = nil; w.unlockCore() }()
 	if len(batch) == 1 && len(batch[0].CustomMessage) == 0 {
 		command := parsePromptSessionCommand(batch[0].Message)
 		if command != nil && (command.Name == "refine" || command.Name == "autonomous") {
@@ -303,9 +321,9 @@ func (w *Worker) executeTurn(ctx context.Context, lane Lane, batch []QueuedItem,
 		return turnCtx.Err() == nil && sink.Emit(event)
 	})
 	if turnCtx.Err() != nil {
-		w.Mu.Lock()
+		w.lockCore()
 		w.Core.TurnCancelled = true
-		w.Mu.Unlock()
+		w.unlockCore()
 		err = nil
 	}
 	return sink.Finish(err)
@@ -334,16 +352,16 @@ func (w *Worker) stop(ctx context.Context) error {
 
 // SetRegistration installs the supervisor registration callback.
 func (w *Worker) SetRegistration(handle *RegistrationHandle) {
-	w.Mu.Lock()
+	w.lockCore()
 	w.registration = handle
-	w.Mu.Unlock()
+	w.unlockCore()
 }
 
 // SessionCreated publishes the durable session id to the supervisor registration loop.
 func (w *Worker) SessionCreated(sessionID string) {
-	w.Mu.Lock()
+	w.lockCore()
 	registration := w.registration
-	w.Mu.Unlock()
+	w.unlockCore()
 	if registration != nil {
 		registration.NotifySessionCreated(sessionID)
 	}
@@ -370,8 +388,8 @@ func (w *Worker) RegisterConnection(token string, sink *ConnectionSink) bool {
 	if token == "" || sink == nil {
 		return false
 	}
-	w.Mu.Lock()
-	defer w.Mu.Unlock()
+	w.lockCore()
+	defer w.unlockCore()
 	if _, released := w.releasedTokens[token]; released {
 		return false
 	}
@@ -381,8 +399,8 @@ func (w *Worker) RegisterConnection(token string, sink *ConnectionSink) bool {
 
 // RetainSessionClients binds attached client IDs to a connection token.
 func (w *Worker) RetainSessionClients(token string, clientIDs []string) bool {
-	w.Mu.Lock()
-	defer w.Mu.Unlock()
+	w.lockCore()
+	defer w.unlockCore()
 	if _, released := w.releasedTokens[token]; released {
 		return false
 	}
@@ -399,7 +417,7 @@ func (w *Worker) RetainSessionClients(token string, clientIDs []string) bool {
 
 // ReleaseSessionClients drops attach retention without retiring the connection token.
 func (w *Worker) ReleaseSessionClients(token string) {
-	w.Mu.Lock()
+	w.lockCore()
 	ids := w.attachments[token]
 	delete(w.attachments, token)
 	retained := make(map[string]struct{})
@@ -415,7 +433,7 @@ func (w *Worker) ReleaseSessionClients(token string) {
 			}
 		}
 	}
-	w.Mu.Unlock()
+	w.unlockCore()
 	select {
 	case w.Work <- struct{}{}:
 	default:
@@ -424,9 +442,9 @@ func (w *Worker) ReleaseSessionClients(token string) {
 
 // ReleaseConnection retires its sink and removes only client attachments no other connection holds.
 func (w *Worker) ReleaseConnection(token string) {
-	w.Mu.Lock()
+	w.lockCore()
 	if _, done := w.releasedTokens[token]; done {
-		w.Mu.Unlock()
+		w.unlockCore()
 		return
 	}
 	w.releasedTokens[token] = struct{}{}
@@ -460,7 +478,7 @@ func (w *Worker) ReleaseConnection(token string) {
 		}
 		w.Core.AttachedClientIDs = attached
 	}
-	w.Mu.Unlock()
+	w.unlockCore()
 	if sink != nil {
 		sink.MarkClosed()
 	}
@@ -468,14 +486,14 @@ func (w *Worker) ReleaseConnection(token string) {
 
 // CleanupConnections closes every registered outbound sink before shutdown proceeds.
 func (w *Worker) CleanupConnections() {
-	w.Mu.Lock()
+	w.lockCore()
 	sinks := make([]*ConnectionSink, 0, len(w.connectionSinks))
 	tokens := make([]string, 0, len(w.connectionSinks))
 	for token, sink := range w.connectionSinks {
 		tokens = append(tokens, token)
 		sinks = append(sinks, sink)
 	}
-	w.Mu.Unlock()
+	w.unlockCore()
 	for _, token := range tokens {
 		w.ReleaseConnection(token)
 	}
@@ -506,9 +524,9 @@ func (w *Worker) Enqueue(lane Lane, item QueuedItem) error {
 	if w == nil || w.Core == nil {
 		return fmt.Errorf("worker core is unavailable")
 	}
-	w.Mu.Lock()
+	w.lockCore()
 	w.Core.Enqueue(lane, item)
-	w.Mu.Unlock()
+	w.unlockCore()
 	w.signalStateChanged()
 	select {
 	case w.Work <- struct{}{}:
@@ -519,10 +537,10 @@ func (w *Worker) Enqueue(lane Lane, item QueuedItem) error {
 
 // signalStateChanged wakes observers without allowing a slow observer to block the worker.
 func (w *Worker) signalStateChanged() {
-	w.Mu.Lock()
+	w.lockCore()
 	close(w.stateChanged)
 	w.stateChanged = make(chan struct{})
-	w.Mu.Unlock()
+	w.unlockCore()
 }
 
 // WaitIdle waits until no turn is running and both queue lanes are empty.
@@ -531,10 +549,10 @@ func (w *Worker) WaitIdle(ctx context.Context) error {
 		return fmt.Errorf("worker core is unavailable")
 	}
 	for {
-		w.Mu.Lock()
+		w.lockCore()
 		idle := !w.Core.Busy && !w.Core.Compacting && len(w.Core.Steering) == 0 && len(w.Core.FollowUp) == 0
 		changed := w.stateChanged
-		w.Mu.Unlock()
+		w.unlockCore()
 		if idle {
 			return nil
 		}
@@ -551,17 +569,17 @@ func (w *Worker) SetCompacting(compacting bool) error {
 	if w == nil || w.Core == nil {
 		return fmt.Errorf("worker core is unavailable")
 	}
-	w.Mu.Lock()
+	w.lockCore()
 	w.Core.Compacting = compacting
 	close(w.stateChanged)
 	w.stateChanged = make(chan struct{})
-	w.Mu.Unlock()
+	w.unlockCore()
 	return nil
 }
 
 func (w *Worker) Snapshot() SessionCore {
-	w.Mu.Lock()
-	defer w.Mu.Unlock()
+	w.lockCore()
+	defer w.unlockCore()
 	if w.Core == nil {
 		return SessionCore{}
 	}

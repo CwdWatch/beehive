@@ -12,8 +12,8 @@ func (w *Worker) replaceAcpMCPManager() *core.MCPManager {
 			return manager
 		}
 	}
-	w.Mu.Lock()
-	defer w.Mu.Unlock()
+	w.lockCore()
+	defer w.unlockCore()
 	if w.acpMCP == nil {
 		w.acpMCP = core.NewMCPManager(core.MCPManagerOptions{})
 	}
@@ -37,9 +37,9 @@ func (w *Worker) HandleReplaceAcpMcpServers(payload json.RawMessage) DaemonRespo
 		}
 	}
 	if len(servers) > 0 {
-		w.Mu.Lock()
+		w.lockCore()
 		busy := w.Core != nil && w.Core.Busy
-		w.Mu.Unlock()
+		w.unlockCore()
 		if busy {
 			return responseFailure(nil, command, "Cannot replace ACP MCP servers while the agent is running", nil)
 		}

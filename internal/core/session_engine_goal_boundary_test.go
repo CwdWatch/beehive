@@ -172,3 +172,56 @@ func TestFailGoalForTerminalErrorClearsBackoffForClassifiedRefusal(t *testing.T)
 		t.Fatalf("refusal message armed backoff at %d", *got)
 	}
 }
+
+func TestPublishedGoalStateDoesNotWaitAndIsIndependent(t *testing.T) {
+	manager := NewSessionManager(t.TempDir())
+	driver := NewGoalDriver()
+	if _, err := driver.Start(manager, "work", nil); err != nil {
+		t.Fatal(err)
+	}
+	engine := &SessionEngine{GoalDriver: driver}
+	engine.goalMu.Lock()
+	held := engine.GoalDriver.PublishedState()
+	engine.goalMu.Unlock()
+	*held.Objective = "changed by reader"
+	if got := driver.PublishedState(); *got.Objective != "work" {
+		t.Fatalf("reader mutated published goal: %+v", got)
+	}
+	if err := driver.Pause(manager, "paused"); err != nil {
+		t.Fatal(err)
+	}
+	if got := driver.PublishedState(); got.Status != types.GoalStatusPaused {
+		t.Fatalf("status: %s", got.Status)
+	}
+	if _, err := driver.Resume(manager); err != nil {
+		t.Fatal(err)
+	}
+	if got := driver.PublishedState(); got.Status != types.GoalStatusActive {
+		t.Fatalf("resumed: %+v", got)
+	}
+	objective := "updated"
+	if _, err := driver.Update(manager, &objective, nil); err != nil {
+		t.Fatal(err)
+	}
+	if got := driver.PublishedState(); got.Objective == nil || *got.Objective != objective {
+		t.Fatalf("updated: %+v", got)
+	}
+	if _, err := driver.RecordAssistantUsage(manager, "row", types.Usage{Input: 2}); err != nil {
+		t.Fatal(err)
+	}
+	if got := driver.PublishedState(); got.TokensUsed != 2 {
+		t.Fatalf("usage: %+v", got)
+	}
+	if err := driver.Complete(manager); err != nil {
+		t.Fatal(err)
+	}
+	if got := driver.PublishedState(); got.Status != types.GoalStatusComplete {
+		t.Fatalf("completed: %+v", got)
+	}
+	if err := driver.Clear(manager); err != nil {
+		t.Fatal(err)
+	}
+	if got := driver.PublishedState(); got.Status != types.GoalStatusIdle {
+		t.Fatalf("cleared: %+v", got)
+	}
+}

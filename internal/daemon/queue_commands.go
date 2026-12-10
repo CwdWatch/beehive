@@ -64,8 +64,8 @@ func (w *Worker) HandleMutateQueuedMessage(payload map[string]any) map[string]an
 }
 
 func (w *Worker) mutateQueueLane(lane Lane, index int, expected string, mutation map[string]any, kind string) (string, bool) {
-	w.Mu.Lock()
-	defer w.Mu.Unlock()
+	w.lockCore()
+	defer w.unlockCore()
 	queue := &w.Core.Steering
 	if lane == LaneFollowUp {
 		queue = &w.Core.FollowUp

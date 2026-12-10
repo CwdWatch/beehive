@@ -81,10 +81,10 @@ func TestConnectionStateCaptureKeepsQueueProjectionAtCapture(t *testing.T) {
 	worker := NewWorker(WorkerConfig{ActiveSessionID: "active"}, nil)
 	worker.Core.Steering = []QueuedItem{{Message: "first"}, {Message: "second"}}
 	_, captured := worker.connectionStateCapture()
-	worker.Mu.Lock()
+	worker.lockCore()
 	worker.Core.Steering[0].Message = "changed"
 	worker.Core.Steering[0], worker.Core.Steering[1] = worker.Core.Steering[1], worker.Core.Steering[0]
-	worker.Mu.Unlock()
+	worker.unlockCore()
 	if want := []string{"first", "second"}; !reflect.DeepEqual(captured.sessionActions.Steering, want) {
 		t.Fatalf("captured steering = %v, want %v", captured.sessionActions.Steering, want)
 	}
@@ -202,10 +202,10 @@ func TestSummaryInputsAndSnapshotCapturesLiveValuesWithCore(t *testing.T) {
 func TestFreshWorkerDoesNotEmitUnchangedEmptyActionSnapshot(t *testing.T) {
 	worker := NewWorker(WorkerConfig{}, nil)
 	before := worker.Events.CurrentSeq()
-	worker.Mu.Lock()
+	worker.lockCore()
 	snapshot := sessionSnapshot(worker.Core)
 	worker.emitActionUpdateLocked(&snapshot)
-	worker.Mu.Unlock()
+	worker.unlockCore()
 	if after := worker.Events.CurrentSeq(); after != before {
 		t.Fatalf("unchanged empty action snapshot emitted an event: sequence %d -> %d", before, after)
 	}

@@ -144,8 +144,8 @@ func (w *Worker) AdmitInboxReminder(inbox *core.SessionInbox, engine *AgentSessi
 	if w.recoveryJournalReady {
 		journal, _ = w.recoveryJournalLocked()
 	}
-	w.Mu.Lock()
-	defer w.Mu.Unlock()
+	w.lockCore()
+	defer w.unlockCore()
 	if engine.SessionIsClosed() || w.Core.Busy || w.Core.BackgroundWakesPaused() {
 		return
 	}

@@ -47,10 +47,9 @@ func (w *Worker) runGoalWatchdog(ctx context.Context, engine *AgentSessionEngine
 			return
 		case <-ticker.C:
 		}
-		w.Mu.Lock()
-		busy := w.Core.Busy || w.Core.Compacting
-		queued := w.Core.QueuedInputSuspended || len(w.Core.Steering) != 0 || len(w.Core.FollowUp) != 0
-		w.Mu.Unlock()
+		snapshot := w.coreSnapshot()
+		busy := snapshot.Busy || snapshot.Compacting
+		queued := snapshot.QueuedInputSuspended || snapshot.SteeringCount != 0 || snapshot.FollowUpCount != 0
 		if busy || queued {
 			idleSince, sinceStart = time.Now(), false
 			continue

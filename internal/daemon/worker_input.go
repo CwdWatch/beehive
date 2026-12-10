@@ -202,7 +202,7 @@ func (w *Worker) HandleCancelPromptAdmission(payload json.RawMessage) DaemonResp
 	if err := json.Unmarshal(payload, &fields); err != nil {
 		return responseFailure(nil, "cancel_prompt_admission", "invalid payload", nil)
 	}
-	w.Mu.Lock()
+	w.lockCore()
 	admissionID := fields.AdmissionID
 	admissionStatus, admitted := w.promptAdmissions.cancel(admissionID)
 	_, running := w.Core.RunningAdmissionIDs[admissionID]
@@ -253,7 +253,7 @@ func (w *Worker) HandleCancelPromptAdmission(payload json.RawMessage) DaemonResp
 	if wasQueued {
 		w.clearWithdrawnProgressNoteLocked()
 	}
-	w.Mu.Unlock()
+	w.unlockCore()
 	if wasQueued {
 		w.checkpointQueueRecovery(QueueCheckpoint{Operation: "queue_dropped"})
 		w.notifyInboxWork()
@@ -311,7 +311,7 @@ func (w *Worker) HandleWorkerDeliverMessage(payload json.RawMessage) DaemonRespo
 	_ = json.Unmarshal(senderMap["parentActiveSessionId"], &senderParentActive)
 	_ = json.Unmarshal(senderMap["parentSessionId"], &senderParent)
 	var relationship *core.AgentFamilyRelationship
-	w.Mu.Lock()
+	w.lockCore()
 	if (senderParentActive != "" && senderParentActive == w.Core.ActiveSessionID) || (senderParent != "" && w.Core.Store != nil && senderParent == w.Core.Store.Header.ID) {
 		child := core.AgentFamilyChild
 		relationship = &child
@@ -325,7 +325,7 @@ func (w *Worker) HandleWorkerDeliverMessage(payload json.RawMessage) DaemonRespo
 		sessionName = w.Core.Store.SessionName()
 	}
 	runtimeKind := w.Core.RuntimeKind
-	w.Mu.Unlock()
+	w.unlockCore()
 	target, _ := json.Marshal(receivingTarget(ReceivingSessionSummary{ActiveSessionID: &activeSessionID, SessionID: sessionID, RuntimeKind: &runtimeKind, SessionName: sessionName}))
 	id := core.CreateAgentSessionMessageID()
 	prompt := core.CreateAgentSessionMessagePrompt(core.AgentMessagePromptPayload{Message: delivery.Message, SenderName: delivery.SenderName, FromRelationship: relationship})
@@ -372,15 +372,15 @@ func (w *Worker) HandleWorkerDeliverMessage(payload json.RawMessage) DaemonRespo
 		return responseFailure(nil, command, err.Error(), nil)
 	}
 	w.recoveryMu.Lock()
-	w.Mu.Lock()
+	w.lockCore()
 	if w.agentMessages.Paused() {
-		w.Mu.Unlock()
+		w.unlockCore()
 		w.recoveryMu.Unlock()
 		return responseFailure(nil, command, "Agent messaging is paused", nil)
 	}
 	queued = w.Core.Busy
 	if err := core.AssertAgentMessageQueueCapacity(len(w.Core.Steering)+len(w.Core.FollowUp), core.DefaultAgentMessageMaxPendingPerSession); err != nil {
-		w.Mu.Unlock()
+		w.unlockCore()
 		w.recoveryMu.Unlock()
 		return responseFailure(nil, command, err.Error(), nil)
 	}
@@ -398,12 +398,12 @@ func (w *Worker) HandleWorkerDeliverMessage(payload json.RawMessage) DaemonRespo
 		if err := w.recordInboxQueue(journal, operation, true, w.Core.Steering, w.Core.FollowUp); err != nil {
 			w.Core.Steering, w.Core.FollowUp = oldSteering, oldFollowUp
 			w.Core.QueuedInputSuspended, w.Core.IgnoredBackgroundWakes = wasSuspended, ignored
-			w.Mu.Unlock()
+			w.unlockCore()
 			w.recoveryMu.Unlock()
 			return responseFailure(nil, command, fmt.Sprintf("Could not persist agent message: %v", err), nil)
 		}
 	}
-	w.Mu.Unlock()
+	w.unlockCore()
 	w.recoveryMu.Unlock()
 	w.emitActionUpdateFresh()
 	w.notifyInboxWork()
@@ -454,14 +454,14 @@ func (w *Worker) HandlePrompt(payload json.RawMessage, wait bool) DaemonResponse
 		}()
 	}
 	w.recoveryMu.Lock()
-	w.Mu.Lock()
+	w.lockCore()
 	if !w.Core.Created {
-		w.Mu.Unlock()
+		w.unlockCore()
 		w.recoveryMu.Unlock()
 		return failure("Session is still initializing")
 	}
 	if w.Core.ShutdownRequested {
-		w.Mu.Unlock()
+		w.unlockCore()
 		w.recoveryMu.Unlock()
 		return failure("Session is shutting down")
 	}
@@ -469,7 +469,7 @@ func (w *Worker) HandlePrompt(payload json.RawMessage, wait bool) DaemonResponse
 	if w.Core.QueuedInputSuspended && !w.Core.Busy {
 		var streamingBehavior *string
 		if err := json.Unmarshal(fields["streamingBehavior"], &streamingBehavior); err != nil || streamingBehavior == nil {
-			w.Mu.Unlock()
+			w.unlockCore()
 			w.recoveryMu.Unlock()
 			return failure(QueuedInputSuspended)
 		}
@@ -483,7 +483,7 @@ func (w *Worker) HandlePrompt(payload json.RawMessage, wait bool) DaemonResponse
 	item := QueuedItem{Message: message, Priority: PriorityHuman, CustomMessage: custom, Images: images, Policy: TurnDirect, SkipPromptTemplates: expandPromptTemplates != nil && !*expandPromptTemplates}
 	if admissionID != "" {
 		if !w.promptAdmissions.commit(admissionID) {
-			w.Mu.Unlock()
+			w.unlockCore()
 			w.recoveryMu.Unlock()
 			return failure("Prompt admission was cancelled.")
 		}
@@ -512,7 +512,7 @@ func (w *Worker) HandlePrompt(payload json.RawMessage, wait bool) DaemonResponse
 		if err := w.recordInboxQueue(journal, operation, true, w.Core.Steering, w.Core.FollowUp); err != nil {
 			w.Core.Steering, w.Core.FollowUp = oldSteering, oldFollowUp
 			w.Core.QueuedInputSuspended = wasSuspended
-			w.Mu.Unlock()
+			w.unlockCore()
 			w.recoveryMu.Unlock()
 			return failure(fmt.Sprintf("Could not persist prompt: %v", err))
 		}
@@ -520,7 +520,7 @@ func (w *Worker) HandlePrompt(payload json.RawMessage, wait bool) DaemonResponse
 	admissionQueued = admissionID != ""
 	close(w.stateChanged)
 	w.stateChanged = make(chan struct{})
-	w.Mu.Unlock()
+	w.unlockCore()
 	w.recoveryMu.Unlock()
 	if busy {
 		w.emitActionUpdateFresh()
@@ -575,9 +575,9 @@ func (w *Worker) HandleQueue(payload json.RawMessage, lane Lane) DaemonResponse 
 	}
 	images := parsePromptImages(payload)
 	w.recoveryMu.Lock()
-	w.Mu.Lock()
+	w.lockCore()
 	if !w.Core.Created {
-		w.Mu.Unlock()
+		w.unlockCore()
 		w.recoveryMu.Unlock()
 		return failure("Session is still initializing")
 	}
@@ -593,14 +593,14 @@ func (w *Worker) HandleQueue(payload json.RawMessage, lane Lane) DaemonResponse 
 		if err := w.recordInboxQueue(journal, command+"_queued", true, w.Core.Steering, w.Core.FollowUp); err != nil {
 			w.Core.Steering, w.Core.FollowUp = oldSteering, oldFollowUp
 			w.Core.QueuedInputSuspended = wasSuspended
-			w.Mu.Unlock()
+			w.unlockCore()
 			w.recoveryMu.Unlock()
 			return failure(fmt.Sprintf("Could not persist queued input: %v", err))
 		}
 	}
 	close(w.stateChanged)
 	w.stateChanged = make(chan struct{})
-	w.Mu.Unlock()
+	w.unlockCore()
 	w.recoveryMu.Unlock()
 	select {
 	case w.Work <- struct{}{}:
@@ -646,7 +646,7 @@ func (w *Worker) requestAbort(sendQueued bool) {
 	if w == nil || w.Core == nil {
 		return
 	}
-	w.Mu.Lock()
+	w.lockCore()
 	core := w.Core
 	core.AbortRequested = true
 	core.TurnCancelled = true
@@ -692,7 +692,7 @@ func (w *Worker) requestAbort(sendQueued bool) {
 	}
 	close(w.stateChanged)
 	w.stateChanged = make(chan struct{})
-	w.Mu.Unlock()
+	w.unlockCore()
 	w.clearWithdrawnProgressNote()
 	w.checkpointQueueRecovery(QueueCheckpoint{Operation: "queue_purged"})
 	if engine, ok := w.Engine.(interface{ AbortCompaction() bool }); ok {
@@ -719,9 +719,9 @@ func (w *Worker) HandleClearQueue() DaemonResponse {
 	if w == nil || w.Core == nil {
 		return fail("Session is still initializing")
 	}
-	w.Mu.Lock()
+	w.lockCore()
 	if !w.Core.Created {
-		w.Mu.Unlock()
+		w.unlockCore()
 		return fail("Session is still initializing")
 	}
 	var dropped []json.RawMessage
@@ -759,7 +759,7 @@ func (w *Worker) HandleClearQueue() DaemonResponse {
 	w.emitActionUpdateLocked(&snapshot)
 	close(w.stateChanged)
 	w.stateChanged = make(chan struct{})
-	w.Mu.Unlock()
+	w.unlockCore()
 	w.clearWithdrawnProgressNote()
 	w.checkpointQueueRecovery(QueueCheckpoint{Operation: "queue_purged"})
 	w.notifyInboxWork()
@@ -817,8 +817,8 @@ func (w *Worker) HandleGetQueue() DaemonResponse {
 	if err := w.requireCreated(command); err != nil {
 		return fail(err.Error())
 	}
-	w.Mu.Lock()
-	defer w.Mu.Unlock()
+	w.lockCore()
+	defer w.unlockCore()
 	project := func(items []QueuedItem) []string {
 		out := make([]string, 0, len(items))
 		for _, item := range items {
@@ -841,11 +841,11 @@ func (w *Worker) HandleResumeQueue() DaemonResponse {
 		return fail("Session is still initializing")
 	}
 	w.recoveryMu.Lock()
-	w.Mu.Lock()
+	w.lockCore()
 	core := w.Core
 	if core == nil || !core.Created || core.ShutdownRequested {
 		shuttingDown := core != nil && core.Created
-		w.Mu.Unlock()
+		w.unlockCore()
 		w.recoveryMu.Unlock()
 		if shuttingDown {
 			return fail("Session is shutting down")
@@ -861,7 +861,7 @@ func (w *Worker) HandleResumeQueue() DaemonResponse {
 			sessionID, sessionFile = core.Store.Header.ID, &core.Store.Path
 		}
 		if err := journal.RecordQueueCheckpoint(core.ActiveSessionID, sessionID, sessionFile, hasQueue, "queue_resumed", lanes.Steering, lanes.FollowUp, false); err != nil {
-			w.Mu.Unlock()
+			w.unlockCore()
 			w.recoveryMu.Unlock()
 			log.Printf("beehive: queue resume checkpoint failed: %v", err)
 			return fail("Could not persist queue resume state")
@@ -870,13 +870,13 @@ func (w *Worker) HandleResumeQueue() DaemonResponse {
 	core.QueuedInputSuspended = false
 	core.AbortRequested = false
 	core.TurnCancelled = false
-	w.Mu.Unlock()
+	w.unlockCore()
 	w.recoveryMu.Unlock()
 	w.wakeQueuedInput()
 	if !hasQueue {
-		w.Mu.Lock()
+		w.lockCore()
 		hasQueue = len(w.Core.Steering) > 0 || len(w.Core.FollowUp) > 0
-		w.Mu.Unlock()
+		w.unlockCore()
 		if !hasQueue {
 			return fail("No queued work to resume")
 		}
@@ -897,9 +897,9 @@ func (w *Worker) HandleSetQueueMode(command string, payload json.RawMessage) Dae
 	if json.Unmarshal(payload, &request) != nil || (request.Mode != "all" && request.Mode != "one-at-a-time") {
 		return fail(command + " requires mode \"all\" or \"one-at-a-time\"")
 	}
-	w.Mu.Lock()
+	w.lockCore()
 	if !w.Core.Created {
-		w.Mu.Unlock()
+		w.unlockCore()
 		return fail("Session is still initializing")
 	}
 	if command == "set_steering_mode" {
@@ -908,7 +908,7 @@ func (w *Worker) HandleSetQueueMode(command string, payload json.RawMessage) Dae
 		w.Core.FollowUpMode = request.Mode
 	}
 	steering, followUp, cwd := w.Core.SteeringMode, w.Core.FollowUpMode, w.Core.CWD
-	w.Mu.Unlock()
+	w.unlockCore()
 	storage := core.NewFileSettingsStorage(cwd, w.Config.AgentDir)
 	key := "steeringMode"
 	if command == "set_follow_up_mode" {
@@ -954,13 +954,13 @@ func (w *Worker) HandleShutdown(ctx context.Context, payload json.RawMessage) (r
 		return fail("Session is still initializing")
 	}
 	for {
-		w.Mu.Lock()
+		w.lockCore()
 		if w.shutdownComplete {
-			w.Mu.Unlock()
+			w.unlockCore()
 			return responseSuccess(nil, command, nil)
 		}
 		if running := w.shutdownAttempt; running != nil {
-			w.Mu.Unlock()
+			w.unlockCore()
 			select {
 			case <-running:
 				continue
@@ -969,15 +969,15 @@ func (w *Worker) HandleShutdown(ctx context.Context, payload json.RawMessage) (r
 			}
 		}
 		w.shutdownAttempt = make(chan struct{})
-		w.Mu.Unlock()
+		w.unlockCore()
 		break
 	}
 	defer func() {
-		w.Mu.Lock()
+		w.lockCore()
 		w.shutdownComplete = reply.Success
 		close(w.shutdownAttempt)
 		w.shutdownAttempt = nil
-		w.Mu.Unlock()
+		w.unlockCore()
 	}()
 	var request struct {
 		DaemonShutdown bool `json:"daemonShutdown"`
@@ -990,7 +990,7 @@ func (w *Worker) HandleShutdown(ctx context.Context, payload json.RawMessage) (r
 	if w.Events != nil {
 		w.Events.Send(SessionEventFrame([]byte(`{"type":"session_closed"}`)))
 	}
-	w.Mu.Lock()
+	w.lockCore()
 	core := w.Core
 	w.shutdownInterrupted = w.shutdownInterrupted || (core.Busy && !core.AbortRequested && !core.TurnCompleted)
 	core.ShutdownRequested = true
@@ -999,7 +999,7 @@ func (w *Worker) HandleShutdown(ctx context.Context, payload json.RawMessage) (r
 	cancelNavigation := w.branchSummaryCancel
 	close(w.stateChanged)
 	w.stateChanged = make(chan struct{})
-	w.Mu.Unlock()
+	w.unlockCore()
 	if cancel != nil {
 		cancel()
 	}
@@ -1031,13 +1031,13 @@ func (w *Worker) HandleShutdown(ctx context.Context, payload json.RawMessage) (r
 		return fail(err.Error())
 	}
 	if request.DaemonShutdown {
-		w.Mu.Lock()
+		w.lockCore()
 		continueTurn := w.shutdownInterrupted && !w.Core.TurnCancelled && !w.Core.TurnCompleted
 		w.shutdownInterrupted = false
 		if continueTurn {
 			w.Core.Steering = append([]QueuedItem{{Message: restartContinuationPrompt, Priority: PriorityHuman, Policy: TurnDirect}}, w.Core.Steering...)
 		}
-		w.Mu.Unlock()
+		w.unlockCore()
 		if continueTurn {
 			w.checkpointQueueRecovery(QueueCheckpoint{Admitted: true, Operation: "prompt_accepted"})
 		}
@@ -1129,12 +1129,12 @@ func (w *Worker) HandleRename(command string, payload json.RawMessage) DaemonRes
 	if strings.TrimSpace(name) == "" {
 		return responseFailure(nil, command, "Session name cannot be empty", nil)
 	}
-	w.Mu.Lock()
+	w.lockCore()
 	var previous *string
 	if store := w.Core.Store; store != nil {
 		previous = store.SessionName()
 		if _, err := store.PersistEntry("session_info", sessionEntryFields(map[string]any{"name": name}), NowISO()); err != nil {
-			w.Mu.Unlock()
+			w.unlockCore()
 			return responseFailure(nil, command, err.Error(), nil)
 		}
 	}
@@ -1164,7 +1164,7 @@ func (w *Worker) HandleRename(command string, payload json.RawMessage) DaemonRes
 			}
 		}
 	}
-	w.Mu.Unlock()
+	w.unlockCore()
 	if engine, ok := w.Engine.(*AgentSessionEngine); ok {
 		var value map[string]any
 		if raw, err := json.Marshal(summary); err == nil && json.Unmarshal(raw, &value) == nil {
@@ -1180,8 +1180,8 @@ func (w *Worker) HandleGetLastAssistantText() DaemonResponse {
 	if err := w.requireCreated(command); err != nil {
 		return responseFailure(nil, command, err.Error(), nil)
 	}
-	w.Mu.Lock()
-	defer w.Mu.Unlock()
+	w.lockCore()
+	defer w.unlockCore()
 	if w.Core == nil || w.Core.Store == nil {
 		return responseFailure(nil, command, "Session is still initializing", nil)
 	}
@@ -1211,8 +1211,8 @@ func (w *Worker) HandleGetSessionHeader() DaemonResponse {
 	if err := w.requireCreated(command); err != nil {
 		return responseFailure(nil, command, err.Error(), nil)
 	}
-	w.Mu.Lock()
-	defer w.Mu.Unlock()
+	w.lockCore()
+	defer w.unlockCore()
 	if w.Core == nil || w.Core.Store == nil {
 		return responseFailure(nil, command, "Session is still initializing", nil)
 	}
@@ -1233,8 +1233,8 @@ func (w *Worker) HandleGetSessionStats() DaemonResponse {
 	if engine, ok := w.Engine.(interface{ ModelContextWindow() *uint64 }); ok {
 		window = engine.ModelContextWindow()
 	}
-	w.Mu.Lock()
-	defer w.Mu.Unlock()
+	w.lockCore()
+	defer w.unlockCore()
 	if w.Core == nil || w.Core.Store == nil {
 		return responseFailure(nil, command, "Session is still initializing", nil)
 	}
@@ -1259,8 +1259,8 @@ func (w *Worker) HandleGetMessages(payload json.RawMessage) DaemonResponse {
 	}
 	_ = json.Unmarshal(payload, &request)
 	elide := WantsImageElision(request.Capabilities)
-	w.Mu.Lock()
-	defer w.Mu.Unlock()
+	w.lockCore()
+	defer w.unlockCore()
 	store := w.Core.Store
 	if page == nil {
 		messages := []json.RawMessage{}
@@ -1277,9 +1277,9 @@ func (w *Worker) HandleGetMessages(payload json.RawMessage) DaemonResponse {
 	}
 	if _, windowed := store.windowView(); page.ReadsHistory() && windowed {
 		path := store.Path
-		w.Mu.Unlock()
+		w.unlockCore()
 		full, err := OpenSessionFile(path)
-		w.Mu.Lock()
+		w.lockCore()
 		if err != nil {
 			return responseFailure(nil, command, err.Error(), nil)
 		}
@@ -1329,27 +1329,27 @@ func (w *Worker) HandleGetSessionMessages(payload json.RawMessage) DaemonRespons
 	if err != nil {
 		return responseFailure(nil, command, err.Error(), nil)
 	}
-	w.Mu.Lock()
+	w.lockCore()
 	if w.Core == nil || w.Core.Store == nil {
-		w.Mu.Unlock()
+		w.unlockCore()
 		return responseFailure(nil, command, "Session history is unavailable", nil)
 	}
 	if w.Core.ShutdownRequested {
-		w.Mu.Unlock()
+		w.unlockCore()
 		return responseFailure(nil, command, "Session is shutting down", nil)
 	}
 	store := w.Core.Store
 	path := store.Path
 	messages := query.Read(store, w.Core.RunningToolCalls)
-	w.Mu.Unlock()
+	w.unlockCore()
 	if messages == nil {
 		full, err := OpenSessionFile(path)
 		if err != nil {
 			return responseFailure(nil, command, err.Error(), nil)
 		}
-		w.Mu.Lock()
+		w.lockCore()
 		if w.Core == nil || w.Core.Store != store {
-			w.Mu.Unlock()
+			w.unlockCore()
 			return responseFailure(nil, command, "Session changed while reading history", nil)
 		}
 		if window, ok := store.windowView(); ok {
@@ -1360,7 +1360,7 @@ func (w *Worker) HandleGetSessionMessages(payload json.RawMessage) DaemonRespons
 		} else {
 			messages = query.Read(store, w.Core.RunningToolCalls)
 		}
-		w.Mu.Unlock()
+		w.unlockCore()
 	}
 	if messages == nil {
 		return responseFailure(nil, command, "Session history is unavailable", nil)
@@ -1399,19 +1399,19 @@ func (w *Worker) HandleSetAutoCompaction(payload json.RawMessage) DaemonResponse
 		Enabled bool `json:"enabled"`
 	}
 	_ = json.Unmarshal(payload, &request)
-	w.Mu.Lock()
+	w.lockCore()
 	if !w.Core.Created {
-		w.Mu.Unlock()
+		w.unlockCore()
 		return responseFailure(nil, command, "Session is still initializing", nil)
 	}
 	if w.Core.Store != nil {
 		if _, err := w.Core.Store.PersistEntry("custom", sessionEntryFields(map[string]any{"customType": "auto_compaction_setting", "data": request.Enabled}), NowISO()); err != nil {
-			w.Mu.Unlock()
+			w.unlockCore()
 			return responseFailure(nil, command, err.Error(), nil)
 		}
 	}
 	w.Core.AutoCompactionEnabled = request.Enabled
-	w.Mu.Unlock()
+	w.unlockCore()
 	if engine, ok := w.Engine.(interface{ SetAutoCompactionEnabled(bool) }); ok {
 		engine.SetAutoCompactionEnabled(request.Enabled)
 	}
@@ -1424,15 +1424,15 @@ func (w *Worker) HandleAbortRetry() DaemonResponse {
 	if w == nil || w.Core == nil {
 		return responseFailure(nil, command, "Session is still initializing", nil)
 	}
-	w.Mu.Lock()
+	w.lockCore()
 	if !w.Core.Created {
-		w.Mu.Unlock()
+		w.unlockCore()
 		return responseFailure(nil, command, "Session is still initializing", nil)
 	}
 	w.Core.RetryAbortRequested = true
 	close(w.stateChanged)
 	w.stateChanged = make(chan struct{})
-	w.Mu.Unlock()
+	w.unlockCore()
 	return responseSuccess(nil, command, nil)
 }
 
@@ -1442,9 +1442,9 @@ func (w *Worker) HandleWaitForHeadlessCompletion(ctx context.Context) DaemonResp
 	if w == nil || w.Core == nil {
 		return responseFailure(nil, command, "Session is still initializing", nil)
 	}
-	w.Mu.Lock()
+	w.lockCore()
 	created := w.Core.Created
-	w.Mu.Unlock()
+	w.unlockCore()
 	if !created {
 		return responseFailure(nil, command, "Session is still initializing", nil)
 	}
@@ -1475,8 +1475,8 @@ func (w *Worker) HandleMarkAnthropicWarningShown() DaemonResponse {
 	if w == nil || w.Core == nil {
 		return responseFailure(nil, command, "Session is still initializing", nil)
 	}
-	w.Mu.Lock()
-	defer w.Mu.Unlock()
+	w.lockCore()
+	defer w.unlockCore()
 	if !w.Core.Created {
 		return responseFailure(nil, command, "Session is still initializing", nil)
 	}

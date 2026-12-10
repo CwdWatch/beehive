@@ -176,10 +176,11 @@ func goalSnapshot(handles *BuiltHandles, wait bool) (types.GoalState, bool) {
 
 // CurrentGoalState reads the current goal when the driver is not mid-mutation.
 func (e *AgentSessionEngine) CurrentGoalState() *types.GoalState {
-	goal, ok := goalSnapshot(e.LiveHandles(), false)
-	if !ok {
+	driver := e.goalDriver.Load()
+	if driver == nil {
 		return nil
 	}
+	goal := driver.PublishedState()
 	return &goal
 }
 
