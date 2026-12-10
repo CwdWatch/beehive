@@ -8,7 +8,117 @@ import (
 	"sync/atomic"
 	"testing"
 	"time"
+
+	"github.com/csmoke66/beehive/internal/core"
 )
+
+func TestOutstandingBackgroundJobsDoesNotWaitForCoreLock(t *testing.T) {
+	worker := NewWorker(WorkerConfig{}, nil)
+	worker.lockCore()
+	worker.Core.setQueue(LaneSteering, []QueuedItem{{CustomMessage: mustJSON(map[string]any{"customType": core.ASYNC_BASH_COMPLETION_CUSTOM_TYPE})}})
+	worker.unlockCore()
+	done := make(chan uint64, 1)
+	worker.Mu.Lock()
+	go func() { done <- worker.OutstandingBackgroundJobs() }()
+	var count uint64
+	var early bool
+	select {
+	case count = <-done:
+		early = true
+	case <-time.After(2 * time.Second):
+	}
+	worker.Mu.Unlock()
+	if !early {
+		<-done
+		t.Fatal("background job count waited for core lock")
+	}
+	if count != 1 {
+		t.Fatalf("background jobs = %d", count)
+	}
+}
+
+func TestResumeQueuedInputWaitsForSessionLoop(t *testing.T) {
+	worker := NewWorker(WorkerConfig{}, nil)
+	worker.lockCore()
+	worker.Core.QueuedInputSuspended = true
+	worker.unlockCore()
+	ctx, cancel := context.WithCancel(context.Background())
+	loop := newSessionLoop(ctx, worker.Core)
+	worker.sessionMu.Lock()
+	worker.sessionLoop, worker.sessionRefs = loop, 1
+	worker.sessionMu.Unlock()
+	entered, unblock := make(chan struct{}), make(chan struct{})
+	barrier := make(chan error, 1)
+	go func() {
+		barrier <- loop.Do(context.Background(), func(*SessionCore) error { close(entered); <-unblock; return nil })
+	}()
+	<-entered
+	done := make(chan struct{})
+	go func() { worker.resumeQueuedInput(); close(done) }()
+	var early bool
+	select {
+	case <-done:
+		early = true
+	case <-time.After(200 * time.Millisecond):
+	}
+	close(unblock)
+	if err := <-barrier; err != nil {
+		t.Fatal(err)
+	}
+	if !early {
+		<-done
+	}
+	cancel()
+	<-loop.stopped
+	if early {
+		t.Fatal("queue resume bypassed the session loop")
+	}
+	if worker.coreSnapshot().QueuedInputSuspended {
+		t.Fatal("queue remains suspended")
+	}
+}
+
+func TestKillMutationWaitsForSessionLoop(t *testing.T) {
+	worker := NewWorker(WorkerConfig{}, &ScriptedEngine{})
+	setCreatedForTest(worker)
+	ctx, cancel := context.WithCancel(context.Background())
+	loop := newSessionLoop(ctx, worker.Core)
+	worker.sessionMu.Lock()
+	worker.sessionLoop, worker.sessionRefs = loop, 1
+	worker.sessionMu.Unlock()
+	entered, unblock := make(chan struct{}), make(chan struct{})
+	barrier := make(chan error, 1)
+	go func() {
+		barrier <- loop.Do(context.Background(), func(*SessionCore) error { close(entered); <-unblock; return nil })
+	}()
+	<-entered
+	done := make(chan DaemonResponse, 1)
+	go func() {
+		done <- worker.HandleKill(context.Background(), json.RawMessage(`{"rlmCloseReason":"shutdown"}`))
+	}()
+	var early bool
+	var response DaemonResponse
+	select {
+	case response = <-done:
+		early = true
+	case <-time.After(200 * time.Millisecond):
+	}
+	close(unblock)
+	if err := <-barrier; err != nil {
+		t.Fatal(err)
+	}
+	if !early {
+		response = <-done
+	}
+	cancel()
+	<-loop.stopped
+	if early {
+		t.Fatal("kill bypassed the session loop")
+	}
+	if !response.Success {
+		t.Fatalf("kill: %v", responseError(response))
+	}
+}
 
 func TestHandleCompactionMapsSkippedOutcome(t *testing.T) {
 	engine, err := NewScriptedEngine(json.RawMessage(`{}`))

@@ -168,14 +168,10 @@ func (w *Worker) BindScheduledJobs(ctx context.Context) error {
 	if !ok {
 		return nil
 	}
-	w.lockCore()
-	store := w.Core.Store
-	if store == nil || store.Path == "" {
-		w.unlockCore()
+	binding := w.sessionJobBinding()
+	if binding.SessionFile == "" {
 		return nil
 	}
-	binding := SessionJobBinding{ActiveSessionID: w.Core.ActiveSessionID, SessionID: store.SessionID(), SessionFile: store.Path, Cwd: w.Core.CWD}
-	w.unlockCore()
 	return engine.BindScheduledJobs(ctx, binding)
 }
 
@@ -224,10 +220,7 @@ func (w *Worker) OutstandingBackgroundJobs() uint64 {
 			live = handles.BackgroundBashProbe()
 		}
 	}
-	w.lockCore()
-	queued := QueuedBashCompletionNotices(w.Core)
-	w.unlockCore()
-	return uint64(live + queued)
+	return uint64(live) + w.coreSnapshot().queuedBashCompletions
 }
 
 // HandleAbortCompaction cancels either manual or automatic compaction.
@@ -302,20 +295,27 @@ func (w *Worker) RefreshReplacedSessionState(ctx context.Context) error {
 	if !ok {
 		return errors.New("session engine does not support replacement identity")
 	}
-	w.lockCore()
+	loop, release := w.acquireSessionLoop()
+	defer release()
 	var depth uint32
 	var sessionID, sessionFile, cwd string
 	var childScript *string
-	if w.Core.Store != nil {
-		if persisted := w.Core.Store.RLMDepth(); persisted != nil {
-			depth = *persisted
+	if err := loop.Do(context.Background(), func(session *SessionCore) error {
+		if session == nil {
+			return errors.New("session core is unavailable")
 		}
-		sessionID = w.Core.Store.SessionID()
-		sessionFile = w.Core.Store.Path
+		if session.Store != nil {
+			if persisted := session.Store.RLMDepth(); persisted != nil {
+				depth = *persisted
+			}
+			sessionID, sessionFile = session.Store.SessionID(), session.Store.Path
+		}
+		cwd, childScript = session.CWD, cloneString(session.ChildScript)
+		session.RLMDepth = depth
+		return nil
+	}); err != nil {
+		return err
 	}
-	cwd, childScript = w.Core.CWD, w.Core.ChildScript
-	w.Core.RLMDepth = depth
-	w.unlockCore()
 	engine.ClearSessionClosed()
 	identity := RlmSessionIdentity{RLMDepth: depth, CWD: &cwd, SessionID: &sessionID, ChildScript: childScript}
 	if sessionFile != "" {
@@ -345,24 +345,31 @@ func isActiveGoal(value any) bool {
 // resumeQueuedInput releases the compaction suspension and signals both the
 // queue pump and any owed autonomous continuation.
 func (w *Worker) resumeQueuedInput() {
+	loop, release := w.acquireSessionLoop()
+	defer release()
 	w.recoveryMu.Lock()
-	w.lockCore()
-	if journal := w.recoveryJournal; journal != nil && w.Core.QueuedInputSuspended {
-		var sessionID string
-		var sessionFile *string
-		if w.Core.Store != nil {
-			sessionID, sessionFile = w.Core.Store.Header.ID, &w.Core.Store.Path
+	err := loop.Do(context.Background(), func(session *SessionCore) error {
+		if session == nil {
+			return errors.New("session core is unavailable")
 		}
-		if err := journal.RecordQueueState(w.Core.ActiveSessionID, sessionID, sessionFile, w.Core.Busy || len(w.Core.steeringItems()) != 0 || len(w.Core.followUpItems()) != 0, "queue_resumed", false); err != nil {
-			w.unlockCore()
-			w.recoveryMu.Unlock()
-			log.Printf("beehive: queue resume checkpoint failed: %v", err)
-			return
+		if journal := w.recoveryJournal; journal != nil && session.QueuedInputSuspended {
+			var sessionID string
+			var sessionFile *string
+			if session.Store != nil {
+				sessionID, sessionFile = session.Store.Header.ID, &session.Store.Path
+			}
+			if err := journal.RecordQueueState(session.ActiveSessionID, sessionID, sessionFile, session.Busy || len(session.steeringItems()) != 0 || len(session.followUpItems()) != 0, "queue_resumed", false); err != nil {
+				return err
+			}
 		}
-	}
-	w.Core.QueuedInputSuspended = false
-	w.unlockCore()
+		session.QueuedInputSuspended = false
+		return nil
+	})
 	w.recoveryMu.Unlock()
+	if err != nil {
+		log.Printf("beehive: queue resume checkpoint failed: %v", err)
+		return
+	}
 	w.wakeQueuedInput()
 }
 
@@ -405,21 +412,31 @@ func (w *Worker) HandleKill(ctx context.Context, payload json.RawMessage) Daemon
 	if err := w.CloseRlmChildren(string(reason.SessionClosedReason())); err != nil {
 		// Child close failures are intentionally best effort, matching Rust.
 	}
-	w.lockCore()
-	if reason != KillReasonShutdown && w.Core.Store != nil {
-		state, _ := json.Marshal(map[string]string{"status": "archived"})
-		if _, err := w.Core.Store.PersistEntry("session_state", map[string]json.RawMessage{"state": state}, time.Now().UTC().Format(time.RFC3339Nano)); err != nil {
-			w.unlockCore()
-			return responseFailure(nil, command, err.Error(), nil)
+	loop, release := w.acquireSessionLoop()
+	defer release()
+	var lease *SessionLease
+	if err := loop.Do(context.Background(), func(session *SessionCore) error {
+		if session == nil {
+			return errors.New("session core is unavailable")
 		}
+		if reason != KillReasonShutdown && session.Store != nil {
+			state, _ := json.Marshal(map[string]string{"status": "archived"})
+			if _, err := session.Store.PersistEntry("session_state", map[string]json.RawMessage{"state": state}, time.Now().UTC().Format(time.RFC3339Nano)); err != nil {
+				return err
+			}
+		}
+		lease = w.sessionLease
+		session.Created = false
+		session.AbortRequested, session.TurnCancelled = true, true
+		session.setQueues(nil, nil)
+		session.QueuedInputSuspended = false
+		close(w.stateChanged)
+		w.stateChanged = make(chan struct{})
+		return nil
+	}); err != nil {
+		return responseFailure(nil, command, err.Error(), nil)
 	}
-	w.Core.Created = false
-	w.Core.AbortRequested, w.Core.TurnCancelled = true, true
-	w.Core.setQueues(nil, nil)
-	w.Core.QueuedInputSuspended = false
-	close(w.stateChanged)
-	w.stateChanged = make(chan struct{})
-	w.unlockCore()
+
 	w.checkpointQueueRecovery(QueueCheckpoint{Operation: reason.RecoveryOperation()})
 	select {
 	case w.Work <- struct{}{}:
@@ -437,9 +454,8 @@ func (w *Worker) HandleKill(ctx context.Context, payload json.RawMessage) Daemon
 			return responseFailure(nil, command, err.Error(), nil)
 		}
 	}
-	w.lockCore()
-	activeSessionID := w.Core.ActiveSessionID
-	w.unlockCore()
+	snapshot := w.coreSnapshot()
+	activeSessionID := snapshot.ActiveSessionID
 	w.emitEngineWorkerEvent(map[string]any{"type": "session_closed", "activeSessionId": activeSessionID, "reason": reason.SessionClosedReason()})
 	w.recoveryMu.Lock()
 	journal, journalErr := w.recoveryJournalLocked()
@@ -448,21 +464,27 @@ func (w *Worker) HandleKill(ctx context.Context, payload json.RawMessage) Daemon
 		return responseFailure(nil, command, journalErr.Error(), nil)
 	}
 	if journal != nil {
-		w.lockCore()
 		sessionID := activeSessionID
 		var sessionFile *string
-		if w.Core.Store != nil {
-			sessionID = w.Core.Store.SessionID()
-			path := w.Core.Store.Path
+		if snapshot.storeSlot != nil {
+			sessionID = snapshot.SessionID
+			path := snapshot.SessionFilePath
 			sessionFile = &path
 		}
-		w.unlockCore()
 		if err := journal.Record(activeSessionID, sessionID, sessionFile, false, reason.RecoveryOperation()); err != nil {
 			return responseFailure(nil, command, err.Error(), nil)
 		}
 	}
-	if w.sessionLease != nil {
-		w.sessionLease.Release()
+	if lease != nil {
+		if err := loop.Do(context.Background(), func(*SessionCore) error {
+			if w.sessionLease == lease {
+				w.sessionLease = nil
+			}
+			return nil
+		}); err != nil {
+			return responseFailure(nil, command, err.Error(), nil)
+		}
+		lease.Release()
 	}
 	w.herdr.Release()
 	return responseSuccess(nil, command, nil)

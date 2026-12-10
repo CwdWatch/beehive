@@ -31,6 +31,7 @@ type SessionSnapshot struct {
 	storeSlot                  *atomic.Pointer[sessionFileSnapshot]
 	attachStore                *sessionFileSnapshot
 	queueView                  *SessionActionSnapshot
+	queuedBashCompletions      uint64
 	activeAction               *SessionActionActive
 	summary                    summaryCoreFacts
 }
@@ -119,20 +120,23 @@ func snapshotSessionCore(core *SessionCore) *SessionSnapshot {
 // sessionQueueCache belongs to the core's single writer. The immutable view is
 // rebuilt only after a queue mutation or a core replacement.
 type sessionQueueCache struct {
-	owner    *SessionCore
-	revision uint64
-	view     *SessionActionSnapshot
+	owner           *SessionCore
+	revision        uint64
+	view            *SessionActionSnapshot
+	bashCompletions uint64
 }
 
 func (cache *sessionQueueCache) viewFor(core *SessionCore) *SessionActionSnapshot {
 	if core == nil {
 		cache.owner, cache.view = nil, nil
+		cache.bashCompletions = 0
 		return nil
 	}
 	if cache.view == nil || cache.owner != core || cache.revision != core.queueRevision {
 		view := sessionSnapshot(core)
 		view.Active = nil
 		cache.owner, cache.revision, cache.view = core, core.queueRevision, &view
+		cache.bashCompletions = uint64(QueuedBashCompletionNotices(core))
 	}
 	return cache.view
 }
@@ -172,6 +176,7 @@ func (s *SessionSnapshot) storeSnapshot() *sessionFileSnapshot {
 func (l *sessionLoop) publish(core *SessionCore) {
 	snapshot := snapshotSessionCore(core)
 	snapshot.queueView = l.queueCache.viewFor(core)
+	snapshot.queuedBashCompletions = l.queueCache.bashCompletions
 	l.mu.Lock()
 	l.snapshot.Store(snapshot)
 	close(l.changed)

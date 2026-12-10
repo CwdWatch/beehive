@@ -194,6 +194,7 @@ func (w *Worker) publishLocked() {
 	snapshot := snapshotSessionCore(w.Core)
 	snapshot.userBash = w.userBash
 	snapshot.queueView = w.queueCache.viewFor(w.Core)
+	snapshot.queuedBashCompletions = w.queueCache.bashCompletions
 	w.publishedCore.Store(snapshot)
 	if previous != nil && (previous.Busy != snapshot.Busy || previous.Compacting != snapshot.Compacting) {
 		w.settledMu.Lock()
