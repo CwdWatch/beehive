@@ -45,25 +45,6 @@ func oauthRedirectURI(port uint16) string {
 	return fmt.Sprintf("http://localhost:%d%s", port, oauthCallbackPath)
 }
 
-func oauthRedirectURIs(port *uint16) ([]string, error) {
-	if err := validateOAuthCallbackPort(port); err != nil {
-		return nil, err
-	}
-	ports := make([]uint16, 0, oauthCallbackCount)
-	if port != nil {
-		ports = append(ports, *port)
-	} else {
-		for offset := uint16(0); offset < oauthCallbackCount; offset++ {
-			ports = append(ports, uint16(oauthCallbackBase)+offset)
-		}
-	}
-	uris := make([]string, 0, len(ports))
-	for _, candidate := range ports {
-		uris = append(uris, oauthRedirectURI(candidate))
-	}
-	return uris, nil
-}
-
 func startOAuthCallbackServer(label string, callbackPort *uint16) (*oauthCallbackServer, error) {
 	if err := validateOAuthCallbackPort(callbackPort); err != nil {
 		return nil, err

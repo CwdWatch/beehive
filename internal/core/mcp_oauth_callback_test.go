@@ -8,14 +8,10 @@ import (
 	"time"
 )
 
-func TestOAuthRedirectURIsAndPortValidation(t *testing.T) {
+func TestOAuthCallbackPortValidation(t *testing.T) {
 	zero := uint16(0)
-	if _, err := oauthRedirectURIs(&zero); err == nil {
+	if err := validateOAuthCallbackPort(&zero); err == nil {
 		t.Fatal("zero callback port should fail")
-	}
-	uris, err := oauthRedirectURIs(nil)
-	if err != nil || len(uris) != oauthCallbackCount || uris[0] != "http://localhost:53700/callback" || uris[len(uris)-1] != "http://localhost:53709/callback" {
-		t.Fatalf("unexpected redirects: %v, %v", uris, err)
 	}
 }
 
