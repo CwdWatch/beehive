@@ -286,11 +286,3 @@ func (s *UsageScan) foldStoreEntry(entryType, id string, fields any) {
 	}
 	e.foldInto(s, billed)
 }
-
-func ownUsageSummaryOf(entries []SessionEntry) *SessionUsageSummary {
-	scan := &UsageScan{}
-	for _, entry := range entries {
-		scan.foldStoreEntry(entry.Type, entry.ID, entry.Fields)
-	}
-	return SessionUsageSummaryFrom(scan.totals().Own)
-}

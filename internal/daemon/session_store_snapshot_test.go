@@ -13,6 +13,14 @@ import (
 	"github.com/csmoke66/beehive/internal/types"
 )
 
+func ownUsageSummaryOf(entries []SessionEntry) *SessionUsageSummary {
+	scan := &UsageScan{}
+	for _, entry := range entries {
+		scan.foldStoreEntry(entry.Type, entry.ID, entry.Fields)
+	}
+	return SessionUsageSummaryFrom(scan.totals().Own)
+}
+
 func TestDetachedSessionSnapshotRetainsIndependentWindow(t *testing.T) {
 	store := NewSessionFile(t.TempDir(), nil, 0)
 	name := "window-name"

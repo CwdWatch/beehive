@@ -343,21 +343,6 @@ func removeString(rows []string, value string) []string {
 	return out
 }
 
-func attachSessionSummary(w *Worker, core SessionCore) SessionSummary {
-	for {
-		details := readConnectionModelDetails(w.Engine)
-		connection := details.capture(w.Engine, w.userBash)
-		inputs := summaryInputSnapshot{Model: details.model, ThinkingLevel: connection.thinkingLevel, BashRunning: connection.isBashRunning}
-		if core.Store != nil {
-			captureSessionSummaryInputs(&inputs, core.Store)
-		}
-		captureSummaryEngineInputs(&inputs, w.Engine)
-		if details.identity == workerModelIdentity(w.Engine) {
-			return attachSessionSummaryWithInputs(w, core, inputs)
-		}
-	}
-}
-
 // publishedSessionSummary reads detached core, queue, and store facts without the worker lock.
 func (w *Worker) publishedSessionSummary() (SessionSummary, bool) {
 	for {
@@ -390,83 +375,6 @@ func captureSummaryEngineInputs(inputs *summaryInputSnapshot, engine SessionEngi
 		inputs.ProgressNote = agent.ProgressNote()
 		inputs.RetainedToolOutput = agent.RetainedToolOutput()
 	}
-}
-
-func captureSessionSummaryInputs(inputs *summaryInputSnapshot, store *SessionFile) {
-	if inputs == nil || store == nil {
-		return
-	}
-	if published := store.publishedSnapshot(); published != nil {
-		capturePublishedSessionSummaryInputs(inputs, published)
-		return
-	}
-	stored := &inputs.StoreSummary
-	stored.MessageCount = store.MessageCount()
-	stored.SessionID = store.SessionID()
-	if name := store.SessionName(); name != nil {
-		value := *name
-		inputs.SessionName = &value
-	}
-	if first := store.FirstMessage(); first != nil {
-		value := *first
-		inputs.FirstMessage = &value
-	}
-	headerTimestamp := store.Header.Timestamp
-	stored.Created = &headerTimestamp
-	if store.Header.ParentSession != nil {
-		parent := *store.Header.ParentSession
-		stored.ParentSessionPath = &parent
-	}
-	path := store.Path
-	stored.SessionFile = &path
-	if timestamp := store.ScanMessageScalars().LastTimestampMS; timestamp != nil {
-		lastActivity := sessionISOFromUnixMilliseconds(*timestamp)
-		stored.LastActivityAt = &lastActivity
-	}
-	if store.Path != "" {
-		if info, ok := ReadSessionInfo(path); ok {
-			if info.Model != nil {
-				stored.PersistedModel = rawJSON(map[string]string{"provider": info.Model[0], "id": info.Model[1]})
-			}
-			if info.Usage != nil {
-				stored.Usage = rawJSON(info.Usage)
-			}
-		}
-		if stat, err := os.Stat(path); err == nil {
-			modified := stat.ModTime().UTC().Format("2006-01-02T15:04:05.000Z")
-			stored.Modified = &modified
-			if stored.LastActivityAt == nil {
-				stored.LastActivityAt = &modified
-			}
-		}
-	}
-	if stored.LastActivityAt == nil {
-		stored.LastActivityAt = stored.Modified
-		if stored.LastActivityAt == nil {
-			stored.LastActivityAt = &headerTimestamp
-		}
-	}
-	if store.Path == "" {
-		if published := store.publishedSnapshot(); published != nil {
-			if published.OwnUsage != nil {
-				stored.Usage = rawJSON(published.OwnUsage)
-			}
-		} else {
-			entries := make([]SessionEntry, 0, len(store.Entries))
-			for _, row := range store.Entries {
-				fields := make(map[string]any, len(row.Fields))
-				for key, value := range row.Fields {
-					fields[key] = value
-				}
-				entries = append(entries, SessionEntry{Type: row.Type, ID: row.ID, Fields: fields})
-			}
-			if summary := ownUsageSummaryOf(entries); summary != nil {
-				stored.Usage = rawJSON(summary)
-			}
-		}
-	}
-	warning := store.AnthropicWarningShown()
-	stored.AnthropicWarning = &warning
 }
 
 // capturePublishedSessionSummaryInputs combines independent immutable store facts
@@ -553,12 +461,6 @@ func snapshotSummaryCore(core *SessionCore) summaryCoreFacts {
 		parentActiveSessionID: cloneString(core.ParentActiveSessionID), parentSessionID: cloneString(core.ParentSessionID), rlmChildID: cloneString(core.RLMChildID),
 		compactionActiveMS: core.CompactionActiveMS, compactionActiveSince: core.CompactionActiveSince, compactionEpoch: cloneString(core.CompactionEpoch),
 	}
-}
-
-func attachSessionSummaryWithInputs(w *Worker, core SessionCore, inputs summaryInputSnapshot) SessionSummary {
-	facts := snapshotSummaryCore(&core)
-	facts.actions = sessionSnapshot(&core)
-	return attachSessionSummaryFromFacts(w, facts, inputs)
 }
 
 func attachSessionSummaryFromFacts(w *Worker, facts summaryCoreFacts, inputs summaryInputSnapshot) SessionSummary {

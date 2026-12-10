@@ -41,8 +41,11 @@ func TestLiveSummaryUsesHeaderAndSavedFileUsage(t *testing.T) {
 			store.publishStoreState()
 		}
 		var inputs summaryInputSnapshot
-		captureSessionSummaryInputs(&inputs, store)
-		got := attachSessionSummaryWithInputs(&Worker{}, SessionCore{Store: store}, inputs)
+		capturePublishedSessionSummaryInputs(&inputs, store.publishedSnapshot())
+		session := SessionCore{Store: store}
+		facts := snapshotSummaryCore(&session)
+		facts.actions = sessionSnapshot(&session)
+		got := attachSessionSummaryFromFacts(&Worker{}, facts, inputs)
 		if got.Created == nil || *got.Created != "live-time" || got.ParentSessionPath == nil || *got.ParentSessionPath != liveParent {
 			t.Fatalf("saved=%v: created=%v parent=%v", saved, got.Created, got.ParentSessionPath)
 		}
