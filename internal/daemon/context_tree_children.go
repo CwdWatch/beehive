@@ -1,12 +1,10 @@
 package daemon
 
 import (
+	"context"
 	"encoding/json"
-	"os"
 	"path/filepath"
-	"sort"
 	"strings"
-	"time"
 
 	"github.com/csmoke66/beehive/internal/core"
 )
@@ -24,10 +22,11 @@ type ContextLedger struct {
 	TombstonedFiles map[string]struct{}
 	Deleted         map[string][]DeletedChildUsage
 	Factory         map[string]RlmFactoryTag
+	Children        map[string][]RlmLedgerEdge
 }
 
 func NewContextLedger(ledger *RlmSpawnLedger) ContextLedger {
-	facts := ContextLedger{Tombstoned: map[string]map[string]struct{}{}, TombstonedFiles: map[string]struct{}{}, Deleted: map[string][]DeletedChildUsage{}, Factory: map[string]RlmFactoryTag{}}
+	facts := ContextLedger{Tombstoned: map[string]map[string]struct{}{}, TombstonedFiles: map[string]struct{}{}, Deleted: map[string][]DeletedChildUsage{}, Factory: map[string]RlmFactoryTag{}, Children: map[string][]RlmLedgerEdge{}}
 	edges, deleted, err := ledger.EdgesWithDeletedChildren()
 	if err != nil {
 		return facts
@@ -35,11 +34,15 @@ func NewContextLedger(ledger *RlmSpawnLedger) ContextLedger {
 	live := map[string]struct{}{}
 	for _, edge := range edges {
 		if edge.Deleted == nil {
-			live[CanonicalSessionPath(edge.Child)] = struct{}{}
+			live[core.SessionIDFromRef(edge.Child)] = struct{}{}
 		}
 	}
 	for _, edge := range edges {
-		child := CanonicalSessionPath(edge.Child)
+		if edge.Deleted == nil {
+			parent := core.SessionIDFromRef(edge.Parent)
+			facts.Children[parent] = append(facts.Children[parent], edge)
+		}
+		child := core.SessionIDFromRef(edge.Child)
 		if edge.Factory == nil {
 			delete(facts.Factory, child)
 		} else {
@@ -49,7 +52,7 @@ func NewContextLedger(ledger *RlmSpawnLedger) ContextLedger {
 			if _, ok := live[child]; !ok {
 				facts.TombstonedFiles[child] = struct{}{}
 			}
-			parent := CanonicalSessionPath(edge.Parent)
+			parent := core.SessionIDFromRef(edge.Parent)
 			if facts.Tombstoned[parent] == nil {
 				facts.Tombstoned[parent] = map[string]struct{}{}
 			}
@@ -57,13 +60,13 @@ func NewContextLedger(ledger *RlmSpawnLedger) ContextLedger {
 		}
 	}
 	for parent, children := range deleted {
-		facts.Deleted[parent] = children
+		facts.Deleted[core.SessionIDFromRef(parent)] = children
 	}
 	return facts
 }
 
 func (facts ContextLedger) TombstonedIDs(parent string) map[string]struct{} {
-	ids := facts.Tombstoned[CanonicalSessionPath(parent)]
+	ids := facts.Tombstoned[core.SessionIDFromRef(parent)]
 	out := map[string]struct{}{}
 	for id := range ids {
 		out[id] = struct{}{}
@@ -71,17 +74,17 @@ func (facts ContextLedger) TombstonedIDs(parent string) map[string]struct{} {
 	return out
 }
 func (facts ContextLedger) IsTombstonedFile(path string) bool {
-	_, ok := facts.TombstonedFiles[CanonicalSessionPath(path)]
+	_, ok := facts.TombstonedFiles[core.SessionIDFromRef(path)]
 	return ok
 }
 func (facts ContextLedger) tag(node map[string]any, file string) {
-	if tag, ok := facts.Factory[CanonicalSessionPath(file)]; ok {
+	if tag, ok := facts.Factory[core.SessionIDFromRef(file)]; ok {
 		node["factory"] = tag
 	}
 }
 
 func (facts ContextLedger) DeletedNodes(parent string) []any {
-	children := facts.Deleted[CanonicalSessionPath(parent)]
+	children := facts.Deleted[core.SessionIDFromRef(parent)]
 	nodes := make([]any, 0, len(children))
 	for _, child := range children {
 		summary := child.Usage
@@ -118,24 +121,13 @@ func SessionArtifactsDir(agentDir string) string {
 	return filepath.Join(agentDir, RlmSessionArtifactsDir)
 }
 
-func LoadContextTreeChild(artifactsRoot, childDir string, registry *core.ModelRegistry, ledger ContextLedger) map[string]any {
-	path, node := loadContextTreeChildWithPath(artifactsRoot, childDir, registry, ledger)
-	if path == "" || ledger.IsTombstonedFile(path) {
-		return nil
+func loadContextTreeChildWithPath(artifactsRoot, ref, childID string, registry *core.ModelRegistry, ledger ContextLedger) (string, map[string]any) {
+	transcripts, err := core.TranscriptsForHome(filepath.Dir(artifactsRoot))
+	if err != nil {
+		return "", nil
 	}
-	return node
-}
-
-func loadContextTreeChildWithPath(artifactsRoot, childDir string, registry *core.ModelRegistry, ledger ContextLedger) (string, map[string]any) {
-	var store *SessionFile
-	for _, path := range newestSessionFiles(childDir) {
-		candidate, err := OpenSessionFile(path)
-		if err == nil {
-			store = candidate
-			break
-		}
-	}
-	if store == nil {
+	store, err := OpenSessionTranscript(transcripts, ref)
+	if err != nil {
 		return "", nil
 	}
 	branch := store.BranchBridged()
@@ -157,7 +149,7 @@ func loadContextTreeChildWithPath(artifactsRoot, childDir string, registry *core
 	if label == "" {
 		label = "child agent"
 	}
-	node := map[string]any{"id": filepath.Base(childDir), "label": label, "status": statusFromBranch(branch), "ownUsage": own, "totalUsage": total, "children": []any{}}
+	node := map[string]any{"id": childID, "label": label, "status": statusFromBranch(branch), "ownUsage": own, "totalUsage": total, "children": []any{}}
 	if provider, model, ok := branchModel(branch); ok {
 		node["model"] = map[string]any{"provider": provider, "id": model}
 		if usage := StoreContextUsage(store, contextWindowOf(registry, provider, model)); usage != nil {
@@ -175,66 +167,37 @@ func loadContextTreeChildWithPath(artifactsRoot, childDir string, registry *core
 }
 
 func LoadContextTreeChildren(artifactsRoot, sessionID string, registry *core.ModelRegistry, skipIDs map[string]struct{}, ledger ContextLedger) []any {
+	transcripts, err := core.TranscriptsForHome(filepath.Dir(artifactsRoot))
+	if err != nil {
+		return nil
+	}
+	parent := core.SessionIDFromRef(sessionID)
+	rows, err := transcripts.List(context.Background(), &parent)
+	if err != nil {
+		return nil
+	}
+	ids := make(map[string]string)
+	for _, edge := range ledger.Children[parent] {
+		ids[core.SessionIDFromRef(edge.Child)] = edge.ChildID
+	}
+	seen := make(map[string]bool)
 	out := []any{}
-	for _, dir := range childSessionDirs(filepath.Join(artifactsRoot, sessionID)) {
-		if _, skip := skipIDs[filepath.Base(dir)]; skip {
+	for _, row := range rows {
+		id := ids[row.ID]
+		if id == "" {
+			id = row.ID
+		}
+		if seen[id] {
 			continue
 		}
-		if n := LoadContextTreeChild(artifactsRoot, dir, registry, ledger); n != nil {
-			out = append(out, n)
-		}
-	}
-	return out
-}
-func childSessionDirs(dir string) []string {
-	entries, err := os.ReadDir(dir)
-	if err != nil {
-		return nil
-	}
-	type item struct {
-		path string
-		time time.Time
-	}
-	items := []item{}
-	for _, e := range entries {
-		if !strings.HasPrefix(e.Name(), "sub-") {
+		seen[id] = true
+		if _, skip := skipIDs[id]; skip {
 			continue
 		}
-		info, err := e.Info()
-		if err == nil && info.IsDir() {
-			items = append(items, item{filepath.Join(dir, e.Name()), info.ModTime()})
+		path, node := loadContextTreeChildWithPath(artifactsRoot, row.ID, id, registry, ledger)
+		if path != "" && !ledger.IsTombstonedFile(path) {
+			out = append(out, node)
 		}
-	}
-	sort.Slice(items, func(i, j int) bool { return items[i].time.Before(items[j].time) })
-	out := make([]string, 0, len(items))
-	for _, x := range items {
-		out = append(out, x.path)
-	}
-	return out
-}
-func newestSessionFiles(dir string) []string {
-	entries, err := os.ReadDir(dir)
-	if err != nil {
-		return nil
-	}
-	type item struct {
-		path string
-		time time.Time
-	}
-	items := []item{}
-	for _, e := range entries {
-		if !strings.HasSuffix(e.Name(), ".jsonl") {
-			continue
-		}
-		info, err := e.Info()
-		if err == nil {
-			items = append(items, item{filepath.Join(dir, e.Name()), info.ModTime()})
-		}
-	}
-	sort.Slice(items, func(i, j int) bool { return items[i].time.After(items[j].time) })
-	out := make([]string, 0, len(items))
-	for _, x := range items {
-		out = append(out, x.path)
 	}
 	return out
 }

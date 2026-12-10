@@ -259,8 +259,9 @@ func walkContextTreeChildren(agentDir, sessionID string, snapshots []map[string]
 	ledger := NewContextLedger(NewRLMChildLedger(agentDir, sessionsDir))
 	sources := contextTreeWalkSources{
 		loadLive: func(child map[string]any) (string, map[string]any) {
-			dir, _ := child["sessionDir"].(string)
-			return loadContextTreeChildWithPath(artifactsRoot, dir, registry, ledger)
+			ref, _ := child["sessionId"].(string)
+			id, _ := child["id"].(string)
+			return loadContextTreeChildWithPath(artifactsRoot, ref, id, registry, ledger)
 		},
 		isTombstonedFile: ledger.IsTombstonedFile,
 		tombstonedIDs:    ledger.TombstonedIDs,
