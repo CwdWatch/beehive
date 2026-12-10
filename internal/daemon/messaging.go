@@ -8,6 +8,8 @@ import (
 	"path/filepath"
 	"strings"
 	"time"
+
+	"github.com/csmoke66/beehive/internal/core"
 )
 
 const SendMessageWorkerRequestTimeoutMS = 30_000
@@ -71,6 +73,7 @@ func (s *Supervisor) HandleSendMessage(ctx context.Context, commandID, clientID 
 	var input struct {
 		TargetActiveSessionID string  `json:"targetActiveSessionId"`
 		Message               string  `json:"message"`
+		MessageID             string  `json:"messageId"`
 		FromActiveSessionID   *string `json:"fromActiveSessionId"`
 		DeliveryMode          *string `json:"deliveryMode"`
 		Priority              *string `json:"priority"`
@@ -158,8 +161,12 @@ func (s *Supervisor) HandleSendMessage(ctx context.Context, commandID, clientID 
 		}
 		sender = SenderEndpointFromSummary(sourceSummary, clientID)
 	}
+	if input.MessageID == "" {
+		input.MessageID = core.CreateAgentSessionMessageID()
+	}
 	payloadFields := map[string]any{
 		"targetActiveSessionId": target.WorkerID,
+		"messageId":             input.MessageID,
 		"message":               input.Message,
 		"sender":                sender,
 	}

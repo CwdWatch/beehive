@@ -14,6 +14,7 @@ import (
 
 // AgentDeliveryInput is the validated wire-level part of an agent delivery.
 type AgentDeliveryInput struct {
+	MessageID    string
 	Message      string
 	Priority     string
 	InboxOnly    bool
@@ -29,6 +30,7 @@ func ParseAgentDeliveryInput(payload json.RawMessage, paused bool) (AgentDeliver
 		return AgentDeliveryInput{}, fmt.Errorf("invalid payload: %w", err)
 	}
 	var result AgentDeliveryInput
+	_ = json.Unmarshal(fields["messageId"], &result.MessageID)
 	_ = json.Unmarshal(fields["message"], &result.Message)
 	if _, err := core.NormalizeAgentSessionMessage(result.Message); err != nil {
 		return result, err
@@ -345,7 +347,10 @@ func (w *Worker) HandleWorkerDeliverMessage(payload json.RawMessage) DaemonRespo
 	runtimeKind := w.Core.RuntimeKind
 	w.unlockCore()
 	target, _ := json.Marshal(receivingTarget(ReceivingSessionSummary{ActiveSessionID: &activeSessionID, SessionID: sessionID, RuntimeKind: &runtimeKind, SessionName: sessionName}))
-	id := core.CreateAgentSessionMessageID()
+	id := delivery.MessageID
+	if id == "" {
+		id = core.CreateAgentSessionMessageID()
+	}
 	prompt := core.CreateAgentSessionMessagePrompt(core.AgentMessagePromptPayload{Message: delivery.Message, SenderName: delivery.SenderName, FromRelationship: relationship})
 	if inbox != nil {
 		meta := map[string]any{"id": id, "from": json.RawMessage(delivery.Sender), "priority": delivery.Priority}
@@ -407,12 +412,25 @@ func (w *Worker) HandleWorkerDeliverMessage(payload json.RawMessage) DaemonRespo
 	w.Core.QueuedInputSuspended = false
 	w.Core.IgnoredBackgroundWakes = 0
 	preview := core.AgentMessageReceivedPreviewLabel + ": " + delivery.Message
-	w.Core.Enqueue(lane, QueuedItem{Message: prompt, Priority: PriorityBackground, Preview: &preview, CustomMessage: custom, AgentMessage: &delivery.Message, QueueVisible: true, Policy: TurnInjected})
+	item := QueuedItem{InputID: id, Message: prompt, Priority: PriorityBackground, Preview: &preview, CustomMessage: custom, AgentMessage: &delivery.Message, QueueVisible: true, Policy: TurnInjected}
+	duplicate, err := w.acceptQueueInputLocked(&item, lane)
+	if err != nil {
+		w.Core.QueuedInputSuspended, w.Core.IgnoredBackgroundWakes = wasSuspended, ignored
+		w.unlockCore()
+		w.recoveryMu.Unlock()
+		return responseFailure(nil, command, "Could not persist agent message: "+err.Error(), nil)
+	}
+	if duplicate {
+		w.unlockCore()
+		w.recoveryMu.Unlock()
+		return responseSuccess(nil, command, agentMessageReceipt(id, target, delivery.Message, lane, queued, delivery.Sender))
+	}
+	w.Core.Enqueue(lane, item)
 	operation := "steer_queued"
 	if lane == LaneFollowUp {
 		operation = "follow_up_queued"
 	}
-	if journal := w.recoveryJournal; journal != nil {
+	if journal := w.recoveryJournal; journal != nil && w.mailbox == nil {
 		if err := w.recordInboxQueue(journal, operation, true, w.Core.steeringItems(), w.Core.followUpItems()); err != nil {
 			w.Core.setQueues(oldSteering, oldFollowUp)
 			w.Core.QueuedInputSuspended, w.Core.IgnoredBackgroundWakes = wasSuspended, ignored

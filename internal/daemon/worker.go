@@ -98,6 +98,7 @@ type Worker struct {
 	recoveryMu              sync.Mutex
 	recoveryJournal         *WorkerRecoveryJournal
 	mailbox                 *core.Mailbox
+	inboxReadIDs            map[string]struct{}
 	recoveryJournalReady    bool
 	createMu                sync.Mutex
 	sessionLease            *SessionLease
@@ -243,7 +244,20 @@ func (w *Worker) Start(ctx context.Context) error {
 		runner.Run(runCtx)
 	}()
 	if engine, ok := w.Engine.(*AgentSessionEngine); ok {
-		engine.SetInboxReadHook(func(inbox *core.SessionInbox) {
+		engine.SetInboxReadHook(func(inbox *core.SessionInbox, messages []core.InboxMessage) {
+			w.recoveryMu.Lock()
+			ids := inboxMailboxIDs(w.mailbox, messages)
+			w.recoveryMu.Unlock()
+			if len(ids) > 0 {
+				w.lockCore()
+				if w.inboxReadIDs == nil {
+					w.inboxReadIDs = make(map[string]struct{})
+				}
+				for _, id := range ids {
+					w.inboxReadIDs[id] = struct{}{}
+				}
+				w.unlockCore()
+			}
 			if w.WithdrawDrainedInboxNotice(engine, inbox) {
 				w.emitActionUpdateFresh()
 			}
@@ -529,6 +543,7 @@ func cloneQueuedItem(item QueuedItem) QueuedItem {
 	item.AdmissionID = cloneString(item.AdmissionID)
 	item.CustomMessage = append(json.RawMessage(nil), item.CustomMessage...)
 	item.Images = append([]PromptImage(nil), item.Images...)
+	item.InputIDs = append([]string(nil), item.InputIDs...)
 	return item
 }
 

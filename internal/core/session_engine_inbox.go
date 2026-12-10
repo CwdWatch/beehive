@@ -215,7 +215,7 @@ type SessionInbox struct {
 	state      inboxState
 	persistErr string
 	readable   bool
-	readHook   func(*SessionInbox)
+	readHook   func(*SessionInbox, []InboxMessage)
 }
 
 func OpenSessionInbox(dir string) *SessionInbox {
@@ -248,12 +248,12 @@ func OpenOrReuseSessionInbox(existing *SessionInbox, dir string) *SessionInbox {
 
 func NewMemorySessionInbox() *SessionInbox  { return &SessionInbox{} }
 func (s *SessionInbox) JournalPath() string { return s.journal }
-func (s *SessionInbox) SetReadHook(hook func(*SessionInbox)) {
+func (s *SessionInbox) SetReadHook(hook func(*SessionInbox, []InboxMessage)) {
 	s.mu.Lock()
 	s.readHook = hook
 	s.mu.Unlock()
 }
-func (s *SessionInbox) ReadHook() func(*SessionInbox) {
+func (s *SessionInbox) ReadHook() func(*SessionInbox, []InboxMessage) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	return s.readHook
@@ -357,6 +357,32 @@ func (s *SessionInbox) DrainMatching(f InboxReadFilter) []InboxMessage {
 	s.mu.Unlock()
 	return out
 }
+
+// DiscardAgentMessageIDs removes legacy inbox copies of already-read or withdrawn mailbox inputs.
+func (s *SessionInbox) DiscardAgentMessageIDs(ids map[string]bool) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	var removed []string
+	keep := make([]InboxMessage, 0, len(s.state.Messages))
+	for _, message := range s.state.Messages {
+		meta, _ := message.Meta.(map[string]any)
+		id, _ := meta["id"].(string)
+		if message.Class == InboxClassAgentMessage && ids[id] {
+			removed = append(removed, message.ID)
+		} else {
+			keep = append(keep, message)
+		}
+	}
+	if len(removed) == 0 {
+		return nil
+	}
+	if err := s.append(inboxReadRecord{Kind: "read", IDs: removed}); err != nil {
+		return err
+	}
+	s.state.Messages = keep
+	return nil
+}
+
 func (s *SessionInbox) WithdrawClass(class string) []InboxMessage {
 	return s.withdraw(func(m InboxMessage) bool { return m.Class == class })
 }
@@ -770,7 +796,7 @@ func RegisterInboxHostHandlers(inbox *SessionInbox, handlers *HostRequestHandler
 			messages = []InboxMessage{}
 		}
 		if hook := inbox.ReadHook(); hook != nil {
-			hook(inbox)
+			hook(inbox, messages)
 		}
 		result := map[string]any{"messages": messages, "drainedCount": len(messages)}
 		if err := inbox.PersistenceError(); err != nil {

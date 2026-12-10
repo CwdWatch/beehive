@@ -103,6 +103,7 @@ type QueuedItem struct {
 	QueueKey            *string
 	AdmissionID         *string
 	InputID             string
+	InputIDs            []string
 	QueueVisible        bool
 	Policy              TurnPolicy
 	ForcedBatch         bool
@@ -131,11 +132,11 @@ const (
 )
 
 // TakeHeldLowNotice attaches a low-only inbox count to unrelated work without consuming mail.
-func TakeHeldLowNotice(inbox *core.SessionInbox, policy TurnPolicy) *QueuedItem {
+func TakeHeldLowNotice(inbox *core.SessionInbox, policy TurnPolicy, mailbox *core.Mailbox) *QueuedItem {
 	if inbox == nil {
 		return nil
 	}
-	messages := inbox.WaitingMessages()
+	messages := undeliveredInboxMessages(mailbox, inbox.WaitingMessages())
 	if len(messages) == 0 || core.EffectiveInboxPriority(messages) != core.InboxPriorityLow {
 		return nil
 	}
@@ -143,7 +144,7 @@ func TakeHeldLowNotice(inbox *core.SessionInbox, policy TurnPolicy) *QueuedItem 
 	text = core.AppendInboxPriorityDetails(text, messages)
 	text = inbox.WithPersistenceErrorClause(text)
 	row, _ := json.Marshal(core.CreateInboxNoticeRow(text, types.InboxNoticeClassArrival, uint64(time.Now().UnixMilli())))
-	return &QueuedItem{Message: text, Priority: PriorityBackground, Preview: &preview, CustomMessage: row, QueueKey: inboxStringPtr(InboxLowPiggybackQueueKey), Policy: policy}
+	return &QueuedItem{InputIDs: inboxMailboxIDs(mailbox, messages), Message: text, Priority: PriorityBackground, Preview: &preview, CustomMessage: row, QueueKey: inboxStringPtr(InboxLowPiggybackQueueKey), Policy: policy}
 }
 
 // QueuedBashCompletionNotices counts pending completion rows across both lanes.
@@ -301,7 +302,7 @@ func queueLaneRecords(items []QueuedItem) []WorkerQueueItemRecord {
 			}
 		}
 		records = append(records, WorkerQueueItemRecord{
-			InputID: item.InputID, Message: item.Message, Priority: mustMarshalPriority(item.Priority),
+			InputID: item.InputID, InputIDs: append([]string(nil), item.InputIDs...), Message: item.Message, Priority: mustMarshalPriority(item.Priority),
 			Preview: cloneString(item.Preview), CustomMessage: cloneRaw(item.CustomMessage),
 			QueueKey: cloneString(item.QueueKey), QueueVisible: item.QueueVisible,
 			Policy: item.Policy.JournalValue(), ForcedBatch: item.ForcedBatch, Images: images, SkipPromptTemplates: item.SkipPromptTemplates,
@@ -364,7 +365,7 @@ func queueItemFromRecord(record WorkerQueueItemRecord) QueuedItem {
 			images = append(images, image)
 		}
 	}
-	return QueuedItem{InputID: record.InputID, Message: record.Message, Priority: priority, Preview: cloneString(record.Preview), CustomMessage: cloneRaw(record.CustomMessage), AgentMessage: agentMessage, QueueKey: cloneString(record.QueueKey), QueueVisible: record.QueueVisible, Policy: policy, ForcedBatch: record.ForcedBatch, Images: images, SkipPromptTemplates: record.SkipPromptTemplates}
+	return QueuedItem{InputID: record.InputID, InputIDs: append([]string(nil), record.InputIDs...), Message: record.Message, Priority: priority, Preview: cloneString(record.Preview), CustomMessage: cloneRaw(record.CustomMessage), AgentMessage: agentMessage, QueueKey: cloneString(record.QueueKey), QueueVisible: record.QueueVisible, Policy: policy, ForcedBatch: record.ForcedBatch, Images: images, SkipPromptTemplates: record.SkipPromptTemplates}
 }
 
 // RestoreQueueSnapshot returns parked lanes and their suspension bit for one session.

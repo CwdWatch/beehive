@@ -2,6 +2,7 @@ package daemon
 
 import (
 	"bufio"
+	"bytes"
 	"encoding/json"
 	"os"
 	"time"
@@ -188,11 +189,26 @@ func (s *WorkerTurnEventSink) Emit(event EngineEvent) bool {
 	}
 	if event.Type == "agent_end" { /* boundary intentionally persisted only as wire frame */
 	}
-	inputID := ""
+	var inputIDs []string
 	if s.accepted < len(s.batch) && !s.prefixRows && (event.Type == "user_message" || event.Type == "custom_message") {
-		inputID = s.batch[s.accepted].InputID
-		if inputID != "" {
-			projected.Fields["inputId"] = mustJSON(inputID)
+		item := s.batch[s.accepted]
+		inputIDs = append(inputIDs, item.InputIDs...)
+		if item.InputID != "" {
+			inputIDs = append(inputIDs, item.InputID)
+			projected.Fields["inputId"] = mustJSON(item.InputID)
+		}
+		if len(item.InputIDs) > 0 {
+			projected.Fields["inputIds"] = mustJSON(item.InputIDs)
+		}
+	}
+	if event.Type == "tool_result_message" {
+		for id := range w.inboxReadIDs {
+			if bytes.Contains(event.Payload, []byte(id)) {
+				inputIDs = append(inputIDs, id)
+			}
+		}
+		if len(inputIDs) > 0 {
+			projected.Fields["inputIds"] = mustJSON(inputIDs)
 		}
 	}
 	if err := persistProjectedEvent(c, projected, w.Config.AgentDir); err != nil {
@@ -294,11 +310,15 @@ func (s *WorkerTurnEventSink) Emit(event EngineEvent) bool {
 		s.coalescer.SendDirect(direct, w.Events)
 	}
 	w.unlockCore()
-	if inputID != "" {
+	if len(inputIDs) > 0 {
 		w.recoveryMu.Lock()
 		var err error
 		if w.mailbox != nil {
-			err = w.mailbox.Delivered(inputID)
+			if len(inputIDs) == 1 {
+				err = w.mailbox.Delivered(inputIDs[0])
+			} else {
+				err = w.mailbox.DeliverMany(inputIDs)
+			}
 		}
 		w.recoveryMu.Unlock()
 		if err != nil {
@@ -307,6 +327,11 @@ func (s *WorkerTurnEventSink) Emit(event EngineEvent) bool {
 			w.unlockCore()
 			return false
 		}
+		w.lockCore()
+		for _, id := range inputIDs {
+			delete(w.inboxReadIDs, id)
+		}
+		w.unlockCore()
 	}
 	return true
 }
@@ -418,6 +443,9 @@ func persistProjectedEvent(c *SessionCore, e engineEventProjection, agentDir str
 			if id := e.Fields["inputId"]; len(id) != 0 {
 				fields["inputId"] = id
 			}
+			if ids := e.Fields["inputIds"]; len(ids) != 0 {
+				fields["inputIds"] = ids
+			}
 			if _, err := c.Store.PersistEntry("message", fields, NowISO()); err != nil {
 				return err
 			}
@@ -505,6 +533,9 @@ func persistProjectedEvent(c *SessionCore, e engineEventProjection, agentDir str
 			fields := rawObject(e.Message)
 			if id := e.Fields["inputId"]; len(id) != 0 {
 				fields["inputId"] = id
+			}
+			if ids := e.Fields["inputIds"]; len(ids) != 0 {
+				fields["inputIds"] = ids
 			}
 			switch rawStringValue(fields["customType"]) {
 			case core.IPYTHON_STATE_CUSTOM_TYPE, core.GoalContextCustomType, core.AgentMessageCustomType, types.InboxNoticeCustomType:
