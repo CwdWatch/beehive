@@ -39,3 +39,4 @@
 - Heartbeat inbox fires and withdrawals survive worker restarts, and persistence errors reach the caller.
 - Heartbeat wakes and their withdrawals are now saved before they take effect; pausing or editing a heartbeat no longer changes the job when the withdrawal cannot be saved.
 - Scheduled fires retain their dispatch IDs and recover from the mailbox without replaying a retry.
+- Scheduled runs are now saved before they are queued and keep their dispatch ID, so a crash or retry can no longer drop or repeat a run.
