@@ -3,8 +3,6 @@ package daemon
 import (
 	"bytes"
 	"encoding/json"
-	"os"
-	"path/filepath"
 	"strings"
 	"time"
 
@@ -30,38 +28,6 @@ type SessionInfo struct {
 	FirstMessage           string
 	Usage                  *SessionUsageSummary
 	DeletedDescendantUsage *SessionUsageSummary
-}
-
-func cloneSessionInfo(info SessionInfo) SessionInfo {
-	cloneString := func(value *string) *string {
-		if value == nil {
-			return nil
-		}
-		v := *value
-		return &v
-	}
-	info.Name = cloneString(info.Name)
-	info.State = cloneString(info.State)
-	info.ThinkingLevel = cloneString(info.ThinkingLevel)
-	info.ParentSessionPath = cloneString(info.ParentSessionPath)
-	if info.Model != nil {
-		model := *info.Model
-		info.Model = &model
-	}
-	cloneUsage := func(value *SessionUsageSummary) *SessionUsageSummary {
-		if value == nil {
-			return nil
-		}
-		v := *value
-		if value.CostBreakdown != nil {
-			cost := *value.CostBreakdown
-			v.CostBreakdown = &cost
-		}
-		return &v
-	}
-	info.Usage = cloneUsage(info.Usage)
-	info.DeletedDescendantUsage = cloneUsage(info.DeletedDescendantUsage)
-	return info
 }
 
 // ReadSessionInfo reads listing metadata from the transcript database.
@@ -383,43 +349,6 @@ func rawMessageText(raw json.RawMessage) string {
 		}
 	}
 	return strings.Join(texts, " ")
-}
-
-func sameSessionCWD(left, right string) bool {
-	absolute, err := filepath.Abs(left)
-	if err != nil {
-		return left == right
-	}
-	resolved, err := filepath.EvalSymlinks(absolute)
-	if err != nil {
-		return left == right
-	}
-	rightAbsolute, err := filepath.Abs(right)
-	if err == nil {
-		if rightResolved, resolveErr := filepath.EvalSymlinks(rightAbsolute); resolveErr == nil {
-			return resolved == rightResolved
-		}
-	}
-	return resolved == right
-}
-
-// FindMostRecentSessionForCWD returns the first newest-first session file for cwd.
-func FindMostRecentSessionForCWD(dir, cwd string) (string, bool) {
-	for _, s := range listSessions(dir) {
-		if s.Cwd != "" && sameSessionCWD(s.Cwd, cwd) {
-			return s.Path, true
-		}
-	}
-	return "", false
-}
-
-// readSessionInfo adapts the catalog scan's error-returning interface.
-func readSessionInfo(path string) (SessionInfo, error) {
-	info, ok := ReadSessionInfo(path)
-	if !ok {
-		return SessionInfo{}, os.ErrInvalid
-	}
-	return info, nil
 }
 
 type sessionUsageRow struct {

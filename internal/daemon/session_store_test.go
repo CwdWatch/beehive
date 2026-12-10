@@ -3,7 +3,6 @@ package daemon
 import (
 	"context"
 	"encoding/json"
-	"os"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -140,7 +139,7 @@ func TestSessionHeaderBoundedAndEntryLoad(t *testing.T) {
 	if err := transcripts.Append(context.Background(), path, lines[1:]...); err != nil {
 		t.Fatal(err)
 	}
-	h, ok := ReadSessionHeaderBounded(path)
+	h, ok := ReadSessionHeader(path)
 	if !ok || h.ID != "abc" {
 		t.Fatalf("header = %#v, %v", h, ok)
 	}
@@ -375,28 +374,6 @@ func TestReadSessionInfoInvalidatesSameSizeRewrite(t *testing.T) {
 	info, ok := readTranscriptInfo(transcripts, "rewrite")
 	if !ok || info.FirstMessage != "other" {
 		t.Fatalf("stale cached scan %#v %v", info, ok)
-	}
-}
-
-func TestSameSessionCWDCanonicalizesExistingPathsAndFallsBackToRaw(t *testing.T) {
-	dir := t.TempDir()
-	target := filepath.Join(dir, "work")
-	if err := os.Mkdir(target, 0700); err != nil {
-		t.Fatal(err)
-	}
-	alias := filepath.Join(dir, "alias")
-	if err := os.Symlink(target, alias); err != nil {
-		t.Skipf("symlink unavailable: %v", err)
-	}
-	if !sameSessionCWD(target, alias) {
-		t.Fatal("equivalent canonical paths did not match")
-	}
-	missing := filepath.Join(target, "not-created")
-	if sameSessionCWD(target, missing) {
-		t.Fatal("nonexistent cwd matched an existing canonical path")
-	}
-	if !sameSessionCWD(missing, missing) {
-		t.Fatal("equal raw paths did not match when canonicalization failed")
 	}
 }
 

@@ -17,8 +17,6 @@ import (
 // SessionFileName returns the canonical session file name.
 func SessionFileName(id string) string { return id + ".jsonl" }
 
-func sessionFileName(id string) string { return SessionFileName(id) }
-
 // ParseSessionEntries decodes valid, nonblank JSON lines and skips malformed lines.
 func ParseSessionEntries(content string) []json.RawMessage {
 	var out []json.RawMessage
@@ -123,12 +121,6 @@ func newSessionID() string {
 	}
 	return newSessionStoreEntryID(nil)
 }
-
-// ReadSessionHeaderBounded reads a header only if the complete first line is <=512 bytes.
-func ReadSessionHeaderBounded(path string) (SessionHeader, bool) { return ReadSessionHeader(path) }
-
-// IsValidSessionFile reports whether the first line is a bounded session header.
-func IsValidSessionFile(path string) bool { _, ok := ReadSessionHeaderBounded(path); return ok }
 
 // OpenSessionFile loads valid entry rows, skipping malformed rows like the TS loader.
 func OpenSessionFile(path string) (*SessionFile, error) {
