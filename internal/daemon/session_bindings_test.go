@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"reflect"
 
+	"github.com/csmoke66/beehive/internal/core"
 	"github.com/csmoke66/beehive/internal/db"
 	"github.com/csmoke66/beehive/internal/workerdescriptors"
 	"os"
@@ -146,10 +147,15 @@ func TestStaleBindingCannotReviveDeletedChild(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	t.Setenv("BEEHIVE_CODING_AGENT_DIR", dir)
 	id := "child-session"
-	file := filepath.Join(dir, "child.jsonl")
-	header := `{"type":"session","version":3,"id":"child-session","timestamp":"2026-01-01T00:00:00.000Z","cwd":"/work","rlmDepth":1}` + "\n"
-	if err := os.WriteFile(file, []byte(header), 0600); err != nil {
+	file := id
+	header := `{"type":"session","version":3,"id":"child-session","timestamp":"2026-01-01T00:00:00.000Z","cwd":"/work","rlmDepth":1}`
+	transcripts, err := core.TranscriptsForHome(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := transcripts.Create(context.Background(), id, header); err != nil {
 		t.Fatal(err)
 	}
 	ledger, err := supervisor.rlmSpawnLedgerFor(nil)

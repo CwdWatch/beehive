@@ -1,11 +1,14 @@
 package daemon
 
 import (
+	"context"
 	"encoding/json"
 	"os"
 	"path/filepath"
 	"testing"
 	"time"
+
+	"github.com/csmoke66/beehive/internal/core"
 )
 
 func TestRunStateVerdictCancelAndSettle(t *testing.T) {
@@ -180,6 +183,20 @@ func TestReseedFromLedgerRestoresLiveChildMetadata(t *testing.T) {
 			t.Fatal(err)
 		}
 		if err := os.WriteFile(path, []byte("{}\n"), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	transcripts, err := core.TranscriptsForHome(agentDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, path := range []string{parentFile, otherParent, childFile, legacyFile, otherChild, deletedChild} {
+		id := core.SessionIDFromRef(path)
+		header, err := json.Marshal(map[string]string{"type": "session", "id": id})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := transcripts.Create(context.Background(), id, string(header)); err != nil {
 			t.Fatal(err)
 		}
 	}
