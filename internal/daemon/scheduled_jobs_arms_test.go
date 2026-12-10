@@ -21,7 +21,7 @@ func TestHeartbeatPauseKeepsJobWhenWithdrawalFails(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	mailbox, err := core.OpenMailbox(filepath.Join(dir, "mailbox"))
+	mailbox, err := openTestMailbox(filepath.Join(dir, "mailbox"))
 	if err != nil {
 		t.Fatal(err)
 	}

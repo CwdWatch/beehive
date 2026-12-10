@@ -21,7 +21,7 @@ func TestTurnRunnerRetriesFailedStartCheckpointWithoutDuplicatingInput(t *testin
 	worker.recoveryJournalReady = true
 	path := journal.path
 	journal.path = dir
-	mailbox, err := core.OpenMailbox(filepath.Join(dir, "mailbox"))
+	mailbox, err := openTestMailbox(filepath.Join(dir, "mailbox"))
 	if err != nil {
 		t.Fatal(err)
 	}

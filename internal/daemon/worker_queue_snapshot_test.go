@@ -17,7 +17,7 @@ func TestInboxWakeRecoveryKeepsUnreadBody(t *testing.T) {
 	if err := store.Rewrite(); err != nil {
 		t.Fatal(err)
 	}
-	mailbox, err := core.OpenMailbox(store.Path + ".mailbox")
+	mailbox, err := openTestMailbox(store.Path + ".mailbox")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -31,7 +31,7 @@ func TestInboxWakeRecoveryKeepsUnreadBody(t *testing.T) {
 	if _, err := store.PersistEntry("message", map[string]json.RawMessage{"message": json.RawMessage(`{"role":"custom","customType":"inbox_notice"}`), "inputIds": json.RawMessage(`["message-id"]`)}, NowISO()); err != nil {
 		t.Fatal(err)
 	}
-	mailbox, _, _, err = openInputMailbox(store, nil)
+	mailbox, _, _, err = openTestInputMailbox(store, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -44,7 +44,7 @@ func TestInboxWakeRecoveryKeepsUnreadBody(t *testing.T) {
 func TestOpenInputMailboxWithoutPendingInputsSkipsTranscript(t *testing.T) {
 	store := NewSessionFile(t.TempDir(), nil, 0)
 	store.Path = filepath.Join(t.TempDir(), "unwritten.jsonl")
-	mailbox, _, _, err := openInputMailbox(store, nil)
+	mailbox, _, _, err := openTestInputMailbox(store, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -60,7 +60,7 @@ func TestLegacyQueueSnapshotImportsOnce(t *testing.T) {
 		t.Fatal(err)
 	}
 	legacy := []QueuedItem{{Message: "old queued input"}}
-	mailbox, steering, _, err := openInputMailbox(store, func() ([]QueuedItem, []QueuedItem, error) { return legacy, nil, nil })
+	mailbox, steering, _, err := openTestInputMailbox(store, func() ([]QueuedItem, []QueuedItem, error) { return legacy, nil, nil })
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -81,7 +81,7 @@ func TestLegacyQueueSnapshotImportsOnce(t *testing.T) {
 		t.Fatal(err)
 	}
 	legacy = []QueuedItem{{Message: "old queued input"}}
-	mailbox, steering, _, err = openInputMailbox(store, func() ([]QueuedItem, []QueuedItem, error) { return legacy, nil, nil })
+	mailbox, steering, _, err = openTestInputMailbox(store, func() ([]QueuedItem, []QueuedItem, error) { return legacy, nil, nil })
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -95,7 +95,7 @@ func TestLegacyQueueSnapshotImportsOnce(t *testing.T) {
 		t.Fatal(err)
 	}
 	legacy = []QueuedItem{{Message: "old queued input"}}
-	mailbox, steering, _, err = openInputMailbox(store, func() ([]QueuedItem, []QueuedItem, error) { return legacy, nil, nil })
+	mailbox, steering, _, err = openTestInputMailbox(store, func() ([]QueuedItem, []QueuedItem, error) { return legacy, nil, nil })
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -166,7 +166,7 @@ func TestQueueMovePersistsMailboxOrder(t *testing.T) {
 	if err := store.Rewrite(); err != nil {
 		t.Fatal(err)
 	}
-	mailbox, err := core.OpenMailbox(store.Path + ".mailbox")
+	mailbox, err := openTestMailbox(store.Path + ".mailbox")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -187,7 +187,7 @@ func TestQueueMovePersistsMailboxOrder(t *testing.T) {
 	if err := mailbox.Close(); err != nil {
 		t.Fatal(err)
 	}
-	mailbox, steering, _, err := openInputMailbox(store, nil)
+	mailbox, steering, _, err := openTestInputMailbox(store, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -204,7 +204,7 @@ func TestQueueMutationPersistsMailboxReplacement(t *testing.T) {
 	if err := store.Rewrite(); err != nil {
 		t.Fatal(err)
 	}
-	mailbox, err := core.OpenMailbox(store.Path + ".mailbox")
+	mailbox, err := openTestMailbox(store.Path + ".mailbox")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -223,7 +223,7 @@ func TestQueueMutationPersistsMailboxReplacement(t *testing.T) {
 	if err := mailbox.Close(); err != nil {
 		t.Fatal(err)
 	}
-	mailbox, steering, followUp, err := openInputMailbox(store, nil)
+	mailbox, steering, followUp, err := openTestInputMailbox(store, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -236,7 +236,7 @@ func TestQueueMutationPersistsMailboxReplacement(t *testing.T) {
 func TestQueueMutationWithdrawsMailboxInput(t *testing.T) {
 	dir := t.TempDir()
 	path := filepath.Join(dir, "mailbox")
-	mailbox, err := core.OpenMailbox(path)
+	mailbox, err := openTestMailbox(path)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -255,7 +255,7 @@ func TestQueueMutationWithdrawsMailboxInput(t *testing.T) {
 	if err := mailbox.Close(); err != nil {
 		t.Fatal(err)
 	}
-	mailbox, err = core.OpenMailbox(path)
+	mailbox, err = openTestMailbox(path)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -272,7 +272,7 @@ func TestMailboxRecoverySkipsTranscriptInputWithoutDeliveredMarker(t *testing.T)
 	if err := store.Rewrite(); err != nil {
 		t.Fatal(err)
 	}
-	mailbox, err := core.OpenMailbox(store.Path + ".mailbox")
+	mailbox, err := openTestMailbox(store.Path + ".mailbox")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -288,7 +288,7 @@ func TestMailboxRecoverySkipsTranscriptInputWithoutDeliveredMarker(t *testing.T)
 	if err := mailbox.Close(); err != nil {
 		t.Fatal(err)
 	}
-	mailbox, steering, followUp, err := openInputMailbox(store, nil)
+	mailbox, steering, followUp, err := openTestInputMailbox(store, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -302,7 +302,7 @@ func TestMailboxRecoverySkipsTranscriptInputWithoutDeliveredMarker(t *testing.T)
 }
 
 func TestPromptRefusesFailedMailboxAppend(t *testing.T) {
-	mailbox, err := core.OpenMailbox(filepath.Join(t.TempDir(), "mailbox"))
+	mailbox, err := openTestMailbox(filepath.Join(t.TempDir(), "mailbox"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -337,7 +337,7 @@ func TestAbortRefusesFailedSuspensionCheckpoint(t *testing.T) {
 }
 
 func TestAbortRefusesFailedMailboxWithdrawal(t *testing.T) {
-	mailbox, err := core.OpenMailbox(filepath.Join(t.TempDir(), "mailbox"))
+	mailbox, err := openTestMailbox(filepath.Join(t.TempDir(), "mailbox"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -369,7 +369,7 @@ func TestAbortRefusesFailedMailboxWithdrawal(t *testing.T) {
 func TestClearQueueWithdrawsMailboxInput(t *testing.T) {
 	dir := t.TempDir()
 	path := filepath.Join(dir, "mailbox")
-	mailbox, err := core.OpenMailbox(path)
+	mailbox, err := openTestMailbox(path)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -387,7 +387,7 @@ func TestClearQueueWithdrawsMailboxInput(t *testing.T) {
 	if err := mailbox.Close(); err != nil {
 		t.Fatal(err)
 	}
-	mailbox, err = core.OpenMailbox(path)
+	mailbox, err = openTestMailbox(path)
 	if err != nil {
 		t.Fatal(err)
 	}

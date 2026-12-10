@@ -9,7 +9,6 @@ import (
 	"sync"
 	"testing"
 
-	"github.com/csmoke66/beehive/internal/core"
 	"testing/synctest"
 	"time"
 )
@@ -20,7 +19,7 @@ func TestShutdownPersistsInterruptedTurnForRestart(t *testing.T) {
 	setCreatedForTest(w)
 	mailboxPath := filepath.Join(filepath.Dir(path), "mailbox")
 	var err error
-	w.mailbox, err = core.OpenMailbox(mailboxPath)
+	w.mailbox, err = openTestMailbox(mailboxPath)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -36,7 +35,7 @@ func TestShutdownPersistsInterruptedTurnForRestart(t *testing.T) {
 	if !response.Success {
 		t.Fatalf("shutdown: %+v", response)
 	}
-	mailbox, err := core.OpenMailbox(mailboxPath)
+	mailbox, err := openTestMailbox(mailboxPath)
 	if err != nil {
 		t.Fatal(err)
 	}

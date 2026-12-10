@@ -6,14 +6,20 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+
+	"github.com/csmoke66/beehive/internal/db"
 )
 
 func TestConfigGetRejectsInvalidUTF8(t *testing.T) {
 	dir := t.TempDir()
-	if err := os.Mkdir(filepath.Join(dir, "agents-view-groups"), 0700); err != nil {
+	d, err := db.OpenHome(dir)
+	if err != nil {
 		t.Fatal(err)
 	}
-	for _, name := range []string{"settings.json", "keybindings.json", "agents-view-groups/session-1"} {
+	if _, err = d.Exec(`INSERT INTO agent_view_groups(session_id,label) VALUES(?,?)`, "session-1", string([]byte{0xff})); err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range []string{"settings.json", "keybindings.json"} {
 		if err := os.WriteFile(filepath.Join(dir, name), []byte{0xff}, 0600); err != nil {
 			t.Fatal(err)
 		}

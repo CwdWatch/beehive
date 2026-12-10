@@ -7,6 +7,7 @@ type SemanticEdgeRecorder struct {
 	SessionID  string
 	Record     func(SemanticEdgeLedgerEvent)
 	ledgerPath *string
+	agentDir   string
 	mu         sync.Mutex
 	state      semanticEdgeRecorderState
 }

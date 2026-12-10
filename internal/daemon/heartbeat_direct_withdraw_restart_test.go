@@ -22,7 +22,7 @@ func TestScheduledFireRetrySameDispatchAfterReopen(t *testing.T) {
 	if err := f.Close(); err != nil {
 		t.Fatal(err)
 	}
-	mailbox, steering, followUp, err := openInputMailbox(store, nil)
+	mailbox, steering, followUp, err := openTestInputMailbox(store, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -39,7 +39,7 @@ func TestScheduledFireRetrySameDispatchAfterReopen(t *testing.T) {
 	if err := mailbox.Close(); err != nil {
 		t.Fatal(err)
 	}
-	mailbox, steering, followUp, err = openInputMailbox(store, nil)
+	mailbox, steering, followUp, err = openTestInputMailbox(store, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -73,7 +73,7 @@ func TestScheduledFireRefusesFailedMailbox(t *testing.T) {
 	w := NewWorker(WorkerConfig{ActiveSessionID: "active"}, nil)
 	w.Core.Store = store
 	setCreatedForTest(w)
-	mailbox, err := core.OpenMailbox(filepath.Join(dir, "mailbox"))
+	mailbox, err := openTestMailbox(filepath.Join(dir, "mailbox"))
 	if err != nil {
 		t.Fatal(err)
 	}

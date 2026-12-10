@@ -1,7 +1,6 @@
 package core
 
 import (
-	"os"
 	"path/filepath"
 	"strings"
 	"unicode"
@@ -35,11 +34,11 @@ func GroupLookupForArtifactDir(agentDir, artifactDir string) (GroupLookup, bool)
 }
 
 func (g GroupLookup) Resolve() (SessionGroup, bool) {
-	raw, err := os.ReadFile(filepath.Join(g.AgentDir, groupLabelsDirName, g.RootSessionID))
+	raw, err := ReadAgentViewGroup(g.AgentDir, g.RootSessionID)
 	if err != nil {
 		return SessionGroup{}, false
 	}
-	name := strings.TrimSpace(string(raw))
+	name := strings.TrimSpace(raw)
 	if name == "" {
 		return SessionGroup{}, false
 	}

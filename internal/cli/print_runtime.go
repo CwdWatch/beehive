@@ -472,8 +472,8 @@ func buildEngine(ctx context.Context, options *RunOptions, faux map[string]any, 
 	return buildHeadlessEngineWith(ctx, options, manager, executionMode, embedding)
 }
 
-func headlessSemanticIdentity(manager *core.SessionManager, embedding HeadlessEmbedding) *core.SemanticEdgeIdentity {
-	identity := &core.SemanticEdgeIdentity{SessionID: manager.SessionID()}
+func headlessSemanticIdentity(manager *core.SessionManager, embedding HeadlessEmbedding, agentDir string) *core.SemanticEdgeIdentity {
+	identity := &core.SemanticEdgeIdentity{SessionID: manager.SessionID(), AgentDir: agentDir}
 	var childDir *string
 	if embedding.Kind == HeadlessEmbeddingChild && embedding.Child != nil {
 		child := embedding.Child
@@ -571,7 +571,7 @@ func buildHeadlessEngineWith(ctx context.Context, options *RunOptions, manager *
 		SteeringMode: &steering, FollowUpMode: &followUp, BashNoticeWake: bashWake,
 		KernelReadyGate: fields.KernelReadyGate, OnLateSentAgentMessage: fields.OnLateSentAgentMessage,
 		AdditionalSkillPaths: options.Config.Skills, AdditionalPromptPaths: options.Config.PromptTemplates,
-		ImageModelRouter: imageRouter, SemanticEdges: headlessSemanticIdentity(manager, embedding),
+		ImageModelRouter: imageRouter, SemanticEdges: headlessSemanticIdentity(manager, embedding, agentDir),
 	})
 	if err != nil {
 		return nil, err

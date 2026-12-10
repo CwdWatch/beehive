@@ -271,30 +271,6 @@ func TestReadIdentityPendingAllowsEmptyValues(t *testing.T) {
 	}
 }
 
-func TestDescriptorConfigAndAtomicWrite(t *testing.T) {
-	dir := t.TempDir()
-	path := filepath.Join(dir, "supervisor-config")
-	socket := filepath.Join(dir, "daemon.sock")
-	sessionDir := filepath.Join(dir, "sessions")
-	if err := PersistSupervisorConfig(path, PersistedSupervisorConfig{Version: 1, SocketPath: socket, DefaultSessionDir: &sessionDir}); err != nil {
-		t.Fatal(err)
-	}
-	got := LoadSupervisorConfig(path, socket)
-	if got == nil || got.DefaultSessionDir == nil || *got.DefaultSessionDir != sessionDir {
-		t.Fatalf("config=%#v", got)
-	}
-	if err := WriteFileAtomic(filepath.Join(dir, "replace.json"), []byte("one")); err != nil {
-		t.Fatal(err)
-	}
-	if err := WriteFileAtomicUnsynced(filepath.Join(dir, "replace.json"), []byte("two")); err != nil {
-		t.Fatal(err)
-	}
-	b, err := os.ReadFile(filepath.Join(dir, "replace.json"))
-	if err != nil || string(b) != "two" {
-		t.Fatalf("content=%q err=%v", b, err)
-	}
-}
-
 func TestDescriptorAcceptsCaseDistinctExtensionFields(t *testing.T) {
 	input := `{"version":2,"workerId":"w","pid":9,"socketPath":"/w","recoveryJournalPath":"/j","supervisorSocketPath":"/s","authenticationToken":"t","rootActiveSessionId":"a","createdAt":"c","updatedAt":"u","lifecycle":"ready","createCommand":{"SessionPath":{"nested":123}},"consecutiveFailures":0,"Version":{"nested":456}}`
 	d, err := decodeWorkerDescriptor([]byte(input))

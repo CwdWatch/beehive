@@ -22,7 +22,7 @@ func TestInFlightRecoveryDoesNotRepeatPendingOrCompletedInput(t *testing.T) {
 				t.Fatal(err)
 			}
 			defer journal.Close()
-			mailbox, err := core.OpenMailbox(store.Path + ".mailbox")
+			mailbox, err := openTestMailbox(store.Path + ".mailbox")
 			if err != nil {
 				t.Fatal(err)
 			}

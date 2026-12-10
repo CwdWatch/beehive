@@ -2,6 +2,7 @@ package daemon
 
 import (
 	"context"
+	"database/sql"
 	"encoding/json"
 	"fmt"
 	"github.com/csmoke66/beehive/internal/workerdescriptors"
@@ -693,28 +694,29 @@ func (s *Supervisor) RecordSessionBinding(active string, sessionID, sessionFile 
 	table := s.sessionBindingTable()
 	table.persistMu.Lock()
 	defer table.persistMu.Unlock()
-	if current := table.bindingFor(active); !table.dirty && current != nil && current.ActiveSessionID == active && current.SessionID != nil && sessionID != nil && *current.SessionID == *sessionID && current.SessionFile != nil && sessionFile != nil && *current.SessionFile == canonicalBindingPath(*sessionFile) {
+	if active == "" || sessionFile == nil || *sessionFile == "" {
 		return nil
 	}
-	previous, binding, changed := table.record(active, sessionID, sessionFile)
-	if binding != nil && table.configPath != "" {
-		config := LoadSupervisorConfig(table.configPath, s.options.SocketPath)
-		if config == nil {
-			table.dirty = true
-			return fmt.Errorf("could not load supervisor config for session binding")
-		}
-		table.mu.Lock()
-		config.Bindings = make(map[string]sessionBinding, len(table.byActiveID))
-		for id, entry := range table.byActiveID {
-			config.Bindings[id] = *entry
-		}
-		table.mu.Unlock()
-		if err := PersistSupervisorConfig(table.configPath, *config); err != nil {
-			table.dirty = true
+	file := canonicalBindingPath(*sessionFile)
+	var sid *string
+	if sessionID != nil && *sessionID != "" {
+		sid = sessionID
+	}
+	if table.database != nil {
+		err := table.database.Tx(context.Background(), func(tx *sql.Tx) error {
+			if sid != nil {
+				if _, err := tx.Exec(`UPDATE supervisor_bindings SET active_id = ? WHERE socket_path = ? AND session_file = ? AND session_id = ?`, active, table.socketPath, file, *sid); err != nil {
+					return err
+				}
+			}
+			_, err := tx.Exec(`INSERT INTO supervisor_bindings(socket_path, selector, active_id, session_id, session_file) VALUES (?,?,?,?,?) ON CONFLICT(socket_path, selector) DO UPDATE SET active_id=excluded.active_id, session_id=excluded.session_id, session_file=excluded.session_file`, table.socketPath, active, active, sid, file)
+			return err
+		})
+		if err != nil {
 			return fmt.Errorf("persist session binding: %w", err)
 		}
-		table.dirty = false
 	}
+	previous, binding, changed := table.record(active, sessionID, sessionFile)
 	if !changed {
 		return nil
 	}

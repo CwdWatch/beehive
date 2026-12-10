@@ -395,24 +395,6 @@ func BackfillOrphanJournalPath(dir string, d *WorkerDescriptor) {
 		d.OrphanProcessJournalPath = &p
 	}
 }
-func LoadSupervisorConfig(path, socketPath string) *PersistedSupervisorConfig {
-	data, err := os.ReadFile(path)
-	if err != nil {
-		return nil
-	}
-	var c PersistedSupervisorConfig
-	if json.Unmarshal(data, &c) != nil || c.Version != 1 || normalizeDescriptorPath(c.SocketPath) != normalizeDescriptorPath(socketPath) {
-		return nil
-	}
-	return &c
-}
-func PersistSupervisorConfig(path string, c PersistedSupervisorConfig) error {
-	data, err := json.MarshalIndent(c, "", "  ")
-	if err != nil {
-		return err
-	}
-	return WriteFileAtomicUnsynced(path, data)
-}
 func WriteIdentityPending(path, sessionID, sessionFile, movedAt string) error {
 	data, err := json.Marshal(map[string]string{"sessionId": sessionID, "sessionFile": sessionFile, "movedAt": movedAt})
 	if err != nil {

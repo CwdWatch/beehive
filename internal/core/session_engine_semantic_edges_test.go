@@ -2,7 +2,6 @@ package core
 
 import (
 	"encoding/json"
-	"os"
 	"path/filepath"
 	"testing"
 )
@@ -59,7 +58,12 @@ func TestSemanticEdgeRecorderReusesOnlyBodyIdenticalRetry(t *testing.T) {
 
 func TestSemanticEdgeRecorderDisablesOnCorruptInteriorLine(t *testing.T) {
 	path := filepath.Join(t.TempDir(), SemanticEdgesLedgerFilename)
-	if err := os.WriteFile(path, []byte(`{"type":"request_started","request_id":"id","session_id":"s"}`+"\nnot-json\n"), 0600); err != nil {
+	t.Setenv("BEEHIVE_CODING_AGENT_DIR", t.TempDir())
+	d, err := semanticEdgeDB("")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := d.Exec(`INSERT INTO semantic_edge_events (ledger_path, payload) VALUES (?, ?)`, path, "not-json"); err != nil {
 		t.Fatal(err)
 	}
 	recorder := OpenSemanticEdgeRecorder(SemanticEdgeIdentity{SessionID: "s", LedgerPath: &path})

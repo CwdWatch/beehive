@@ -52,7 +52,7 @@ func TestHeartbeatWithdrawalWaitsForSessionLoop(t *testing.T) {
 
 func TestHeartbeatWithdrawalLeavesRunningFirePending(t *testing.T) {
 	worker := NewWorker(WorkerConfig{}, nil)
-	mailbox, err := core.OpenMailbox(filepath.Join(t.TempDir(), "mailbox"))
+	mailbox, err := openTestMailbox(filepath.Join(t.TempDir(), "mailbox"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -99,7 +99,7 @@ func TestHeartbeatWithdrawalRefusesFailedMailbox(t *testing.T) {
 	inbox := core.NewMemorySessionInbox()
 	engine := &AgentSessionEngine{inbox: inbox}
 	worker := NewWorker(WorkerConfig{ActiveSessionID: "session"}, engine)
-	mailbox, err := core.OpenMailbox(filepath.Join(t.TempDir(), "mailbox"))
+	mailbox, err := openTestMailbox(filepath.Join(t.TempDir(), "mailbox"))
 	if err != nil {
 		t.Fatal(err)
 	}

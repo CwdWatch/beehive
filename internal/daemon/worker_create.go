@@ -461,7 +461,7 @@ func (w *Worker) HandleCreate(ctx context.Context, payload json.RawMessage) Daem
 			return responseFailure(nil, command, err.Error(), nil)
 		}
 	}
-	mailbox, steering, followUp, err := openInputMailbox(store, loadLegacy)
+	mailbox, steering, followUp, err := openInputMailbox(store, loadLegacy, w.Config.AgentDir)
 	if err != nil {
 		return responseFailure(nil, command, "Could not open input mailbox: "+err.Error(), nil)
 	}
@@ -730,12 +730,11 @@ func reseedCreateRLMChildren(engine *AgentSessionEngine, parentFile string) {
 		return
 	}
 	link := engine.config.SupervisorLink
-	configPath := filepath.Join(DescriptorDir(engine.config.AgentDir, link.SocketPath), SupervisorConfigFileName)
-	supervisor := LoadSupervisorConfig(configPath, link.SocketPath)
-	if supervisor == nil || supervisor.DefaultSessionDir == nil {
+	dir, err := supervisorSessionDir(engine.config.AgentDir, link.SocketPath)
+	if err != nil || dir == nil {
 		return
 	}
-	ledger := NewRLMChildLedger(engine.config.AgentDir, *supervisor.DefaultSessionDir)
+	ledger := NewRLMChildLedger(engine.config.AgentDir, *dir)
 	edges, _, err := ledger.EdgesWithDeletedChildren()
 	if err != nil {
 		return

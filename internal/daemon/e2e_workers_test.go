@@ -634,7 +634,7 @@ print("PYGOAL" + "SUCCESS")
 		if err != nil || !response.Success {
 			t.Fatalf("shutdown response=%+v err=%v", response, err)
 		}
-		mailbox, err := core.OpenMailbox(path + ".mailbox")
+		mailbox, err := openTestMailbox(path + ".mailbox")
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -750,7 +750,7 @@ print("PYGOAL" + "SUCCESS")
 		if wakes != 1 {
 			t.Fatalf("inbox wake was delivered %d times", wakes)
 		}
-		mailbox, err := core.OpenMailbox(path + ".mailbox")
+		mailbox, err := openTestMailbox(path + ".mailbox")
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -999,7 +999,7 @@ print("PYGOAL" + "SUCCESS")
 		if !bytes.Equal(after, oldInbox) {
 			t.Fatal("legacy inbox journal was modified after import")
 		}
-		mailbox, err := core.OpenMailbox(path + ".mailbox")
+		mailbox, err := openTestMailbox(path + ".mailbox")
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -1066,7 +1066,7 @@ print("PYGOAL" + "SUCCESS")
 				break
 			}
 		}
-		mailbox, err := core.OpenMailbox(path + ".mailbox")
+		mailbox, err := openTestMailbox(path + ".mailbox")
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -1136,7 +1136,7 @@ print("PYGOAL" + "SUCCESS")
 				break
 			}
 		}
-		mailbox, err := core.OpenMailbox(path + ".mailbox")
+		mailbox, err := openTestMailbox(path + ".mailbox")
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -1208,7 +1208,7 @@ print("PYGOAL" + "SUCCESS")
 				break
 			}
 		}
-		mailbox, err = core.OpenMailbox(path + ".mailbox")
+		mailbox, err = openTestMailbox(path + ".mailbox")
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -1274,7 +1274,7 @@ print("PYGOAL" + "SUCCESS")
 				break
 			}
 		}
-		mailbox, err := core.OpenMailbox(path + ".mailbox")
+		mailbox, err := openTestMailbox(path + ".mailbox")
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -1385,7 +1385,7 @@ print("PYGOAL" + "SUCCESS")
 				break
 			}
 		}
-		mailbox, err := core.OpenMailbox(path + ".mailbox")
+		mailbox, err := openTestMailbox(path + ".mailbox")
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -1490,7 +1490,7 @@ print("PYGOAL" + "SUCCESS")
 				break
 			}
 		}
-		mailbox, err := core.OpenMailbox(path + ".mailbox")
+		mailbox, err := openTestMailbox(path + ".mailbox")
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -1575,7 +1575,7 @@ print("PYGOAL" + "SUCCESS")
 				break
 			}
 		}
-		mailbox, err := core.OpenMailbox(path + ".mailbox")
+		mailbox, err := openTestMailbox(path + ".mailbox")
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -1626,7 +1626,7 @@ print("PYGOAL" + "SUCCESS")
 		}
 		restart(t)
 		reopen(path)
-		mailbox, err = core.OpenMailbox(path + ".mailbox")
+		mailbox, err = openTestMailbox(path + ".mailbox")
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -1884,7 +1884,7 @@ print("PYGOAL" + "SUCCESS")
 			t.Fatalf("prompt was not queued before replacement: %s (%v)", queueJSON, err)
 		}
 		f.command(map[string]any{"type": "new_session", "activeSessionId": active})
-		oldMailbox, err := core.OpenMailbox(oldPath + ".mailbox")
+		oldMailbox, err := openTestMailbox(oldPath + ".mailbox")
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -2687,7 +2687,7 @@ print("PYGOAL" + "SUCCESS")
 		case <-time.After(20 * time.Second):
 			t.Fatal("parent receipt was not observed at proxy")
 		}
-		mailbox, err := core.OpenMailbox(parentPath + ".mailbox")
+		mailbox, err := openTestMailbox(parentPath + ".mailbox")
 		if err != nil {
 			t.Fatal(err)
 		}

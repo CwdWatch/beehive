@@ -10,7 +10,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/csmoke66/beehive/internal/core"
 )
 
 func TestWaitForIdleDoesNotWaitForBusySessionLoop(t *testing.T) {
@@ -138,7 +137,7 @@ func TestPostCompactionGoalRefusesFailedMailbox(t *testing.T) {
 	}
 	worker := NewWorker(WorkerConfig{ActiveSessionID: "active"}, &compactionGoalTestEngine{engine})
 	setCreatedForTest(worker)
-	mailbox, err := core.OpenMailbox(filepath.Join(t.TempDir(), "mailbox"))
+	mailbox, err := openTestMailbox(filepath.Join(t.TempDir(), "mailbox"))
 	if err != nil {
 		t.Fatal(err)
 	}

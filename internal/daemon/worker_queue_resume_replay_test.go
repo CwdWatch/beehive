@@ -7,7 +7,6 @@ import (
 	"path/filepath"
 	"testing"
 
-	"github.com/csmoke66/beehive/internal/core"
 )
 
 func TestFailedAutomaticResumeSurvivesWorkerRestart(t *testing.T) {
@@ -26,7 +25,7 @@ func TestFailedAutomaticResumeSurvivesWorkerRestart(t *testing.T) {
 		t.Fatal(err)
 	}
 	first.Core.Store = store
-	first.mailbox, err = core.OpenMailbox(sessionPath + ".mailbox")
+	first.mailbox, err = openTestMailbox(sessionPath + ".mailbox")
 	if err != nil {
 		t.Fatal(err)
 	}

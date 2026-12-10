@@ -3,20 +3,21 @@ package core
 import (
 	"context"
 	"encoding/json"
-	"github.com/csmoke66/beehive/internal/db"
 	"os"
 	"path/filepath"
 	"reflect"
 	"testing"
+
+	"github.com/csmoke66/beehive/internal/db"
 )
 
 func TestGroupLookupResolvesRootSessionAndPreservesUnicodeNumbers(t *testing.T) {
 	agentDir := t.TempDir()
-	labels := filepath.Join(agentDir, groupLabelsDirName)
-	if err := os.MkdirAll(labels, 0o700); err != nil {
+	d, err := db.OpenHome(agentDir)
+	if err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(filepath.Join(labels, "root-1"), []byte("Side Projects\n"), 0o600); err != nil {
+	if _, err := d.Exec(`INSERT INTO agent_view_groups(session_id,label) VALUES(?,?)`, "root-1", "Side Projects\n"); err != nil {
 		t.Fatal(err)
 	}
 	artifactDir := filepath.Join(agentDir, sessionArtifactsDirName, "root-1", sessionArtifactsDirName, "child-9")
@@ -35,11 +36,11 @@ func TestGroupLookupResolvesRootSessionAndPreservesUnicodeNumbers(t *testing.T) 
 
 func TestGroupRefinementHistoryReadsRustRecord(t *testing.T) {
 	agentDir := t.TempDir()
-	labels := filepath.Join(agentDir, groupLabelsDirName)
-	if err := os.MkdirAll(labels, 0o700); err != nil {
+	d, err := db.OpenHome(agentDir)
+	if err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(filepath.Join(labels, "root"), []byte("Project"), 0o600); err != nil {
+	if _, err := d.Exec(`INSERT INTO agent_view_groups(session_id,label) VALUES(?,?)`, "root", "Project"); err != nil {
 		t.Fatal(err)
 	}
 	lookup, ok := GroupLookupForArtifactDir(agentDir, filepath.Join(agentDir, sessionArtifactsDirName, "root"))
@@ -55,10 +56,6 @@ func TestGroupRefinementHistoryReadsRustRecord(t *testing.T) {
 	}
 	row := `{"id":"rust-group","summary":"summary","rationale":"reason","expectedOutcome":"outcome","appliedEdits":[],"harnessStatePath":"state","scope":"group"}`
 	if err := os.WriteFile(GetRefinementHistoryPath(group.Dir), []byte(row+"\n"), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	d, err := db.OpenHome(agentDir)
-	if err != nil {
 		t.Fatal(err)
 	}
 	if err := importRefinementHistory(context.Background(), agentDir, d); err != nil {
