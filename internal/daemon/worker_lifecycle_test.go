@@ -6,9 +6,37 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"sync/atomic"
 	"testing"
 	"time"
+
+	"github.com/csmoke66/beehive/internal/core"
 )
+
+type compactionGoalTestEngine struct{ *ScriptedEngine }
+
+func (*compactionGoalTestEngine) ReleaseGoalContinuationHandle(*atomic.Bool) {}
+
+func TestPostCompactionGoalRefusesFailedMailbox(t *testing.T) {
+	engine, err := NewScriptedEngine(json.RawMessage(`{"goal":{"status":"active","objective":"finish","message":"continue"},"compaction":{"responses":[{"summary":"compact","tokensBefore":32}]}}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	worker := NewWorker(WorkerConfig{ActiveSessionID: "active"}, &compactionGoalTestEngine{engine})
+	setCreatedForTest(worker)
+	mailbox, err := core.OpenMailbox(filepath.Join(t.TempDir(), "mailbox"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	worker.mailbox = mailbox
+	if err := mailbox.Close(); err != nil {
+		t.Fatal(err)
+	}
+	response := worker.handleCompaction(context.Background(), json.RawMessage(`{}`), compactionQueued)
+	if response.Success || len(worker.Core.followUpItems()) != 0 {
+		t.Fatalf("post-compaction goal admitted on failure: response=%+v queue=%+v", response, worker.Core.followUpItems())
+	}
+}
 
 func TestWorkerRequireCreatedRejectsInitializationAndShutdown(t *testing.T) {
 	worker := NewWorker(WorkerConfig{ActiveSessionID: "active"}, nil)

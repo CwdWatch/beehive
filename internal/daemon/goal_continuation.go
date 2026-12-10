@@ -14,8 +14,8 @@ type GoalContinuationGate struct {
 	backgroundBash      uint64
 	awaitingChildReply  uint64
 	held                *GoalTurnEndWork
-	admit               func(GoalTurnEndWork)
-	purge               func()
+	admit               func(GoalTurnEndWork) error
+	purge               func() error
 }
 
 // GoalTurnEndWork is either a continuation or a budget-limit steering item.
@@ -25,10 +25,11 @@ type GoalTurnEndWork struct {
 	GoalUpdate    *json.RawMessage
 	BudgetLimit   bool
 	PendingHandle *atomic.Bool
+	Rollback      func() error
 }
 
 // SetCallbacks installs queue admission and purge behavior.
-func (g *GoalContinuationGate) SetCallbacks(admit func(GoalTurnEndWork), purge func()) {
+func (g *GoalContinuationGate) SetCallbacks(admit func(GoalTurnEndWork) error, purge func() error) {
 	g.mu.Lock()
 	defer g.mu.Unlock()
 	g.admit, g.purge = admit, purge
@@ -51,37 +52,43 @@ func (g *GoalContinuationGate) UpdateAwaitingChildReplies(children uint64) {
 }
 
 // Deliver admits work immediately when all settle gates pass; otherwise retains it.
-func (g *GoalContinuationGate) Deliver(work GoalTurnEndWork) bool {
+func (g *GoalContinuationGate) Deliver(work GoalTurnEndWork) (bool, error) {
 	g.mu.Lock()
 	if g.inputQueued || g.outstandingChildren > 0 || g.awaitingChildReply > 0 || g.backgroundBash > 0 {
 		copy := work
 		g.held = &copy
 		g.mu.Unlock()
-		return false
+		return false, nil
 	}
 	admit := g.admit
 	g.mu.Unlock()
-	if admit != nil {
-		admit(work)
+	if admit == nil {
+		return false, nil
 	}
-	return true
+	if err := admit(work); err != nil {
+		return false, err
+	}
+	return true, nil
 }
 
 // RetryHeld admits the held item after its gates pass.
-func (g *GoalContinuationGate) RetryHeld() bool {
+func (g *GoalContinuationGate) RetryHeld() (bool, error) {
 	g.mu.Lock()
 	if g.held == nil || g.inputQueued || g.outstandingChildren > 0 || g.awaitingChildReply > 0 || g.backgroundBash > 0 {
 		g.mu.Unlock()
-		return false
+		return false, nil
 	}
 	work := *g.held
 	g.held = nil
 	admit := g.admit
 	g.mu.Unlock()
-	if admit != nil {
-		admit(work)
+	if admit == nil {
+		return false, nil
 	}
-	return true
+	if err := admit(work); err != nil {
+		return false, err
+	}
+	return true, nil
 }
 
 // SettledPassivationGates reports if no owned asynchronous work can be lost on worker stop.
@@ -92,14 +99,19 @@ func (g *GoalContinuationGate) SettledPassivationGates() bool {
 }
 
 // Clear withdraws a held continuation and purges already queued goal rows.
-func (g *GoalContinuationGate) Clear() {
+func (g *GoalContinuationGate) Clear() error {
 	g.mu.Lock()
-	g.held = nil
 	purge := g.purge
 	g.mu.Unlock()
 	if purge != nil {
-		purge()
+		if err := purge(); err != nil {
+			return err
+		}
 	}
+	g.mu.Lock()
+	g.held = nil
+	g.mu.Unlock()
+	return nil
 }
 
 // GoalBoundaryDecision records whether a boundary continues or waits for queued work.

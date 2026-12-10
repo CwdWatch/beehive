@@ -432,7 +432,7 @@ func TestChildReplyGoalRetryObservesQueuedDelivery(t *testing.T) {
 			probes = append(probes, queued)
 			return queued
 		},
-		GoalAdmission: func(any) {},
+		GoalAdmission: func(any) error { return nil },
 	})
 	reply := worker.HandleWorkerDeliverMessage(json.RawMessage(`{"message":"hello","sender":{"activeSessionId":"child"}}`))
 	if !reply.Success || len(probes) == 0 {
@@ -472,7 +472,7 @@ func TestChildReplyMarkerPrecedesInboxRefusal(t *testing.T) {
 	var probes int
 	engine.SetWorkerCallbacks(EngineCallbacks{
 		GoalAdmissionProbe: func() bool { probes++; return false },
-		GoalAdmission:      func(any) {},
+		GoalAdmission:      func(any) error { return nil },
 	})
 	worker := NewWorker(WorkerConfig{ActiveSessionID: "parent", AgentDir: dir}, engine)
 	setCreatedForTest(worker)

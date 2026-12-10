@@ -147,31 +147,56 @@ func (w *Worker) AdmitKernelNotice(notice core.KernelNotice, closed func() bool)
 
 // AdmitGoalFollowUp queues a goal continuation. Budget-limit work is steering;
 // ordinary continuation work follows the current turn.
-func (w *Worker) AdmitGoalFollowUp(work GoalTurnEndWork) {
+func (w *Worker) AdmitGoalFollowUp(work GoalTurnEndWork) error {
 	if w == nil || w.Core == nil {
-		return
+		return fmt.Errorf("worker unavailable for goal continuation")
 	}
 	lane, operation := LaneFollowUp, "follow_up_queued"
 	if work.BudgetLimit {
 		lane, operation = LaneSteering, "steer_queued"
 	}
-	if work.GoalUpdate != nil {
-		w.lockCore()
-		w.Core.PersistGoalState(json.RawMessage(*work.GoalUpdate))
-		w.unlockCore()
-		w.emitEngineWorkerEvent(map[string]any{"type": "goal_update", "goal": json.RawMessage(*work.GoalUpdate)})
-	}
 	message := work.Request.Message
 	if message == "" {
 		message = work.Text
 	}
-	imagePayload, _ := json.Marshal(map[string]any{"images": work.Request.Images})
+	imagePayload, err := json.Marshal(map[string]any{"images": work.Request.Images})
+	if err != nil {
+		return err
+	}
 	item := QueuedItem{Message: message, Priority: PriorityBackground, CustomMessage: cloneRaw(work.Request.CustomMessage), Images: parsePromptImages(imagePayload), Policy: TurnInjected}
+	w.recoveryMu.Lock()
 	w.lockCore()
-	w.Core.Enqueue(lane, item)
+	_, err = w.acceptQueueInputLocked(&item, lane)
+	if err != nil {
+		w.unlockCore()
+		w.recoveryMu.Unlock()
+		return fmt.Errorf("persist goal continuation: %w", err)
+	}
+	steering := append([]QueuedItem(nil), w.Core.steeringItems()...)
+	followUp := append([]QueuedItem(nil), w.Core.followUpItems()...)
+	if lane == LaneFollowUp {
+		followUp = EnqueuePriority(followUp, item)
+	} else {
+		steering = EnqueuePriority(steering, item)
+	}
+	if journal := w.recoveryJournal; journal != nil && w.mailbox == nil {
+		if err := w.recordInboxQueue(journal, operation, true, steering, followUp); err != nil {
+			w.unlockCore()
+			w.recoveryMu.Unlock()
+			return fmt.Errorf("persist goal continuation: %w", err)
+		}
+	}
+	w.Core.setQueues(steering, followUp)
+	if work.GoalUpdate != nil {
+		w.Core.PersistGoalState(json.RawMessage(*work.GoalUpdate))
+	}
 	w.unlockCore()
-	w.checkpointQueueRecovery(QueueCheckpoint{Admitted: true, Operation: operation})
+	w.recoveryMu.Unlock()
+	if work.GoalUpdate != nil {
+		w.emitEngineWorkerEvent(map[string]any{"type": "goal_update", "goal": json.RawMessage(*work.GoalUpdate)})
+	}
 	w.notifyInboxWork()
+	return nil
 }
 
 // flushFullInbox checkpoints the complete handoff before acknowledging inbox records.

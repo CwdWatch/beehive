@@ -29,7 +29,7 @@ func TestGoalWatchdogReportsPersistenceFailure(t *testing.T) {
 	}
 	engine := &AgentSessionEngine{goalContinuation: &GoalContinuationGate{}}
 	engine.AdoptHandles(session)
-	engine.SetWorkerCallbacks(EngineCallbacks{GoalAdmission: func(any) {}})
+	engine.SetWorkerCallbacks(EngineCallbacks{GoalAdmission: func(any) error { return nil }})
 	w := NewWorker(WorkerConfig{}, nil)
 	frames := w.Events.Subscribe()
 	oldTick, oldRetry := goalWatchdogTick, goalIdleRetryAfter

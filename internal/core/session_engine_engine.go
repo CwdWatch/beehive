@@ -42,7 +42,7 @@ type SessionEngineConfig struct {
 	FactoryChild, Daemonless                                                bool
 	DeferInitialHarnessDigest                                               bool
 	ModelInfo                                                               *types.Model
-	QueuedGoalContextPurge                                                  func()
+	QueuedGoalContextPurge                                                  QueuedGoalContextPurge
 	QueuedSteeringProbe                                                     func() bool
 	ShouldStopAfterTurn                                                     ShouldStopAfterTurnFunc
 	SteeringMode, FollowUpMode                                              *QueueMode
@@ -65,7 +65,7 @@ type SessionEngine struct {
 	SystemPrompt           string
 	GoalDriver             *GoalDriver
 	goalMu                 sync.Mutex
-	QueuedGoalContextPurge func()
+	QueuedGoalContextPurge QueuedGoalContextPurge
 	MCPManager             *MCPManager
 	TurnBoundary           *TurnBoundaryRequests
 	RlmUsage               *RlmChildUsageAttributions
@@ -202,10 +202,11 @@ func (e *SessionEngine) ExpandSkillSubmission(text string) string {
 func (e *SessionEngine) RecordLateSentAgentMessage(ctx context.Context, toolCallID string, message KernelSentAgentMessage) error {
 	return RecordLateSentAgentMessage(ctx, e.Session.Session, e.Session.Agent, toolCallID, message)
 }
-func (e *SessionEngine) PurgeQueuedGoalContexts() {
+func (e *SessionEngine) PurgeQueuedGoalContexts() error {
 	if e.QueuedGoalContextPurge != nil {
-		e.QueuedGoalContextPurge()
+		return e.QueuedGoalContextPurge()
 	}
+	return nil
 }
 func (e *SessionEngine) Prompt(ctx context.Context, text string, options PromptOptions) (PromptOutcome, error) {
 	return e.Session.Prompt(ctx, text, options)

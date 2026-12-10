@@ -1,6 +1,7 @@
 package core
 
 import (
+	"errors"
 	"testing"
 
 	"github.com/csmoke66/beehive/internal/types"
@@ -106,10 +107,26 @@ func TestSeedInitialGoalDoesNotOverwriteNonBootstrapBranch(t *testing.T) {
 	}
 }
 
+func TestGoalUpdateDoesNotMutateWhenWithdrawalFails(t *testing.T) {
+	manager := NewSessionManager(t.TempDir())
+	failure := errors.New("withdrawal failed")
+	engine := &SessionEngine{Session: &AgentSession{Session: manager}, GoalDriver: NewGoalDriver(), QueuedGoalContextPurge: func() error { return failure }}
+	if _, err := engine.GoalDriver.Start(manager, "old objective", nil); err != nil {
+		t.Fatal(err)
+	}
+	objective := "new objective"
+	if _, _, err := engine.ControlGoal("update", &objective, nil); !errors.Is(err, failure) {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if state := engine.GoalState(); state.Objective == nil || *state.Objective != "old objective" {
+		t.Fatalf("goal changed after failed withdrawal: %+v", state)
+	}
+}
+
 func TestGoalUpdateWithdrawsQueuedContext(t *testing.T) {
 	manager := NewSessionManager(t.TempDir())
 	purged := false
-	engine := &SessionEngine{Session: &AgentSession{Session: manager}, GoalDriver: NewGoalDriver(), QueuedGoalContextPurge: func() { purged = true }}
+	engine := &SessionEngine{Session: &AgentSession{Session: manager}, GoalDriver: NewGoalDriver(), QueuedGoalContextPurge: func() error { purged = true; return nil }}
 	if _, err := engine.GoalDriver.Start(manager, "old objective", nil); err != nil {
 		t.Fatal(err)
 	}

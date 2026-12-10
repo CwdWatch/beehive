@@ -379,27 +379,19 @@ func (w *Worker) handleCompaction(ctx context.Context, payload json.RawMessage, 
 					w.emitEngineWorkerEvent(map[string]any{"type": "goal_continuation_failed", "error": mintErr.Error()})
 				}
 				if continuation != nil {
+					work := GoalTurnEndWork{Request: continuation.Request, PendingHandle: continuation.PendingHandle, Rollback: continuation.Rollback}
 					if len(continuation.GoalUpdate) != 0 {
-						var goal any
-						if json.Unmarshal(continuation.GoalUpdate, &goal) == nil {
-							w.lockCore()
-							w.Core.PersistGoalState(goal)
-							w.unlockCore()
-							w.emitEngineWorkerEvent(map[string]any{"type": "goal_update", "goal": goal})
-						}
+						update := continuation.GoalUpdate
+						work.GoalUpdate = &update
 					}
-					images := make([]PromptImage, 0, len(continuation.Request.Images))
-					for _, raw := range continuation.Request.Images {
-						var image PromptImage
-						if json.Unmarshal(raw, &image) == nil {
-							images = append(images, image)
-						}
+					err := w.AdmitGoalFollowUp(work)
+					if err != nil && continuation.Rollback != nil {
+						err = errors.Join(err, continuation.Rollback())
 					}
-					w.lockCore()
-					w.Core.Enqueue(LaneFollowUp, QueuedItem{Priority: PriorityBackground, Message: continuation.Request.Message, CustomMessage: continuation.Request.CustomMessage, Policy: TurnInjected, Images: images})
-					w.unlockCore()
-					w.checkpointQueueRecovery(QueueCheckpoint{Admitted: true, Operation: "follow_up_queued"})
 					engine.ReleaseGoalContinuationHandle(continuation.PendingHandle)
+					if err != nil {
+						return responseFailure(nil, command, "Could not admit post-compaction goal: "+err.Error(), nil)
+					}
 				}
 			}
 			goalContinueScheduled = true

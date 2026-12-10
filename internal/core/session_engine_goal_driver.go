@@ -347,27 +347,35 @@ func (d *GoalDriver) Resume(session *SessionManager) (*types.CustomMessage, erro
 	m := GoalContextMessage(d.state, GoalContextContinuation)
 	return &m, nil
 }
-func (d *GoalDriver) Update(session *SessionManager, objectiveText *string, tokenBudget *uint64) (*types.CustomMessage, error) {
+func (d *GoalDriver) validateUpdate(objectiveText *string, tokenBudget *uint64) (*string, *uint64, error) {
 	if d.state.Objective == nil || d.state.Status == types.GoalStatusIdle || d.state.Status == types.GoalStatusComplete {
-		return nil, fmt.Errorf("cannot update goal because this thread has no open goal")
+		return nil, nil, fmt.Errorf("cannot update goal because this thread has no open goal")
 	}
 	if objectiveText == nil && tokenBudget == nil {
-		return nil, fmt.Errorf("goal update needs an objective or a token_budget")
+		return nil, nil, fmt.Errorf("goal update needs an objective or a token_budget")
 	}
 	objective := d.state.Objective
 	if objectiveText != nil {
-		v, e := ValidateGoalObjective(*objectiveText)
-		if e != nil {
-			return nil, e
+		v, err := ValidateGoalObjective(*objectiveText)
+		if err != nil {
+			return nil, nil, err
 		}
 		objective = &v
 	}
-	budget, e := ValidateGoalBudget(tokenBudget)
-	if e != nil {
-		return nil, e
+	budget, err := ValidateGoalBudget(tokenBudget)
+	if err != nil {
+		return nil, nil, err
 	}
 	if budget == nil {
 		budget = d.state.TokenBudget
+	}
+	return objective, budget, nil
+}
+
+func (d *GoalDriver) Update(session *SessionManager, objectiveText *string, tokenBudget *uint64) (*types.CustomMessage, error) {
+	objective, budget, e := d.validateUpdate(objectiveText, tokenBudget)
+	if e != nil {
+		return nil, e
 	}
 	exhausted := budget != nil && d.state.TokensUsed >= *budget
 	limited := d.state.Status == types.GoalStatusActive && exhausted

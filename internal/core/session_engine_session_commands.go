@@ -244,7 +244,10 @@ func executeGoal(engine *SessionEngine, command SessionSlashCommand, images []ag
 	switch goal.Kind {
 	case GoalStatusCommand:
 	case GoalClearCommand:
-		engine.PurgeQueuedGoalContexts()
+		if err := engine.PurgeQueuedGoalContexts(); err != nil {
+			engine.goalMu.Unlock()
+			return err
+		}
 		state := engine.GoalDriver.State()
 		cleared = state.Objective != nil && state.Status != types.GoalStatusIdle
 		if err := engine.GoalDriver.Clear(engine.Session.Session); err != nil {
@@ -252,7 +255,10 @@ func executeGoal(engine *SessionEngine, command SessionSlashCommand, images []ag
 			return err
 		}
 	case GoalPauseCommand:
-		engine.PurgeQueuedGoalContexts()
+		if err := engine.PurgeQueuedGoalContexts(); err != nil {
+			engine.goalMu.Unlock()
+			return err
+		}
 		if err := engine.GoalDriver.Pause(engine.Session.Session, "Paused by user"); err != nil {
 			engine.goalMu.Unlock()
 			return err
@@ -265,7 +271,10 @@ func executeGoal(engine *SessionEngine, command SessionSlashCommand, images []ag
 		}
 		continuation = message
 	case GoalStartCommand:
-		engine.PurgeQueuedGoalContexts()
+		if err := engine.PurgeQueuedGoalContexts(); err != nil {
+			engine.goalMu.Unlock()
+			return err
+		}
 		state, err := engine.GoalDriver.Start(engine.Session.Session, goal.Objective, goal.TokenBudget)
 		if err != nil {
 			engine.goalMu.Unlock()

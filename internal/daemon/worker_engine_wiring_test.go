@@ -9,6 +9,55 @@ import (
 	"github.com/csmoke66/beehive/internal/core"
 )
 
+func TestGoalQueuePurgeKeepsDurableWithdrawalOnCheckpointFailure(t *testing.T) {
+	dir := t.TempDir()
+	worker := NewWorker(WorkerConfig{ActiveSessionID: "session", RecoveryJournalPath: filepath.Join(dir, "recovery")}, nil)
+	journal, err := worker.recoveryJournalLocked()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer worker.closeRecoveryJournal()
+	journal.path = dir
+	mailbox, err := core.OpenMailbox(filepath.Join(dir, "mailbox"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	worker.mailbox = mailbox
+	custom := json.RawMessage(`{"role":"custom","customType":"goal_context","content":"continue"}`)
+	if err := worker.AdmitGoalFollowUp(GoalTurnEndWork{Request: PromptRequest{CustomMessage: custom}}); err != nil {
+		t.Fatal(err)
+	}
+	id := worker.Core.followUpItems()[0].InputID
+	engine := &AgentSessionEngine{}
+	if err := worker.workerEngineWiring(engine).GoalQueuePurge(); err == nil {
+		t.Fatal("checkpoint error was swallowed")
+	}
+	if len(worker.Core.followUpItems()) != 0 || !mailbox.Withdrawn(id) {
+		t.Fatal("durably withdrawn goal remained queued")
+	}
+}
+
+func TestGoalQueuePurgeRefusesFailedMailbox(t *testing.T) {
+	worker := NewWorker(WorkerConfig{ActiveSessionID: "session"}, nil)
+	mailbox, err := core.OpenMailbox(filepath.Join(t.TempDir(), "mailbox"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	worker.mailbox = mailbox
+	custom := json.RawMessage(`{"role":"custom","customType":"goal_context","content":"continue"}`)
+	if err := worker.AdmitGoalFollowUp(GoalTurnEndWork{Request: PromptRequest{CustomMessage: custom}}); err != nil {
+		t.Fatal(err)
+	}
+	if err := mailbox.Close(); err != nil {
+		t.Fatal(err)
+	}
+	engine := &AgentSessionEngine{}
+	worker.workerEngineWiring(engine).GoalQueuePurge()
+	if len(worker.Core.followUpItems()) != 1 {
+		t.Fatal("goal was removed after mailbox withdrawal failed")
+	}
+}
+
 func TestWorkerModelUsageUsesDurableSessionWriter(t *testing.T) {
 	dir := t.TempDir()
 	store := NewSessionFile(dir, nil, 0)
@@ -95,7 +144,7 @@ func TestWireAgentEngineForwardsWorkerCallbacks(t *testing.T) {
 	calls := 0
 	wiring := EngineWiring{
 		AutonomousAdmission: func(string) { calls++ }, AutonomousQueuePurge: func() { calls++ },
-		GoalAdmissionProbe: func() bool { calls++; return true }, GoalAdmission: func(any) { calls++ }, GoalQueuePurge: func() { calls++ },
+		GoalAdmissionProbe: func() bool { calls++; return true }, GoalAdmission: func(any) error { calls++; return nil }, GoalQueuePurge: func() error { calls++; return nil },
 		LateAgentMessage: func(string, string) { calls++ }, RegisteredJobsProbe: func() bool { calls++; return true },
 		SummaryDelta: func(string) { calls++ }, RefinementCompletion: func(RefinementPending) { calls++ }, ProgressNote: func(string, uint64) { calls++ },
 	}
@@ -121,7 +170,7 @@ func TestWireAgentEngineInstallsCallbacksOnAgentSessionEngine(t *testing.T) {
 	calls := 0
 	WireAgentEngine(engine, EngineWiring{
 		AutonomousAdmission: func(string) { calls++ }, AutonomousQueuePurge: func() { calls++ },
-		GoalAdmissionProbe: func() bool { calls++; return true }, GoalAdmission: func(any) { calls++ }, GoalQueuePurge: func() { calls++ },
+		GoalAdmissionProbe: func() bool { calls++; return true }, GoalAdmission: func(any) error { calls++; return nil }, GoalQueuePurge: func() error { calls++; return nil },
 		LateAgentMessage: func(string, string) { calls++ }, RegisteredJobsProbe: func() bool { calls++; return true },
 		SummaryDelta: func(string) { calls++ }, RefinementCompletion: func(RefinementPending) { calls++ },
 		AdmitKernelNotice: func(core.KernelNotice) { calls++ }, WithdrawBashNotice: func(core.BashConsumedNotice) { calls++ }, ProgressNote: func(string, uint64) { calls++ },

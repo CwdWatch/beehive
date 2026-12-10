@@ -20,7 +20,7 @@ func TestOwedGoalMintRollsBackOnSessionClose(t *testing.T) {
 	engine.AdoptHandles(session)
 	delivered := 0
 	engine.SetWorkerCallbacks(EngineCallbacks{
-		GoalAdmission:      func(any) { delivered++ },
+		GoalAdmission:      func(any) error { delivered++; return nil },
 		GoalAdmissionProbe: func() bool { engine.MarkSessionClosed(); return false },
 	})
 	minted, err := engine.admitGoalContinuation(context.Background(), core.ContinuationTriggerOwedRetry, core.GoalContinuationBlockers{})
@@ -34,7 +34,7 @@ func TestOwedGoalMintRollsBackOnSessionClose(t *testing.T) {
 		t.Fatalf("persisted state: %#v", saved)
 	}
 	engine.ClearSessionClosed()
-	engine.SetWorkerCallbacks(EngineCallbacks{GoalAdmission: func(any) { delivered++ }})
+	engine.SetWorkerCallbacks(EngineCallbacks{GoalAdmission: func(any) error { delivered++; return nil }})
 	if !engine.RetryGoalContinuation() || delivered != 1 {
 		t.Fatalf("owed continuation not retried: delivered=%d", delivered)
 	}
