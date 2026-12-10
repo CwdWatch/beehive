@@ -62,7 +62,8 @@ type watchOpsFake struct {
 	beforeRelaunchReturn func()
 }
 
-func (f *watchOpsFake) NoteWorkerExited(x string) { f.calls = append(f.calls, "exit:"+x) }
+func (f *watchOpsFake) FinishIntentionalWorkerExit(context.Context, *ResidentWorker, uint64) {}
+func (f *watchOpsFake) NoteWorkerExited(x string)                                            { f.calls = append(f.calls, "exit:"+x) }
 func (f *watchOpsFake) CloseChildrenOfDeadParent(context.Context, *ResidentWorker) {
 	f.calls = append(f.calls, "close-children")
 }

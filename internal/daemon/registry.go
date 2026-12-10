@@ -177,6 +177,7 @@ type ResidentWorker struct {
 	DescriptorPath                              string
 	IdentityQuarantined                         bool
 	mu                                          sync.Mutex
+	stopMu                                      sync.Mutex
 	route                                       WorkerRouteState
 	connectionEpoch, endedEpoch                 uint64
 	identityPersistPending, identityQuarantined bool

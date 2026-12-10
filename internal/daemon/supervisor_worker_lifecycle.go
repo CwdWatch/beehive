@@ -578,6 +578,25 @@ func (s *Supervisor) finishTombstonedStop(ctx context.Context, w *ResidentWorker
 	FinishTombstonedStop(ctx, tombstonedOps{stopOps{s}}, w, alive)
 }
 func (s *Supervisor) finishPlainKillStop(ctx context.Context, w *ResidentWorker, rest map[string]json.RawMessage) {
+	w.stopMu.Lock()
+	defer w.stopMu.Unlock()
+	if s.registry.Get(w.WorkerID) != w {
+		return
+	}
+	s.finishPlainKillStopLocked(ctx, w, rest)
+}
+
+// FinishIntentionalWorkerExit retries an unfinished archived stop after the process exits.
+func (s *Supervisor) FinishIntentionalWorkerExit(ctx context.Context, w *ResidentWorker, epoch uint64) {
+	w.stopMu.Lock()
+	defer w.stopMu.Unlock()
+	if s.shuttingDown.Load() || s.shutdownStarted.Load() || !w.monitorGeneration.IsCurrent(epoch) || s.registry.Get(w.WorkerID) != w || !s.ArchiveOnStop(ctx, w) {
+		return
+	}
+	s.finishPlainKillStopLocked(ctx, w, nil)
+}
+
+func (s *Supervisor) finishPlainKillStopLocked(ctx context.Context, w *ResidentWorker, rest map[string]json.RawMessage) {
 	if !s.ArchiveOnStop(ctx, w) {
 		s.logLine("plain kill stop has no durable archive intent; leaving worker for recovery")
 		return
@@ -1142,7 +1161,9 @@ func (s *Supervisor) watchWorker(w *ResidentWorker, process WorkerProcess, adopt
 		ctx := context.Background()
 		if process == nil && adoptedPID == 0 {
 			decision := s.monitorExitDecision(w, epoch)
-			HandleWorkerExit(ctx, s, w, epoch, decision)
+			if decision.Action != WorkerExitIntentional {
+				HandleWorkerExit(ctx, s, w, epoch, decision)
+			}
 			return
 		}
 		status := "unknown"
@@ -1197,6 +1218,9 @@ func (s *Supervisor) watchWorker(w *ResidentWorker, process WorkerProcess, adopt
 		}
 		decision := s.monitorExitDecision(w, epoch)
 		if decision.Action == WorkerExitIntentional {
+			if !exitObserved {
+				return
+			}
 			s.logLine(fmt.Sprintf("session worker %s stopped intentionally (status %s)", w.WorkerID, status))
 		}
 		HandleWorkerExit(ctx, s, w, epoch, decision)

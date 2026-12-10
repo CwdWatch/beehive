@@ -5,11 +5,70 @@ import (
 	"encoding/json"
 	"fmt"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"testing"
 
 	"github.com/csmoke66/beehive/internal/core"
 )
+
+func TestStoppedWorkerExitAllowsSavedDelete(t *testing.T) {
+	s, worker, _, _, _, rootFile, _ := newPassivationFixture(t)
+	command := exec.Command("sleep", "60")
+	if err := command.Start(); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = command.Process.Kill(); _ = command.Wait() })
+	worker.mu.Lock()
+	worker.Descriptor.PID = uint64(command.Process.Pid)
+	worker.Descriptor.ProcessStartID = nil
+	worker.Descriptor.RecoveryJournalPath = ""
+	worker.mu.Unlock()
+	addPassivationRoot(s, worker, "root-persisted", "root-active", rootFile)
+	epoch := worker.monitorGeneration.Claim()
+	if err := s.persistStopTombstoneStop(t.Context(), worker, true); err != nil {
+		t.Fatal(err)
+	}
+	s.finishPlainKillStop(t.Context(), worker, nil)
+	if s.registry.Get(worker.WorkerID) != worker {
+		t.Fatal("failed retirement removed worker")
+	}
+	if err := command.Process.Kill(); err != nil {
+		t.Fatal(err)
+	}
+	_ = command.Wait()
+	currentEpoch := worker.monitorGeneration.Claim()
+	HandleWorkerExit(t.Context(), s, worker, epoch, WorkerExitDecision{Action: WorkerExitIntentional})
+	if s.registry.Get(worker.WorkerID) != worker {
+		t.Fatal("superseded monitor retired worker")
+	}
+	replacement := NewResidentWorker(worker.WorkerID, WorkerDescriptor{}, "")
+	s.registry.Insert(replacement)
+	HandleWorkerExit(t.Context(), s, worker, currentEpoch, WorkerExitDecision{Action: WorkerExitIntentional})
+	if s.registry.Get(worker.WorkerID) != replacement {
+		t.Fatal("old monitor retired replacement")
+	}
+	s.registry.Insert(worker)
+	HandleWorkerExit(t.Context(), s, worker, currentEpoch, WorkerExitDecision{Action: WorkerExitIntentional})
+	payload := deltaTestJSON(t, map[string]any{"sessionPath": rootFile})
+	request := clientCommandContext{ctx: t.Context(), envelope: ParsedDaemonCommand{ID: "delete", Type: "delete_saved_session"}, command: DaemonCommand{Type: "delete_saved_session", Payload: payload}}
+	result, handled := s.executeSavedSessionClientCommand(request)
+	if !handled || len(result.Frames) != 1 {
+		t.Fatalf("delete result: %#v", result)
+	}
+	var response struct {
+		Success bool `json:"success"`
+		Data    struct {
+			OK bool `json:"ok"`
+		} `json:"data"`
+	}
+	if err := json.Unmarshal(result.Frames[0], &response); err != nil {
+		t.Fatal(err)
+	}
+	if !response.Success || !response.Data.OK {
+		t.Fatalf("delete after exit: %s", result.Frames[0])
+	}
+}
 
 func newPassivationFixture(t testing.TB) (*Supervisor, *ResidentWorker, string, string, string, string, string) {
 	t.Helper()
