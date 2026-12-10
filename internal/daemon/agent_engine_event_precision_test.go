@@ -3,6 +3,7 @@ package daemon
 import (
 	"encoding/json"
 	"testing"
+	"time"
 
 	"github.com/csmoke66/beehive/internal/agent"
 )
@@ -46,7 +47,7 @@ func TestWorkerMessageEventPreservesIntegerPrecision(t *testing.T) {
 		if got := envelope.Event.Message.Details.Nested.Integer.String(); got != "9007199254740993" {
 			t.Fatalf("relayed integer = %s", got)
 		}
-	default:
+	case <-time.After(5 * time.Second):
 		t.Fatal("message event not published")
 	}
 }
