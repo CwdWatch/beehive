@@ -287,11 +287,18 @@ func TestHandleCompactionPersistsEntryBeforeIpythonState(t *testing.T) {
 		t.Errorf("manual compaction reply = %s, want %s", got, want)
 	}
 	var end json.RawMessage
-	for len(events) > 0 {
+	deadline := time.NewTimer(2 * time.Second)
+	defer deadline.Stop()
+	for end == nil {
 		var frame struct {
 			Event json.RawMessage `json:"event"`
 		}
-		outbound := <-events
+		var outbound OutboundFrame
+		select {
+		case outbound = <-events:
+		case <-deadline.C:
+			t.Fatal("timed out waiting for compaction end")
+		}
 		if err := json.Unmarshal(outbound.Payload, &frame); err != nil {
 			t.Fatal(err)
 		}
