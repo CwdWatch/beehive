@@ -96,7 +96,7 @@ func TestJoinedRunnerRecoveryReopensSettledTurnAndPendingQueue(t *testing.T) {
 	if count != 1 {
 		t.Fatalf("reopened user turn count = %d, messages = %s", count, reopened.Messages())
 	}
-	journal, err := OpenWorkerRecoveryJournal(path)
+	journal, err := OpenWorkerRecoveryJournal(dir, path)
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -1,15 +1,17 @@
 package core
 
 import (
-	"bufio"
+	"context"
+	"database/sql"
 	"encoding/json"
 	"os"
 	"path/filepath"
-	"sort"
 	"strconv"
+	"strings"
 	"syscall"
 	"time"
 
+	"github.com/csmoke66/beehive/internal/db"
 	"github.com/csmoke66/beehive/internal/types"
 )
 
@@ -40,6 +42,34 @@ func GetProcessStartID(pid int) (string, bool) {
 	}
 	return "", false
 }
+func orphanJournalHome() (string, error) {
+	home := os.Getenv("BEEHIVE_CODING_AGENT_DIR")
+	if home == "" || home == "~" || strings.HasPrefix(home, "~/") {
+		dir, err := os.UserHomeDir()
+		if err != nil {
+			return "", err
+		}
+		switch {
+		case home == "":
+			home = filepath.Join(dir, ".beehive")
+		case home == "~":
+			home = dir
+		default:
+			home = filepath.Join(dir, home[2:])
+		}
+	}
+	return filepath.Abs(home)
+}
+
+func orphanJournalDB(home, path string) (*db.DB, string, error) {
+	key, err := filepath.Rel(filepath.Join(home, "daemon-workers"), path)
+	if err != nil {
+		return nil, "", err
+	}
+	d, err := db.OpenHome(home)
+	return d, filepath.ToSlash(key), err
+}
+
 func RecordOrphanProcessState(pid int, active bool) {
 	path, ok := orphanJournalPath()
 	if !ok || pid <= 0 {
@@ -51,65 +81,49 @@ func RecordOrphanProcessState(pid int, active bool) {
 			r.ProcessStartID = &id
 		}
 	}
-	f, e := os.OpenFile(path, os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0600)
-	if e != nil {
+	b, err := json.Marshal(r)
+	if err != nil {
 		return
 	}
-	b, _ := json.Marshal(r)
-	_, _ = f.Write(append(b, '\n'))
-	_ = f.Sync()
-	_ = f.Close()
+	home, err := orphanJournalHome()
+	if err != nil {
+		return
+	}
+	d, key, err := orphanJournalDB(home, path)
+	if err != nil {
+		return
+	}
+	_ = d.Tx(context.Background(), func(tx *sql.Tx) error {
+		_, err := tx.Exec("INSERT INTO journals_orphans VALUES(?,?,?,?) ON CONFLICT(journal,owner_pid,pid) DO UPDATE SET payload=excluded.payload", key, r.OwnerPID, pid, string(b))
+		return err
+	})
 }
-func ReadActiveOrphanProcesses(path string, ownerPID int64) ([]ActiveOrphanProcess, error) {
-	f, e := os.Open(path)
-	if os.IsNotExist(e) {
-		return []ActiveOrphanProcess{}, nil
+
+func ReadActiveOrphanProcesses(home, path string, ownerPID int64) ([]ActiveOrphanProcess, error) {
+	d, key, err := orphanJournalDB(home, path)
+	if err != nil {
+		return nil, err
 	}
-	if e != nil {
-		return nil, e
+	rows, err := d.Query("SELECT payload FROM journals_orphans WHERE journal=? AND owner_pid=? ORDER BY pid", key, ownerPID)
+	if err != nil {
+		return nil, err
 	}
-	defer f.Close()
-	latest := map[int]orphanJournalRecord{}
-	scan := bufio.NewScanner(f)
-	scan.Buffer(make([]byte, 4096), 4*1024*1024)
-	for scan.Scan() {
-		var fields map[string]json.RawMessage
-		if json.Unmarshal(scan.Bytes(), &fields) != nil || fields == nil {
-			continue
-		}
-		var version, owner, pid int64
-		var active *bool
-		var recordedAt *string
-		if json.Unmarshal(fields["version"], &version) != nil || version != 1 ||
-			json.Unmarshal(fields["ownerPid"], &owner) != nil || owner != ownerPID ||
-			json.Unmarshal(fields["pid"], &pid) != nil || pid <= 0 ||
-			json.Unmarshal(fields["active"], &active) != nil || active == nil ||
-			json.Unmarshal(fields["recordedAt"], &recordedAt) != nil || recordedAt == nil {
-			continue
-		}
-		r := orphanJournalRecord{PID: int(int32(pid)), Active: *active}
-		var kernelPID *int64
-		if json.Unmarshal(fields["kernelPid"], &kernelPID) == nil && kernelPID != nil {
-			value := int(int32(*kernelPID))
-			r.KernelPID = &value
-		}
-		var startID *string
-		if json.Unmarshal(fields["processStartId"], &startID) == nil {
-			r.ProcessStartID = startID
-		}
-		latest[int(pid)] = r
-	}
-	if e = scan.Err(); e != nil {
-		return nil, e
-	}
+	defer rows.Close()
 	out := []ActiveOrphanProcess{}
-	for _, r := range latest {
+	for rows.Next() {
+		var payload string
+		if err = rows.Scan(&payload); err != nil {
+			return nil, err
+		}
+		var r orphanJournalRecord
+		if err = json.Unmarshal([]byte(payload), &r); err != nil {
+			return nil, err
+		}
 		if r.Active {
 			out = append(out, ActiveOrphanProcess{r.PID, r.KernelPID, r.ProcessStartID})
 		}
 	}
-	sort.Slice(out, func(i, j int) bool { return out[i].PID < out[j].PID })
-	return out, nil
+	return out, rows.Err()
 }
 func IsOrphanProcessIdentityCurrent(o ActiveOrphanProcess) bool {
 	if o.ProcessStartID == nil {
@@ -132,7 +146,11 @@ func ReapKernelOrphanProcesses(kernelPID int) {
 	if !ok || kernelPID <= 0 {
 		return
 	}
-	orphans, e := ReadActiveOrphanProcesses(path, int64(os.Getpid()))
+	home, e := orphanJournalHome()
+	if e != nil {
+		return
+	}
+	orphans, e := ReadActiveOrphanProcesses(home, path, int64(os.Getpid()))
 	if e != nil {
 		return
 	}
@@ -145,11 +163,11 @@ func ReapKernelOrphanProcesses(kernelPID int) {
 		}
 	}
 }
-func ReapWorkerOrphanProcesses(path string, workerPID int) {
+func ReapWorkerOrphanProcesses(home, path string, workerPID int) {
 	if workerPID <= 0 {
 		return
 	}
-	orphans, e := ReadActiveOrphanProcesses(filepath.Clean(path), int64(workerPID))
+	orphans, e := ReadActiveOrphanProcesses(home, filepath.Clean(path), int64(workerPID))
 	if e != nil {
 		return
 	}
@@ -163,7 +181,12 @@ func ReapWorkerOrphanProcesses(path string, workerPID int) {
 		}
 	}
 	if !failed || !safe {
-		_ = os.Remove(path)
+		if d, key, err := orphanJournalDB(home, path); err == nil {
+			_ = d.Tx(context.Background(), func(tx *sql.Tx) error {
+				_, err := tx.Exec("DELETE FROM journals_orphans WHERE journal=? AND owner_pid=?", key, workerPID)
+				return err
+			})
+		}
 	}
 }
 

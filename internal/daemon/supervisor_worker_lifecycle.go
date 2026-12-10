@@ -655,7 +655,7 @@ func (s *Supervisor) reapDeadWorkerOrphans(ctx context.Context, w *ResidentWorke
 	if !RecoveryJournalOwnerIsGone(aliveProof, d.ProcessStartID, current) {
 		return
 	}
-	core.ReapWorkerOrphanProcesses(*d.OrphanProcessJournalPath, int(pid))
+	core.ReapWorkerOrphanProcesses(s.options.AgentDir, *d.OrphanProcessJournalPath, int(pid))
 }
 
 func (s *Supervisor) stopProcessAfterStop(ctx context.Context, w *ResidentWorker) bool {
@@ -1044,11 +1044,11 @@ func (s *Supervisor) PersistFailureCount(w *ResidentWorker, count uint32) {
 		return nil
 	}, PersistWorker)
 }
-func settleGiveUpRecoveryJournal(path string, ownerGone bool) error {
+func settleGiveUpRecoveryJournal(home, path string, ownerGone bool) error {
 	if !ownerGone {
 		return nil
 	}
-	journal, err := OpenWorkerRecoveryJournal(path)
+	journal, err := OpenWorkerRecoveryJournal(home, path)
 	if err != nil {
 		return err
 	}
@@ -1084,7 +1084,7 @@ func (s *Supervisor) GiveUpWorker(ctx context.Context, w *ResidentWorker) {
 	}
 	ownerGone := RecoveryJournalOwnerIsGone(aliveProof, descriptor.ProcessStartID, GetProcessStartID(pid))
 	if ownerGone {
-		if err := settleGiveUpRecoveryJournal(descriptor.RecoveryJournalPath, ownerGone); err != nil {
+		if err := settleGiveUpRecoveryJournal(s.options.AgentDir, descriptor.RecoveryJournalPath, ownerGone); err != nil {
 			s.logLine(fmt.Sprintf("session worker %s give-up journal settle failed: %v", w.WorkerID, err))
 		}
 	} else {
@@ -1188,7 +1188,7 @@ func (s *Supervisor) watchWorker(w *ResidentWorker, process WorkerProcess, adopt
 			}
 		}
 		if exitObserved && orphan != nil {
-			core.ReapWorkerOrphanProcesses(orphan.Path, int(orphan.PID))
+			core.ReapWorkerOrphanProcesses(s.options.AgentDir, orphan.Path, int(orphan.PID))
 		}
 		if process == nil && adoptedPID != 0 && w.DescriptorSnapshot().PID != adoptedPID {
 			return

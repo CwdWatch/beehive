@@ -1,60 +1,34 @@
 package core
 
 import (
-	"bufio"
 	"bytes"
+	"context"
+	"database/sql"
 	"encoding/json"
-	"io"
-	"os"
 	"slices"
+	"strings"
 	"unicode/utf8"
 
 	"github.com/csmoke66/beehive/internal/types"
 )
 
-const windowChunkBytes = 64 * 1024
-
 type reverseLines struct {
-	file      *os.File
-	position  uint64
-	pending   []byte
+	rows      *sql.Rows
 	reads     WindowReadStats
 	lineStart uint64
 }
 
 func (r *reverseLines) next() ([]byte, bool, error) {
-	for {
-		if index := bytes.LastIndexByte(r.pending, '\n'); index >= 0 {
-			line := append([]byte(nil), r.pending[index+1:]...)
-			r.pending = r.pending[:index]
-			r.lineStart = r.position + uint64(len(r.pending)) + 1
-			if len(line) > 0 {
-				return line, true, nil
-			}
-			continue
-		}
-		if r.position == 0 {
-			line := append([]byte(nil), r.pending...)
-			r.pending = nil
-			r.lineStart = 0
-			if len(line) == 0 {
-				return nil, false, nil
-			}
-			return line, true, nil
-		}
-		count := uint64(windowChunkBytes)
-		if r.position < count {
-			count = r.position
-		}
-		r.position -= count
-		chunk := make([]byte, count)
-		if _, err := r.file.ReadAt(chunk, int64(r.position)); err != nil {
-			return nil, false, err
-		}
-		r.reads.JSONLBytes += count
-		r.reads.JSONLRanges = append(r.reads.JSONLRanges, [2]uint64{r.position, count})
-		r.pending = append(chunk, r.pending...)
+	if !r.rows.Next() {
+		return nil, false, r.rows.Err()
 	}
+	var seq int64
+	var line string
+	if err := r.rows.Scan(&seq, &line); err != nil {
+		return nil, false, err
+	}
+	r.lineStart = uint64(seq)
+	return []byte(line), true, nil
 }
 
 type windowContent struct {
@@ -335,7 +309,7 @@ func (w *backwardWalk) visit(line []byte, reader *reverseLines) (bool, bool, err
 		return false, false, nil
 	}
 	if meta.Type == "session" {
-		if reader.position != 0 || len(bytes.TrimSpace(reader.pending)) > 0 {
+		if reader.lineStart != 0 {
 			return false, false, nil
 		}
 		var entry types.FileEntry
@@ -447,6 +421,7 @@ func (w *backwardWalk) foldOlderUsage() {
 }
 
 type WindowedSessionStore struct {
+	transcripts       *Transcripts
 	path              string
 	entries           []types.FileEntry
 	rawEntries        []string
@@ -464,41 +439,37 @@ type WindowedSessionStore struct {
 	detached          bool
 }
 
-// OpenWindow opens the active compacted window without hydrating discarded message bodies.
-func OpenWindow(path string) (*WindowedSessionStore, error) { return openWindow(path) }
-func openWindow(path string) (*WindowedSessionStore, error) {
-	file, err := os.Open(path)
+// OpenWindow opens the active compacted window from the transcript database.
+func OpenWindow(t *Transcripts, sessionID string) (*WindowedSessionStore, error) {
+	var result *WindowedSessionStore
+	err := t.d.Tx(context.Background(), func(tx *sql.Tx) error {
+		var err error
+		result, err = openWindowTx(t, tx, sessionID)
+		return err
+	})
+	return result, err
+}
+
+// PrecomputeWindow prepares a transcript's window summary during import.
+func PrecomputeWindow(t *Transcripts, sessionID string) error {
+	_, err := OpenWindow(t, sessionID)
+	return err
+}
+
+func openWindowTx(t *Transcripts, tx *sql.Tx, sessionID string) (*WindowedSessionStore, error) {
+	cached, ok, err := readWindowStats(t, tx, sessionID)
+	if err != nil || ok {
+		return cached, err
+	}
+	rows, err := tx.QueryContext(context.Background(), `SELECT seq, line FROM (
+ SELECT 0 AS seq, header AS line FROM sessions WHERE id = ?
+ UNION ALL SELECT seq, line FROM session_entries WHERE session_id = ?
+ ) ORDER BY seq DESC`, sessionID, sessionID)
 	if err != nil {
 		return nil, err
 	}
-	defer file.Close()
-	info, err := file.Stat()
-	if err != nil {
-		return nil, err
-	}
-	generation := generationFromInfo(info)
-	size := uint64(info.Size())
-	reads := WindowReadStats{}
-	if snapshot := loadWindowSnapshot(path, file, &reads); snapshot != nil {
-		if store, err := windowFromSnapshot(path, file, *snapshot, reads); err != nil {
-			return nil, err
-		} else if store != nil {
-			return store, nil
-		}
-	}
-	if size == 0 {
-		return nil, nil
-	}
-	var last [1]byte
-	if _, err = file.ReadAt(last[:], int64(size-1)); err != nil {
-		return nil, err
-	}
-	if last[0] != '\n' {
-		return nil, nil
-	}
-	reads.JSONLBytes++
-	reads.JSONLRanges = append(reads.JSONLRanges, [2]uint64{size - 1, 1})
-	reader := reverseLines{file: file, position: size, lineStart: 0, reads: reads}
+	defer rows.Close()
+	reader := reverseLines{rows: rows}
 	walk := backwardWalk{olderAggregates: make(map[string]olderPathUsage), seen: make(map[string]bool)}
 	for {
 		line, ok, err := reader.next()
@@ -518,6 +489,9 @@ func openWindow(path string) (*WindowedSessionStore, error) {
 		if header {
 			break
 		}
+	}
+	if err := rows.Close(); err != nil {
+		return nil, err
 	}
 	var headerVersion uint32
 	if walk.header != nil {
@@ -549,86 +523,17 @@ func openWindow(path string) (*WindowedSessionStore, error) {
 	if walk.tierSeen {
 		tier = walk.tier
 	}
-	headerJSON := serializeSessionEntry(walk.retained[0])
-	snapshot := windowSnapshot{Version: windowSnapshotVersion, Generation: generation, Header: headerJSON, Start: walk.retainedStart, Leaf: *walk.leafID, Thinking: thinking, ThinkingPresent: thinkingPresent, Tier: tier, TierPresent: walk.tierSeen, Model: walk.model, BoundaryModel: walk.boundaryModel, Metadata: append([]string(nil), walk.metadataEntries...), MessageCount: walk.messageCount, CompactionCount: walk.CompactionCount, Stats: walk.olderPathStats, FirstUser: firstUser, Goal: walk.goal, AnthropicWarningShown: walk.AnthropicWarningShown, NonBootstrap: walk.nonBootstrap, RetainedWholeFile: !walk.windowDone}
-	if !validGeneration(generation, file, path) {
-		return nil, nil
+	snapshot := windowSnapshot{Version: windowSnapshotVersion, Header: serializeSessionEntry(header), Start: walk.retainedStart, Leaf: *walk.leafID, Thinking: thinking, ThinkingPresent: thinkingPresent, Tier: tier, TierPresent: walk.tierSeen, Model: walk.model, BoundaryModel: walk.boundaryModel, Metadata: walk.metadataEntries, MessageCount: walk.messageCount, CompactionCount: walk.CompactionCount, Stats: walk.olderPathStats, FirstUser: firstUser, Goal: walk.goal, AnthropicWarningShown: walk.AnthropicWarningShown, NonBootstrap: walk.nonBootstrap, RetainedWholeFile: !walk.windowDone}
+	var through int64
+	if err := tx.QueryRow(`SELECT COALESCE(MAX(seq), 0) FROM session_entries WHERE session_id = ?`, sessionID).Scan(&through); err != nil {
+		return nil, err
 	}
-	_ = saveWindowSnapshot(path, snapshot)
+	if err := writeWindowStats(tx, sessionID, through, snapshot); err != nil {
+		return nil, err
+	}
 	applyWindowAttributions(walk.retained, walk.metadataEntries)
 	applyChildUsageAttributions(walk.retained)
-	store := &WindowedSessionStore{path: path, entries: walk.retained, rawEntries: walk.rawEntries, metadataEntries: walk.metadataEntries, messageCount: walk.messageCount, olderPathStats: walk.olderPathStats, firstUserMessage: firstUser, leafID: *walk.leafID, settings: SessionContext{ThinkingLevel: thinking, ServiceTier: tier, Model: walk.model}, boundaryModel: walk.boundaryModel, full: false, retainedWholeFile: !walk.windowDone, snapshot: snapshot, reads: reader.reads}
-	return store, nil
-}
-func windowFromSnapshot(path string, file *os.File, snapshot windowSnapshot, reads WindowReadStats) (*WindowedSessionStore, error) {
-	if _, err := file.Seek(0, io.SeekStart); err != nil {
-		return nil, err
-	}
-	header, err := bufio.NewReader(file).ReadBytes('\n')
-	if err != nil {
-		return nil, err
-	}
-	reads.JSONLBytes += uint64(len(header))
-	reads.JSONLRanges = append(reads.JSONLRanges, [2]uint64{0, uint64(len(header))})
-	var canonical types.FileEntry
-	if json.Unmarshal(bytes.TrimSuffix(header, []byte{'\n'}), &canonical) != nil || canonical.Unknown || serializeSessionEntry(canonical) != snapshot.Header || snapshot.Start < uint64(len(header)) {
-		return nil, nil
-	}
-	info, err := file.Stat()
-	if err != nil {
-		return nil, err
-	}
-	if snapshot.Start > uint64(info.Size()) {
-		return nil, nil
-	}
-	if _, err = file.Seek(int64(snapshot.Start), io.SeekStart); err != nil {
-		return nil, err
-	}
-	var rawEntries []string
-	var entries []types.FileEntry
-	seen := make(map[string]bool)
-	reader := bufio.NewReader(file)
-	var readBytes uint64
-	for {
-		line, e := reader.ReadBytes('\n')
-		readBytes += uint64(len(line))
-		if len(line) == 0 && e != nil {
-			if e == io.EOF {
-				break
-			}
-			return nil, e
-		}
-		trim := bytes.TrimSuffix(line, []byte{'\n'})
-		if len(trim) > 0 {
-			var entry types.FileEntry
-			if !utf8.Valid(trim) || json.Unmarshal(trim, &entry) != nil || seen[entry.ID] {
-				return nil, nil
-			}
-			seen[entry.ID] = true
-			entries = append(entries, entry)
-			rawEntries = append(rawEntries, string(trim))
-		}
-		if e != nil {
-			if e == io.EOF {
-				break
-			}
-			return nil, e
-		}
-	}
-	reads.JSONLBytes += readBytes
-	reads.JSONLRanges = append(reads.JSONLRanges, [2]uint64{snapshot.Start, readBytes})
-	if len(entries) == 0 {
-		return nil, nil
-	}
-	leafID := entries[len(entries)-1].EntryID()
-	if leafID == nil || *leafID != snapshot.Leaf || !validGeneration(snapshot.Generation, file, path) {
-		return nil, nil
-	}
-	entries = append([]types.FileEntry{canonical}, entries...)
-	applyWindowAttributions(entries, snapshot.Metadata)
-	applyChildUsageAttributions(entries)
-	reads.CacheHit = true
-	return &WindowedSessionStore{path: path, entries: entries, rawEntries: rawEntries, metadataEntries: append([]string(nil), snapshot.Metadata...), messageCount: snapshot.MessageCount, olderPathStats: snapshot.Stats, firstUserMessage: append(json.RawMessage(nil), snapshot.FirstUser...), leafID: snapshot.Leaf, settings: SessionContext{ThinkingLevel: snapshot.Thinking, ServiceTier: snapshot.Tier, Model: snapshot.Model}, boundaryModel: snapshot.BoundaryModel, full: false, retainedWholeFile: snapshot.RetainedWholeFile, snapshot: snapshot, reads: reads}, nil
+	return &WindowedSessionStore{path: sessionID, transcripts: t, entries: walk.retained, rawEntries: walk.rawEntries, metadataEntries: walk.metadataEntries, messageCount: walk.messageCount, olderPathStats: walk.olderPathStats, firstUserMessage: firstUser, leafID: *walk.leafID, settings: SessionContext{ThinkingLevel: thinking, ServiceTier: tier, Model: walk.model}, boundaryModel: walk.boundaryModel, retainedWholeFile: !walk.windowDone, snapshot: snapshot, reads: reader.reads}, nil
 }
 func applyWindowAttributions(entries []types.FileEntry, metadata []string) {
 	for _, line := range metadata {
@@ -739,14 +644,29 @@ func (w *WindowedSessionStore) EnsureFullHistory() error {
 	if w.full {
 		return nil
 	}
-	data, err := os.ReadFile(w.path)
+	rows, err := w.transcripts.d.QueryContext(context.Background(), `SELECT line FROM (
+ SELECT 0 AS seq, header AS line FROM sessions WHERE id = ?
+ UNION ALL SELECT seq, line FROM session_entries WHERE session_id = ?
+ ) ORDER BY seq`, w.path, w.path)
 	if err != nil {
 		return err
 	}
-	entries, err := parseSessionJSONL(data)
-	if err != nil {
+	defer rows.Close()
+	var lines []string
+	for rows.Next() {
+		var line string
+		if err := rows.Scan(&line); err != nil {
+			return err
+		}
+		lines = append(lines, line)
+	}
+	if err := rows.Err(); err != nil {
 		return err
 	}
+	if len(lines) == 0 {
+		return ErrNoTranscript
+	}
+	entries := parseSessionEntries(strings.Join(lines, "\n"))
 	w.entries = entries
 	w.full = true
 	w.detached = false

@@ -137,7 +137,15 @@ func (w *Worker) recoveryJournalLocked() (*WorkerRecoveryJournal, error) {
 	if w.recoveryJournal != nil {
 		return w.recoveryJournal, nil
 	}
-	journal, err := OpenWorkerRecoveryJournal(w.Config.RecoveryJournalPath)
+	home := w.Config.AgentDir
+	if home == "" {
+		var err error
+		home, err = journalHome()
+		if err != nil {
+			return nil, err
+		}
+	}
+	journal, err := OpenWorkerRecoveryJournal(home, w.Config.RecoveryJournalPath)
 	if err != nil {
 		return nil, err
 	}

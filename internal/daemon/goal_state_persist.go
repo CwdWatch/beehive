@@ -105,7 +105,7 @@ func PersistedGoalState(path string) (*types.GoalState, error) {
 	if path == "" {
 		return nil, nil
 	}
-	if window, err := core.OpenWindow(path); err == nil && window != nil {
+	if window, err := openSessionWindow(path); err == nil && window != nil {
 		return window.GoalState(), nil
 	}
 	store, err := OpenSessionFile(path)

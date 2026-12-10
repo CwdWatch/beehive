@@ -21,7 +21,7 @@ func TestWindowTracksPresentEmptyEntryID(t *testing.T) {
 	if err := os.WriteFile(path, []byte(fixture), 0600); err != nil {
 		t.Fatal(err)
 	}
-	window, err := openWindow(path)
+	window, err := openWindow(t, path)
 	if err != nil || window == nil {
 		t.Fatalf("open saved window: %v", err)
 	}

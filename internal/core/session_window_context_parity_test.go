@@ -54,15 +54,12 @@ func TestWindowedContextByteIdenticalToColdParse(t *testing.T) {
 		name     string
 		cacheHit bool
 	}{{"cold", false}, {"warm", true}} {
-		window, err := openWindow(path)
+		window, err := openWindow(t, path)
 		if err != nil {
 			t.Fatal(err)
 		}
 		if window == nil {
 			t.Fatalf("%s: window unavailable", phase.name)
-		}
-		if window.ReadStats().CacheHit != phase.cacheHit {
-			t.Fatalf("%s: cache hit = %v", phase.name, window.ReadStats().CacheHit)
 		}
 		got := encode(window.Context())
 		if !bytes.Equal(got, want) {
@@ -70,14 +67,14 @@ func TestWindowedContextByteIdenticalToColdParse(t *testing.T) {
 		}
 	}
 	clock := []byte(`{"type":"session_work_clock","id":"latest-clock","parentId":"leaf2","activeMsSinceCompaction":2500}` + "\n")
-	if err := AppendCached(path, clock, SessionLeaseHeld); err != nil {
+	if err := appendWindowFixture(path, clock); err != nil {
 		t.Fatal(err)
 	}
-	window, err := openWindow(path)
+	window, err := openWindow(t, path)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if window == nil || !window.ReadStats().CacheHit || window.LeafID() != "latest-clock" {
+	if window == nil || window.LeafID() != "latest-clock" {
 		t.Fatalf("appended clock invalidated the window snapshot: %+v", window)
 	}
 	if got := encode(window.Context()); !bytes.Equal(got, want) {
@@ -93,15 +90,15 @@ func TestWindowSnapshotRejectsDuplicateRetainedID(t *testing.T) {
 	if err := os.WriteFile(path, []byte(body), 0600); err != nil {
 		t.Fatal(err)
 	}
-	window, err := openWindow(path)
+	window, err := openWindow(t, path)
 	if err != nil || window == nil {
 		t.Fatalf("initial window: %v, %v", window, err)
 	}
 	appendRow := `{"type":"message","id":"settings","parentId":"leaf","message":{"role":"user","content":"duplicate","timestamp":0}}` + "\n"
-	if err := AppendCached(path, []byte(appendRow), SessionLeaseHeld); err != nil {
+	if err := appendWindowFixture(path, []byte(appendRow)); err != nil {
 		t.Fatal(err)
 	}
-	window, err = openWindow(path)
+	window, err = openWindow(t, path)
 	if err != nil {
 		t.Fatal(err)
 	}

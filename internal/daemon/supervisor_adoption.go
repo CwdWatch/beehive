@@ -167,7 +167,7 @@ func (s *Supervisor) adoptPersistedWorkerWithIntent(ctx context.Context, path st
 		if s.recordedWorkerIsGone(ctx, descriptor) {
 			s.reapDeadWorkerOrphans(ctx, resident)
 		}
-		records, readErr := ReadLatestWorkerRecords(descriptor.RecoveryJournalPath)
+		records, readErr := ReadLatestWorkerRecords(s.options.AgentDir, descriptor.RecoveryJournalPath)
 		if readErr != nil {
 			s.logLine(fmt.Sprintf("could not read recovery journal for %s: %v", workerID, readErr))
 			return AdoptionFailed

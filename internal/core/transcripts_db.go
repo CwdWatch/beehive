@@ -34,7 +34,12 @@ CREATE TABLE session_entries (
 ) WITHOUT ROWID;
 CREATE INDEX session_entries_entry ON session_entries(session_id, entry_id);
 CREATE INDEX session_entries_type ON session_entries(session_id, type, seq);
-`})
+`}, db.Migration{Area: "sessions", Version: 2, SQL: `
+CREATE TABLE session_window_stats (
+ session_id TEXT PRIMARY KEY REFERENCES sessions(id) ON DELETE CASCADE,
+ through_seq INTEGER NOT NULL,
+ stats TEXT NOT NULL
+);`})
 }
 
 // ErrNoTranscript reports a session id with no stored transcript.
@@ -59,13 +64,21 @@ type lineMeta struct {
 	Timestamp string  `json:"timestamp"`
 }
 
+func (m lineMeta) parentID() *string {
+	if m.ParentSID == nil || *m.ParentSID == "" {
+		return nil
+	}
+	id := SessionIDFromRef(*m.ParentSID)
+	return &id
+}
+
 // Create stores a new session from its header line. Creating an existing
 // session id fails.
 func (t *Transcripts) Create(ctx context.Context, sessionID, header string) error {
 	var meta lineMeta
 	_ = json.Unmarshal([]byte(header), &meta)
 	_, err := t.d.ExecContext(ctx, `INSERT INTO sessions (id, parent_id, cwd, created_at, updated_at, header) VALUES (?, ?, ?, ?, ?, ?)`,
-		sessionID, meta.ParentSID, meta.CWD, meta.Timestamp, meta.Timestamp, header)
+		sessionID, meta.parentID(), meta.CWD, meta.Timestamp, meta.Timestamp, header)
 	return err
 }
 
@@ -89,11 +102,14 @@ func (t *Transcripts) Replace(ctx context.Context, sessionID, header string, lin
 			var meta lineMeta
 			_ = json.Unmarshal([]byte(header), &meta)
 			if _, err := tx.ExecContext(ctx, `INSERT INTO sessions (id, parent_id, cwd, created_at, updated_at, header) VALUES (?, ?, ?, ?, ?, ?)`,
-				sessionID, meta.ParentSID, meta.CWD, meta.Timestamp, meta.Timestamp, header); err != nil {
+				sessionID, meta.parentID(), meta.CWD, meta.Timestamp, meta.Timestamp, header); err != nil {
 				return err
 			}
 		}
 		if _, err := tx.ExecContext(ctx, `DELETE FROM session_info_stats WHERE session_id = ?`, sessionID); err != nil {
+			return err
+		}
+		if _, err := tx.ExecContext(ctx, `DELETE FROM session_window_stats WHERE session_id = ?`, sessionID); err != nil {
 			return err
 		}
 		if _, err := tx.ExecContext(ctx, `DELETE FROM session_entries WHERE session_id = ?`, sessionID); err != nil {
