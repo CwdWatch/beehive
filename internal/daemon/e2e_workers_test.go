@@ -33,6 +33,12 @@ func TestMain(m *testing.M) {
 	}
 	code := m.Run()
 	killTestWorkers()
+	if workerTestRuntime.root != "" {
+		if err := os.RemoveAll(workerTestRuntime.root); err != nil {
+			fmt.Fprintln(os.Stderr, "remove worker test runtime:", err)
+			code = 1
+		}
+	}
 	os.Exit(code)
 }
 
@@ -94,6 +100,7 @@ func TestE2EWorkersMessaging(t *testing.T)       { runE2EWorkers(t, "messaging")
 func TestE2EWorkersGoalsAndRestart(t *testing.T) { runE2EWorkers(t, "goals-restart") }
 
 func runE2EWorkers(t *testing.T, group string) {
+	configureWorkerTestRuntime(t)
 	run := func(owner, name string, test func(*testing.T)) {
 		if group == owner {
 			t.Run(name, test)
