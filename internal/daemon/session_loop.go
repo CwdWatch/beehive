@@ -9,19 +9,23 @@ import (
 
 // SessionSnapshot contains copied session fields. Callers must not mutate it.
 type SessionSnapshot struct {
-	ActiveSessionID      string
-	CWD                  string
-	Busy                 bool
-	Created              bool
-	Compacting           bool
-	SteeringCount        int
-	FollowUpCount        int
-	QueuedInputSuspended bool
-	ShutdownRequested    bool
-	SessionFilePath      string
-	storeSlot            *atomic.Pointer[sessionFileSnapshot]
-	queueView            *SessionActionSnapshot
-	activeAction         *SessionActionActive
+	ActiveSessionID            string
+	CWD                        string
+	Busy                       bool
+	Created                    bool
+	Compacting                 bool
+	SteeringCount              int
+	FollowUpCount              int
+	QueuedInputSuspended       bool
+	ShutdownRequested          bool
+	SessionFilePath            string
+	ActiveServiceTier          *string
+	SteeringMode, FollowUpMode string
+	AutoCompactionEnabled      bool
+	ScopedModels               []json.RawMessage
+	storeSlot                  *atomic.Pointer[sessionFileSnapshot]
+	queueView                  *SessionActionSnapshot
+	activeAction               *SessionActionActive
 }
 
 type sessionCommand struct {
@@ -69,7 +73,13 @@ func snapshotSessionCore(core *SessionCore) *SessionSnapshot {
 	if core == nil {
 		return &SessionSnapshot{}
 	}
-	s := &SessionSnapshot{ActiveSessionID: core.ActiveSessionID, CWD: core.CWD, Busy: core.Busy, Created: core.Created, Compacting: core.Compacting, SteeringCount: len(core.steeringItems()), FollowUpCount: len(core.followUpItems()), QueuedInputSuspended: core.QueuedInputSuspended, ShutdownRequested: core.ShutdownRequested}
+	s := &SessionSnapshot{ActiveSessionID: core.ActiveSessionID, CWD: core.CWD, Busy: core.Busy, Created: core.Created, Compacting: core.Compacting, SteeringCount: len(core.steeringItems()), FollowUpCount: len(core.followUpItems()), QueuedInputSuspended: core.QueuedInputSuspended, ShutdownRequested: core.ShutdownRequested, ActiveServiceTier: cloneString(core.ActiveServiceTier), SteeringMode: core.SteeringMode, FollowUpMode: core.FollowUpMode, AutoCompactionEnabled: core.AutoCompactionEnabled}
+	if core.ScopedModels != nil {
+		s.ScopedModels = make([]json.RawMessage, len(core.ScopedModels))
+		for i, v := range core.ScopedModels {
+			s.ScopedModels[i] = cloneRaw(v)
+		}
+	}
 	if len(core.ActiveAction) > 0 {
 		_ = json.Unmarshal(core.ActiveAction, &s.activeAction)
 	}

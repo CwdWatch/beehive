@@ -98,7 +98,9 @@ func TestConnectionStateCaptureKeepsQueueProjectionAtCapture(t *testing.T) {
 func TestHandleGetConnectionStateIncludesSessionAndNullHeartbeat(t *testing.T) {
 	worker := NewWorker(WorkerConfig{ActiveSessionID: "active-session"}, nil)
 	setCreatedForTest(worker)
+	worker.lockCore()
 	worker.Core.CWD = "/workspace"
+	worker.unlockCore()
 	if _, ok := worker.userBash.Claim(); !ok {
 		t.Fatal("user bash claim failed")
 	}
@@ -189,7 +191,9 @@ func TestProjectSummaryStatus(t *testing.T) {
 func TestSummaryInputsAndSnapshotCapturesLiveValuesWithCore(t *testing.T) {
 	worker := NewWorker(WorkerConfig{ActiveSessionID: "active"}, nil)
 	setCreatedForTest(worker)
+	worker.lockCore()
 	worker.Core.CWD = "/workspace"
+	worker.unlockCore()
 	if _, ok := worker.userBash.Claim(); !ok {
 		t.Fatal("user bash claim failed")
 	}
@@ -266,4 +270,47 @@ func TestSummaryEngineReadDoesNotHoldWorkerLock(t *testing.T) {
 		<-acquired
 		t.Fatal("summary engine read held worker lock")
 	}
+}
+
+func TestConnectionStateDoesNotWaitForWorkerLock(t *testing.T) {
+	w := NewWorker(WorkerConfig{ActiveSessionID: "session"}, nil)
+	store := NewSessionFile("/work", nil, 0)
+	store.AppendEntry("custom", map[string]json.RawMessage{"customType": rawJSON(GoalStateCustomType), "data": rawJSON(types.GoalState{Status: types.GoalStatusActive, Active: true})}, "")
+	w.lockCore()
+	w.Core.Created, w.Core.CWD, w.Core.Store = true, "/work", store
+	w.Core.Enqueue(LaneSteering, QueuedItem{Message: "queued"})
+	w.unlockCore()
+	w.lockCore()
+	done := make(chan DaemonResponse, 1)
+	go func() { done <- w.HandleGetConnectionState() }()
+	select {
+	case response := <-done:
+		if !response.Success {
+			w.unlockCore()
+			t.Fatal(response.Error)
+		}
+		var state struct {
+			CWD            string                `json:"cwd"`
+			Goal           types.GoalState       `json:"goal"`
+			SessionActions SessionActionSnapshot `json:"sessionActions"`
+		}
+		raw, err := json.Marshal(response.Data)
+		if err != nil {
+			w.unlockCore()
+			t.Fatal(err)
+		}
+		if err := json.Unmarshal(raw, &state); err != nil {
+			w.unlockCore()
+			t.Fatal(err)
+		}
+		if state.CWD != "/work" || state.Goal.Status != types.GoalStatusActive || !reflect.DeepEqual(state.SessionActions.Steering, []string{"queued"}) {
+			w.unlockCore()
+			t.Fatalf("state = %+v", state)
+		}
+	case <-time.After(5 * time.Second):
+		w.unlockCore()
+		<-done
+		t.Fatal("connection-state reader waited for worker lock")
+	}
+	w.unlockCore()
 }

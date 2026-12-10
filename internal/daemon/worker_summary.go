@@ -47,30 +47,35 @@ func (w *Worker) HandleGetConnectionState() DaemonResponse {
 		ScopedModels:            append([]json.RawMessage{}, core.ScopedModels...),
 		ActiveToolNames:         []string{},
 	}
-	if contextWindow != nil && core.Store != nil {
-		var usage map[string]any
-		if published := core.Store.publishedSnapshot(); published != nil {
-			usage = published.contextUsage(contextWindow)
-		} else {
-			usage = StoreContextUsage(core.Store, contextWindow)
-		}
-		if usage != nil {
-			state.ContextUsage = rawJSON(contextUsageWire(usage))
-		}
+	store := core.storeSnapshot()
+	if core.storeSlot != nil && store == nil {
+		return responseFailure(nil, command, "Session store snapshot is not available", nil)
 	}
-	if core.Store != nil {
-		state.SessionID = core.Store.SessionID()
-		state.SessionName = core.Store.SessionName()
-		state.LeafID = core.Store.ActiveLeafID()
-		state.MessageCount = uint32(core.Store.MessageCount())
-		state.CompactionCount = uint32(core.Store.CompactionCount())
-		// The live engine's goal wins; the worker's store copy only covers a session not built yet.
-		if live, ok := w.Engine.(interface{ CurrentGoalState() *types.GoalState }); !ok || live.CurrentGoalState() == nil {
-			state.Goal = rawJSON(GoalStateInSessionStore(core.Store))
+	if store != nil {
+		if contextWindow != nil {
+			if usage := store.contextUsage(contextWindow); usage != nil {
+				state.ContextUsage = rawJSON(contextUsageWire(usage))
+			}
 		}
-		if core.Store.Path != "" {
-			state.SessionFile = &core.Store.Path
-			dir := filepath.Dir(core.Store.Path)
+		state.SessionID = store.SessionID
+		if store.HasName {
+			name := store.Name
+			state.SessionName = &name
+		}
+		if store.HasActiveLeaf {
+			leaf := store.ActiveLeafID
+			state.LeafID = &leaf
+		}
+		state.MessageCount = uint32(store.MessageCount)
+		state.CompactionCount = uint32(store.CompactionCount)
+		// The live engine's goal wins; the store snapshot covers a session not built yet.
+		if live, ok := w.Engine.(interface{ CurrentGoalState() *types.GoalState }); !ok || live.CurrentGoalState() == nil {
+			state.Goal = append(json.RawMessage(nil), store.Goal...)
+		}
+		if store.Path != "" {
+			path := store.Path
+			state.SessionFile = &path
+			dir := filepath.Dir(path)
 			state.SessionDir = &dir
 		}
 	}
@@ -178,33 +183,14 @@ func (w *Worker) summaryInputsAndSnapshot() summaryInputSnapshot {
 	}
 }
 
-func (w *Worker) connectionStateCapture() (SessionCore, capturedConnectionState) {
+func (w *Worker) connectionStateCapture() (*SessionSnapshot, capturedConnectionState) {
 	for {
-		// Resolve registry-backed details before the core lock. Validate that
-		// they still describe the selected model after taking the lock and
-		// again after capturing the engine's live values.
 		details := readConnectionModelDetails(w.Engine)
-		w.lockCore()
-		if details.identity != workerModelIdentity(w.Engine) {
-			w.unlockCore()
-			continue
-		}
-		if w.Core == nil {
-			inputs := details.capture(w.Engine, w.userBash)
-			stable := details.identity == workerModelIdentity(w.Engine)
-			w.unlockCore()
-			if stable {
-				return SessionCore{}, inputs
-			}
-			continue
-		}
-		core := *w.Core
+		snapshot := w.coreSnapshot()
 		inputs := details.capture(w.Engine, w.userBash)
-		inputs.sessionActions = w.coreSnapshot().sessionActions()
-		stable := details.identity == workerModelIdentity(w.Engine)
-		w.unlockCore()
-		if stable {
-			return core, inputs
+		inputs.sessionActions = snapshot.sessionActions()
+		if details.identity == workerModelIdentity(w.Engine) {
+			return snapshot, inputs
 		}
 	}
 }
