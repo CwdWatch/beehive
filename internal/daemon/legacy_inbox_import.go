@@ -56,7 +56,9 @@ func importLegacyInboxes(ctx context.Context, home string, d *db.DB) error {
 				return fmt.Errorf("inbox %s: expected one session log, found %d", path, len(matches))
 			}
 			log := matches[0]
-			header, ok := ReadSessionHeader(log)
+			headerLine, readErr := readFirstLineBounded(log, SessionListHeaderReadMaxBytes)
+			header, ok := parseSessionHeaderLine(string(headerLine))
+			ok = ok && readErr
 			if !ok {
 				header.ID = strings.TrimSuffix(filepath.Base(log), filepath.Ext(log))
 				fmt.Fprintf(os.Stderr, "beehive: inbox session %s has no header; using filename id %s\n", log, header.ID)
