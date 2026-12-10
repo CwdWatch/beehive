@@ -107,27 +107,6 @@ func usageRawObject(raw json.RawMessage) map[string]json.RawMessage {
 }
 func usageRawString(raw json.RawMessage) string { var s string; _ = json.Unmarshal(raw, &s); return s }
 func rawUsage(raw json.RawMessage) Usage        { var u Usage; _ = json.Unmarshal(raw, &u); return u }
-func usageAttributionRows(entries []SessionEntry, target string) []Usage {
-	seen := map[string]bool{}
-	out := []Usage{}
-	for _, e := range entries {
-		if e.Type != "child_usage_attributed" {
-			continue
-		}
-		if e.ID != "" {
-			if seen[e.ID] {
-				continue
-			}
-			seen[e.ID] = true
-		}
-		if usageRawString(usageRawMessage(e.Fields["targetId"])) == target {
-			var u Usage
-			_ = json.Unmarshal(usageRawMessage(e.Fields["childUsage"]), &u)
-			out = append(out, u)
-		}
-	}
-	return out
-}
 func billedUsageRow(e SessionEntry) (Usage, *usageModelKey, bool) {
 	row := core.BilledFields(e.Type, e.Fields)
 	if row == nil {
@@ -161,8 +140,20 @@ func ComputeOwnAndTotalUsage(branch []SessionEntry, allEntries []SessionEntry) (
 		}
 	}
 	own = total
-	for id := range ids {
-		for _, u := range usageAttributionRows(allEntries, id) {
+	seen := map[string]bool{}
+	for _, e := range allEntries {
+		if e.Type != "child_usage_attributed" {
+			continue
+		}
+		if e.ID != "" {
+			if seen[e.ID] {
+				continue
+			}
+			seen[e.ID] = true
+		}
+		if ids[usageRawString(usageRawMessage(e.Fields["targetId"]))] {
+			var u Usage
+			_ = json.Unmarshal(usageRawMessage(e.Fields["childUsage"]), &u)
 			subtractFoldUsage(&own, u)
 		}
 	}

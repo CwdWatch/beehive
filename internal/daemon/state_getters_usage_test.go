@@ -93,6 +93,27 @@ func TestWorkerTypedReplyPreservesUsageIntegers(t *testing.T) {
 	}
 }
 
+func TestUsageFoldAttributionsAcrossModels(t *testing.T) {
+	branch := []SessionEntry{
+		{Type: "message", ID: "a", Fields: map[string]any{"message": map[string]any{"role": "assistant", "provider": "p", "model": "one", "usage": map[string]any{"input": 10, "totalTokens": 10}}}},
+		{Type: "message", ID: "b", Fields: map[string]any{"message": map[string]any{"role": "assistant", "provider": "p", "model": "two", "usage": map[string]any{"input": 20, "totalTokens": 20}}}},
+	}
+	all := append([]SessionEntry{}, branch...)
+	all = append(all,
+		SessionEntry{Type: "child_usage_attributed", ID: "x", Fields: map[string]any{"targetId": "a", "childUsage": map[string]any{"input": 2, "totalTokens": 2}}},
+		SessionEntry{Type: "child_usage_attributed", ID: "x", Fields: map[string]any{"targetId": "b", "childUsage": map[string]any{"input": 8, "totalTokens": 8}}},
+		SessionEntry{Type: "child_usage_attributed", ID: "y", Fields: map[string]any{"targetId": "b", "childUsage": map[string]any{"input": 3, "totalTokens": 3}}},
+	)
+	own, total := ComputeOwnAndTotalUsage(branch, all)
+	if own != (Usage{Input: 25, TotalTokens: 25}) || total != (Usage{Input: 30, TotalTokens: 30}) {
+		t.Fatalf("own=%+v total=%+v", own, total)
+	}
+	want := []usageModelBucket{{Provider: "p", ID: "one", OwnUsage: Usage{Input: 8, TotalTokens: 8}}, {Provider: "p", ID: "two", OwnUsage: Usage{Input: 17, TotalTokens: 17}}}
+	if got := ComputeOwnUsageByModel(branch, all, own, nil); !reflect.DeepEqual(got, want) {
+		t.Fatalf("buckets=%+v want %+v", got, want)
+	}
+}
+
 func TestSharedUsageFoldIncludesCompaction(t *testing.T) {
 	branch := []SessionEntry{
 		{Type: "model_change", Fields: map[string]any{"provider": "p", "modelId": "m"}},
