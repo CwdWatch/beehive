@@ -1,16 +1,17 @@
 package core
 
 import (
-	"bufio"
+	"context"
 	"encoding/json"
-	"os"
 	"testing"
 
 	"github.com/csmoke66/beehive/internal/agent"
 )
 
 func TestPersistEventTypedAssistantUsage(t *testing.T) {
-	manager := Persisted("/work", t.TempDir())
+	home := t.TempDir()
+	t.Setenv("BEEHIVE_CODING_AGENT_DIR", home)
+	manager := Persisted("/work", home)
 	session := &AgentSession{Session: manager}
 	message := agent.AgentMessage{Role: "assistant", Assistant: &agent.AssistantMessage{
 		Content: []agent.AssistantContent{
@@ -24,15 +25,17 @@ func TestPersistEventTypedAssistantUsage(t *testing.T) {
 		StopReason: agent.StopReasonStop, Timestamp: 42,
 	}}
 	persistEvent(session, agent.AgentEvent{Kind: "messageEnd", Message: &message})
-	file, err := os.Open(manager.SessionFile())
+	store, err := TranscriptsForHome(home)
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer file.Close()
-	scanner := bufio.NewScanner(file)
+	lines, _, err := store.Lines(context.Background(), manager.SessionFile(), 0)
+	if err != nil {
+		t.Fatal(err)
+	}
 	var usages []json.RawMessage
 	var contents []json.RawMessage
-	for scanner.Scan() {
+	for _, line := range lines {
 		var row struct {
 			Type    string `json:"type"`
 			Message struct {
@@ -40,16 +43,13 @@ func TestPersistEventTypedAssistantUsage(t *testing.T) {
 				Content json.RawMessage `json:"content"`
 			} `json:"message"`
 		}
-		if err := json.Unmarshal(scanner.Bytes(), &row); err != nil {
+		if err := json.Unmarshal([]byte(line), &row); err != nil {
 			t.Fatal(err)
 		}
 		if row.Type == "message" {
 			usages = append(usages, row.Message.Usage)
 			contents = append(contents, row.Message.Content)
 		}
-	}
-	if err := scanner.Err(); err != nil {
-		t.Fatal(err)
 	}
 	wantContent := `[{"type":"text","text":"answer"},{"type":"thinking","thinking":"reason"},{"type":"toolCall","id":"call-1","name":"tool","arguments":{"x":1}}]`
 	if len(contents) != 1 || string(contents[0]) != wantContent {

@@ -34,6 +34,7 @@ func TestResponsesModelUsagePersistsAndReopens(t *testing.T) {
 		t.Fatal("missing model usage")
 	}
 	dir := t.TempDir()
+	t.Setenv("BEEHIVE_CODING_AGENT_DIR", dir)
 	session := Persisted(dir, dir)
 	store := NewSessionUsageStore(session)
 	var billed []BilledRow

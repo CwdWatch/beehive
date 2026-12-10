@@ -48,6 +48,7 @@ func TestTalkOnlyGoalTurnBacksOff(t *testing.T) {
 
 func TestGoalAccountingSurvivesReopen(t *testing.T) {
 	dir := t.TempDir()
+	t.Setenv("BEEHIVE_CODING_AGENT_DIR", dir)
 	manager := Persisted(dir, dir)
 	driver := NewGoalDriver()
 	budget := uint64(100)

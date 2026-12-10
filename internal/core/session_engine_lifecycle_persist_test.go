@@ -3,8 +3,7 @@ package core
 import (
 	"context"
 	"encoding/json"
-	"os"
-	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -14,6 +13,7 @@ import (
 
 func TestLifecycleFailurePersistsReadableAssistant(t *testing.T) {
 	dir := t.TempDir()
+	t.Setenv("BEEHIVE_CODING_AGENT_DIR", dir)
 	store := Persisted(dir, dir)
 	model := agent.Model{ID: "fixture", API: "fixture", Provider: "fixture"}
 	loop := agent.NewAgent(agent.AgentOptions{InitialState: agent.AgentInitialState{Model: &model}})
@@ -56,11 +56,19 @@ func TestReopenLegacyLifecycleFailureKeepsHistory(t *testing.T) {
 {"type":"message","id":"u2","parentId":"a1","message":{"role":"user","content":"after","timestamp":3}}
 `
 	dir := t.TempDir()
-	path := filepath.Join(dir, "legacy.jsonl")
-	if err := os.WriteFile(path, []byte(fixture), 0600); err != nil {
+	t.Setenv("BEEHIVE_CODING_AGENT_DIR", dir)
+	store, err := TranscriptsForHome(dir)
+	if err != nil {
 		t.Fatal(err)
 	}
-	messages := OpenSession("/work", dir, path).ActiveContext().Messages
+	lines := strings.Split(strings.TrimSpace(fixture), "\n")
+	if err := store.Create(context.Background(), "legacy", lines[0]); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.Append(context.Background(), "legacy", lines[1:]...); err != nil {
+		t.Fatal(err)
+	}
+	messages := OpenSession("/work", dir, "legacy").ActiveContext().Messages
 	if len(messages) != 3 || messages[0].Role != "user" || messages[1].Role != "assistant" || messages[2].Role != "user" {
 		t.Fatalf("unexpected reopened history: %+v", messages)
 	}
@@ -71,11 +79,11 @@ func TestReopenLegacyLifecycleFailureKeepsHistory(t *testing.T) {
 	if failure.Assistant == nil || len(failure.Assistant.Diagnostics) != 1 || failure.Assistant.Diagnostics[0].Error == nil || failure.Assistant.Diagnostics[0].Error.Message != "old failure" {
 		t.Fatalf("unexpected reopened assistant: %s", messages[1].Raw)
 	}
-	saved, err := os.ReadFile(path)
+	saved, _, err := store.Lines(context.Background(), "legacy", 0)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if string(saved) != fixture {
+	if strings.Join(saved, "\n") != strings.Join(lines[1:], "\n") {
 		t.Fatal("reopening rewrote the legacy transcript")
 	}
 }

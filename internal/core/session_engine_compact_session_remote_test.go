@@ -44,6 +44,7 @@ func TestAttemptRemoteIncludesPreviousSummary(t *testing.T) {
 
 func TestRemoteCompactionAfterReopenIncludesToolTurn(t *testing.T) {
 	dir := t.TempDir()
+	t.Setenv("BEEHIVE_CODING_AGENT_DIR", dir)
 	store := Persisted(dir, dir)
 	kept, err := store.AppendMessage(types.AgentMessage{Raw: json.RawMessage(`{"role":"user","content":"retained context","timestamp":0}`)})
 	if err != nil {
