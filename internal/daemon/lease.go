@@ -301,17 +301,6 @@ func (l *SessionLease) WithOwnedMutation(path string, action func() error) error
 	}()
 	return action()
 }
-func (l *SessionLease) Append(path string, data []byte) error {
-	return l.WithOwnedMutation(path, func() error {
-		f, e := os.OpenFile(path, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0600)
-		if e != nil {
-			return e
-		}
-		defer f.Close()
-		_, e = f.Write(data)
-		return e
-	})
-}
 func (l *SessionLease) AcquireTarget(path, agentDir string) (*SessionLease, error) {
 	return AcquireRuntimeSessionLease(path, agentDir)
 }
@@ -389,7 +378,6 @@ func (l *SessionLease) release() { l.Release() }
 func (l *SessionLease) withOwnedMutation(path string, action func() error) error {
 	return l.WithOwnedMutation(path, action)
 }
-func (l *SessionLease) append(path string, data []byte) error { return l.Append(path, data) }
 func liveLeaseOwner(agentDir, sessionPath string) *LiveLeaseOwner {
 	return LiveLeaseOwnerFor(agentDir, sessionPath)
 }
