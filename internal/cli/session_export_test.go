@@ -1,8 +1,11 @@
 package cli
 
 import (
+	"context"
+
 	"encoding/base64"
 	"encoding/json"
+	"github.com/csmoke66/beehive/internal/core"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -10,23 +13,34 @@ import (
 	"testing"
 )
 
+func seedExportTranscript(t *testing.T, home, body string) {
+	t.Helper()
+	t.Setenv(EnvAgentDir, home)
+	store, err := core.TranscriptsForHome(home)
+	if err != nil {
+		t.Fatal(err)
+	}
+	lines := strings.Split(strings.TrimSpace(body), "\n")
+	if err := store.Create(context.Background(), "s", lines[0]); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.Append(context.Background(), "s", lines[1:]...); err != nil {
+		t.Fatal(err)
+	}
+}
+
 func TestExportSessionWritesStandaloneViewer(t *testing.T) {
 	dir := t.TempDir()
 	t.Chdir(dir)
-	input := filepath.Join(dir, "saved", "example.jsonl")
-	if err := os.Mkdir(filepath.Dir(input), 0700); err != nil {
-		t.Fatal(err)
-	}
+	input := "s"
 	const session = `{"type":"session","version":3,"id":"s","timestamp":"2026-01-01T00:00:00.000Z","cwd":"/tmp"}
 {"type":"message","id":"m1","parentId":null,"timestamp":"2026-01-01T00:00:01.000Z","message":{"role":"user","content":"hello"}}
 `
-	if err := os.WriteFile(input, []byte(session), 0600); err != nil {
-		t.Fatal(err)
-	}
+	seedExportTranscript(t, dir, session)
 	if code := RunSessionExport([]string{input}); code != 0 {
 		t.Fatalf("export exit code: %d", code)
 	}
-	html, err := os.ReadFile("beehive-session-example.html")
+	html, err := os.ReadFile("beehive-session-s.html")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -37,7 +51,7 @@ func TestExportSessionWritesStandaloneViewer(t *testing.T) {
 
 func TestExportSessionIncludesAllBranchesAndMetadata(t *testing.T) {
 	dir := t.TempDir()
-	input := filepath.Join(dir, "session.jsonl")
+	input := "s"
 	output := filepath.Join(dir, "export.html")
 	const session = `{"type":"session","version":3,"id":"s","timestamp":"2026-01-01T00:00:00.000Z","cwd":"/work"}
 {"type":"message","id":"root","parentId":null,"timestamp":"2026-01-01T00:00:01.000Z","message":{"role":"user","content":"hello"}}
@@ -45,9 +59,7 @@ func TestExportSessionIncludesAllBranchesAndMetadata(t *testing.T) {
 {"type":"message","id":"new","parentId":"root","timestamp":"2026-01-01T00:00:03.000Z","message":{"role":"user","content":"new branch"}}
 {"type":"session_info","id":"info","parentId":"new","timestamp":"2026-01-01T00:00:04.000Z","name":"Named session"}
 `
-	if err := os.WriteFile(input, []byte(session), 0600); err != nil {
-		t.Fatal(err)
-	}
+	seedExportTranscript(t, dir, session)
 	if got, err := ExportSession(input, &output); err != nil || got != output {
 		t.Fatalf("export: %q, %v", got, err)
 	}
@@ -83,10 +95,9 @@ func TestExportSessionIncludesAllBranchesAndMetadata(t *testing.T) {
 
 func TestExportSessionWriteErrorMatchesRust(t *testing.T) {
 	dir := t.TempDir()
-	input := filepath.Join(dir, "session.jsonl")
-	if err := os.WriteFile(input, []byte(`{"type":"session","version":3,"id":"s","timestamp":"2026-01-01T00:00:00.000Z","cwd":"/tmp"}`+"\n"), 0600); err != nil {
-		t.Fatal(err)
-	}
+	input := "s"
+	seedExportTranscript(t, dir, `{"type":"session","version":3,"id":"s","timestamp":"2026-01-01T00:00:00.000Z","cwd":"/tmp"}`)
+
 	_, err := ExportSession(input, &dir)
 	if err == nil || err.Error() != "Is a directory (os error 21)" {
 		t.Fatalf("write error: %v", err)
