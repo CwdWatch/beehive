@@ -336,6 +336,10 @@ func captureSessionSummaryInputs(inputs *summaryInputSnapshot, store *SessionFil
 	if inputs == nil || store == nil {
 		return
 	}
+	if published := store.publishedSnapshot(); published != nil {
+		capturePublishedSessionSummaryInputs(inputs, published)
+		return
+	}
 	stored := &inputs.StoreSummary
 	stored.MessageCount = store.MessageCount()
 	stored.SessionID = store.SessionID()
@@ -405,6 +409,64 @@ func captureSessionSummaryInputs(inputs *summaryInputSnapshot, store *SessionFil
 	stored.AnthropicWarning = &warning
 }
 
+// capturePublishedSessionSummaryInputs combines independent immutable store facts
+// with on-disk sidecars. It does not access the live SessionFile.
+func capturePublishedSessionSummaryInputs(inputs *summaryInputSnapshot, published *sessionFileSnapshot) {
+	if inputs == nil || published == nil {
+		return
+	}
+	stored := &inputs.StoreSummary
+	stored.MessageCount, stored.SessionID = published.MessageCount, published.SessionID
+	if published.HasName {
+		value := published.Name
+		inputs.SessionName = &value
+	}
+	if published.HasFirstMessage {
+		value := published.FirstMessage
+		inputs.FirstMessage = &value
+	}
+	created := published.Created
+	stored.Created = &created
+	if published.HasParentPath {
+		value := published.ParentPath
+		stored.ParentSessionPath = &value
+	}
+	path := published.Path
+	stored.SessionFile = &path
+	if published.HasLastActivity {
+		value := sessionISOFromUnixMilliseconds(published.LastActivityMS)
+		stored.LastActivityAt = &value
+	}
+	if path != "" {
+		if info, ok := ReadSessionInfo(path); ok {
+			if info.Model != nil {
+				stored.PersistedModel = rawJSON(map[string]string{"provider": info.Model[0], "id": info.Model[1]})
+			}
+			if info.Usage != nil {
+				stored.Usage = rawJSON(info.Usage)
+			}
+		}
+		if stat, err := os.Stat(path); err == nil {
+			modified := stat.ModTime().UTC().Format("2006-01-02T15:04:05.000Z")
+			stored.Modified = &modified
+			if stored.LastActivityAt == nil {
+				stored.LastActivityAt = &modified
+			}
+		}
+	}
+	if stored.LastActivityAt == nil {
+		stored.LastActivityAt = stored.Modified
+		if stored.LastActivityAt == nil {
+			stored.LastActivityAt = &created
+		}
+	}
+	if path == "" && published.OwnUsage != nil {
+		stored.Usage = rawJSON(published.OwnUsage)
+	}
+	warning := published.AnthropicWarning
+	stored.AnthropicWarning = &warning
+}
+
 func attachSessionSummaryWithInputs(w *Worker, core SessionCore, inputs summaryInputSnapshot) SessionSummary {
 	count := 0
 	sessionID := ""
@@ -446,7 +508,7 @@ func attachSessionSummaryWithInputs(w *Worker, core SessionCore, inputs summaryI
 	workerPID, workerState, unfinished, registeredCron := uint32(os.Getpid()), "ready", uint32(0), false
 	bashRunning := inputs.BashRunning
 	var contextHealth *ContextHealthSnapshot
-	if core.Store != nil {
+	if core.Store != nil || inputs.StorePresent {
 		activeMS, accruingAsOf := core.CompactionClock()
 		health := &ContextHealthSnapshot{ActiveMsSinceCompaction: activeMS, AccruingAsOfMs: accruingAsOf, CompactionEpoch: core.CompactionEpochID()}
 		if retained := inputs.RetainedToolOutput; retained != nil {

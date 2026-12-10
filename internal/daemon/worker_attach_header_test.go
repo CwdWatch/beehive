@@ -22,6 +22,7 @@ func TestLiveSummaryUsesHeaderAndSavedFileUsage(t *testing.T) {
 	liveParent := "live-parent"
 	store.Header.Timestamp = "live-time"
 	store.Header.ParentSession = &liveParent
+	store.publishStoreState()
 	// A later durable usage row must still win over the older in-memory entries.
 	file, err := os.OpenFile(path, os.O_APPEND|os.O_WRONLY, 0600)
 	if err != nil {
@@ -41,6 +42,7 @@ func TestLiveSummaryUsesHeaderAndSavedFileUsage(t *testing.T) {
 	for _, saved := range []bool{true, false} {
 		if !saved {
 			store.Path = ""
+			store.publishStoreState()
 		}
 		var inputs summaryInputSnapshot
 		captureSessionSummaryInputs(&inputs, store)

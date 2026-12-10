@@ -112,6 +112,7 @@ type sessionSummaryStoreInputs struct {
 
 type summaryInputSnapshot struct {
 	Core                 SessionCore
+	StorePresent         bool
 	SessionName          *string
 	FirstMessage         *string
 	StoreSummary         sessionSummaryStoreInputs
@@ -137,13 +138,22 @@ func (w *Worker) summaryInputsAndSnapshot() summaryInputSnapshot {
 			continue
 		}
 		var snapshot summaryInputSnapshot
+		var publishedStore *sessionFileSnapshot
 		if w.Core != nil {
 			snapshot.Core = cloneSessionCore(w.Core)
 			if store := w.Core.Store; store != nil {
-				captureSessionSummaryInputs(&snapshot, store)
+				snapshot.StorePresent = true
+				publishedStore = store.publishedSnapshot()
+				if publishedStore == nil {
+					captureSessionSummaryInputs(&snapshot, store)
+				}
 			}
+			snapshot.Core.Store = nil
 		}
 		w.unlockCore()
+		if publishedStore != nil {
+			capturePublishedSessionSummaryInputs(&snapshot, publishedStore)
+		}
 		snapshot.Model = details.model
 		snapshot.ThinkingLevel = "default"
 		if thinker, ok := w.Engine.(interface{ EffectiveThinkingLevel() string }); ok {
