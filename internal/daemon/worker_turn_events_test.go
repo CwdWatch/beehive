@@ -9,6 +9,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/csmoke66/beehive/internal/core"
 )
 
 type stalledStreamFixture struct {
@@ -101,6 +103,39 @@ func TestTurnFailsWhenInputTranscriptCannotBePersisted(t *testing.T) {
 	}
 	if result := sink.Finish(nil); result.Kind != TurnFailed || result.Text == "" {
 		t.Fatalf("persistence failure did not reach caller: %+v", result)
+	}
+}
+
+func TestInboxReadIDsSettleOnlyWhenToolResultPersists(t *testing.T) {
+	dir := t.TempDir()
+	store := NewSessionFile(dir, nil, 0)
+	store.Path = filepath.Join(dir, "session.jsonl")
+	if err := store.Rewrite(); err != nil {
+		t.Fatal(err)
+	}
+	mailbox, err := core.OpenMailbox(store.Path + ".mailbox")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer mailbox.Close()
+	input := core.Input{ID: "agent-read-id", Kind: "inbox", Message: json.RawMessage(`{}`)}
+	if err := mailbox.Accept(&input); err != nil {
+		t.Fatal(err)
+	}
+	w := NewWorker(WorkerConfig{ActiveSessionID: "active"}, nil)
+	w.mailbox, w.Core.Store = mailbox, store
+	w.inboxReadIDs = map[string]struct{}{input.ID: {}}
+	sink := newWorkerTurnEventSink(w, nil, LaneSteering)
+	defer sink.coalescer.Close()
+	if !sink.Emit(EngineEvent{Type: "tool_result_message", Payload: json.RawMessage(`{"message":{"role":"toolResult","content":[{"type":"text","text":"agent-read-id"}]}}`)}) {
+		t.Fatal("tool result rejected")
+	}
+	if pending := mailbox.Pending(); len(pending) != 0 {
+		t.Fatalf("read message still pending: %+v", pending)
+	}
+	var ids []string
+	if err := json.Unmarshal(store.Entries[len(store.Entries)-1].Fields["inputIds"], &ids); err != nil || len(ids) != 1 || ids[0] != input.ID {
+		t.Fatalf("tool result input IDs: %v, %v", ids, err)
 	}
 }
 

@@ -69,6 +69,15 @@ func (w *Worker) runSessionReplacement(ctx context.Context, command string, targ
 		}
 		return responseFailure(nil, command, "Could not open input mailbox: "+err.Error(), nil)
 	}
+	if engine, ok := w.Engine.(*AgentSessionEngine); ok {
+		steering, followUp, err = restoreInboxMailbox(mailbox, engine, file, steering, followUp)
+		if err != nil {
+			if mailbox != nil {
+				mailbox.Close()
+			}
+			return responseFailure(nil, command, "Could not restore input mailbox: "+err.Error(), nil)
+		}
+	}
 	w.recoveryMu.Lock()
 	if w.mailbox != nil {
 		if err := w.mailbox.Close(); err != nil {
@@ -87,6 +96,7 @@ func (w *Worker) runSessionReplacement(ctx context.Context, command string, targ
 	w.lockCore()
 	w.Core.RestoreCompactionClock(activeMS, epoch)
 	w.Core.Store = file
+	clear(w.inboxReadIDs)
 	w.Core.setQueues(steering, followUp)
 	previousLease := w.sessionLease
 	w.sessionLease = target.Lease

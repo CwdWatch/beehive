@@ -188,12 +188,12 @@ func TestQueuedBashCompletionNoticeCount(t *testing.T) {
 }
 
 func TestTakeHeldLowNoticeRequiresLowInbox(t *testing.T) {
-	if got := TakeHeldLowNotice(nil, TurnQueued); got != nil {
+	if got := TakeHeldLowNotice(nil, TurnQueued, nil); got != nil {
 		t.Fatalf("nil inbox produced notice: %#v", got)
 	}
 	inbox := core.NewMemorySessionInbox()
 	inbox.Push(core.InboxNotice{Class: core.InboxClassAgentMessage, Text: "low", Meta: map[string]any{"priority": "low"}}, 1)
-	got := TakeHeldLowNotice(inbox, TurnQueued)
+	got := TakeHeldLowNotice(inbox, TurnQueued, nil)
 	if got == nil || got.QueueKey == nil || *got.QueueKey != InboxLowPiggybackQueueKey {
 		t.Fatalf("low inbox notice not attached: %#v", got)
 	}

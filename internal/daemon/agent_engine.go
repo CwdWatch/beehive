@@ -37,7 +37,7 @@ type AgentSessionEngine struct {
 	inboxMu                 sync.Mutex
 	inbox                   *core.SessionInbox
 	inboxArrivals           []core.InboxMessage
-	inboxReadHook           func(*core.SessionInbox)
+	inboxReadHook           InboxReadHook
 	buildMu                 sync.Mutex
 	sessionBuildMu          sync.Mutex
 	session                 any

@@ -328,7 +328,7 @@ func TestChildTurnNoticePreservesLongAnswer(t *testing.T) {
 		}
 	}()
 	answer := strings.Repeat("界", core.DefaultAgentMessageMaxChars*2) + "END_OF_ANSWER"
-	if err := sendChildTurnNotice(context.Background(), NewSupervisorLink(listener.Addr().String()), "child", "parent", answer); err != nil {
+	if err := sendChildTurnNotice(context.Background(), NewSupervisorLink(listener.Addr().String()), "child", "parent", "notice-id", answer); err != nil {
 		t.Fatal(err)
 	}
 	var combined string
@@ -370,7 +370,7 @@ func TestChildTurnNoticeReachesSupervisor(t *testing.T) {
 		}
 		fmt.Fprintln(conn, `{"id":"link-1","success":true}`)
 	}()
-	err = sendChildTurnNotice(context.Background(), NewSupervisorLink(listener.Addr().String()), "child", "parent", "final answer")
+	err = sendChildTurnNotice(context.Background(), NewSupervisorLink(listener.Addr().String()), "child", "parent", "notice-id", "final answer")
 	if err != nil {
 		t.Fatal(err)
 	}

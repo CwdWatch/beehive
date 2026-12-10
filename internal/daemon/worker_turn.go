@@ -76,7 +76,9 @@ func (r *TurnRunner) attachHeldLowNotice(batch []QueuedItem) []QueuedItem {
 	if !ok {
 		return batch
 	}
-	item := TakeHeldLowNotice(engine.Inbox(), batch[0].Policy)
+	r.Worker.recoveryMu.Lock()
+	item := TakeHeldLowNotice(engine.Inbox(), batch[0].Policy, r.Worker.mailbox)
+	r.Worker.recoveryMu.Unlock()
 	if item == nil {
 		return batch
 	}
@@ -378,7 +380,6 @@ func (r *TurnRunner) Run(ctx context.Context) {
 				r.unlockCore()
 				break
 			}
-			batch = r.attachHeldLowNotice(batch)
 			backgroundOnly := true
 			for _, item := range batch {
 				if item.Priority != PriorityBackground {
@@ -404,6 +405,7 @@ func (r *TurnRunner) Run(ctx context.Context) {
 				}
 			}
 			r.unlockCore()
+			batch = r.attachHeldLowNotice(batch)
 			var autoRefineEngine *AgentSessionEngine
 			var reviewOrigin *RefinementOrigin
 			if r.Worker != nil {

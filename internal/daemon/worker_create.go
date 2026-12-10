@@ -459,6 +459,13 @@ func (w *Worker) HandleCreate(ctx context.Context, payload json.RawMessage) Daem
 	if err != nil {
 		return responseFailure(nil, command, "Could not open input mailbox: "+err.Error(), nil)
 	}
+	if engine, ok := w.Engine.(*AgentSessionEngine); ok {
+		steering, followUp, err = restoreInboxMailbox(mailbox, engine, store, steering, followUp)
+		if err != nil {
+			mailbox.Close()
+			return responseFailure(nil, command, "Could not restore input mailbox: "+err.Error(), nil)
+		}
+	}
 	w.recoveryMu.Lock()
 	w.mailbox = mailbox
 	w.recoveryMu.Unlock()

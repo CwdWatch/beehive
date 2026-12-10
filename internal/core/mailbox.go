@@ -133,6 +133,18 @@ func (m *Mailbox) apply(r mailboxRecord) error {
 		m.seen[r.Input.ID] = "accepted"
 		m.pending[r.Input.ID] = *r.Input
 		m.order = append(m.order, r.Input.ID)
+	case "discarded":
+		if _, ok := m.pending[r.ID]; !ok {
+			return errors.New("invalid discarded id")
+		}
+		delete(m.pending, r.ID)
+		delete(m.seen, r.ID)
+		for i, id := range m.order {
+			if id == r.ID {
+				m.order = append(m.order[:i], m.order[i+1:]...)
+				break
+			}
+		}
 	case "reordered":
 		if len(r.IDs) != len(m.pending) {
 			return errors.New("invalid mailbox order")
@@ -156,14 +168,18 @@ func (m *Mailbox) apply(r mailboxRecord) error {
 		}
 		m.seen[r.ID] = r.Action
 		delete(m.pending, r.ID)
-	case "withdrawn_many":
+	case "withdrawn_many", "delivered_many":
 		for _, id := range r.IDs {
 			if m.seen[id] == "" {
 				return errors.New("unknown settled id")
 			}
 		}
+		state := "withdrawn"
+		if r.Action == "delivered_many" {
+			state = "delivered"
+		}
 		for _, id := range r.IDs {
-			m.seen[id] = "withdrawn"
+			m.seen[id] = state
 			delete(m.pending, id)
 		}
 	case "settled":
@@ -236,6 +252,14 @@ func (m *Mailbox) Accept(item *Input) error {
 	return m.append(mailboxRecord{Action: "accepted", Input: &copyItem})
 }
 
+// Discard rolls back a pending admission that failed before acknowledgement.
+func (m *Mailbox) Discard(id string) error {
+	if _, ok := m.pending[id]; !ok {
+		return fmt.Errorf("input %q is not pending", id)
+	}
+	return m.append(mailboxRecord{Action: "discarded", ID: id})
+}
+
 // Reorder durably records the order of all pending input IDs.
 func (m *Mailbox) Reorder(ids []string) error {
 	if len(ids) != len(m.pending) {
@@ -281,6 +305,23 @@ func (m *Mailbox) WithdrawMany(ids []string) error {
 	return m.append(mailboxRecord{Action: "withdrawn_many", IDs: pending})
 }
 
+// DeliverMany durably marks a group of pending inputs as delivered.
+func (m *Mailbox) DeliverMany(ids []string) error {
+	pending := make([]string, 0, len(ids))
+	for _, id := range ids {
+		if m.seen[id] == "" {
+			return fmt.Errorf("unknown input id %q", id)
+		}
+		if _, ok := m.pending[id]; ok {
+			pending = append(pending, id)
+		}
+	}
+	if len(pending) == 0 {
+		return nil
+	}
+	return m.append(mailboxRecord{Action: "delivered_many", IDs: pending})
+}
+
 // Delivered durably marks a pending input as delivered.
 func (m *Mailbox) Delivered(id string) error { return m.settle(id, "delivered") }
 func (m *Mailbox) settle(id, action string) error {
@@ -295,6 +336,9 @@ func (m *Mailbox) settle(id, action string) error {
 
 // Has reports whether an input ID has been accepted, including settled IDs.
 func (m *Mailbox) Has(id string) bool { return m.seen[id] != "" }
+
+// Withdrawn reports whether an input was withdrawn.
+func (m *Mailbox) Withdrawn(id string) bool { return m.seen[id] == "withdrawn" }
 
 // Pending returns inputs in admission order.
 func (m *Mailbox) Pending() []Input {
