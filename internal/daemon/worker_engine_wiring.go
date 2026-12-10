@@ -157,34 +157,46 @@ func (w *Worker) workerEngineWiring(engine *AgentSessionEngine) EngineWiring {
 			if err != nil {
 				return err
 			}
-			worker.lockCore()
-			defer worker.unlockCore()
-			if worker.Core == nil || worker.Core.Store == nil {
-				return errors.New("session store not created")
+			if err := worker.checkEngineAdmissionGeneration(generation); err != nil {
+				return err
 			}
-			store := worker.Core.Store
-			if store.Path != "" && store.SessionID() != sessionID {
-				return errors.New("session changed while recording model usage")
-			}
-			_, err = store.persistEntryOrdered("custom", map[string]json.RawMessage{
-				"customType": mustJSON(core.ModelUsageCustomType), "data": data,
-			}, []string{"customType", "data"}, NowISO())
-			return err
+			loop, release := worker.acquireSessionLoop()
+			defer release()
+			return loop.Do(context.Background(), func(session *SessionCore) error {
+				if err := worker.checkEngineAdmissionGeneration(generation); err != nil {
+					return err
+				}
+				if session == nil || session.Store == nil {
+					return errors.New("session store not created")
+				}
+				store := session.Store
+				if store.Path != "" && store.SessionID() != sessionID {
+					return errors.New("session changed while recording model usage")
+				}
+				_, err := store.persistEntryOrdered("custom", map[string]json.RawMessage{"customType": mustJSON(core.ModelUsageCustomType), "data": data}, []string{"customType", "data"}, NowISO())
+				return err
+			})
 		},
 		PersistQuotaEntry: func(path, kind string, data json.RawMessage) error {
 			worker := workerRef.Value()
 			if worker == nil {
 				return errors.New("worker is unavailable while recording quota state")
 			}
-			worker.lockCore()
-			defer worker.unlockCore()
-			if worker.Core == nil || worker.Core.Store == nil || worker.Core.Store.Path != path {
-				return errors.New("session changed while recording quota state")
+			if err := worker.checkEngineAdmissionGeneration(generation); err != nil {
+				return err
 			}
-			_, err := worker.Core.Store.persistEntryOrdered("custom", map[string]json.RawMessage{
-				"customType": mustJSON(kind), "data": data,
-			}, []string{"customType", "data"}, NowISO())
-			return err
+			loop, release := worker.acquireSessionLoop()
+			defer release()
+			return loop.Do(context.Background(), func(session *SessionCore) error {
+				if err := worker.checkEngineAdmissionGeneration(generation); err != nil {
+					return err
+				}
+				if session == nil || session.Store == nil || session.Store.Path != path {
+					return errors.New("session changed while recording quota state")
+				}
+				_, err := session.Store.persistEntryOrdered("custom", map[string]json.RawMessage{"customType": mustJSON(kind), "data": data}, []string{"customType", "data"}, NowISO())
+				return err
+			})
 		},
 		AutonomousAdmission: func(text string, epoch uint64) error {
 			if worker := workerRef.Value(); worker != nil {
@@ -204,44 +216,45 @@ func (w *Worker) workerEngineWiring(engine *AgentSessionEngine) EngineWiring {
 				return err
 			}
 			defer worker.recoveryMu.Unlock()
-			worker.lockCore()
-			defer worker.unlockCore()
-			if worker.Core == nil {
-				return errors.New("session unavailable for autonomous withdrawal")
-			}
-			var ids []string
-			for _, lane := range [][]QueuedItem{worker.Core.steeringItems(), worker.Core.followUpItems()} {
-				for _, item := range lane {
-					if item.QueueKey != nil && *item.QueueKey == AutonomousQueueKey && item.InputID != "" {
-						ids = append(ids, item.InputID)
+			loop, release := worker.acquireSessionLoop()
+			defer release()
+			return loop.Do(context.Background(), func(session *SessionCore) error {
+				if session == nil {
+					return errors.New("session unavailable for autonomous withdrawal")
+				}
+				var ids []string
+				for _, lane := range [][]QueuedItem{session.steeringItems(), session.followUpItems()} {
+					for _, item := range lane {
+						if item.QueueKey != nil && *item.QueueKey == AutonomousQueueKey && item.InputID != "" {
+							ids = append(ids, item.InputID)
+						}
 					}
 				}
-			}
-			if worker.mailbox != nil {
-				if err := worker.mailbox.WithdrawMany(ids); err != nil {
-					return fmt.Errorf("persist autonomous withdrawal: %w", err)
+				if worker.mailbox != nil {
+					if err := worker.mailbox.WithdrawMany(ids); err != nil {
+						return fmt.Errorf("persist autonomous withdrawal: %w", err)
+					}
 				}
-			}
-			steering := removeQueueKey(append([]QueuedItem(nil), worker.Core.steeringItems()...), AutonomousQueueKey)
-			followUp := removeQueueKey(append([]QueuedItem(nil), worker.Core.followUpItems()...), AutonomousQueueKey)
-			if worker.mailbox == nil && worker.recoveryJournal != nil {
-				busy := worker.Core.Busy || len(steering) != 0 || len(followUp) != 0
-				if err := worker.recordInboxQueue(worker.recoveryJournal, "queue_purged", busy, steering, followUp); err != nil {
-					return err
+				steering := removeQueueKey(append([]QueuedItem(nil), session.steeringItems()...), AutonomousQueueKey)
+				followUp := removeQueueKey(append([]QueuedItem(nil), session.followUpItems()...), AutonomousQueueKey)
+				if worker.mailbox == nil && worker.recoveryJournal != nil {
+					busy := session.Busy || len(steering) != 0 || len(followUp) != 0
+					if err := worker.recordInboxQueue(worker.recoveryJournal, "queue_purged", busy, steering, followUp); err != nil {
+						return err
+					}
 				}
-			}
-			worker.Core.setQueues(steering, followUp)
-			worker.clearWithdrawnProgressNoteLocked()
-			return nil
+				session.setQueues(steering, followUp)
+				worker.clearWithdrawnProgressNoteLocked()
+				return nil
+			})
 		},
 		GoalAdmissionProbe: func() bool {
 			worker := workerRef.Value()
 			if worker == nil {
 				return false
 			}
-			worker.lockCore()
-			defer worker.unlockCore()
-			return worker.Core != nil && (worker.Core.QueuedInputSuspended || len(worker.Core.steeringItems()) != 0 || len(worker.Core.followUpItems()) != 0)
+			snapshot := worker.coreSnapshot()
+			return snapshot.QueuedInputSuspended || snapshot.SteeringCount != 0 || snapshot.FollowUpCount != 0
 		},
 		GoalAdmission: func(value any) error {
 			work, ok := value.(GoalTurnEndWork)
@@ -285,41 +298,39 @@ func (w *Worker) workerEngineWiring(engine *AgentSessionEngine) EngineWiring {
 			if err := worker.lockEngineAdmission(generation); err != nil {
 				return err
 			}
-			worker.lockCore()
-			if worker.Core == nil {
-				worker.unlockCore()
-				worker.recoveryMu.Unlock()
-				return errors.New("session unavailable for goal withdrawal")
-			}
-			var ids []string
-			for _, lane := range [][]QueuedItem{worker.Core.steeringItems(), worker.Core.followUpItems()} {
-				for _, item := range lane {
-					if isGoalContextItem(item) && item.InputID != "" {
-						ids = append(ids, item.InputID)
+			defer worker.recoveryMu.Unlock()
+			loop, release := worker.acquireSessionLoop()
+			defer release()
+			return loop.Do(context.Background(), func(session *SessionCore) error {
+				if session == nil {
+					return errors.New("session unavailable for goal withdrawal")
+				}
+				var ids []string
+				for _, lane := range [][]QueuedItem{session.steeringItems(), session.followUpItems()} {
+					for _, item := range lane {
+						if isGoalContextItem(item) && item.InputID != "" {
+							ids = append(ids, item.InputID)
+						}
 					}
 				}
-			}
-			if worker.mailbox != nil {
-				if err := worker.mailbox.WithdrawMany(ids); err != nil {
-					worker.unlockCore()
-					worker.recoveryMu.Unlock()
-					return fmt.Errorf("persist goal withdrawal: %w", err)
+				if worker.mailbox != nil {
+					if err := worker.mailbox.WithdrawMany(ids); err != nil {
+						return fmt.Errorf("persist goal withdrawal: %w", err)
+					}
 				}
-			}
-			steering := removeGoalContextItems(append([]QueuedItem(nil), worker.Core.steeringItems()...))
-			followUp := removeGoalContextItems(append([]QueuedItem(nil), worker.Core.followUpItems()...))
-			var checkpointErr error
-			if journal := worker.recoveryJournal; journal != nil {
-				busy := worker.Core.Busy || len(steering) != 0 || len(followUp) != 0
-				checkpointErr = worker.recordInboxQueue(journal, "queue_purged", busy, steering, followUp)
-			}
-			if checkpointErr == nil || worker.mailbox != nil {
-				worker.Core.setQueues(steering, followUp)
-				worker.clearWithdrawnProgressNoteLocked()
-			}
-			worker.unlockCore()
-			worker.recoveryMu.Unlock()
-			return checkpointErr
+				steering := removeGoalContextItems(append([]QueuedItem(nil), session.steeringItems()...))
+				followUp := removeGoalContextItems(append([]QueuedItem(nil), session.followUpItems()...))
+				var checkpointErr error
+				if journal := worker.recoveryJournal; journal != nil {
+					busy := session.Busy || len(steering) != 0 || len(followUp) != 0
+					checkpointErr = worker.recordInboxQueue(journal, "queue_purged", busy, steering, followUp)
+				}
+				if checkpointErr == nil || worker.mailbox != nil {
+					session.setQueues(steering, followUp)
+					worker.clearWithdrawnProgressNoteLocked()
+				}
+				return checkpointErr
+			})
 		},
 		LateAgentMessage: func(toolCallID, message string) {
 			var payload any
@@ -339,12 +350,7 @@ func (w *Worker) workerEngineWiring(engine *AgentSessionEngine) EngineWiring {
 			if worker == nil {
 				return true
 			}
-			activeID := ""
-			worker.lockCore()
-			if worker.Core != nil {
-				activeID = worker.Core.ActiveSessionID
-			}
-			worker.unlockCore()
+			activeID := worker.coreSnapshot().ActiveSessionID
 			live := engineRef.Value()
 			if live == nil {
 				return true
@@ -370,15 +376,11 @@ func (w *Worker) workerEngineWiring(engine *AgentSessionEngine) EngineWiring {
 			if worker == nil {
 				return
 			}
-			var origin *RefinementOrigin
-			worker.lockCore()
-			if worker.Core != nil && worker.Core.Store != nil {
-				origin = &RefinementOrigin{SessionID: worker.Core.Store.Header.ID, Generation: worker.Core.Generation}
-			}
-			worker.unlockCore()
-			if origin == nil {
+			snapshot := worker.coreSnapshot()
+			if snapshot.storeSlot == nil {
 				return
 			}
+			origin := &RefinementOrigin{SessionID: snapshot.SessionID, Generation: snapshot.Generation}
 			refineCore.mu.Lock()
 			refineCore.Origin = origin
 			refineCore.mu.Unlock()
@@ -461,14 +463,19 @@ func (w *Worker) emitEngineWorkerEvent(value any) {
 		log.Printf("encode worker engine event: %v", err)
 		return
 	}
-	w.lockCore()
-	if w.Events == nil || w.Core == nil {
-		w.unlockCore()
-		return
-	}
-	events, coreState := w.Events, w.Core
-	sequenced, err := coreState.SessionEventPayload(frame)
-	w.unlockCore()
+	loop, release := w.acquireSessionLoop()
+	defer release()
+	var events *EventPump
+	var sequenced []byte
+	err = loop.Do(context.Background(), func(session *SessionCore) error {
+		if session == nil || w.Events == nil {
+			return errors.New("session event pump unavailable")
+		}
+		events = w.Events
+		var err error
+		sequenced, err = session.SessionEventPayload(frame)
+		return err
+	})
 	if err != nil {
 		log.Printf("sequence worker engine event: %v", err)
 		return
@@ -484,22 +491,25 @@ func (w *Worker) EmitRefinementRow(ctx context.Context, sessionID, generation st
 	if json.Unmarshal(row, &entry) != nil || entry.Type == "" {
 		return
 	}
-	w.lockCore()
-	defer w.unlockCore()
-	if w.Core == nil || w.Core.Store == nil || w.Core.Store.Header.ID != sessionID || w.Core.Generation != generation {
-		return
-	}
-	start := len(w.Core.Store.Entries)
-	fields := entry.Fields
-	if fields == nil {
-		fields = make(map[string]json.RawMessage)
-	}
-	timestamp := entry.Timestamp
-	if timestamp == "" {
-		timestamp = NowISO()
-	}
-	w.Core.Store.AppendEntry(entry.Type, fields, timestamp)
-	if err := w.Core.Store.PersistAppended(start); err != nil {
+	loop, release := w.acquireSessionLoop()
+	defer release()
+	err := loop.Do(ctx, func(session *SessionCore) error {
+		if session == nil || session.Store == nil || session.Store.Header.ID != sessionID || session.Generation != generation {
+			return nil
+		}
+		start := len(session.Store.Entries)
+		fields := entry.Fields
+		if fields == nil {
+			fields = make(map[string]json.RawMessage)
+		}
+		timestamp := entry.Timestamp
+		if timestamp == "" {
+			timestamp = NowISO()
+		}
+		session.Store.AppendEntry(entry.Type, fields, timestamp)
+		return session.Store.PersistAppended(start)
+	})
+	if err != nil && !errors.Is(err, context.Canceled) {
 		log.Printf("persist refinement row for session %s: %v", sessionID, err)
 	}
 }
@@ -508,18 +518,38 @@ func (w *Worker) EmitRefinementEvent(ctx context.Context, sessionID, generation 
 	if err := ctx.Err(); err != nil {
 		return
 	}
-	w.lockCore()
-	valid := w.Core != nil && w.Core.Store != nil && w.Core.Store.Header.ID == sessionID && w.Core.Generation == generation
-	w.unlockCore()
-	if !valid {
-		return
-	}
 	var payload any
 	if err := json.Unmarshal(event, &payload); err != nil {
 		log.Printf("decode refinement event for session %s: %v", sessionID, err)
 		return
 	}
-	w.emitEngineWorkerEvent(payload)
+	frame, err := json.Marshal(payload)
+	if err != nil {
+		log.Printf("encode refinement event for session %s: %v", sessionID, err)
+		return
+	}
+	loop, release := w.acquireSessionLoop()
+	defer release()
+	var events *EventPump
+	var sequenced []byte
+	err = loop.Do(ctx, func(session *SessionCore) error {
+		if session == nil || session.Store == nil || session.Store.Header.ID != sessionID || session.Generation != generation || w.Events == nil {
+			return nil
+		}
+		events = w.Events
+		var err error
+		sequenced, err = session.SessionEventPayload(frame)
+		return err
+	})
+	if err != nil {
+		if !errors.Is(err, context.Canceled) {
+			log.Printf("sequence refinement event for session %s: %v", sessionID, err)
+		}
+		return
+	}
+	if events != nil {
+		events.Send(SessionEventFrame(sequenced))
+	}
 }
 
 func listEngineScheduledJobs(configured any) ([]core.AgentCronJob, error) {
@@ -549,30 +579,29 @@ func (w *Worker) refreshAgentMessageIdentity() {
 	if !ok {
 		return
 	}
-	w.lockCore()
-	session := w.Core
-	store := session.Store
+	snapshot := w.coreSnapshot()
+	store := snapshot.storeSnapshot()
 	if store == nil {
-		w.unlockCore()
 		return
 	}
+	facts := snapshot.summary
 	summary := map[string]any{
-		"sessionId": store.SessionID(), "activeSessionId": session.ActiveSessionID,
-		"sessionFile": store.Path, "cwd": session.CWD, "runtimeKind": session.RuntimeKind,
-		"rlmDepth": session.RLMDepth,
+		"sessionId": store.SessionID, "activeSessionId": snapshot.ActiveSessionID,
+		"sessionFile": store.Path, "cwd": snapshot.CWD, "runtimeKind": snapshot.RuntimeKind, "rlmDepth": facts.rlmDepth,
 	}
 	for key, value := range map[string]*string{
-		"parentActiveSessionId": session.ParentActiveSessionID,
-		"parentSessionId":       session.ParentSessionID,
-		"parentSessionPath":     store.Header.ParentSession,
-		"rlmChildId":            session.RLMChildID,
-		"sessionName":           store.SessionName(),
+		"parentActiveSessionId": facts.parentActiveSessionID, "parentSessionId": facts.parentSessionID, "rlmChildId": facts.rlmChildID,
 	} {
 		if value != nil {
 			summary[key] = *value
 		}
 	}
-	w.unlockCore()
+	if store.HasParentPath {
+		summary["parentSessionPath"] = store.ParentPath
+	}
+	if store.HasName {
+		summary["sessionName"] = store.Name
+	}
 	engine.SetSessionSummary(summary)
 }
 
@@ -587,13 +616,14 @@ func (w *Worker) publishRosterDelta() {
 	if token == "" || socket == "" {
 		return
 	}
-	w.lockCore()
-	summary := attachSessionSummary(w, *w.Core)
 	sequence := w.rosterDeltaSequence.Load()
+	summary, ok := w.publishedSessionSummary()
+	if !ok {
+		return
+	}
+	stamped := w.rosterDeltaSequence.Add(1)
 	summary.RosterDeltaSequence = &sequence
 	summary.WorkerInstanceID = &instance
-	stamped := w.rosterDeltaSequence.Add(1)
-	w.unlockCore()
 	command := map[string]any{"type": "worker_roster_delta", "workerToken": token, "summary": summary, "sequence": stamped, "workerInstanceId": instance}
 	_, _ = NewSupervisorLink(socket).Request(command, 10*time.Second)
 }

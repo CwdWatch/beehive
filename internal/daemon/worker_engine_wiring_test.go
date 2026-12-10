@@ -6,9 +6,84 @@ import (
 	"errors"
 	"path/filepath"
 	"testing"
+	"time"
 
 	"github.com/csmoke66/beehive/internal/core"
 )
+
+func TestGoalAdmissionProbeDoesNotWaitForCoreLock(t *testing.T) {
+	worker := NewWorker(WorkerConfig{}, nil)
+	worker.lockCore()
+	worker.Core.setQueue(LaneSteering, []QueuedItem{{Message: "queued"}})
+	worker.unlockCore()
+	probe := worker.workerEngineWiring(nil).GoalAdmissionProbe
+	done := make(chan bool, 1)
+	worker.Mu.Lock()
+	go func() { done <- probe() }()
+	var early, got bool
+	select {
+	case got = <-done:
+		early = true
+	case <-time.After(2 * time.Second):
+	}
+	worker.Mu.Unlock()
+	if !early {
+		<-done
+		t.Fatal("goal probe waited for core lock")
+	}
+	if !got {
+		t.Fatal("goal probe missed queued work")
+	}
+}
+
+func TestEngineWorkerEventWaitsForSessionLoop(t *testing.T) {
+	worker := NewWorker(WorkerConfig{}, nil)
+	ctx, cancel := context.WithCancel(context.Background())
+	loop := newSessionLoop(ctx, worker.Core)
+	worker.sessionMu.Lock()
+	worker.sessionLoop, worker.sessionRefs = loop, 1
+	worker.sessionMu.Unlock()
+	entered, unblock := make(chan struct{}), make(chan struct{})
+	barrier := make(chan error, 1)
+	go func() {
+		barrier <- loop.Do(context.Background(), func(*SessionCore) error { close(entered); <-unblock; return nil })
+	}()
+	<-entered
+	done := make(chan struct{})
+	go func() { worker.emitEngineWorkerEvent(map[string]any{"type": "test"}); close(done) }()
+	var early bool
+	select {
+	case <-done:
+		early = true
+	case <-time.After(200 * time.Millisecond):
+	}
+	close(unblock)
+	if err := <-barrier; err != nil {
+		t.Fatal(err)
+	}
+	if !early {
+		<-done
+	}
+	cancel()
+	<-loop.stopped
+	if early {
+		t.Fatal("engine event bypassed session loop")
+	}
+}
+
+func TestOldModelUsageCannotWriteNoSessionReplacement(t *testing.T) {
+	worker := NewWorker(WorkerConfig{}, nil)
+	callback := worker.workerEngineWiring(nil).PersistModelUsage
+	replacement := NewSessionFile(t.TempDir(), nil, 0)
+	worker.lockCore()
+	worker.Core.Store = replacement
+	worker.unlockCore()
+	worker.replacementGeneration.Add(1)
+	err := callback("old", core.ModelUsage{})
+	if !errors.Is(err, errEngineSessionReplaced) || len(replacement.Entries) != 0 {
+		t.Fatalf("old usage entered replacement: error=%v rows=%d", err, len(replacement.Entries))
+	}
+}
 
 func TestGoalQueuePurgeKeepsDurableWithdrawalOnCheckpointFailure(t *testing.T) {
 	dir := t.TempDir()
