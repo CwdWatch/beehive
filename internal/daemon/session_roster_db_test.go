@@ -4,6 +4,7 @@ import (
 	"context"
 	"os"
 	"path/filepath"
+	"reflect"
 	"testing"
 
 	"github.com/csmoke66/beehive/internal/core"
@@ -72,5 +73,59 @@ func TestRosterReadsTranscriptDatabase(t *testing.T) {
 	rows = listSessions(home)
 	if len(rows) != 1 || rows[0].Name != nil || rows[0].MessageCount != 0 {
 		t.Fatalf("replaced roster = %#v", rows)
+	}
+}
+
+func TestRosterSkipsSessionsStoredInArtifactDirectories(t *testing.T) {
+	home := t.TempDir()
+	store, err := core.TranscriptsForHome(home)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx := context.Background()
+	for _, row := range []struct{ id, dir string }{
+		{"saved", filepath.Join(home, "sessions")},
+		{"leftover", filepath.Join(home, "session-artifacts", "saved", "sub-1")},
+	} {
+		if err := store.Create(ctx, row.id, `{"type":"session","version":3,"id":"`+row.id+`","timestamp":"2026-01-01T00:00:00Z","cwd":"/work"}`); err != nil {
+			t.Fatal(err)
+		}
+		if err := store.RegisterSessionDir(ctx, row.id, row.dir); err != nil {
+			t.Fatal(err)
+		}
+	}
+	rows := listSessions(home)
+	if len(rows) != 1 || rows[0].ID != "saved" {
+		t.Fatalf("roster = %#v", rows)
+	}
+}
+
+func TestCachedRosterInfoSkipsTheFoldState(t *testing.T) {
+	home := t.TempDir()
+	store, err := core.TranscriptsForHome(home)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx := context.Background()
+	if err := store.Create(ctx, "root", `{"type":"session","version":3,"id":"root","timestamp":"2026-01-01T00:00:00Z","cwd":"/work"}`); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.Append(ctx, "root", `{"type":"message","id":"msg","timestamp":"2026-01-01T00:00:02Z","message":{"role":"user","timestamp":1,"content":"hello"}}`); err != nil {
+		t.Fatal(err)
+	}
+	fresh, err := PrecomputeInfo(store, "root")
+	if err != nil {
+		t.Fatal(err)
+	}
+	// The fold state grows with every usage row; a cache hit must not decode it.
+	if _, err := store.Database().Exec(`UPDATE session_info_stats SET info = 'not json'`); err != nil {
+		t.Fatal(err)
+	}
+	cached, err := PrecomputeInfo(store, "root")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !reflect.DeepEqual(cached, fresh) {
+		t.Fatalf("cached = %#v, fresh = %#v", cached, fresh)
 	}
 }

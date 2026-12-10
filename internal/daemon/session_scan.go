@@ -64,15 +64,9 @@ func snapshotSessionFiles(dir string, cursor *string) (string, []string, int) {
 	if err != nil {
 		return uuid.NewString(), nil, 0
 	}
-	rows, err := store.List(context.Background(), nil)
+	files, err := store.SavedRootIDs(context.Background())
 	if err != nil {
 		return uuid.NewString(), nil, 0
-	}
-	files := make([]string, 0, len(rows))
-	for _, row := range rows {
-		if row.ParentID == nil {
-			files = append(files, row.ID)
-		}
 	}
 	return uuid.NewString(), files, 0
 }

@@ -43,15 +43,15 @@ func PrecomputeInfo(t *core.Transcripts, ref string) (SessionInfo, error) {
 	ctx := context.Background()
 	id := core.SessionIDFromRef(ref)
 	d := t.Database()
-	var cached string
+	var summary string
 	var through, latest int64
-	err := d.QueryRowContext(ctx, `SELECT c.info, c.through_seq, COALESCE((SELECT MAX(seq) FROM session_entries WHERE session_id=s.id),0) FROM sessions s JOIN session_info_stats c ON c.session_id=s.id WHERE s.id=?`, id).Scan(&cached, &through, &latest)
-	if err == nil && through == latest {
-		var snap infoSnapshot
-		if err := json.Unmarshal([]byte(cached), &snap); err != nil {
+	err := d.QueryRowContext(ctx, `SELECT c.summary, c.through_seq, COALESCE((SELECT MAX(seq) FROM session_entries WHERE session_id=s.id),0) FROM sessions s JOIN session_info_stats c ON c.session_id=s.id WHERE s.id=?`, id).Scan(&summary, &through, &latest)
+	if err == nil && through == latest && summary != "" {
+		var info SessionInfo
+		if err := json.Unmarshal([]byte(summary), &info); err != nil {
 			return SessionInfo{}, err
 		}
-		return finishSessionInfo(snap.accumulator()), nil
+		return info, nil
 	}
 	if err != nil && !errors.Is(err, sql.ErrNoRows) {
 		return SessionInfo{}, err
@@ -113,10 +113,15 @@ func foldInfoTx(ctx context.Context, tx *sql.Tx, id string, result *SessionInfo)
 	if err != nil {
 		return err
 	}
-	if _, err := tx.ExecContext(ctx, `INSERT INTO session_info_stats(session_id,through_seq,info) VALUES(?,?,?) ON CONFLICT(session_id) DO UPDATE SET through_seq=excluded.through_seq,info=excluded.info`, id, seq, string(payload)); err != nil {
+	info := finishSessionInfo(acc)
+	summary, err := json.Marshal(info)
+	if err != nil {
 		return err
 	}
-	*result = finishSessionInfo(acc)
+	if _, err := tx.ExecContext(ctx, `INSERT INTO session_info_stats(session_id,through_seq,info,summary) VALUES(?,?,?,?) ON CONFLICT(session_id) DO UPDATE SET through_seq=excluded.through_seq,info=excluded.info,summary=excluded.summary`, id, seq, string(payload), string(summary)); err != nil {
+		return err
+	}
+	*result = info
 	return nil
 }
 

@@ -21,7 +21,7 @@ type SessionInfo struct {
 	Model                  *[2]string
 	ThinkingLevel          *string
 	AutoCompactionEnabled  *bool
-	ScopedModels           json.RawMessage
+	ScopedModels           json.RawMessage `json:",omitzero"`
 	ParentSessionPath      *string
 	RLMDepth               uint32
 	Created                string

@@ -13,6 +13,7 @@ import (
 
 func init() {
 	db.Register(db.Migration{Area: "sessions", Version: 4, SQL: `CREATE TABLE session_dirs (session_id TEXT PRIMARY KEY, session_dir TEXT NOT NULL)`})
+	db.Register(db.Migration{Area: "sessions", Version: 5, SQL: `ALTER TABLE session_info_stats ADD COLUMN summary TEXT NOT NULL DEFAULT ''`})
 	db.Register(db.Migration{Area: "sessions", Version: 3, SQL: `CREATE TABLE session_info_stats (session_id TEXT PRIMARY KEY REFERENCES sessions(id) ON DELETE CASCADE, through_seq INTEGER NOT NULL, info TEXT NOT NULL)`})
 	db.Register(db.Migration{Area: "sessions", Version: 1, SQL: `
 CREATE TABLE sessions (
@@ -58,6 +59,27 @@ func OpenTranscripts(d *db.DB) *Transcripts { return &Transcripts{d: d} }
 func (t *Transcripts) RegisterSessionDir(ctx context.Context, sessionID, dir string) error {
 	_, err := t.d.ExecContext(ctx, `INSERT OR IGNORE INTO session_dirs (session_id, session_dir) VALUES (?, ?)`, sessionID, dir)
 	return err
+}
+
+// SavedRootIDs returns the top-level sessions of the saved-session list, most
+// recently updated first. Sessions stored inside another session's artifact
+// directory (tool and test leftovers) were never part of that list.
+func (t *Transcripts) SavedRootIDs(ctx context.Context) ([]string, error) {
+	artifacts := filepath.Join(filepath.Dir(t.d.Path), "session-artifacts") + string(filepath.Separator)
+	rows, err := t.d.QueryContext(ctx, `SELECT s.id FROM sessions s LEFT JOIN session_dirs d ON d.session_id = s.id WHERE s.parent_id IS NULL AND COALESCE(substr(d.session_dir, 1, length(?)), '') <> ? ORDER BY s.updated_at DESC`, artifacts, artifacts)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var ids []string
+	for rows.Next() {
+		var id string
+		if err := rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		ids = append(ids, id)
+	}
+	return ids, rows.Err()
 }
 
 // Database returns the database backing this transcript store.
