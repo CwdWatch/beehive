@@ -2,6 +2,10 @@ package daemon
 
 import (
 	"context"
+	"encoding/json"
+	"reflect"
+
+	"github.com/csmoke66/beehive/internal/db"
 	"os"
 	"path/filepath"
 	"sync/atomic"
@@ -42,49 +46,63 @@ func TestSessionBindingDoesNotSupersedeDifferentDurableIdentity(t *testing.T) {
 		t.Fatalf("foreign binding rewrote old id: %#v", got)
 	}
 }
-func TestSessionBindingPersistenceFailureReachesCallerAndCanRetry(t *testing.T) {
-	dir := t.TempDir()
-	supervisor, err := NewSupervisor(SupervisorOptions{AgentDir: dir, SocketPath: filepath.Join(dir, "daemon.sock")})
-	if err != nil {
-		t.Fatal(err)
-	}
-	config := supervisor.sessionBindings.configPath
-	original, err := os.ReadFile(config)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := os.Remove(config); err != nil {
-		t.Fatal(err)
-	}
-	id, file := "session", filepath.Join(dir, "session.jsonl")
-	if err := supervisor.RecordSessionBinding("active", &id, &file); err == nil {
-		t.Fatal("missing config did not fail")
-	}
-	if err := os.WriteFile(config, original, 0600); err != nil {
-		t.Fatal(err)
-	}
-	if err := supervisor.RecordSessionBinding("active", &id, &file); err != nil {
-		t.Fatal(err)
-	}
-	loaded := LoadSupervisorConfig(config, supervisor.options.SocketPath)
-	if loaded == nil || loaded.Bindings["active"].SessionID == nil || *loaded.Bindings["active"].SessionID != id {
-		t.Fatal("retry did not persist binding")
-	}
-}
-
-func TestInvalidBindingConfigIsNotOverwritten(t *testing.T) {
+func TestSessionBindingPersistsAcrossRestart(t *testing.T) {
 	dir := t.TempDir()
 	options := SupervisorOptions{AgentDir: dir, SocketPath: filepath.Join(dir, "daemon.sock")}
 	supervisor, err := NewSupervisor(options)
 	if err != nil {
 		t.Fatal(err)
 	}
-	config := supervisor.sessionBindings.configPath
-	if err := os.WriteFile(config, []byte("invalid"), 0600); err != nil {
+	id, file := "session", filepath.Join(dir, "session.jsonl")
+	for _, active := range []string{"first", "second"} {
+		if err := supervisor.RecordSessionBinding(active, &id, &file); err != nil {
+			t.Fatal(err)
+		}
+	}
+	restarted, err := NewSupervisor(options)
+	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := NewSupervisor(options); err == nil {
-		t.Fatal("invalid config was overwritten")
+	got := restarted.sessionBindings.bindingFor("first")
+	if got == nil || got.ActiveSessionID != "second" || got.SessionID == nil || *got.SessionID != id {
+		t.Fatalf("binding after restart: %#v", got)
+	}
+}
+
+func TestSupervisorBindingsImportIdempotent(t *testing.T) {
+	dir := t.TempDir()
+	socket := filepath.Join(dir, "sock")
+	file := filepath.Join(dir, "session")
+	source := filepath.Join(dir, "daemon-workers", "abc", SupervisorConfigFileName)
+	if err := os.MkdirAll(filepath.Dir(source), 0700); err != nil {
+		t.Fatal(err)
+	}
+	config := PersistedSupervisorConfig{Version: 1, SocketPath: socket, DefaultSessionDir: &dir, Bindings: map[string]sessionBinding{"old": {ActiveSessionID: "new", SessionFile: &file}}}
+	data, err := json.Marshal(config)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(source, data, 0600); err != nil {
+		t.Fatal(err)
+	}
+	database, err := db.OpenHome(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for i := 0; i < 2; i++ {
+		if err := importSupervisorBindings(context.Background(), dir, database); err != nil {
+			t.Fatal(err)
+		}
+	}
+	got, err := loadSupervisorBindings(database, socket)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !reflect.DeepEqual(got, config.Bindings) {
+		t.Fatalf("bindings: %#v", got)
+	}
+	if _, err := os.Stat(filepath.Join(db.LegacyDir(dir, supervisorBindingsArea), "abc", SupervisorConfigFileName)); err != nil {
+		t.Fatal(err)
 	}
 }
 
