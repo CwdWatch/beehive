@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"context"
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
@@ -30,9 +31,14 @@ func TestInteractiveLaunchSendsSessionPathOutsideConfig(t *testing.T) {
 			if fork {
 				launchCWD = t.TempDir()
 			}
-			path := filepath.Join(dir, "saved.jsonl")
-			source := fmt.Sprintf(`{"type":"session","version":3,"id":"saved","cwd":%q,"timestamp":"t"}`+"\n", dir)
-			if err := os.WriteFile(path, []byte(source), 0o600); err != nil {
+			t.Setenv("BEEHIVE_CODING_AGENT_DIR", dir)
+			path := "saved"
+			source := fmt.Sprintf(`{"type":"session","version":3,"id":"saved","cwd":%q,"timestamp":"t"}`, dir)
+			store, err := core.TranscriptsForHome(dir)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := store.Create(context.Background(), path, source); err != nil {
 				t.Fatal(err)
 			}
 			socket := filepath.Join(dir, "resume.sock")
@@ -89,7 +95,7 @@ func TestInteractiveLaunchSendsSessionPathOutsideConfig(t *testing.T) {
 				}
 				if fork {
 					header, ok := core.ReadSessionHeader(cmd.SessionPath)
-					if !ok || !filepath.IsAbs(cmd.SessionPath) || cmd.SessionPath == path || header.ID == "saved" || header.CWD != launchCWD || header.ParentSession == nil || *header.ParentSession != path {
+					if !ok || cmd.SessionPath == path || header.ID == "saved" || header.CWD != launchCWD || header.ParentSession == nil || *header.ParentSession != path {
 						server <- fmt.Errorf("invalid fork at %q: %+v", cmd.SessionPath, header)
 						return
 					}
@@ -111,7 +117,7 @@ func TestInteractiveLaunchSendsSessionPathOutsideConfig(t *testing.T) {
 				_, err = fmt.Fprintf(conn, `{"type":"response","id":%q,"command":"prompt","success":true}`+"\n", request.ID)
 				server <- err
 			}()
-			selector, message := "./saved.jsonl", "hello"
+			selector, message := "saved", "hello"
 			session := SessionOptions{Resume: &selector}
 			if fork {
 				selector = path
@@ -138,7 +144,7 @@ func TestInteractiveLaunchSendsSessionPathOutsideConfig(t *testing.T) {
 			if err != nil || active != "resumed" {
 				t.Fatalf("opened session = %q (%v)", active, err)
 			}
-			if after, err := os.ReadFile(path); err != nil || string(after) != source {
+			if after, err := store.Header(context.Background(), path); err != nil || after != source {
 				t.Fatalf("source transcript changed: %q (%v)", after, err)
 			}
 		})
@@ -150,8 +156,11 @@ func TestInteractiveContinueOffersCandidateWithoutResuming(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(dir, "settings.json"), []byte(`{"onboardingCompleted":true}`), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	path := filepath.Join(dir, "saved.jsonl")
-	if err := os.WriteFile(path, []byte(fmt.Sprintf(`{"type":"session","version":3,"id":"candidate","cwd":%q,"timestamp":"t"}`+"\n", dir)), 0o600); err != nil {
+	store, err := core.TranscriptsForHome(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := store.Create(context.Background(), "candidate", fmt.Sprintf(`{"type":"session","version":3,"id":"candidate","cwd":%q,"timestamp":"t"}`, dir)); err != nil {
 		t.Fatal(err)
 	}
 	options := RunOptions{Config: RuntimeConfig{Cwd: dir, AgentDir: dir}, Session: SessionOptions{ContinueRecent: true, SessionDir: &dir}}

@@ -1,6 +1,9 @@
 package cli
 
 import (
+	"context"
+
+	"github.com/csmoke66/beehive/internal/core"
 	"os"
 	"path/filepath"
 	"testing"
@@ -8,8 +11,13 @@ import (
 
 func TestChildModelChoicesUsesSearchableCatalog(t *testing.T) {
 	dir := t.TempDir()
-	session := filepath.Join(dir, "session.jsonl")
-	if err := os.WriteFile(session, []byte(`{"type":"session","id":"test","cwd":"/","timestamp":"now","rlmDepth":0}`), 0600); err != nil {
+	t.Setenv("BEEHIVE_CODING_AGENT_DIR", dir)
+	session := "test"
+	store, err := core.TranscriptsForHome(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := store.Create(context.Background(), session, `{"type":"session","id":"test","cwd":"/","timestamp":"now","rlmDepth":0}`); err != nil {
 		t.Fatal(err)
 	}
 	t.Setenv("BEEHIVE_TEST_EMPTY_KEY", "")
@@ -32,8 +40,13 @@ func TestChildModelChoicesUsesSearchableCatalog(t *testing.T) {
 
 func TestChildModelChoicesIgnoresMalformedCatalog(t *testing.T) {
 	dir := t.TempDir()
-	session := filepath.Join(dir, "session.jsonl")
-	if err := os.WriteFile(session, []byte(`{"type":"session","id":"test","cwd":"/","timestamp":"now","rlmDepth":0}`), 0600); err != nil {
+	t.Setenv("BEEHIVE_CODING_AGENT_DIR", dir)
+	session := "test"
+	store, err := core.TranscriptsForHome(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := store.Create(context.Background(), session, `{"type":"session","id":"test","cwd":"/","timestamp":"now","rlmDepth":0}`); err != nil {
 		t.Fatal(err)
 	}
 	if err := os.WriteFile(filepath.Join(dir, "models.json"), []byte(`{`), 0600); err != nil {

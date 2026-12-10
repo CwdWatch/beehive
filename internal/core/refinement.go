@@ -144,13 +144,18 @@ func FactoryEnabled(agentDir string) bool {
 	v, _ := f["enabled"].(bool)
 	return v
 }
-func LoadHarnessState(dir string, scope HarnessScope) HarnessState {
+
+// ReadHarnessState reads a harness scope from its database.
+func ReadHarnessState(dir string, scope HarnessScope) (HarnessState, error) {
 	d, key, err := harnessStore(dir, scope)
 	if err != nil {
-		log.Printf("cannot open harness state %s (%s): %v", dir, scope, err)
-		return EmptyHarnessState()
+		return EmptyHarnessState(), err
 	}
-	state, err := readHarnessDB(context.Background(), d, key, scope)
+	return readHarnessDB(context.Background(), d, key, scope)
+}
+
+func LoadHarnessState(dir string, scope HarnessScope) HarnessState {
+	state, err := ReadHarnessState(dir, scope)
 	if err != nil {
 		log.Printf("cannot read harness state %s (%s): %v", dir, scope, err)
 		return EmptyHarnessState()

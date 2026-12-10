@@ -104,16 +104,16 @@ func (s *CliClientSettings) HarnessEntries(sessionFile *string) ([]map[string]an
 	if sessionFile == nil {
 		return rows, nil
 	}
-	artifact, err := sessionArtifactDirForLog(*sessionFile)
-	if err != nil {
-		return nil, err
+	artifact := core.SessionArtifactDirForHome(s.AgentDir, *sessionFile)
+	if artifact == nil {
+		return nil, fmt.Errorf("Cannot locate the harness store for session %s", *sessionFile)
 	}
-	local, err := readHarnessEntries(core.GetLocalHarnessStateDir(artifact), core.HarnessScopeLocal)
+	local, err := readHarnessEntries(core.GetLocalHarnessStateDir(*artifact), core.HarnessScopeLocal)
 	if err != nil {
 		return nil, err
 	}
 	rows = append(rows, local...)
-	if lookup, ok := core.GroupLookupForArtifactDir(s.AgentDir, artifact); ok {
+	if lookup, ok := core.GroupLookupForArtifactDir(s.AgentDir, *artifact); ok {
 		if group, ok := lookup.Resolve(); ok {
 			g, err := readHarnessEntries(group.Dir, core.HarnessScopeGroup)
 			if err != nil {
@@ -128,44 +128,26 @@ func (s *CliClientSettings) HarnessEntries(sessionFile *string) ([]map[string]an
 	return rows, nil
 }
 func readHarnessEntries(dir string, scope core.HarnessScope) ([]map[string]any, error) {
-	path := core.GetHarnessStatePath(dir)
-	data, err := os.ReadFile(path)
-	if os.IsNotExist(err) {
-		return []map[string]any{}, nil
-	}
+	state, err := core.ReadHarnessState(dir, scope)
 	if err != nil {
 		return nil, err
 	}
-	var doc map[string]json.RawMessage
-	var entries map[string]json.RawMessage
-	if json.Unmarshal(data, &doc) != nil || doc == nil || json.Unmarshal(doc["entries"], &entries) != nil || entries == nil {
-		return nil, fmt.Errorf("malformed harness state at %s: expected an entries object", path)
-	}
 	rows := []map[string]any{}
-	for _, kind := range []string{"prompt", "memory", "skill", "subagent", "factory"} {
-		raw, ok := entries[kind]
-		if !ok {
-			continue
-		}
-		var records map[string]json.RawMessage
-		if json.Unmarshal(raw, &records) != nil || records == nil {
-			return nil, fmt.Errorf("malformed harness state at %s: expected an object for %s entries", path, kind)
-		}
+	for _, kind := range core.REFINEMENT_KINDS {
+		records := state.Entries[core.RefinementKind(kind)]
 		ids := make([]string, 0, len(records))
 		for id := range records {
 			ids = append(ids, id)
 		}
 		sort.Strings(ids)
 		for _, id := range ids {
+			data, err := json.Marshal(records[id])
+			if err != nil {
+				return nil, err
+			}
 			var row map[string]any
-			if json.Unmarshal(records[id], &row) != nil || row == nil || row["kind"] != any(kind) || row["id"] != any(id) {
-				return nil, fmt.Errorf("malformed harness state at %s: invalid %s entry %s", path, kind, id)
-			}
-			if _, ok := row["title"].(string); !ok {
-				return nil, fmt.Errorf("malformed harness state at %s: invalid %s entry %s", path, kind, id)
-			}
-			if _, ok := row["content"].(string); !ok {
-				return nil, fmt.Errorf("malformed harness state at %s: invalid %s entry %s", path, kind, id)
+			if err := json.Unmarshal(data, &row); err != nil {
+				return nil, err
 			}
 			row["scope"] = string(scope)
 			rows = append(rows, row)
@@ -185,20 +167,20 @@ func (s *CliClientSettings) DeleteHarnessEntry(sessionFile *string, selected map
 		if sessionFile == nil {
 			return fmt.Errorf("A persisted session is required to delete a local entry")
 		}
-		artifact, e := sessionArtifactDirForLog(*sessionFile)
-		if e != nil {
-			return e
+		artifact := core.SessionArtifactDirForHome(s.AgentDir, *sessionFile)
+		if artifact == nil {
+			return fmt.Errorf("Cannot locate the harness store for session %s", *sessionFile)
 		}
-		dir = core.GetLocalHarnessStateDir(artifact)
+		dir = core.GetLocalHarnessStateDir(*artifact)
 	case "group":
 		if sessionFile == nil {
 			return fmt.Errorf("A persisted session is required to delete a group entry")
 		}
-		artifact, e := sessionArtifactDirForLog(*sessionFile)
-		if e != nil {
-			return e
+		artifact := core.SessionArtifactDirForHome(s.AgentDir, *sessionFile)
+		if artifact == nil {
+			return fmt.Errorf("Cannot locate the harness store for session %s", *sessionFile)
 		}
-		lookup, ok := core.GroupLookupForArtifactDir(s.AgentDir, artifact)
+		lookup, ok := core.GroupLookupForArtifactDir(s.AgentDir, *artifact)
 		if !ok {
 			return fmt.Errorf("This session has no group")
 		}
@@ -210,48 +192,35 @@ func (s *CliClientSettings) DeleteHarnessEntry(sessionFile *string, selected map
 	default:
 		return fmt.Errorf("Invalid scope for the selected harness entry")
 	}
-	path := core.GetHarnessStatePath(dir)
-	data, err := os.ReadFile(path)
-	if err != nil {
-		return err
-	}
-	var doc map[string]json.RawMessage
-	if json.Unmarshal(data, &doc) != nil {
-		return fmt.Errorf("malformed harness state: %s", path)
-	}
-	var entries map[string]map[string]json.RawMessage
-	if json.Unmarshal(doc["entries"], &entries) != nil {
-		return fmt.Errorf("malformed harness state: %s", path)
-	}
 	snapshot := make(map[string]any, len(selected))
 	for key, value := range selected {
 		if key != "scope" && key != "group" {
 			snapshot[key] = value
 		}
 	}
-	selectedBytes, _ := json.Marshal(snapshot)
-	row := entries[kind][id]
-	var current map[string]any
-	if len(row) == 0 || json.Unmarshal(row, &current) != nil {
-		return fmt.Errorf("selected harness entry changed or was removed")
-	}
-	currentBytes, _ := json.Marshal(current)
-	if !bytes.Equal(canonicalJSON(selectedBytes), canonicalJSON(currentBytes)) {
-		return fmt.Errorf("selected harness entry changed or was removed")
-	}
-	delete(entries[kind], id)
-	updatedEntries, _ := json.Marshal(entries)
-	doc["entries"] = updatedEntries
-	output, err := json.Marshal(doc)
+	selectedBytes, err := json.Marshal(snapshot)
 	if err != nil {
 		return err
 	}
-	tmp := path + ".tmp"
-	if err = os.WriteFile(tmp, output, 0600); err != nil {
-		return err
-	}
-	return os.Rename(tmp, path)
+	_, _, err = core.TryUpdateHarnessState(dir, core.HarnessScope(scope), func(state *core.HarnessState) (bool, error) {
+		entry, ok := state.Entries[core.RefinementKind(kind)][id]
+		if !ok {
+			return false, fmt.Errorf("selected harness entry changed or was removed")
+		}
+		entry.Scope = nil
+		currentBytes, err := json.Marshal(entry)
+		if err != nil {
+			return false, err
+		}
+		if !bytes.Equal(canonicalJSON(selectedBytes), canonicalJSON(currentBytes)) {
+			return false, fmt.Errorf("selected harness entry changed or was removed")
+		}
+		delete(state.Entries[core.RefinementKind(kind)], id)
+		return true, nil
+	})
+	return err
 }
+
 func canonicalJSON(raw []byte) []byte {
 	var v any
 	if json.Unmarshal(raw, &v) != nil {
