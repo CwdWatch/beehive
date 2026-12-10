@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
-	"strings"
 	"time"
 
 	"github.com/csmoke66/beehive/internal/types"
@@ -310,11 +309,8 @@ func writeDescriptorAtomic(path string, data []byte) error {
 	defer dir.Close()
 	return dir.Sync()
 }
-func identityPendingFile(path string) string {
-	return strings.TrimSuffix(path, filepath.Ext(path)) + ".identity-pending"
-}
 func readIdentityPendingFile(path string) *PendingIdentity {
-	data, err := os.ReadFile(identityPendingFile(path))
+	data, err := os.ReadFile(identityPendingPath(path))
 	if err != nil {
 		return nil
 	}
@@ -340,10 +336,10 @@ func writeIdentityPendingFile(path, sessionID, sessionFile, movedAt string) erro
 	if err != nil {
 		return err
 	}
-	return writeDescriptorAtomic(identityPendingFile(path), data)
+	return writeDescriptorAtomic(identityPendingPath(path), data)
 }
 func clearIdentityPendingFile(path string) error {
-	err := os.Remove(identityPendingFile(path))
+	err := os.Remove(identityPendingPath(path))
 	if os.IsNotExist(err) {
 		return nil
 	}
