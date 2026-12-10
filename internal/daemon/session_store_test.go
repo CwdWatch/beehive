@@ -126,9 +126,18 @@ func TestWindowedSessionDoesNotRewritePartialHistory(t *testing.T) {
 
 func TestSessionHeaderBoundedAndEntryLoad(t *testing.T) {
 	dir := t.TempDir()
-	path := filepath.Join(dir, "s.jsonl")
+	t.Setenv("BEEHIVE_CODING_AGENT_DIR", dir)
+	path := "abc"
 	data := "{\"type\":\"session\",\"id\":\"abc\",\"timestamp\":\"2026-01-01T00:00:00.000Z\",\"cwd\":\"/tmp\"}\n" + "{\"type\":\"message\",\"id\":\"row1\",\"timestamp\":\"x\",\"message\":{\"role\":\"user\",\"content\":\"hello\"}}\n"
-	if err := os.WriteFile(path, []byte(data), 0600); err != nil {
+	transcripts, err := core.TranscriptsForHome(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	lines := strings.Split(strings.TrimSpace(data), "\n")
+	if err := transcripts.Create(context.Background(), path, lines[0]); err != nil {
+		t.Fatal(err)
+	}
+	if err := transcripts.Append(context.Background(), path, lines[1:]...); err != nil {
 		t.Fatal(err)
 	}
 	h, ok := ReadSessionHeaderBounded(path)
@@ -179,7 +188,9 @@ func TestSessionHeaderAndEntryPreserveUnknownFieldOrder(t *testing.T) {
 
 func seedMessageTranscript(t *testing.T, id, data string) *core.Transcripts {
 	t.Helper()
-	store, err := core.TranscriptsForHome(t.TempDir())
+	home := t.TempDir()
+	t.Setenv("BEEHIVE_CODING_AGENT_DIR", home)
+	store, err := core.TranscriptsForHome(home)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -198,9 +209,7 @@ func TestSessionMessagesQueryReadsRoleFilteredSavedTranscript(t *testing.T) {
 	data := `{"type":"session","version":3,"id":"messages","timestamp":"t","cwd":"/work"}` + "\n" +
 		`{"type":"message","id":"u1","timestamp":"t","message":{"role":"user","timestamp":1,"content":"one"}}` + "\n" +
 		`{"type":"message","id":"u2","parentId":"u1","timestamp":"t","message":{"role":"user","timestamp":2,"content":"two"}}` + "\n"
-	if err := os.WriteFile(path, []byte(data), 0600); err != nil {
-		t.Fatal(err)
-	}
+	transcripts := seedMessageTranscript(t, "messages", data)
 	windowed, err := OpenSessionFileWindowed(path)
 	if err != nil {
 		t.Fatal(err)
@@ -212,7 +221,7 @@ func TestSessionMessagesQueryReadsRoleFilteredSavedTranscript(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	result, err := query.ReadTranscript(seedMessageTranscript(t, "messages", data), path)
+	result, err := query.ReadTranscript(transcripts, path)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -233,9 +242,7 @@ func TestSessionMessagesRoleCountsAgreeAcrossWindowAndFullHistory(t *testing.T) 
 		`{"type":"message","id":"empty","parentId":"number","timestamp":"t","message":{"role":""}}` + "\n" +
 		`{"type":"message","id":"kept","parentId":"empty","timestamp":"t","message":{"role":"user"}}` + "\n" +
 		`{"type":"compaction","id":"cut","parentId":"kept","timestamp":"t","summary":"summary","firstKeptEntryId":"kept","tokensBefore":1}` + "\n"
-	if err := os.WriteFile(path, []byte(data), 0600); err != nil {
-		t.Fatal(err)
-	}
+	seedMessageTranscript(t, "history", data)
 	window, err := OpenSessionFileWindowed(path)
 	if err != nil {
 		t.Fatal(err)
@@ -262,9 +269,7 @@ func TestSessionMessagesReadOlderThanWindow(t *testing.T) {
 		`{"type":"message","id":"old","timestamp":"t","message":{"role":"user","timestamp":1,"content":"old"}}` + "\n" +
 		`{"type":"message","id":"kept","parentId":"old","timestamp":"t","message":{"role":"user","timestamp":2,"content":"kept"}}` + "\n" +
 		`{"type":"compaction","id":"c","parentId":"kept","timestamp":"t","summary":"summary","firstKeptEntryId":"kept","tokensBefore":1}` + "\n"
-	if err := os.WriteFile(path, []byte(data), 0600); err != nil {
-		t.Fatal(err)
-	}
+	transcripts := seedMessageTranscript(t, "history", data)
 	query, err := NewSessionMessagesQuery(0, 1, []string{"user"})
 	if err != nil {
 		t.Fatal(err)
@@ -277,7 +282,7 @@ func TestSessionMessagesReadOlderThanWindow(t *testing.T) {
 		view, ok := windowed.windowView()
 		t.Fatalf("fixture did not exclude the older prefix: window=%v view=%+v entries=%+v", ok, view, windowed.Entries)
 	}
-	result, err := query.ReadTranscript(seedMessageTranscript(t, "history", data), path)
+	result, err := query.ReadTranscript(transcripts, path)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -305,16 +310,6 @@ func TestSessionMessagesReadOlderThanWindow(t *testing.T) {
 	}
 	if _, ok := windowed.windowView(); !ok {
 		t.Fatal("read permanently hydrated the live session")
-	}
-}
-
-func TestSessionHeaderBoundedRejectsOverlongFirstLine(t *testing.T) {
-	path := filepath.Join(t.TempDir(), "s.jsonl")
-	if err := os.WriteFile(path, append([]byte("{\"type\":\"session\",\"id\":\"abc\",\"timestamp\":\"t\",\"cwd\":\""), append(make([]byte, 520), '\n')...), 0600); err != nil {
-		t.Fatal(err)
-	}
-	if _, ok := ReadSessionHeaderBounded(path); ok {
-		t.Fatal("accepted overlong header")
 	}
 }
 

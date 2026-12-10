@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"net"
+	"os"
 	"path/filepath"
 	"reflect"
 	"strings"
@@ -264,6 +265,11 @@ func TestWorkflowContextRebuildFailureDoesNotContinue(t *testing.T) {
 }
 
 func TestWorkflowResultPersistenceFailureDoesNotContinue(t *testing.T) {
+	badHome := filepath.Join(t.TempDir(), "not-a-directory")
+	if err := os.WriteFile(badHome, nil, 0600); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("BEEHIVE_CODING_AGENT_DIR", badHome)
 	worker := NewWorker(WorkerConfig{ActiveSessionID: "session"}, nil)
 	worker.mutateCoreForTest(t, func(c *SessionCore) {
 		c.Generation = "session"
@@ -344,6 +350,11 @@ func TestWorkflowContinuationMailboxFailureAndRetry(t *testing.T) {
 }
 
 func TestWorkflowContextPersistenceFailureDoesNotContinue(t *testing.T) {
+	badHome := filepath.Join(t.TempDir(), "not-a-directory")
+	if err := os.WriteFile(badHome, nil, 0600); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("BEEHIVE_CODING_AGENT_DIR", badHome)
 	worker := &Worker{Core: NewSessionCore("session"), Engine: &workflowFailingRebuilder{&ScriptedEngine{}}}
 	worker.Core.Generation = "session"
 	worker.Core.Store = NewSessionFile(t.TempDir(), nil, 0)

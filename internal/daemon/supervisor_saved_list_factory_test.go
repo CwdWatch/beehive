@@ -1,6 +1,7 @@
 package daemon
 
 import (
+	"context"
 	"encoding/json"
 	"github.com/csmoke66/beehive/internal/workerdescriptors"
 	"os"
@@ -13,9 +14,13 @@ import (
 func TestSavedSessionListUsesResidentCreateScope(t *testing.T) {
 	agentDir := t.TempDir()
 	sessions := t.TempDir()
+	transcripts, err := core.TranscriptsForHome(agentDir)
+	if err != nil {
+		t.Fatal(err)
+	}
 	for _, row := range []struct{ id, cwd string }{{"matching", "/project"}, {"other", "/other"}} {
 		data := `{"type":"session","id":"` + row.id + `","timestamp":"2026-01-01T00:00:00.000Z","cwd":"` + row.cwd + `"}` + "\n"
-		if err := os.WriteFile(filepath.Join(sessions, row.id+".jsonl"), []byte(data), 0600); err != nil {
+		if err := transcripts.Create(context.Background(), row.id, data); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -39,21 +44,25 @@ func TestSavedSessionListUsesResidentCreateScope(t *testing.T) {
 
 func TestSavedSessionFactoryCountRespectsOptIn(t *testing.T) {
 	agentDir := t.TempDir()
+	t.Setenv("BEEHIVE_CODING_AGENT_DIR", agentDir)
 	sessions := filepath.Join(agentDir, "sessions")
 	if err := os.MkdirAll(sessions, 0700); err != nil {
 		t.Fatal(err)
 	}
-	path := filepath.Join(sessions, "one.jsonl")
-	if err := os.WriteFile(path, []byte(`{"type":"session","id":"one","timestamp":"2026-01-01T00:00:00.000Z","cwd":"/tmp"}`+"\n"), 0600); err != nil {
+	transcripts, err := core.TranscriptsForHome(agentDir)
+	if err != nil {
 		t.Fatal(err)
 	}
-	artifact, ok := SessionArtifactDir(path, "one")
-	if !ok {
+	if err := transcripts.Create(context.Background(), "one", `{"type":"session","id":"one","timestamp":"2026-01-01T00:00:00.000Z","cwd":"/tmp"}`); err != nil {
+		t.Fatal(err)
+	}
+	artifact := core.SessionArtifactDirForHome(agentDir, "one")
+	if artifact == nil {
 		t.Fatal("no artifact directory")
 	}
 	state := core.EmptyHarnessState()
 	state.Entries[core.RefinementKindFactory]["flow"] = core.HarnessEntry{ID: "flow", Kind: core.RefinementKindFactory}
-	if _, err := core.SaveHarnessState(core.GetLocalHarnessStateDir(artifact), state); err != nil {
+	if _, err := core.SaveHarnessState(core.GetLocalHarnessStateDir(*artifact), state); err != nil {
 		t.Fatal(err)
 	}
 	for _, enabled := range []bool{false, true} {

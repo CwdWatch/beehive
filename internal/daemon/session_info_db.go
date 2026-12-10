@@ -72,6 +72,9 @@ func foldInfoTx(ctx context.Context, tx *sql.Tx, id string, result *SessionInfo)
 	var acc sessionInfoAccumulator
 	if errors.Is(err, sql.ErrNoRows) {
 		acc = sessionInfoAccumulator{info: SessionInfo{Path: id}, usageIndex: map[string]int{}, attributedIDs: map[string]struct{}{}}
+		if _, err := decodeSessionHeader([]byte(header)); err != nil {
+			return errors.New("invalid session header")
+		}
 		if !foldSessionInfoLine(&acc, []byte(header)) {
 			return errors.New("invalid session header")
 		}

@@ -9,6 +9,8 @@ import (
 	"testing"
 	"testing/synctest"
 	"time"
+
+	"github.com/csmoke66/beehive/internal/db"
 )
 
 type blockedInitialLaunch struct {
@@ -33,6 +35,9 @@ func (o *blockedInitialLaunch) AbandonLaunch(ctx context.Context, resident *Resi
 
 func TestShutdownDrainsBlockedInitialLaunchThroughAbandonment(t *testing.T) {
 	dir := t.TempDir()
+	if _, err := db.OpenHome(dir); err != nil {
+		t.Fatal(err)
+	}
 	synctest.Test(t, func(t *testing.T) {
 		supervisor, err := NewSupervisor(SupervisorOptions{AgentDir: dir, SocketPath: filepath.Join(dir, "daemon.sock")})
 		if err != nil {

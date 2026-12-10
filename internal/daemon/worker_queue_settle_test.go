@@ -3,6 +3,7 @@ package daemon
 import (
 	"context"
 	"encoding/json"
+	"os"
 	"path/filepath"
 	"testing"
 	"time"
@@ -68,10 +69,15 @@ func TestResumeQueuePreservesRecoveryWhenCheckpointIsUnsafe(t *testing.T) {
 			w.checkpointQueueRecovery(QueueCheckpoint{Admitted: true, Operation: "follow_up_queued"})
 			w.Core.Busy = tc.busy
 			w.Core.setQueue(LaneFollowUp, []QueuedItem{{Message: "remaining"}})
-			// A directory cannot be opened for append. Busy resume must not try.
-			journal.path = dir
+			// An invalid database home makes the checkpoint fail. Busy resume must not try.
+			badHome := filepath.Join(dir, "not-a-directory")
+			if err := os.WriteFile(badHome, nil, 0600); err != nil {
+				t.Fatal(err)
+			}
+			home := journal.home
+			journal.home = badHome
 			reply := w.DispatchCommand(context.Background(), "resume_queue", nil)
-			journal.path = path
+			journal.home = home
 			if reply.Success != tc.busy || w.Snapshot().QueuedInputSuspended == tc.busy {
 				t.Fatalf("resume success=%v, suspended=%v, reply=%+v", reply.Success, w.Snapshot().QueuedInputSuspended, reply)
 			}

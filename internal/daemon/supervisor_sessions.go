@@ -157,11 +157,19 @@ func SavedSessionRow(info SessionInfo, persistentShells map[string][]any, factor
 
 // CountFactorySpecs reads the durable factory-entry count for a saved session.
 func CountFactorySpecs(info SessionInfo) (int, error) {
-	dir, ok := SessionArtifactDir(info.Path, info.ID)
-	if !ok {
+	home, err := AgentDir()
+	if err != nil {
+		return 0, err
+	}
+	return countFactorySpecsForHome(home, info)
+}
+
+func countFactorySpecsForHome(home string, info SessionInfo) (int, error) {
+	dir := core.SessionArtifactDirForHome(home, info.ID)
+	if dir == nil {
 		return 0, nil
 	}
-	return StoredFactorySpecCount(dir)
+	return StoredFactorySpecCount(*dir)
 }
 
 // StoredFactorySpecCount reads the local harness factory entries for a saved session.
@@ -329,7 +337,7 @@ func scanSavedSessions(dir string, cursor *string, limit *int, scopeCWD *string,
 			return true
 		}
 		if factoryEnabled {
-			count, err := CountFactorySpecs(info)
+			count, err := countFactorySpecsForHome(dir, info)
 			if err != nil {
 				scanErr = err
 				return false
