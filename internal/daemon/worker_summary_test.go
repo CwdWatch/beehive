@@ -188,7 +188,7 @@ func TestProjectSummaryStatus(t *testing.T) {
 	}
 }
 
-func TestSummaryInputsAndSnapshotCapturesLiveValuesWithCore(t *testing.T) {
+func TestPublishedSessionSummaryCapturesLiveValues(t *testing.T) {
 	worker := NewWorker(WorkerConfig{ActiveSessionID: "active"}, nil)
 	setCreatedForTest(worker)
 	worker.lockCore()
@@ -199,11 +199,11 @@ func TestSummaryInputsAndSnapshotCapturesLiveValuesWithCore(t *testing.T) {
 	}
 	defer worker.userBash.Release()
 
-	captured := worker.summaryInputsAndSnapshot()
-	if captured.Core.ActiveSessionID != "active" || captured.Core.CWD != "/workspace" {
-		t.Fatalf("core snapshot = %#v", captured.Core)
+	captured, ok := worker.publishedSessionSummary()
+	if !ok || captured.ID != "active" || captured.Cwd != "/workspace" {
+		t.Fatalf("core summary = %#v", captured)
 	}
-	if captured.ThinkingLevel != "default" || !captured.BashRunning {
+	if captured.ThinkingLevel == nil || *captured.ThinkingLevel != "default" || captured.IsBashRunning == nil || !*captured.IsBashRunning {
 		t.Fatalf("live summary inputs = %#v", captured)
 	}
 }
@@ -228,16 +228,19 @@ func TestSummarySnapshotDoesNotAliasMutableCore(t *testing.T) {
 	w.Core.ParentSessionID = &parent
 	w.Core.setQueue(LaneSteering, []QueuedItem{{Message: "original"}})
 	w.unlockCore()
-	snapshot := w.summaryInputsAndSnapshot()
+	snapshot, ok := w.publishedSessionSummary()
+	if !ok {
+		t.Fatal("summary not available")
+	}
 	w.lockCore()
 	w.Core.mutateQueue(LaneSteering, func(items []QueuedItem) { items[0].Message = "changed" })
 	*w.Core.ParentSessionID = "changed"
 	w.unlockCore()
-	if got := snapshot.Core.steeringItems()[0].Message; got != "original" {
+	if got := snapshot.SessionActions.Steering[0]; got != "original" {
 		t.Fatalf("queue alias: %q", got)
 	}
-	if snapshot.Core.ParentSessionID == nil || *snapshot.Core.ParentSessionID != "parent" {
-		t.Fatalf("parent alias: %+v", snapshot.Core.ParentSessionID)
+	if snapshot.ParentSessionID == nil || *snapshot.ParentSessionID != "parent" {
+		t.Fatalf("parent alias: %+v", snapshot.ParentSessionID)
 	}
 }
 
@@ -256,7 +259,7 @@ func TestSummaryEngineReadDoesNotHoldWorkerLock(t *testing.T) {
 	engine := &blockedSummaryEngine{ScriptedEngine: &ScriptedEngine{}, started: make(chan struct{}), release: make(chan struct{})}
 	w := NewWorker(WorkerConfig{ActiveSessionID: "session"}, engine)
 	done := make(chan struct{})
-	go func() { _ = w.summaryInputsAndSnapshot(); close(done) }()
+	go func() { _, _ = w.publishedSessionSummary(); close(done) }()
 	<-engine.started
 	acquired := make(chan struct{})
 	go func() { w.lockCore(); close(acquired); w.unlockCore() }()

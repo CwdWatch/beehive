@@ -130,52 +130,6 @@ type summaryInputSnapshot struct {
 	RetainedToolOutput   *core.ToolOutputStats
 }
 
-// summaryInputsAndSnapshot mirrors Rust's SummaryInputs::lock: registry-backed
-// model details are resolved before the core lock, then checked against the
-// live selection both before and after engine values are captured.
-func (w *Worker) summaryInputsAndSnapshot() summaryInputSnapshot {
-	for {
-		details := readConnectionModelDetails(w.Engine)
-		w.lockCore()
-		if details.identity != workerModelIdentity(w.Engine) {
-			w.unlockCore()
-			continue
-		}
-		var snapshot summaryInputSnapshot
-		var publishedStore *sessionFileSnapshot
-		if w.Core != nil {
-			snapshot.Core = cloneSessionCore(w.Core)
-			if store := w.Core.Store; store != nil {
-				snapshot.StorePresent = true
-				publishedStore = store.publishedSnapshot()
-				if publishedStore == nil {
-					captureSessionSummaryInputs(&snapshot, store)
-				}
-			}
-			snapshot.Core.Store = nil
-		}
-		w.unlockCore()
-		if publishedStore != nil {
-			capturePublishedSessionSummaryInputs(&snapshot, publishedStore)
-		}
-		snapshot.Model = details.model
-		snapshot.ThinkingLevel = "default"
-		if thinker, ok := w.Engine.(interface{ EffectiveThinkingLevel() string }); ok {
-			if level := thinker.EffectiveThinkingLevel(); level != "" {
-				snapshot.ThinkingLevel = level
-			}
-		}
-		if w.userBash != nil {
-			snapshot.BashRunning = w.userBash.IsRunning()
-		}
-		captureSummaryEngineInputs(&snapshot, w.Engine)
-		stable := details.identity == workerModelIdentity(w.Engine)
-		if stable {
-			return snapshot
-		}
-	}
-}
-
 func (w *Worker) connectionStateCapture() (*SessionSnapshot, capturedConnectionState) {
 	for {
 		details := readConnectionModelDetails(w.Engine)

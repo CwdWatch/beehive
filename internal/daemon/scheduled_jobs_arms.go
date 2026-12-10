@@ -64,9 +64,13 @@ func (w *Worker) handleHeartbeatsList() map[string]any {
 	if err := w.requireCreated("heartbeats_list"); err != nil {
 		return RPCError(nil, false, "heartbeats_list", err.Error())
 	}
-	summary := w.summaryInputsAndSnapshot()
-	if w.scheduled != nil && summary.StoreSummary.SessionFile != nil {
-		RegisterSessionJobArtifact(w.scheduled.Store(), *summary.StoreSummary.SessionFile, summary.StoreSummary.SessionID)
+	snapshot := w.coreSnapshot()
+	store := snapshot.storeSnapshot()
+	if snapshot.storeSlot != nil && store == nil {
+		return RPCError(nil, false, "heartbeats_list", "Session store snapshot is not available")
+	}
+	if w.scheduled != nil && store != nil {
+		RegisterSessionJobArtifact(w.scheduled.Store(), store.Path, store.SessionID)
 	}
 	jobs, err := w.scheduled.Store().List()
 	if err != nil {
@@ -78,11 +82,11 @@ func (w *Worker) handleHeartbeatsList() map[string]any {
 			continue
 		}
 		item := map[string]any{"job": job}
-		if summary.SessionName != nil {
-			item["sessionName"] = *summary.SessionName
+		if store != nil && store.HasName {
+			item["sessionName"] = store.Name
 		}
-		if summary.FirstMessage != nil {
-			item["firstMessage"] = *summary.FirstMessage
+		if store != nil && store.HasFirstMessage {
+			item["firstMessage"] = store.FirstMessage
 		}
 		heartbeats = append(heartbeats, item)
 	}

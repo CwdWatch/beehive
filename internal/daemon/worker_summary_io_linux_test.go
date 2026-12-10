@@ -22,7 +22,7 @@ func TestSummaryStoreReadDoesNotHoldWorkerLock(t *testing.T) {
 	w.unlockCore()
 	sessionInfoCache.Lock()
 	done := make(chan struct{})
-	go func() { _ = w.summaryInputsAndSnapshot(); close(done) }()
+	go func() { _, _ = w.publishedSessionSummary(); close(done) }()
 	opened := make(chan *os.File, 1)
 	go func() { f, _ := os.OpenFile(path, os.O_WRONLY, 0); opened <- f }()
 	var writer *os.File

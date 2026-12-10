@@ -3,6 +3,7 @@ package daemon
 import (
 	"path/filepath"
 	"testing"
+	"time"
 
 	"github.com/csmoke66/beehive/internal/core"
 )
@@ -20,7 +21,17 @@ func TestHeartbeatListRegistersCurrentSessionArtifact(t *testing.T) {
 	store := &workerCronJobStore{AgentCronJobStore: core.NewSessionArtifactCronJobStore()}
 	hooks := NewQueueHooks(w)
 	w.scheduled = &workerScheduledJobs{store: store, hooks: hooks, jobs: NewScheduledJobs(store, hooks)}
-	_ = w.handleHeartbeatsList()
+	w.lockCore()
+	done := make(chan map[string]any, 1)
+	go func() { done <- w.handleHeartbeatsList() }()
+	select {
+	case <-done:
+		w.unlockCore()
+	case <-time.After(5 * time.Second):
+		w.unlockCore()
+		<-done
+		t.Fatal("heartbeats_list waited for worker lock")
+	}
 	want, ok := SessionArtifactDir(session.Path, session.SessionID())
 	if !ok {
 		t.Fatal("invalid session path")
