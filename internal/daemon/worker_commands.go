@@ -556,18 +556,8 @@ func (w *Worker) DispatchCommand(ctx context.Context, command string, payload js
 	case WorkerHandlerHandleGetConnectionState:
 		return w.HandleGetConnectionState()
 	case WorkerHandlerHandleGetRlmChildren:
-		w.lockCore()
-		eventSequence := uint64(0)
-		var parentID *string
-		if w.Core != nil {
-			eventSequence = w.Core.LastEventSequence
-			if w.Core.RLMChildID != nil {
-				value := *w.Core.RLMChildID
-				parentID = &value
-			}
-		}
-		w.unlockCore()
-		return workerStateGetterResponse(w.workerStateGetters().GetRLMChildren(ctx, eventSequence, parentID))
+		snapshot := w.coreSnapshot()
+		return workerStateGetterResponse(w.workerStateGetters().GetRLMChildren(ctx, snapshot.LastEventSequence, cloneString(snapshot.summary.rlmChildID)))
 	case WorkerHandlerHandleGetCommands:
 		return workerStateGetterResponse(w.workerStateGetters().GetCommands(ctx))
 	case WorkerHandlerHandleGetResourceSnapshot:
