@@ -5,8 +5,10 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"runtime"
 	"testing"
 	"time"
+	"weak"
 
 	"github.com/csmoke66/beehive/internal/agent"
 	"github.com/csmoke66/beehive/internal/core"
@@ -76,6 +78,34 @@ func TestGoalAdmissionFailureRollsBackMint(t *testing.T) {
 	if saved := core.LatestPersistedGoalState(core.OpenSession(dir, dir, manager.SessionFile())); saved.ContinuationsUsed != 0 {
 		t.Fatalf("rollback not persisted: %+v", saved)
 	}
+	runtime.KeepAlive(worker)
+}
+
+func TestGoalAdmissionUnavailableWorkerRollsBackMint(t *testing.T) {
+	dir := t.TempDir()
+	manager := core.Persisted(dir, dir)
+	session := &core.SessionEngine{Session: &core.AgentSession{Session: manager}, GoalDriver: core.NewGoalDriver()}
+	if seeded, err := session.SeedInitialGoal("finish the task", nil); err != nil || !seeded {
+		t.Fatalf("seed goal: %v, %v", seeded, err)
+	}
+	engine := &AgentSessionEngine{goalContinuation: &GoalContinuationGate{}}
+	engine.AdoptHandles(session)
+	continuation, err := engine.mintGoalContinuation(context.Background(), core.ContinuationTriggerTurnEnd, core.GoalContinuationBlockers{})
+	if err != nil || continuation == nil {
+		t.Fatalf("mint: %v, %v", continuation, err)
+	}
+	callback := workerGoalAdmission(weak.Pointer[Worker]{}, weak.Make(engine), 0)
+	work := GoalTurnEndWork{Request: continuation.Request, PendingHandle: continuation.PendingHandle, Rollback: continuation.Rollback, DeferRollback: continuation.DeferRollback}
+	if err := callback(work); err == nil {
+		t.Fatal("expected unavailable worker error")
+	}
+	if state := session.GoalState(); state.ContinuationsUsed != 0 || session.GoalDriver.PendingContinuation() {
+		t.Fatalf("failed admission spent goal budget: %+v", state)
+	}
+	if saved := core.LatestPersistedGoalState(core.OpenSession(dir, dir, manager.SessionFile())); saved.ContinuationsUsed != 0 {
+		t.Fatalf("rollback not persisted: %+v", saved)
+	}
+	runtime.KeepAlive(engine)
 }
 
 func TestRejectedGoalMintRollsBackAtSettlementAndRetirement(t *testing.T) {

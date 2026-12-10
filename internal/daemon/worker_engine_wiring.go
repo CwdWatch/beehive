@@ -133,6 +133,50 @@ func (e *WiredAgentEngine) WorkerCallbacks() EngineCallbacks {
 	return e.callbacks
 }
 
+func workerGoalAdmission(workerRef weak.Pointer[Worker], engineRef weak.Pointer[AgentSessionEngine], generation uint64) func(any) error {
+	return func(value any) error {
+		work, ok := value.(GoalTurnEndWork)
+		if !ok {
+			return errors.New("invalid goal continuation")
+		}
+		worker := workerRef.Value()
+		if worker == nil {
+			err := errors.New("worker unavailable for goal continuation")
+			if work.Rollback != nil {
+				err = errors.Join(err, work.Rollback())
+			}
+			if live := engineRef.Value(); live != nil && !live.SessionIsClosed() {
+				live.ReleaseGoalWorkContinuation(work)
+			}
+			return err
+		}
+		if err := worker.checkEngineAdmissionGeneration(generation); err != nil {
+			if work.DeferRollback != nil {
+				work.DeferRollback()
+			} else {
+				ReleaseGoalContinuationHandle(work.PendingHandle)
+			}
+			return err
+		}
+		err := worker.admitGoalFollowUp(generation, work)
+		if errors.Is(err, errEngineSessionReplaced) {
+			if work.DeferRollback != nil {
+				work.DeferRollback()
+			} else {
+				ReleaseGoalContinuationHandle(work.PendingHandle)
+			}
+			return err
+		}
+		if err != nil && work.Rollback != nil {
+			err = errors.Join(err, work.Rollback())
+		}
+		if live := engineRef.Value(); live != nil && !live.SessionIsClosed() {
+			live.ReleaseGoalWorkContinuation(work)
+		}
+		return err
+	}
+}
+
 // workerEngineWiring binds Rust's worker-owned callback seams to the existing
 // worker queue, recovery journal, event pump, inbox, and scheduled-job store.
 func (w *Worker) workerEngineWiring(engine *AgentSessionEngine) EngineWiring {
@@ -256,40 +300,7 @@ func (w *Worker) workerEngineWiring(engine *AgentSessionEngine) EngineWiring {
 			snapshot := worker.coreSnapshot()
 			return snapshot.QueuedInputSuspended || snapshot.SteeringCount != 0 || snapshot.FollowUpCount != 0
 		},
-		GoalAdmission: func(value any) error {
-			work, ok := value.(GoalTurnEndWork)
-			if !ok {
-				return errors.New("invalid goal continuation")
-			}
-			worker := workerRef.Value()
-			if worker == nil {
-				return errors.New("worker unavailable for goal continuation")
-			}
-			if err := worker.checkEngineAdmissionGeneration(generation); err != nil {
-				if work.DeferRollback != nil {
-					work.DeferRollback()
-				} else {
-					ReleaseGoalContinuationHandle(work.PendingHandle)
-				}
-				return err
-			}
-			err := worker.admitGoalFollowUp(generation, work)
-			if errors.Is(err, errEngineSessionReplaced) {
-				if work.DeferRollback != nil {
-					work.DeferRollback()
-				} else {
-					ReleaseGoalContinuationHandle(work.PendingHandle)
-				}
-				return err
-			}
-			if err != nil && work.Rollback != nil {
-				err = errors.Join(err, work.Rollback())
-			}
-			if live := engineRef.Value(); live != nil && !live.SessionIsClosed() {
-				live.ReleaseGoalWorkContinuation(work)
-			}
-			return err
-		},
+		GoalAdmission: workerGoalAdmission(workerRef, engineRef, generation),
 		GoalQueuePurge: func() error {
 			worker := workerRef.Value()
 			if worker == nil {
