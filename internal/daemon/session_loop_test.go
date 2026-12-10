@@ -83,3 +83,10 @@ func TestOrphanReadersDoNotWaitForWorkerLock(t *testing.T) {
 	}
 	w.unlockCore()
 }
+
+// setCreatedForTest follows the same publication path as worker creation.
+func setCreatedForTest(w *Worker) {
+	w.lockCore()
+	w.Core.Created = true
+	w.unlockCore()
+}

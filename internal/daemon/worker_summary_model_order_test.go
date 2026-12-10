@@ -16,7 +16,7 @@ func TestGetStateLiveModelWireOrder(t *testing.T) {
 		modelRegistry:  core.NewModelRegistry([]types.Model{model}, nil),
 	}
 	worker := NewWorker(WorkerConfig{ActiveSessionID: "active"}, engine)
-	worker.Core.Created = true
+	setCreatedForTest(worker)
 	response := worker.HandleGetState()
 	if !response.Success {
 		t.Fatalf("get_state failed: %v", response.Error)

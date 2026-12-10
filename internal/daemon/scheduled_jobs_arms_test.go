@@ -8,7 +8,7 @@ import (
 
 func TestInvalidHeartbeatUpdateDoesNotCancel(t *testing.T) {
 	w := NewWorker(WorkerConfig{ActiveSessionID: "live"}, nil)
-	w.Core.Created = true
+	setCreatedForTest(w)
 	store := &workerCronJobStore{AgentCronJobStore: core.NewAgentCronJobStore(t.TempDir() + "/jobs.json")}
 	hooks := NewQueueHooks(w)
 	w.scheduled = &workerScheduledJobs{store: store, hooks: hooks, jobs: NewScheduledJobs(store, hooks)}
@@ -25,7 +25,7 @@ func TestInvalidHeartbeatUpdateDoesNotCancel(t *testing.T) {
 
 func TestInvalidHeartbeatManageDoesNotResume(t *testing.T) {
 	w := NewWorker(WorkerConfig{ActiveSessionID: "live"}, nil)
-	w.Core.Created = true
+	setCreatedForTest(w)
 	store := &workerCronJobStore{AgentCronJobStore: core.NewAgentCronJobStore(t.TempDir() + "/jobs.json")}
 	hooks := NewQueueHooks(w)
 	w.scheduled = &workerScheduledJobs{store: store, hooks: hooks, jobs: NewScheduledJobs(store, hooks)}

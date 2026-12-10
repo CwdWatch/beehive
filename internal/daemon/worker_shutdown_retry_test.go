@@ -8,7 +8,7 @@ import (
 
 func TestShutdownTimeoutRejectsPromptAndCanRetry(t *testing.T) {
 	w := NewWorker(WorkerConfig{ActiveSessionID: "test"}, nil)
-	w.Core.Created = true
+	setCreatedForTest(w)
 	done := make(chan struct{})
 	w.runnerDone = done
 	ctx, cancel := context.WithCancel(context.Background())

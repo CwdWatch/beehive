@@ -39,7 +39,8 @@ func TestJoinedRunnerRecoveryReopensSettledTurnAndPendingQueue(t *testing.T) {
 	}
 	engine := &recoverySettledEngine{ScriptedEngine: base, emitted: make(chan struct{}), release: make(chan struct{})}
 	w := NewWorker(WorkerConfig{ActiveSessionID: "active", RecoveryJournalPath: path, AgentDir: dir}, engine)
-	w.Core.Created, w.Core.Store = true, store
+	w.Core.Store = store
+	setCreatedForTest(w)
 	w.recoveryMu.Lock()
 	_, err = w.recoveryJournalLocked()
 	w.recoveryMu.Unlock()
@@ -124,7 +125,8 @@ func TestCrashMidTurnResumesWithoutReplayingConsumedPrompt(t *testing.T) {
 	}
 	engine := &recoverySettledEngine{ScriptedEngine: base, emitted: make(chan struct{}), release: make(chan struct{})}
 	w := NewWorker(WorkerConfig{ActiveSessionID: "active", RecoveryJournalPath: path, AgentDir: dir}, engine)
-	w.Core.Created, w.Core.Store = true, store
+	w.Core.Store = store
+	setCreatedForTest(w)
 	w.recoveryMu.Lock()
 	_, err = w.recoveryJournalLocked()
 	w.recoveryMu.Unlock()

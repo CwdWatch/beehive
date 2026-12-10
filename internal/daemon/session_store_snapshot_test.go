@@ -141,7 +141,8 @@ func TestConnectionStatePublishedContextUsage(t *testing.T) {
 	store := NewSessionFile("/work", nil, 0)
 	store.AppendMessage(json.RawMessage(`{"role":"user","content":"hello"}`), "")
 	worker := NewWorker(WorkerConfig{ActiveSessionID: "active"}, engine)
-	worker.Core.Created, worker.Core.Store = true, store
+	worker.Core.Store = store
+	setCreatedForTest(worker)
 	response := worker.HandleGetConnectionState()
 	if !response.Success {
 		t.Fatal(response.Error)

@@ -40,7 +40,7 @@ func savedSessionCommandInput(t *testing.T, fields map[string]string) json.RawMe
 
 func workerForSavedSessionCommands(agentDir string, current *SessionFile) *Worker {
 	worker := NewWorker(WorkerConfig{AgentDir: agentDir, ActiveSessionID: "active"}, nil)
-	worker.Core.Created = true
+	setCreatedForTest(worker)
 	worker.Core.Store = current
 	return worker
 }

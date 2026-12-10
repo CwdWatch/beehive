@@ -14,7 +14,7 @@ func TestAttachReplayNonemptyWireOrder(t *testing.T) {
 	store.appendIndexedEntry(SessionStoreEntry{Type: "message", ID: "second", ParentID: &id, Fields: map[string]json.RawMessage{"message": json.RawMessage(`{"role":"assistant","content":"reply"}`)}})
 	store.LeafID = "second"
 	w := NewWorker(WorkerConfig{ActiveSessionID: "active"}, nil)
-	w.Core.Created = true
+	setCreatedForTest(w)
 	w.Core.Store = store
 	w.Core.Generation = "generation"
 	w.Core.LastEventSequence = 9

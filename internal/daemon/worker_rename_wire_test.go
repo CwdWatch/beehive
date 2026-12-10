@@ -17,7 +17,7 @@ func TestRenamePersistsRustOrderedNotice(t *testing.T) {
 		t.Fatal(err)
 	}
 	worker := NewWorker(WorkerConfig{}, nil)
-	worker.Core.Created = true
+	setCreatedForTest(worker)
 	worker.Core.Store = store
 	if reply := worker.HandleRename("set_session_name", json.RawMessage(`{"name":"new"}`)); !reply.Success {
 		t.Fatal(responseError(reply))

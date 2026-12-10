@@ -9,7 +9,7 @@ import (
 
 func TestHeartbeatParseDispatch(t *testing.T) {
 	worker := NewWorker(WorkerConfig{ActiveSessionID: "synthetic"}, nil)
-	worker.Core.Created = true
+	setCreatedForTest(worker)
 	line, err := json.Marshal(map[string]any{"type": "command", "id": "test", "protocol": CurrentProtocolInfo(), "command": map[string]any{"type": "heartbeat_parse", "activeSessionId": "synthetic", "text": "every 2h check --follow-up"}})
 	if err != nil {
 		t.Fatal(err)

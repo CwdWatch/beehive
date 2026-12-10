@@ -17,7 +17,7 @@ func TestFailedAutomaticResumeSurvivesWorkerRestart(t *testing.T) {
 	}
 	config := WorkerConfig{AgentDir: dir, ActiveSessionID: "active", RecoveryJournalPath: path}
 	first := NewWorker(config, nil)
-	first.Core.Created = true
+	setCreatedForTest(first)
 	first.Core.QueuedInputSuspended = true
 	first.Core.FollowUp = []QueuedItem{{Message: "pending", QueueVisible: true, Priority: PriorityHuman, Policy: TurnQueued}}
 	journal, err := first.recoveryJournalLocked()

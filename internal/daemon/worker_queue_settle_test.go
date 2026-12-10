@@ -11,7 +11,7 @@ import (
 func TestResumeQueueCheckpointsIdleSuspensionBeforeWake(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "recovery.jsonl")
 	w := NewWorker(WorkerConfig{ActiveSessionID: "active", RecoveryJournalPath: path}, nil)
-	w.Core.Created = true
+	setCreatedForTest(w)
 	w.Core.QueuedInputSuspended = true
 	w.Core.FollowUp = []QueuedItem{{Message: "parked", QueueVisible: true}}
 	w.recoveryMu.Lock()
@@ -56,7 +56,7 @@ func TestResumeQueuePreservesRecoveryWhenCheckpointIsUnsafe(t *testing.T) {
 			dir := t.TempDir()
 			path := filepath.Join(dir, "recovery.jsonl")
 			w := NewWorker(WorkerConfig{ActiveSessionID: "active", RecoveryJournalPath: path}, nil)
-			w.Core.Created = true
+			setCreatedForTest(w)
 			w.Core.QueuedInputSuspended = true
 			w.Core.FollowUp = []QueuedItem{{Message: "saved admission"}}
 			w.recoveryMu.Lock()
@@ -104,7 +104,7 @@ func TestWorkerSettleCheckpointsDrainedQueue(t *testing.T) {
 		t.Fatal(err)
 	}
 	w := NewWorker(WorkerConfig{ActiveSessionID: "active", RecoveryJournalPath: path}, engine)
-	w.Core.Created = true
+	setCreatedForTest(w)
 	w.recoveryMu.Lock()
 	_, err = w.recoveryJournalLocked()
 	w.recoveryMu.Unlock()

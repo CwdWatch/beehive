@@ -27,7 +27,7 @@ func TestCancelOneOfTwoParkedPlainJobFires(t *testing.T) {
 	}
 
 	w := NewWorker(WorkerConfig{ActiveSessionID: "active"}, nil)
-	w.Core.Created = true
+	setCreatedForTest(w)
 	w.Core.Store = store
 	job := core.AgentCronJob{ID: "job", Status: core.JobStatusActive, SessionID: store.Header.ID, SessionFile: path, Prompt: "prompt"}
 	deadline, stop := context.WithTimeout(context.Background(), 5*time.Second)

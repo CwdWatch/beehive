@@ -10,7 +10,7 @@ import (
 func TestShutdownRetryPersistsInterruptedTurn(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "recovery.jsonl")
 	w := NewWorker(WorkerConfig{ActiveSessionID: "active", RecoveryJournalPath: path}, nil)
-	w.Core.Created = true
+	setCreatedForTest(w)
 	w.Core.Busy = true
 	done := make(chan struct{})
 	w.runnerDone = done

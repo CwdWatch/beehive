@@ -443,7 +443,7 @@ func TestWorkerServerCapabilitiesGateFactoryLane(t *testing.T) {
 
 func TestFactoryActivityGraphFallbackWithoutKernel(t *testing.T) {
 	worker := NewWorker(WorkerConfig{}, nil)
-	worker.Core.Created = true
+	setCreatedForTest(worker)
 	input, err := ParseFactoryActivityInput(json.RawMessage(`{"action":"graph","runId":false,"timeoutMs":"invalid"}`))
 	if err != nil || input.RunID != nil || input.TimeoutMS != nil {
 		t.Fatalf("optional wrong-typed fields should be ignored: input=%+v err=%v", input, err)

@@ -24,7 +24,7 @@ func TestHandleRefineBuildsSessionThroughAgentEngine(t *testing.T) {
 		return &core.SessionEngine{Session: &core.AgentSession{}}, nil
 	})
 	worker := NewWorker(WorkerConfig{ActiveSessionID: "active"}, engine)
-	worker.Core.Created = true
+	setCreatedForTest(worker)
 	worker.Core.Store = &SessionFile{Header: SessionHeader{ID: "session"}, byID: map[string]int{}}
 
 	response := worker.HandleRefine(map[string]any{})

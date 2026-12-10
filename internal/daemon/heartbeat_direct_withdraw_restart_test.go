@@ -25,7 +25,7 @@ func TestDirectHeartbeatWithdrawalAfterQueueRecovery(t *testing.T) {
 	}
 	config := WorkerConfig{AgentDir: dir, ActiveSessionID: "active", RecoveryJournalPath: filepath.Join(dir, "recovery.jsonl")}
 	first := NewWorker(config, nil)
-	first.Core.Created = true
+	setCreatedForTest(first)
 	first.Core.Store = store
 	if _, err := first.recoveryJournalLocked(); err != nil {
 		t.Fatal(err)

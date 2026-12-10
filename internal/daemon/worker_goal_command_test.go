@@ -27,7 +27,7 @@ func TestWorkerGoalPromptEndToEnd(t *testing.T) {
 	live := &core.SessionEngine{Session: core.NewAgentSession(agent.NewAgent(agent.AgentOptions{}), manager, nil), GoalDriver: driver}
 	engine.SetCoreSessionFactory(func() (types.Model, error) { return model, nil }, func(context.Context, types.Model) (any, error) { return live, nil })
 	worker := NewWorker(WorkerConfig{AgentDir: dir, ActiveSessionID: "fixture"}, engine)
-	worker.Core.Created = true
+	setCreatedForTest(worker)
 	if err := worker.Start(context.Background()); err != nil {
 		t.Fatal(err)
 	}

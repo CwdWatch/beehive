@@ -32,7 +32,7 @@ func (e stalledStreamFixture) RunPrompt(ctx context.Context, _ PromptRequest, em
 func TestWorkerFlushesStreamWhileProviderIsWaiting(t *testing.T) {
 	resume := make(chan struct{})
 	w := NewWorker(WorkerConfig{AgentDir: t.TempDir(), ActiveSessionID: "stream"}, stalledStreamFixture{resume: resume})
-	w.Core.Created = true
+	setCreatedForTest(w)
 	if err := w.Start(context.Background()); err != nil {
 		t.Fatal(err)
 	}

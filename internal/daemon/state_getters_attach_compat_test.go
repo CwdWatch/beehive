@@ -18,7 +18,7 @@ func TestAttachConnectionStateOmitsAbsentHeartbeat(t *testing.T) {
 
 func TestAttachSnapshotConnectionStateWireOrder(t *testing.T) {
 	w := NewWorker(WorkerConfig{ActiveSessionID: "active"}, nil)
-	w.Core.Created = true
+	setCreatedForTest(w)
 	response := w.HandleAttach(json.RawMessage(`{"capabilities":["slim_attach"]}`))
 	if !response.Success {
 		t.Fatalf("attach failed: %#v", response)

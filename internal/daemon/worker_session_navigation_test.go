@@ -18,7 +18,8 @@ func TestSwitchSessionRejectsEmptyCWDOverrideBeforeTeardown(t *testing.T) {
 	}
 	worker := NewWorker(WorkerConfig{AgentDir: dir}, &ScriptedEngine{})
 	current := NewSessionFile(dir, nil, 0)
-	worker.Core.Created, worker.Core.Store, worker.Core.CWD = true, current, dir
+	worker.Core.Store, worker.Core.CWD = current, dir
+	setCreatedForTest(worker)
 	payload, err := json.Marshal(map[string]string{"sessionPath": target.Path, "cwdOverride": ""})
 	if err != nil {
 		t.Fatal(err)
@@ -59,7 +60,8 @@ func TestContextTreeWindowPreservesEmptyLeafSelection(t *testing.T) {
 			store.SetWindowView(SessionWindowView{LoadedEntries: 1})
 			worker := NewWorker(WorkerConfig{ActiveSessionID: "s"}, nil)
 			worker.Engine = &AgentSessionEngine{config: AgentEngineConfig{FauxScript: new(`{"responses":["ok"]}`)}, modelSelection: &ModelSelectionState{}}
-			worker.Core.Store, worker.Core.Created = store, true
+			worker.Core.Store = store
+			setCreatedForTest(worker)
 			response := worker.HandleGetContextTree()
 			if !response.Success {
 				t.Fatalf("context tree failed: %#v", response)

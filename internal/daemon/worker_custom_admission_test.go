@@ -10,7 +10,7 @@ func TestCustomMessageCanonicalizedAtAdmission(t *testing.T) {
 	for _, command := range []string{"prompt", "steer", "follow_up"} {
 		t.Run(command, func(t *testing.T) {
 			worker := NewWorker(WorkerConfig{ActiveSessionID: "s1"}, nil)
-			worker.Core.Created = true
+			setCreatedForTest(worker)
 			var response DaemonResponse
 			switch command {
 			case "prompt":

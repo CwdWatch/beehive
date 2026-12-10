@@ -20,7 +20,7 @@ func TestHandleAttachRejectsUncreatedSession(t *testing.T) {
 
 func TestHandleAttachFiltersRoutedClientCapabilities(t *testing.T) {
 	w := NewWorker(WorkerConfig{ActiveSessionID: "active"}, nil)
-	w.Core.Created = true
+	setCreatedForTest(w)
 	response := w.HandleAttach(json.RawMessage(`{"clientId":"","capabilities":["slim_attach",42],"clientCapabilities":["windowed_snapshot",null,"custom"]}`))
 	if !response.Success {
 		t.Fatalf("attach failed: %#v", response)
@@ -43,7 +43,7 @@ func TestHandleAttachFiltersRoutedClientCapabilities(t *testing.T) {
 
 func TestHandleAttachEmptyStoreMessagesAndReplay(t *testing.T) {
 	w := NewWorker(WorkerConfig{ActiveSessionID: "active"}, nil)
-	w.Core.Created = true
+	setCreatedForTest(w)
 	w.Core.Store = &SessionFile{}
 	w.Core.Generation = "generation"
 	w.Core.LastEventSequence = 4
@@ -96,7 +96,7 @@ func TestHandleAttachBoundedWindowOmitsAbsentPromptTime(t *testing.T) {
 	}
 	store.LeafID = *previous
 	w := NewWorker(WorkerConfig{ActiveSessionID: "active"}, nil)
-	w.Core.Created = true
+	setCreatedForTest(w)
 	w.Core.Store = store
 	w.Core.Generation = "generation"
 	w.Core.LastEventSequence = 4
@@ -135,7 +135,7 @@ func TestHandleAttachEmptyRetainedWindowOmitsPromptTime(t *testing.T) {
 	store := &SessionFile{Header: SessionHeader{ID: "session"}}
 	store.SetWindowView(SessionWindowView{RetainedIDs: map[string]bool{}, LastUserPromptMS: &stamp})
 	w := NewWorker(WorkerConfig{ActiveSessionID: "active"}, nil)
-	w.Core.Created = true
+	setCreatedForTest(w)
 	w.Core.Store = store
 	response := w.HandleAttach(json.RawMessage(`{"capabilities":["windowed_snapshot"]}`))
 	if !response.Success {
@@ -161,7 +161,7 @@ func TestHandleAttachEmptyRetainedWindowOmitsPromptTime(t *testing.T) {
 func TestConnectionReleaseDropsAllItsAttaches(t *testing.T) {
 	for _, token := range []string{"token", ""} {
 		w := NewWorker(WorkerConfig{ActiveSessionID: "active"}, nil)
-		w.Core.Created = true
+		setCreatedForTest(w)
 		for _, client := range []string{"first", "second"} {
 			payload, _ := json.Marshal(map[string]string{"connectionToken": token, "clientId": client})
 			if response := w.HandleAttach(payload); !response.Success {
@@ -285,7 +285,7 @@ func TestAttachSessionSummaryUsesStoreActivityAndFileUsage(t *testing.T) {
 	if summary.FirstMessage == nil || *summary.FirstMessage != "first message" {
 		t.Fatalf("first message = %v", summary.FirstMessage)
 	}
-	worker.Core.Created = true
+	setCreatedForTest(worker)
 	response := worker.HandleAttach(json.RawMessage(`{}`))
 	if !response.Success {
 		t.Fatalf("attach failed: %#v", response)

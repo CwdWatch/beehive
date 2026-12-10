@@ -22,7 +22,7 @@ func TestRLMMaxDepthGlobalSettingsThroughCommand(t *testing.T) {
 		t.Fatal(err)
 	}
 	worker := NewWorker(WorkerConfig{ActiveSessionID: "active", AgentDir: dir}, engine)
-	worker.Core.Created = true
+	setCreatedForTest(worker)
 	cases := []struct {
 		raw   string
 		saved bool
@@ -96,7 +96,7 @@ func TestRLMMaxDepthSurvivesWorkerRestart(t *testing.T) {
 		t.Fatal(err)
 	}
 	worker := NewWorker(WorkerConfig{ActiveSessionID: "active", AgentDir: dir}, engine)
-	worker.Core.Created = true
+	setCreatedForTest(worker)
 	worker.Core.Store = store
 	worker.installWorkerEngineWiring(engine)
 	response := worker.DispatchCommand(context.Background(), "set_rlm_max_depth", json.RawMessage(`{"maxDepth":7}`))
