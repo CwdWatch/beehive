@@ -14,7 +14,7 @@ func TestLiveSummaryUsesHeaderAndSavedFileUsage(t *testing.T) {
 	path := "s"
 	rows := `{"type":"session","id":"s","timestamp":"disk-time","cwd":"/work","parentSession":"disk-parent"}` + "\n" +
 		`{"type":"message","id":"m","timestamp":"t","message":{"role":"assistant","timestamp":1,"usage":{"input":10}}}` + "\n"
-	seedTranscript(t, strings.Split(strings.TrimSpace(rows), "\n")...)
+	seedTranscriptRows(t, strings.Split(strings.TrimSpace(rows), "\n")...)
 	store, err := OpenSessionFile(path)
 	if err != nil {
 		t.Fatal(err)

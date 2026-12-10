@@ -172,7 +172,7 @@ func TestImportDoesNotOverwriteLeasedSession(t *testing.T) {
 	t.Setenv(SessionLeaseOwnerIDEnv, "import-test")
 	dir, agent := t.TempDir(), t.TempDir()
 	t.Setenv("BEEHIVE_CODING_AGENT_DIR", agent)
-	seedTranscript(t, `{"type":"session","id":"import","timestamp":"original","cwd":"/"}`)
+	seedTranscriptRows(t, `{"type":"session","id":"import","timestamp":"original","cwd":"/"}`)
 	input := filepath.Join(t.TempDir(), "import.jsonl")
 	if err := os.WriteFile(input, []byte(`{"type":"session","id":"import","timestamp":"replacement","cwd":"/"}`+"\n"), 0600); err != nil {
 		t.Fatal(err)
@@ -404,7 +404,7 @@ func TestSessionNavigationSharesLeaseForSameSession(t *testing.T) {
 	target.Lease.Release()
 }
 
-func seedTranscript(t *testing.T, rows ...string) {
+func seedTranscriptRows(t *testing.T, rows ...string) {
 	t.Helper()
 	store, err := core.DefaultTranscripts()
 	if err != nil {

@@ -14,7 +14,7 @@ func TestForkCarriesLabelWithEmptyIDParent(t *testing.T) {
 		`{"type":"message","id":"root","timestamp":"t","message":{"role":"user","content":"root"}}` + "\n" +
 		`{"type":"message","id":"","parentId":"root","timestamp":"t","message":{"role":"user","content":"tail"}}` + "\n" +
 		`{"type":"label","id":"label","parentId":"","timestamp":"label-time","targetId":"root","label":"marked"}` + "\n"
-	seedTranscript(t, strings.Split(strings.TrimSpace(data), "\n")...)
+	seedTranscriptRows(t, strings.Split(strings.TrimSpace(data), "\n")...)
 	source, err := OpenSessionFile(sourcePath)
 	if err != nil {
 		t.Fatal(err)

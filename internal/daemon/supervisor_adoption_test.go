@@ -232,7 +232,7 @@ func TestAdoptionChecksArchiveStateOfRepairedIdentity(t *testing.T) {
 		t.Fatal(err)
 	}
 	moved := filepath.Join(dir, "moved.jsonl")
-	seedTranscript(t,
+	seedTranscriptRows(t,
 		`{"type":"session","version":3,"id":"moved","timestamp":"2026-12-04T00:00:00Z","cwd":"/"}`,
 		`{"type":"session_state","id":"mode","parentId":null,"timestamp":"2026-12-04T00:00:00Z","state":{"status":"archived"}}`,
 	)

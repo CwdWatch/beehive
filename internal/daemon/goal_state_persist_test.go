@@ -16,7 +16,7 @@ func TestPersistedGoalStateCheckpointReopen(t *testing.T) {
 		`{"type":"session","version":3,"id":"s","timestamp":"2026-01-01T00:00:00.000Z","cwd":"/tmp"}`,
 		`{"type":"custom","id":"g1","timestamp":"2026-01-01T00:00:01.000Z","customType":"thread_goal_state","data":{"active":true,"status":"active","goalId":"id","objective":"objective","tokenBudget":9007199254740999,"tokensUsed":9007199254740993,"timeUsedSeconds":17,"continuationsUsed":4,"createdAt":10,"updatedAt":20,"noProgressStreak":3,"noProgressTurnMs":-5,"lastReason":"reason","lastError":"error"}}`,
 	}
-	seedTranscript(t, rows...)
+	seedTranscriptRows(t, rows...)
 	str := func(s string) *string { return &s }
 	u64 := func(n uint64) *uint64 { return &n }
 	u32 := func(n uint32) *uint32 { return &n }

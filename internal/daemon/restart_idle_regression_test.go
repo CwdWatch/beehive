@@ -39,7 +39,7 @@ func TestActiveGoalSurvivesLongDaemonDowntime(t *testing.T) {
 	path := "s"
 	rows := "{\"type\":\"session\",\"version\":3,\"id\":\"s\",\"timestamp\":\"2026-01-01T00:00:00.000Z\",\"cwd\":\"/tmp\"}\n" +
 		"{\"type\":\"custom\",\"id\":\"g1\",\"timestamp\":\"2026-01-01T00:00:01.000Z\",\"customType\":\"thread_goal_state\",\"data\":{\"active\":true,\"status\":\"active\",\"goalId\":\"id\",\"objective\":\"objective\",\"tokensUsed\":0,\"timeUsedSeconds\":0,\"continuationsUsed\":0}}\n"
-	seedTranscript(t, strings.Split(strings.TrimSpace(rows), "\n")...)
+	seedTranscriptRows(t, strings.Split(strings.TrimSpace(rows), "\n")...)
 	if !activeGoalPersisted(path) {
 		t.Fatal("active goal lost after daemon downtime")
 	}
