@@ -7,7 +7,6 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
-	"slices"
 	"strings"
 	"time"
 	"unicode"
@@ -69,60 +68,6 @@ func (s *SupervisorChildSessions) childPolicy(identity ParentIdentity) (rlmChild
 		Allowlist:          allowlist,
 		ConfiguredThinking: configuredThinking,
 	}, nil
-}
-
-func configuredChildThinking(identity ParentIdentity) (*core.ThinkingLevelSetting, error) {
-	if identity.SessionFile == nil || *identity.SessionFile == "" {
-		if identity.RLMDepth == 0 {
-			return nil, nil
-		}
-		return nil, errors.New("sub-agent policy cannot be read without the child's session log")
-	}
-
-	var workflowEffort *core.ThinkingLevelSetting
-	rootSessionFile, err := core.VisitSessionAncestors(*identity.SessionFile, identity.RLMDepth, func(log string, _ uint32) error {
-		workflow, err := core.WorkflowPolicy(log)
-		if err != nil {
-			return err
-		}
-		if workflow == nil {
-			return nil
-		}
-		if workflow.OperatorWorkflow != nil {
-			grant, err := core.LoadWorkflowOverride(*workflow.OperatorWorkflow)
-			if err != nil {
-				return err
-			}
-			var allowedModels []string
-			if grant.Subagents != nil {
-				allowedModels = grant.Subagents.AllowedModels
-			}
-			if grant.Model != workflow.RunnerModel || (allowedModels == nil) != (workflow.AllowedModels == nil) || !slices.Equal(allowedModels, workflow.AllowedModels) {
-				return fmt.Errorf("operator workflow %q model grant no longer matches this run", *workflow.OperatorWorkflow)
-			}
-		}
-		if workflow.Effort != nil {
-			if workflowEffort != nil && *workflowEffort != *workflow.Effort {
-				return errors.New("conflicting nested workflow effort constraints")
-			}
-			workflowEffort = workflow.Effort
-		}
-		return nil
-	})
-	if err != nil {
-		return nil, err
-	}
-	policy, err := core.LoadSessionSubagentPolicy(rootSessionFile)
-	if err != nil {
-		return nil, err
-	}
-	if workflowEffort != nil && policy.Effort != nil && *workflowEffort != *policy.Effort {
-		return nil, errors.New("workflow effort conflicts with the session's child effort policy")
-	}
-	if workflowEffort != nil {
-		return workflowEffort, nil
-	}
-	return policy.Effort, nil
 }
 
 // ResolveThinking applies configured child policy before the requested override
