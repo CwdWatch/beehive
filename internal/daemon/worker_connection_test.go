@@ -6,29 +6,11 @@ import (
 	"net"
 	"os"
 	"path/filepath"
-	"strings"
 	"testing"
 	"time"
 
 	"github.com/csmoke66/beehive/internal/types"
 )
-
-func TestUncreatedWorkerValidatesRecoveryJournalAtListenerStartup(t *testing.T) {
-	dir := t.TempDir()
-	path := filepath.Join(dir, "journal")
-	if err := os.Mkdir(path, 0o700); err != nil {
-		t.Fatal(err)
-	}
-	worker := NewWorker(WorkerConfig{SocketPath: filepath.Join(dir, "worker.sock"), RecoveryJournalPath: path}, nil)
-	ctx, cancel := context.WithCancel(context.Background())
-	cancel()
-	if err := worker.ServeConnections(ctx); err == nil || !strings.Contains(err.Error(), "open worker recovery journal") {
-		t.Fatalf("listener startup error = %v", err)
-	}
-	if _, err := os.Lstat(worker.Config.SocketPath); !os.IsNotExist(err) {
-		t.Fatalf("failed listener left socket behind: %v", err)
-	}
-}
 
 func TestAuthenticateWorkerPayloadRequiresSupervisorIdentity(t *testing.T) {
 	config := WorkerConfig{Token: "secret", WorkerInstanceID: "worker-1"}

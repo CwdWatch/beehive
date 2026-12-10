@@ -1,7 +1,10 @@
 package daemon
 
 import (
-	"os"
+	"context"
+	"strings"
+
+	"github.com/csmoke66/beehive/internal/core"
 	"path/filepath"
 	"testing"
 )
@@ -11,7 +14,16 @@ func TestWindowedSessionModelUsesExactMessageRole(t *testing.T) {
 		`{"type":"model_change","id":"a","parentId":null,"timestamp":"t","provider":"old","modelId":"old-model"}` + "\n" +
 		`{"type":"message","id":"b","parentId":"a","timestamp":"t","message":{"role":"assistant","Role":"user","api":"openai-completions","provider":"new","model":"new-model","content":[],"usage":{"input":0,"output":0,"cacheRead":0,"cacheWrite":0,"totalTokens":0,"cost":{"input":0,"output":0,"cacheRead":0,"cacheWrite":0,"total":0}},"stopReason":"stop","timestamp":0}}` + "\n"
 	path := filepath.Join(t.TempDir(), "session.jsonl")
-	if err := os.WriteFile(path, []byte(body), 0600); err != nil {
+	t.Setenv("BEEHIVE_CODING_AGENT_DIR", t.TempDir())
+	transcripts, err := core.DefaultTranscripts()
+	if err != nil {
+		t.Fatal(err)
+	}
+	lines := strings.Split(strings.TrimSpace(body), "\n")
+	if err := transcripts.Create(context.Background(), "session", lines[0]); err != nil {
+		t.Fatal(err)
+	}
+	if err := transcripts.Append(context.Background(), "session", lines[1:]...); err != nil {
 		t.Fatal(err)
 	}
 	want := [2]string{"new", "new-model"}

@@ -3,7 +3,6 @@ package daemon
 import (
 	"context"
 	"errors"
-	"os"
 	"path/filepath"
 	"runtime"
 	"testing"
@@ -16,6 +15,7 @@ import (
 )
 
 func TestProgressNotesDoNotWaitForSessionBuildLock(t *testing.T) {
+	t.Setenv("BEEHIVE_CODING_AGENT_DIR", t.TempDir())
 	notes := &core.RlmProgressNotes{}
 	notes.Note("working", 1)
 	engine := &AgentSessionEngine{}
@@ -50,6 +50,7 @@ func TestProgressNotesDoNotWaitForSessionBuildLock(t *testing.T) {
 }
 
 func TestGoalAdmissionFailureRollsBackMint(t *testing.T) {
+	t.Setenv("BEEHIVE_CODING_AGENT_DIR", t.TempDir())
 	dir := t.TempDir()
 	manager := core.Persisted(dir, dir)
 	session := &core.SessionEngine{Session: &core.AgentSession{Session: manager}, GoalDriver: core.NewGoalDriver()}
@@ -82,6 +83,7 @@ func TestGoalAdmissionFailureRollsBackMint(t *testing.T) {
 }
 
 func TestGoalAdmissionUnavailableWorkerRollsBackMint(t *testing.T) {
+	t.Setenv("BEEHIVE_CODING_AGENT_DIR", t.TempDir())
 	dir := t.TempDir()
 	manager := core.Persisted(dir, dir)
 	session := &core.SessionEngine{Session: &core.AgentSession{Session: manager}, GoalDriver: core.NewGoalDriver()}
@@ -109,6 +111,7 @@ func TestGoalAdmissionUnavailableWorkerRollsBackMint(t *testing.T) {
 }
 
 func TestRejectedGoalMintRollsBackAtSettlementAndRetirement(t *testing.T) {
+	t.Setenv("BEEHIVE_CODING_AGENT_DIR", t.TempDir())
 	for _, tc := range []struct {
 		name string
 		fail bool
@@ -181,6 +184,7 @@ func TestRejectedGoalMintRollsBackAtSettlementAndRetirement(t *testing.T) {
 }
 
 func TestQueuedGoalInputWaitsForNextBoundaryWithoutOwingContinuation(t *testing.T) {
+	t.Setenv("BEEHIVE_CODING_AGENT_DIR", t.TempDir())
 	session := &core.SessionEngine{
 		Session:    &core.AgentSession{Session: core.NewSessionManager(t.TempDir())},
 		GoalDriver: core.NewGoalDriver(),
@@ -216,6 +220,7 @@ func TestQueuedGoalInputWaitsForNextBoundaryWithoutOwingContinuation(t *testing.
 }
 
 func TestLateQueuedGoalInputRollsBackMint(t *testing.T) {
+	t.Setenv("BEEHIVE_CODING_AGENT_DIR", t.TempDir())
 	for _, tc := range []struct {
 		name    string
 		wasOwed bool
@@ -260,6 +265,7 @@ func TestLateQueuedGoalInputRollsBackMint(t *testing.T) {
 }
 
 func TestBuiltHandlesGoalPublicationIgnoresElapsedAge(t *testing.T) {
+	t.Setenv("BEEHIVE_CODING_AGENT_DIR", t.TempDir())
 	id := "goal-1"
 	goal := types.GoalState{Status: types.GoalStatusActive, GoalID: &id, TimeUsedSeconds: 3}
 	handles := &BuiltHandles{}
@@ -277,6 +283,7 @@ func TestBuiltHandlesGoalPublicationIgnoresElapsedAge(t *testing.T) {
 }
 
 func TestRefusedGoalMintSchedulesBackoffWake(t *testing.T) {
+	t.Setenv("BEEHIVE_CODING_AGENT_DIR", t.TempDir())
 	for _, tc := range []struct {
 		name    string
 		trigger core.ContinuationTrigger
@@ -330,9 +337,14 @@ func TestRefusedGoalMintSchedulesBackoffWake(t *testing.T) {
 }
 
 func TestGoalWakeScheduleUsesMillisecondTimestamp(t *testing.T) {
+	t.Setenv("BEEHIVE_CODING_AGENT_DIR", t.TempDir())
 	dir := t.TempDir()
 	path := filepath.Join(dir, "session.jsonl")
-	if err := os.WriteFile(path, []byte(`{"type":"session","id":"session-1","timestamp":"2026-01-01T00:00:00.000Z","cwd":"/tmp"}`+"\n"), 0600); err != nil {
+	transcripts, err := core.DefaultTranscripts()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := transcripts.Create(context.Background(), "session", `{"type":"session","id":"session-1","timestamp":"2026-01-01T00:00:00.000Z","cwd":"/tmp"}`); err != nil {
 		t.Fatal(err)
 	}
 	store := core.NewAgentCronJobStore(filepath.Join(dir, "jobs.json"))
@@ -355,6 +367,7 @@ func TestGoalWakeScheduleUsesMillisecondTimestamp(t *testing.T) {
 }
 
 func TestHeldGoalKeepsOriginatingAdmission(t *testing.T) {
+	t.Setenv("BEEHIVE_CODING_AGENT_DIR", t.TempDir())
 	gate := &GoalContinuationGate{}
 	gate.SetCallbacks(func(GoalTurnEndWork) error { return errEngineSessionReplaced }, nil)
 	gate.UpdateWork(true, 0, 0)

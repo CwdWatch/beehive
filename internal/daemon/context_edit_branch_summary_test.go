@@ -1,10 +1,9 @@
 package daemon
 
 import (
+	"context"
 	"encoding/json"
-	"os"
 	"path/filepath"
-	"strings"
 	"testing"
 	"time"
 
@@ -12,6 +11,7 @@ import (
 )
 
 func TestEditedBranchSummaryPersistenceDropsUnknownFields(t *testing.T) {
+	t.Setenv("BEEHIVE_CODING_AGENT_DIR", t.TempDir())
 	dir := t.TempDir()
 	store := NewSessionFile(dir, nil, 0)
 	store.Path = filepath.Join(dir, "session.jsonl")
@@ -20,18 +20,21 @@ func TestEditedBranchSummaryPersistenceDropsUnknownFields(t *testing.T) {
 	if err != nil || !changed {
 		t.Fatalf("context edit: changed=%v err=%v", changed, err)
 	}
-	data, err := os.ReadFile(store.Path)
+	transcripts, err := core.DefaultTranscripts()
 	if err != nil {
 		t.Fatal(err)
 	}
-	lines := strings.Split(strings.TrimSpace(string(data)), "\n")
-	if len(lines) != 3 {
-		t.Fatalf("expected three lines: %q", data)
+	lines, _, err := transcripts.Lines(context.Background(), core.SessionIDFromRef(store.Path), 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(lines) != 2 {
+		t.Fatalf("expected two entries: %q", lines)
 	}
 	var row struct {
 		Message json.RawMessage `json:"message"`
 	}
-	if err := json.Unmarshal([]byte(lines[2]), &row); err != nil {
+	if err := json.Unmarshal([]byte(lines[1]), &row); err != nil {
 		t.Fatal(err)
 	}
 	want := `{"role":"branchSummary","summary":"S","fromId":"f","timestamp":42}`
@@ -41,6 +44,7 @@ func TestEditedBranchSummaryPersistenceDropsUnknownFields(t *testing.T) {
 }
 
 func TestEditedBranchSummaryReapplyIgnoresDroppedFields(t *testing.T) {
+	t.Setenv("BEEHIVE_CODING_AGENT_DIR", t.TempDir())
 	dir := t.TempDir()
 	store := NewSessionFile(dir, nil, 0)
 	store.Path = filepath.Join(dir, "session.jsonl")

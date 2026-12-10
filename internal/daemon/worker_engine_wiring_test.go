@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"os"
 	"path/filepath"
 	"testing"
 	"time"
@@ -12,6 +13,7 @@ import (
 )
 
 func TestGoalAdmissionProbeDoesNotWaitForSessionLoop(t *testing.T) {
+	t.Setenv("BEEHIVE_CODING_AGENT_DIR", t.TempDir())
 	worker := NewWorker(WorkerConfig{}, nil)
 	worker.mutateCoreForTest(t, func(core *SessionCore) {
 		core.setQueue(LaneSteering, []QueuedItem{{Message: "queued"}})
@@ -37,6 +39,7 @@ func TestGoalAdmissionProbeDoesNotWaitForSessionLoop(t *testing.T) {
 }
 
 func TestEngineWorkerEventWaitsForSessionLoop(t *testing.T) {
+	t.Setenv("BEEHIVE_CODING_AGENT_DIR", t.TempDir())
 	worker := NewWorker(WorkerConfig{}, nil)
 	ctx, cancel := context.WithCancel(context.Background())
 	loop := newSessionLoop(ctx, worker.Core)
@@ -72,6 +75,7 @@ func TestEngineWorkerEventWaitsForSessionLoop(t *testing.T) {
 }
 
 func TestOldModelUsageCannotWriteNoSessionReplacement(t *testing.T) {
+	t.Setenv("BEEHIVE_CODING_AGENT_DIR", t.TempDir())
 	worker := NewWorker(WorkerConfig{}, nil)
 	callback := worker.workerEngineWiring(nil).PersistModelUsage
 	replacement := NewSessionFile(t.TempDir(), nil, 0)
@@ -86,6 +90,7 @@ func TestOldModelUsageCannotWriteNoSessionReplacement(t *testing.T) {
 }
 
 func TestGoalQueuePurgeKeepsDurableWithdrawalOnCheckpointFailure(t *testing.T) {
+	t.Setenv("BEEHIVE_CODING_AGENT_DIR", t.TempDir())
 	dir := t.TempDir()
 	worker := NewWorker(WorkerConfig{ActiveSessionID: "session", RecoveryJournalPath: filepath.Join(dir, "recovery")}, nil)
 	journal, err := worker.recoveryJournalLocked()
@@ -93,7 +98,10 @@ func TestGoalQueuePurgeKeepsDurableWithdrawalOnCheckpointFailure(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer worker.closeRecoveryJournal()
-	journal.path = dir
+	journal.home = filepath.Join(dir, "not-a-directory")
+	if err := os.WriteFile(journal.home, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
 	mailbox, err := openTestMailbox(filepath.Join(dir, "mailbox"))
 	if err != nil {
 		t.Fatal(err)
@@ -114,6 +122,7 @@ func TestGoalQueuePurgeKeepsDurableWithdrawalOnCheckpointFailure(t *testing.T) {
 }
 
 func TestAutonomousPurgeWithdrawsMailboxInput(t *testing.T) {
+	t.Setenv("BEEHIVE_CODING_AGENT_DIR", t.TempDir())
 	worker := NewWorker(WorkerConfig{}, nil)
 	mailbox, err := openTestMailbox(filepath.Join(t.TempDir(), "mailbox"))
 	if err != nil {
@@ -135,6 +144,7 @@ func TestAutonomousPurgeWithdrawsMailboxInput(t *testing.T) {
 }
 
 func TestAutonomousPurgeRefusesFailedMailbox(t *testing.T) {
+	t.Setenv("BEEHIVE_CODING_AGENT_DIR", t.TempDir())
 	worker := NewWorker(WorkerConfig{}, nil)
 	mailbox, err := openTestMailbox(filepath.Join(t.TempDir(), "mailbox"))
 	if err != nil {
@@ -157,6 +167,7 @@ func TestAutonomousPurgeRefusesFailedMailbox(t *testing.T) {
 }
 
 func TestGoalQueuePurgeRefusesFailedMailbox(t *testing.T) {
+	t.Setenv("BEEHIVE_CODING_AGENT_DIR", t.TempDir())
 	worker := NewWorker(WorkerConfig{ActiveSessionID: "session"}, nil)
 	mailbox, err := openTestMailbox(filepath.Join(t.TempDir(), "mailbox"))
 	if err != nil {
@@ -178,6 +189,7 @@ func TestGoalQueuePurgeRefusesFailedMailbox(t *testing.T) {
 }
 
 func TestWorkerModelUsageUsesDurableSessionWriter(t *testing.T) {
+	t.Setenv("BEEHIVE_CODING_AGENT_DIR", t.TempDir())
 	dir := t.TempDir()
 	store := NewSessionFile(dir, nil, 0)
 	store.Path = filepath.Join(dir, "session.jsonl")
@@ -222,6 +234,7 @@ func TestWorkerModelUsageUsesDurableSessionWriter(t *testing.T) {
 }
 
 func TestWireAgentEngineDoesNotBypassFailedInboxAdmission(t *testing.T) {
+	t.Setenv("BEEHIVE_CODING_AGENT_DIR", t.TempDir())
 	engine := &WiredAgentEngine{}
 	failure := errors.New("mailbox failed")
 	fallback := false
@@ -232,6 +245,7 @@ func TestWireAgentEngineDoesNotBypassFailedInboxAdmission(t *testing.T) {
 }
 
 func TestWireAgentEngineFallsBackWhenInboxAdmissionRejects(t *testing.T) {
+	t.Setenv("BEEHIVE_CODING_AGENT_DIR", t.TempDir())
 	engine := &WiredAgentEngine{}
 	kernel := 0
 	bash := 0
@@ -244,6 +258,7 @@ func TestWireAgentEngineFallsBackWhenInboxAdmissionRejects(t *testing.T) {
 	}
 }
 func TestWireAgentEngineDropsNoticesForClosedSession(t *testing.T) {
+	t.Setenv("BEEHIVE_CODING_AGENT_DIR", t.TempDir())
 	engine := &WiredAgentEngine{}
 	kernel := 0
 	WireAgentEngine(engine, EngineWiring{SessionClosed: func() bool { return true }, AdmitKernelNotice: func(core.KernelNotice) error { kernel++; return nil }})
@@ -254,6 +269,7 @@ func TestWireAgentEngineDropsNoticesForClosedSession(t *testing.T) {
 }
 
 func TestWireAgentEngineRechecksClosedAfterInboxRejects(t *testing.T) {
+	t.Setenv("BEEHIVE_CODING_AGENT_DIR", t.TempDir())
 	engine := &WiredAgentEngine{}
 	closedChecks, kernel := 0, 0
 	WireAgentEngine(engine, EngineWiring{
@@ -269,6 +285,7 @@ func TestWireAgentEngineRechecksClosedAfterInboxRejects(t *testing.T) {
 }
 
 func TestWireAgentEngineForwardsWorkerCallbacks(t *testing.T) {
+	t.Setenv("BEEHIVE_CODING_AGENT_DIR", t.TempDir())
 	engine := &WiredAgentEngine{}
 	calls := 0
 	wiring := EngineWiring{
@@ -295,6 +312,7 @@ func TestWireAgentEngineForwardsWorkerCallbacks(t *testing.T) {
 }
 
 func TestWireAgentEngineInstallsCallbacksOnAgentSessionEngine(t *testing.T) {
+	t.Setenv("BEEHIVE_CODING_AGENT_DIR", t.TempDir())
 	engine := &AgentSessionEngine{}
 	calls := 0
 	WireAgentEngine(engine, EngineWiring{
@@ -326,6 +344,7 @@ func TestWireAgentEngineInstallsCallbacksOnAgentSessionEngine(t *testing.T) {
 }
 
 func TestKernelHostHandlerKeepsOriginatingAdmission(t *testing.T) {
+	t.Setenv("BEEHIVE_CODING_AGENT_DIR", t.TempDir())
 	engine := &AgentSessionEngine{}
 	engine.SetWorkerCallbacks(EngineCallbacks{KernelNotice: func(core.KernelNotice) error { return errEngineSessionReplaced }})
 	handlers := engine.ExtraHostHandlers()

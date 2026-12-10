@@ -26,6 +26,7 @@ func (e *recoverySettledEngine) RunPrompt(ctx context.Context, request PromptReq
 }
 
 func TestJoinedRunnerRecoveryReopensSettledTurnAndPendingQueue(t *testing.T) {
+	t.Setenv("BEEHIVE_CODING_AGENT_DIR", t.TempDir())
 	dir := t.TempDir()
 	path := filepath.Join(dir, "recovery.jsonl")
 	store := NewSessionFile(dir, nil, 0)
@@ -107,6 +108,7 @@ func TestJoinedRunnerRecoveryReopensSettledTurnAndPendingQueue(t *testing.T) {
 }
 
 func TestShutdownRecoveryCapturesOnSessionLoop(t *testing.T) {
+	t.Setenv("BEEHIVE_CODING_AGENT_DIR", t.TempDir())
 	dir := t.TempDir()
 	w := NewWorker(WorkerConfig{ActiveSessionID: "active", RecoveryJournalPath: filepath.Join(dir, "recovery.jsonl")}, nil)
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
