@@ -715,6 +715,16 @@ class ReplTest(unittest.TestCase):
             self.assertEqual(one(events, "result")["text"], "42")
             self.assertEqual(fresh.shutdown(), 0)
 
+    def test_restore_removes_temps_left_by_a_killed_snapshot(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = os.path.join(tmp, "kernel-state.dill")
+            stale = path + ".k1lled.tmp"
+            with open(stale, "wb") as fh:
+                fh.write(b"partial")
+            self.repl.send({"type": "restore", "id": "r1", "path": path})
+            self.assertEqual(one(self.repl.until_done("r1"), "done")["status"], "ok")
+            self.assertEqual(os.listdir(tmp), [])
+
     def test_snapshot_skips_off_cell_bash_handles(self):
         # A handle created outside any cell (here: a plain thread) carries no
         # unpicklable cell-task reference, so dill would happily persist its

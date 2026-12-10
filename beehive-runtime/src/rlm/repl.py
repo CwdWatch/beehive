@@ -12,6 +12,7 @@ import asyncio
 import codecs
 import contextvars
 import functools
+import glob
 import inspect
 import io
 import json
@@ -1160,6 +1161,13 @@ def _restore_state(
     max_bytes: int | None = None,
     max_variable_bytes: int | None = None,
 ) -> dict[str, Any]:
+    # Restore runs before this kernel's first snapshot, so any staged temp is
+    # left over from a snapshot killed mid-write.
+    for stale in glob.glob(glob.escape(path) + ".*.tmp"):
+        try:
+            os.remove(stale)
+        except OSError:
+            pass
     if not os.path.exists(path):
         return {"restored": [], "failed": [], "reason": "snapshot not found"}
     try:
