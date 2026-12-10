@@ -2,17 +2,21 @@ package core
 
 import (
 	"encoding/json"
+	"reflect"
+	"strings"
 
 	"github.com/csmoke66/beehive/internal/types"
 )
 
-var settingsKnownFields = map[string]bool{}
-
-func init() {
-	for _, key := range []string{"onboardingShown", "onboardingCompleted", "defaultProvider", "defaultModel", "subagentDefaultModel", "recentModels", "auxiliaryModel", "defaultThinkingLevel", "defaultServiceTier", "rlmMaxDepth", "idleEvictionMinutes", "transport", "steeringMode", "followUpMode", "compaction", "autoRefine", "harnessRefinements", "factory", "branchSummary", "retry", "providerBackupModel", "imageModel", "autonomous", "shellPath", "quietStartup", "shellCommandPrefix", "npmCommand", "mcpServers", "mcpCatalogSources", "packages", "skills", "prompts", "enableSkillCommands", "bundledSkills", "webSearchProvider", "enableBuiltinSkills", "terminal", "images", "enabledModels", "allowedModels", "treeFilterMode", "chatDetail", "thinkingBudgets", "editorPaddingX", "autocompleteMaxVisible", "showHardwareCursor", "emojiShortcodes", "markdown", "warnings", "sessionDir", "requestTiming", "pythonCellTimeoutMs", "webServer", "agentInbox"} {
-		settingsKnownFields[key] = true
+var settingsKnownFields = func() map[string]bool {
+	wire := reflect.TypeFor[settingsWire]()
+	known := make(map[string]bool, wire.NumField())
+	for i := 0; i < wire.NumField(); i++ {
+		key, _, _ := strings.Cut(wire.Field(i).Tag.Get("json"), ",")
+		known[key] = true
 	}
-}
+	return known
+}()
 
 // FromValueLenient parses valid fields independently and drops malformed known fields.
 func FromValueLenient(raw json.RawMessage) Settings {
