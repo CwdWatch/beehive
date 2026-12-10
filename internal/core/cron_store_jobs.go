@@ -13,6 +13,8 @@ import (
 	"unicode/utf8"
 )
 
+const failureBackoffBaseMs uint64 = 120_000
+
 type newCronJob struct {
 	Source            string
 	DeliveryMode      *DeliveryMode
