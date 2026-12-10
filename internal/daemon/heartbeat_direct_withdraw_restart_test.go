@@ -1,6 +1,7 @@
 package daemon
 
 import (
+	"context"
 	"os"
 	"path/filepath"
 	"testing"
@@ -11,15 +12,17 @@ import (
 func TestScheduledFireRetrySameDispatchAfterReopen(t *testing.T) {
 	dir := t.TempDir()
 	session := filepath.Join(dir, "session.jsonl")
-	store := writeWorkerSavedSession(t, session, "test")
-	f, err := os.OpenFile(session, os.O_APPEND|os.O_WRONLY, 0)
+	t.Setenv("BEEHIVE_CODING_AGENT_DIR", dir)
+	store := NewSessionFile(dir, nil, 0)
+	store.Path = session
+	if err := store.Rewrite(); err != nil {
+		t.Fatal(err)
+	}
+	transcripts, err := core.DefaultTranscripts()
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := f.WriteString(`{"type":"session_state","id":"state1","timestamp":"2026-01-01T00:00:00Z","state":{"status":"active"}}` + "\n"); err != nil {
-		t.Fatal(err)
-	}
-	if err := f.Close(); err != nil {
+	if err := transcripts.Append(context.Background(), core.SessionIDFromRef(session), `{"type":"session_state","id":"state1","timestamp":"2026-01-01T00:00:00Z","state":{"status":"active"}}`); err != nil {
 		t.Fatal(err)
 	}
 	mailbox, steering, followUp, err := openTestInputMailbox(store, nil)
@@ -59,15 +62,17 @@ func TestScheduledFireRetrySameDispatchAfterReopen(t *testing.T) {
 func TestScheduledFireRefusesFailedMailbox(t *testing.T) {
 	dir := t.TempDir()
 	session := filepath.Join(dir, "session.jsonl")
-	store := writeWorkerSavedSession(t, session, "test")
-	f, err := os.OpenFile(session, os.O_APPEND|os.O_WRONLY, 0)
+	t.Setenv("BEEHIVE_CODING_AGENT_DIR", dir)
+	store := NewSessionFile(dir, nil, 0)
+	store.Path = session
+	if err := store.Rewrite(); err != nil {
+		t.Fatal(err)
+	}
+	transcripts, err := core.DefaultTranscripts()
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := f.WriteString(`{"type":"session_state","id":"state1","timestamp":"2026-01-01T00:00:00Z","state":{"status":"active"}}` + "\n"); err != nil {
-		t.Fatal(err)
-	}
-	if err := f.Close(); err != nil {
+	if err := transcripts.Append(context.Background(), core.SessionIDFromRef(session), `{"type":"session_state","id":"state1","timestamp":"2026-01-01T00:00:00Z","state":{"status":"active"}}`); err != nil {
 		t.Fatal(err)
 	}
 	w := NewWorker(WorkerConfig{ActiveSessionID: "active"}, nil)
@@ -110,15 +115,17 @@ func TestScheduledFireRefusesFailedMailbox(t *testing.T) {
 func TestScheduledFireRefusesFailedCheckpoint(t *testing.T) {
 	dir := t.TempDir()
 	session := filepath.Join(dir, "session.jsonl")
-	store := writeWorkerSavedSession(t, session, "test")
-	f, err := os.OpenFile(session, os.O_APPEND|os.O_WRONLY, 0)
+	t.Setenv("BEEHIVE_CODING_AGENT_DIR", dir)
+	store := NewSessionFile(dir, nil, 0)
+	store.Path = session
+	if err := store.Rewrite(); err != nil {
+		t.Fatal(err)
+	}
+	transcripts, err := core.DefaultTranscripts()
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := f.WriteString(`{"type":"session_state","id":"state1","timestamp":"2026-01-01T00:00:00Z","state":{"status":"active"}}` + "\n"); err != nil {
-		t.Fatal(err)
-	}
-	if err := f.Close(); err != nil {
+	if err := transcripts.Append(context.Background(), core.SessionIDFromRef(session), `{"type":"session_state","id":"state1","timestamp":"2026-01-01T00:00:00Z","state":{"status":"active"}}`); err != nil {
 		t.Fatal(err)
 	}
 	w := NewWorker(WorkerConfig{ActiveSessionID: "active", RecoveryJournalPath: filepath.Join(dir, "recovery")}, nil)
@@ -129,7 +136,10 @@ func TestScheduledFireRefusesFailedCheckpoint(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer w.closeRecoveryJournal()
-	journal.path = dir
+	journal.home = filepath.Join(dir, "not-a-directory")
+	if err := os.WriteFile(journal.home, nil, 0600); err != nil {
+		t.Fatal(err)
+	}
 	source := "heartbeat"
 	key := "heartbeat:job"
 	done := make(chan TurnSettle, 1)

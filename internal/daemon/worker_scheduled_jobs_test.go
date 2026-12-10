@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"os"
 	"path/filepath"
 	"testing"
 	"time"
@@ -12,19 +11,35 @@ import (
 	"github.com/csmoke66/beehive/internal/core"
 )
 
-func TestScheduledFireAndWithdrawalUseSessionLoop(t *testing.T) {
-	path := filepath.Join(t.TempDir(), "session.jsonl")
-	store := writeWorkerSavedSession(t, path, "test")
-	f, err := os.OpenFile(path, os.O_APPEND|os.O_WRONLY, 0)
+func scheduledTestSession(t *testing.T, path string) *SessionFile {
+	t.Helper()
+	t.Setenv("BEEHIVE_CODING_AGENT_DIR", t.TempDir())
+	transcripts, err := core.DefaultTranscripts()
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err = f.WriteString(`{"type":"session_state","id":"state1","timestamp":"2026-01-01T00:00:00Z","state":{"status":"active"}}` + "\n"); err != nil {
+	id := core.SessionIDFromRef(path)
+	header, err := json.Marshal(map[string]any{"type": "session", "id": id, "timestamp": "2026-01-01T00:00:00Z", "cwd": t.TempDir(), "sessionName": "test"})
+	if err != nil {
 		t.Fatal(err)
 	}
-	if err = f.Close(); err != nil {
+	if err := transcripts.Create(context.Background(), id, string(header)); err != nil {
 		t.Fatal(err)
 	}
+	if err := transcripts.Append(context.Background(), id, `{"type":"session_state","id":"state1","timestamp":"2026-01-01T00:00:00Z","state":{"status":"active"}}`); err != nil {
+		t.Fatal(err)
+	}
+	store, err := OpenSessionFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return store
+}
+
+func TestScheduledFireAndWithdrawalUseSessionLoop(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "session.jsonl")
+	store := scheduledTestSession(t, path)
+	path = store.Path
 	w := NewWorker(WorkerConfig{}, nil)
 	w.mutateCoreForTest(t, func(session *SessionCore) {
 		session.Store, session.Created = store, true
@@ -59,18 +74,8 @@ func TestScheduledFireAndWithdrawalUseSessionLoop(t *testing.T) {
 
 func TestScheduledFirePayload(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "sessions", "session.jsonl")
-	store := writeWorkerSavedSession(t, path, "test")
-	f, err := os.OpenFile(path, os.O_APPEND|os.O_WRONLY, 0)
-	if err != nil {
-		t.Fatal(err)
-	}
-	_, err = f.WriteString(`{"type":"session_state","id":"state1","timestamp":"2026-01-01T00:00:00Z","state":{"status":"active"}}` + "\n")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := f.Close(); err != nil {
-		t.Fatal(err)
-	}
+	store := scheduledTestSession(t, path)
+	path = store.Path
 	for _, heartbeat := range []bool{false, true} {
 		name := "plain"
 		if heartbeat {
@@ -152,7 +157,8 @@ func TestScheduledFirePayload(t *testing.T) {
 
 func TestScheduledWorkerReadsPublishedStateWhileSessionLoopBusy(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "sessions", "session.jsonl")
-	store := writeWorkerSavedSession(t, path, "test")
+	store := scheduledTestSession(t, path)
+	path = store.Path
 	w := NewWorker(WorkerConfig{ActiveSessionID: "active"}, nil)
 	w.mutateCoreForTest(t, func(session *SessionCore) {
 		session.Store = store
@@ -197,6 +203,9 @@ func TestScheduledWorkerReadsPublishedStateWhileSessionLoopBusy(t *testing.T) {
 		t.Fatal("scheduled state readers waited for busy session loop")
 	}
 	dir := core.LocalHarnessDirForLog(path)
+	if dir == nil {
+		t.Fatal("saved session has no harness directory")
+	}
 	want := state{SessionJobBinding{ActiveSessionID: "active", SessionID: store.Header.ID, SessionFile: path, Cwd: "/work"}, core.HeartbeatSessionActivity{IsStreaming: true, IsRetrying: true, HasPendingSessionWork: true, UnfinishedActionCount: 1}, "daemon", true, *dir}
 	if got != want {
 		t.Fatalf("scheduled state = %+v; want %+v", got, want)
@@ -224,16 +233,8 @@ func TestScheduledWorkerActivityIncludesPausedQueue(t *testing.T) {
 
 func TestScheduledWorkerFireSettleAndPolicy(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "sessions", "session.jsonl")
-	store := writeWorkerSavedSession(t, path, "test")
-	f, err := os.OpenFile(path, os.O_APPEND|os.O_WRONLY, 0)
-	if err != nil {
-		t.Fatal(err)
-	}
-	_, err = f.WriteString(`{"type":"session_state","id":"state1","timestamp":"2026-01-01T00:00:00Z","state":{"status":"active"}}` + "\n")
-	if err != nil {
-		t.Fatal(err)
-	}
-	f.Close()
+	store := scheduledTestSession(t, path)
+	path = store.Path
 	w := NewWorker(WorkerConfig{ActiveSessionID: "active"}, nil)
 	w.Core.Store = store
 	setCreatedForTest(w)
@@ -271,7 +272,11 @@ func TestScheduledWorkerFireSettleAndPolicy(t *testing.T) {
 			t.Errorf("settle %v: got %v want %v", tc.settle.Kind, got, tc.want)
 		}
 	}
-	if err := os.Remove(path); err != nil {
+	transcripts, err := core.DefaultTranscripts()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := transcripts.Delete(context.Background(), core.SessionIDFromRef(path)); err != nil {
 		t.Fatal(err)
 	}
 	if !w.PersistedTargetGone(job) {
@@ -295,16 +300,8 @@ func (c scheduledDeadlineContext) Value(any) any { return nil }
 
 func TestScheduledFireDeadlineRecordsAdmissionAndCoalescesHeartbeat(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "sessions", "session.jsonl")
-	store := writeWorkerSavedSession(t, path, "test")
-	f, err := os.OpenFile(path, os.O_APPEND|os.O_WRONLY, 0)
-	if err != nil {
-		t.Fatal(err)
-	}
-	_, err = f.WriteString(`{"type":"session_state","id":"state1","timestamp":"2026-01-01T00:00:00Z","state":{"status":"active"}}` + "\n")
-	if err != nil {
-		t.Fatal(err)
-	}
-	f.Close()
+	store := scheduledTestSession(t, path)
+	path = store.Path
 	w := NewWorker(WorkerConfig{ActiveSessionID: "active"}, nil)
 	w.Core.Store = store
 	setCreatedForTest(w)

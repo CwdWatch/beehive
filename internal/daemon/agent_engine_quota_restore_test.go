@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"os"
 	"path/filepath"
 	"reflect"
 	"strings"
@@ -101,6 +100,7 @@ func TestCancelledBuildClearsRestoredQuotaPark(t *testing.T) {
 
 func TestCancelledRestoreIsRecoveredOnceByNextBuild(t *testing.T) {
 	dir := t.TempDir()
+	t.Setenv("BEEHIVE_CODING_AGENT_DIR", dir)
 	manager := core.Persisted(dir, dir)
 	resumeAt := uint64(time.Now().Add(time.Hour).UnixMilli())
 	data, err := json.Marshal(map[string]any{"resumeAt": core.FormatISO(int64(resumeAt)), "parkCount": 2})
@@ -150,12 +150,16 @@ func TestCancelledRestoreIsRecoveredOnceByNextBuild(t *testing.T) {
 	if len(jobs) != 1 || engine.QuotaPark() == nil || engine.QuotaPark().JobID == nil || *engine.QuotaPark().JobID != jobs[0].ID {
 		t.Fatalf("jobs=%+v park=%+v", jobs, engine.QuotaPark())
 	}
-	bytes, err := os.ReadFile(path)
+	transcripts, err := core.DefaultTranscripts()
 	if err != nil {
 		t.Fatal(err)
 	}
-	if count := strings.Count(string(bytes), `"customType":"provider_quota_park"`); count != 2 {
-		t.Fatalf("got %d park entries, want initial and one recovery: %s", count, bytes)
+	lines, _, err := transcripts.Lines(context.Background(), core.SessionIDFromRef(path), 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if count := strings.Count(strings.Join(lines, "\n"), `"customType":"provider_quota_park"`); count != 2 {
+		t.Fatalf("got %d park entries, want initial and one recovery: %s", count, lines)
 	}
 }
 

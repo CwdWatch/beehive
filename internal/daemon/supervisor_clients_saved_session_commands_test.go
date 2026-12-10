@@ -3,13 +3,13 @@ package daemon
 import (
 	"context"
 	"encoding/json"
-	"path/filepath"
 	"testing"
 )
 
 func TestSavedDeleteMissingFileReturnsSuccessfulResponseWithFailureResult(t *testing.T) {
-	t.Setenv("PATH", t.TempDir())
-	path := filepath.Join(t.TempDir(), "missing.jsonl")
+	dir := t.TempDir()
+	t.Setenv("BEEHIVE_CODING_AGENT_DIR", dir)
+	path := "missing"
 	payload, err := json.Marshal(map[string]string{"sessionPath": path})
 	if err != nil {
 		t.Fatal(err)

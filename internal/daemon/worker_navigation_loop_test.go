@@ -279,6 +279,7 @@ func TestReplacementTeardownMarksCoreOnSessionLoop(t *testing.T) {
 
 func TestReplacementWithdrawalFailureKeepsQueue(t *testing.T) {
 	dir := t.TempDir()
+	t.Setenv("BEEHIVE_CODING_AGENT_DIR", dir)
 	store := NewSessionFile(dir, nil, 0)
 	store.Path = filepath.Join(dir, "session.jsonl")
 	if err := store.Rewrite(); err != nil {
@@ -345,6 +346,7 @@ func TestOldGoalAdmissionRejectedDuringReplacement(t *testing.T) {
 		}
 		t.Run(name, func(t *testing.T) {
 			dir := t.TempDir()
+			t.Setenv("BEEHIVE_CODING_AGENT_DIR", dir)
 			engine := &navigationReplacementProbe{ScriptedEngine: &ScriptedEngine{}, teardown: make(chan struct{}), teardownRelease: make(chan struct{})}
 			w := NewWorker(WorkerConfig{ActiveSessionID: "session", AgentDir: dir}, engine)
 			old, next := NewSessionFile(dir, nil, 0), NewSessionFile(dir, nil, 0)

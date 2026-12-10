@@ -1,7 +1,6 @@
 package daemon
 
 import (
-	"os"
 	"path/filepath"
 	"testing"
 
@@ -10,12 +9,10 @@ import (
 
 func TestWorkflowWithoutModelConstraintInheritsPolicy(t *testing.T) {
 	dir := t.TempDir()
+	t.Setenv("BEEHIVE_CODING_AGENT_DIR", dir)
 	root := filepath.Join(dir, "sessions", "root.jsonl")
 	log := filepath.Join(dir, "sessions", "child.jsonl")
-	if err := os.MkdirAll(filepath.Dir(log), 0700); err != nil {
-		t.Fatal(err)
-	}
-	writePassivationTranscript(t, log, "child", dir, &root, 1)
+	seedRosterTranscript(t, "child", "child", dir, root, false)
 	if err := core.SetWorkflowPolicy(log, core.WorkflowRunPolicy{RunnerModel: "provider/runner"}); err != nil {
 		t.Fatal(err)
 	}
@@ -30,12 +27,10 @@ func TestWorkflowWithoutModelConstraintInheritsPolicy(t *testing.T) {
 
 func TestProtectedWorkflowGrantDistinguishesAbsentAndEmptyModels(t *testing.T) {
 	dir := t.TempDir()
+	t.Setenv("BEEHIVE_CODING_AGENT_DIR", dir)
 	root := filepath.Join(dir, "sessions", "root.jsonl")
 	log := filepath.Join(dir, "sessions", "child.jsonl")
-	if err := os.MkdirAll(filepath.Dir(log), 0700); err != nil {
-		t.Fatal(err)
-	}
-	writePassivationTranscript(t, log, "child", dir, &root, 1)
+	seedRosterTranscript(t, "child", "child", dir, root, false)
 	name := "protected"
 	if err := core.SetWorkflowPolicy(log, core.WorkflowRunPolicy{RunnerModel: "provider/runner", AllowedModels: []string{}, OperatorWorkflow: &name}); err != nil {
 		t.Fatal(err)

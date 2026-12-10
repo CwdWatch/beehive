@@ -5,8 +5,6 @@ import (
 	"strings"
 
 	"github.com/csmoke66/beehive/internal/core"
-	"os"
-	"path/filepath"
 	"reflect"
 	"testing"
 )
@@ -84,11 +82,17 @@ func TestOpenSessionFileSkipsNullEntryTimestamp(t *testing.T) {
 }
 
 func TestWindowedAndFullReadRejectNullEntryTimestamp(t *testing.T) {
-	path := filepath.Join(t.TempDir(), "session.jsonl")
+	t.Setenv("BEEHIVE_CODING_AGENT_DIR", t.TempDir())
+	path := "fixture"
 	data := `{"type":"session","version":3,"id":"fixture","timestamp":"t","cwd":"/"}` + "\n" +
 		`{"type":"message","id":"good","timestamp":"t","message":{"role":"user","content":"hello"}}` + "\n" +
 		`{"type":"message","id":"bad","parentId":"good","timestamp":null,"message":{"role":"user","content":"bad"}}` + "\n"
-	if err := os.WriteFile(path, []byte(data), 0600); err != nil {
+	transcripts, err := core.DefaultTranscripts()
+	if err != nil {
+		t.Fatal(err)
+	}
+	lines := strings.Split(strings.TrimSpace(data), "\n")
+	if err := transcripts.Replace(context.Background(), path, lines[0], lines[1:]); err != nil {
 		t.Fatal(err)
 	}
 	full, err := OpenSessionFile(path)

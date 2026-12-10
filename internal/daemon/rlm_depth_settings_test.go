@@ -9,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/csmoke66/beehive/internal/core"
 	"github.com/csmoke66/beehive/internal/types"
 )
 
@@ -109,8 +110,13 @@ func TestRLMMaxDepthGlobalSettingsThroughCommand(t *testing.T) {
 
 func TestRLMMaxDepthSurvivesWorkerRestart(t *testing.T) {
 	dir := t.TempDir()
-	path := filepath.Join(dir, "session.jsonl")
-	if err := os.WriteFile(path, []byte(`{"type":"session","version":3,"id":"session-1","timestamp":"2026-01-01T00:00:00.000Z","cwd":"/tmp"}`+"\n"), 0600); err != nil {
+	t.Setenv("BEEHIVE_CODING_AGENT_DIR", dir)
+	path := "session-1"
+	transcripts, err := core.DefaultTranscripts()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := transcripts.Create(context.Background(), path, `{"type":"session","version":3,"id":"session-1","timestamp":"2026-01-01T00:00:00.000Z","cwd":"/tmp"}`); err != nil {
 		t.Fatal(err)
 	}
 	store, err := OpenSessionFile(path)

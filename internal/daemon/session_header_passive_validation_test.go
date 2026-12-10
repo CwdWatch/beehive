@@ -1,8 +1,9 @@
 package daemon
 
 import (
-	"os"
-	"path/filepath"
+	"context"
+
+	"github.com/csmoke66/beehive/internal/core"
 	"testing"
 )
 
@@ -20,9 +21,14 @@ func TestPassiveSessionHeaderKnownFieldValidation(t *testing.T) {
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			path := filepath.Join(t.TempDir(), "session.jsonl")
+			t.Setenv("BEEHIVE_CODING_AGENT_DIR", t.TempDir())
+			path := "valid"
 			line := `{"type":"session","id":"valid","timestamp":"2020-01-01T00:00:00Z","cwd":"/tmp"` + tc.extra + "}\n"
-			if err := os.WriteFile(path, []byte(line), 0600); err != nil {
+			transcripts, err := core.DefaultTranscripts()
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := transcripts.Create(context.Background(), path, line); err != nil {
 				t.Fatal(err)
 			}
 			_, ok := ReadSessionInfo(path)

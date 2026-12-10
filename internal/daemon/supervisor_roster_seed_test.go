@@ -1,11 +1,36 @@
 package daemon
 
 import (
+	"context"
 	"encoding/json"
+
+	"github.com/csmoke66/beehive/internal/core"
 	"path/filepath"
 	"strings"
 	"testing"
 )
+
+func seedRosterTranscript(t *testing.T, id, headerID, cwd, parent string, withUsage bool) {
+	t.Helper()
+	transcripts, err := core.DefaultTranscripts()
+	if err != nil {
+		t.Fatal(err)
+	}
+	header, err := json.Marshal(map[string]any{"type": "session", "version": 3, "id": headerID, "timestamp": "2026-09-29T00:00:00.000Z", "cwd": cwd, "parentSession": parent, "rlmDepth": 1})
+	if err != nil {
+		t.Fatal(err)
+	}
+	rows := []string{
+		`{"type":"model_change","id":"model-1","parentId":null,"timestamp":"2026-09-29T00:00:00.100Z","provider":"live","modelId":"mock-1"}`,
+		`{"type":"thinking_level_change","id":"thinking-1","parentId":"model-1","timestamp":"2026-09-29T00:00:00.200Z","thinkingLevel":"low"}`,
+	}
+	if withUsage {
+		rows = append(rows, `{"type":"message","id":"dm1a","parentId":null,"timestamp":"2026-09-29T00:00:02.100Z","message":{"role":"assistant","content":[{"type":"text","text":"work complete"}],"timestamp":2100,"usage":{"input":60,"output":6,"cacheRead":0,"cacheWrite":0,"totalTokens":66,"cost":{"input":0,"output":0.3,"cacheRead":0,"cacheWrite":0,"total":0.3}}}}`)
+	}
+	if err := transcripts.Replace(context.Background(), id, string(header), rows); err != nil {
+		t.Fatal(err)
+	}
+}
 
 func TestFamilyDescendsFromMatchesIntermediateRootAndBreaksCycles(t *testing.T) {
 	parents := map[string]string{"/child": "/middle", "/middle": "/root"}
@@ -38,10 +63,10 @@ func TestSeededRosterSummaryIsEdgeOnlyAndHydratesDisplay(t *testing.T) {
 
 func TestHydrateSeededRosterSummaryUsesPersistedDisplayAndUsage(t *testing.T) {
 	dir := t.TempDir()
+	t.Setenv("BEEHIVE_CODING_AGENT_DIR", dir)
 	child := filepath.Join(dir, "sub-9.jsonl")
 	parent := filepath.Join(dir, "root.jsonl")
-	writePassivationTranscript(t, child, "persisted-header-id", "/tmp/project", &parent, 1)
-	appendPassivationUsage(t, child)
+	seedRosterTranscript(t, "sub-9", "persisted-header-id", "/tmp/project", parent, true)
 	edge := RlmLedgerEdge{ChildID: "sub-9", Parent: parent, Child: child, Depth: 1, Name: "worker-a"}
 	agentID, summary, canonicalFile := SeededRosterSummary(edge)
 	if agentID != parent+"#sub-9" || canonicalFile != CanonicalSessionPath(child) {
