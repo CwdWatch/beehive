@@ -1,6 +1,7 @@
 package core
 
 import (
+	"database/sql"
 	"encoding/json"
 	"errors"
 	"path/filepath"
@@ -277,34 +278,24 @@ func SessionArtifactDirForHome(home, ref string) *string {
 	if id == "" || id == "." || id == ".." || strings.ContainsRune(id, filepath.Separator) {
 		return nil
 	}
+	if strings.ContainsRune(ref, filepath.Separator) {
+		dir := filepath.Join(filepath.Dir(filepath.Dir(ref)), "session-artifacts", id)
+		return &dir
+	}
 	store, err := TranscriptsForHome(home)
 	if err != nil {
 		return nil
 	}
-	ancestry := []string{id}
-	seen := map[string]bool{id: true}
-	for {
-		var parent *string
-		err := store.Database().QueryRow(`SELECT parent_id FROM sessions WHERE id = ?`, id).Scan(&parent)
-		if err != nil || parent == nil || *parent == "" {
-			break
-		}
-		id = *parent
-		if seen[id] {
-			return nil
-		}
-		seen[id] = true
-		ancestry = append(ancestry, id)
+	var sessionDir string
+	err = store.Database().QueryRow(`SELECT session_dir FROM session_dirs WHERE session_id = ?`, id).Scan(&sessionDir)
+	if err != nil && !errors.Is(err, sql.ErrNoRows) {
+		return nil
 	}
-	path := filepath.Join(home, "session-artifacts", ancestry[len(ancestry)-1])
-	for i := len(ancestry) - 2; i >= 0; i-- {
-		matches, err := filepath.Glob(filepath.Join(path, "*", ancestry[i]))
-		if err != nil || len(matches) != 1 {
-			return nil
-		}
-		path = matches[0]
+	if sessionDir == "" {
+		sessionDir = filepath.Join(home, "sessions")
 	}
-	return &path
+	dir := filepath.Join(filepath.Dir(sessionDir), "session-artifacts", id)
+	return &dir
 }
 
 func LocalHarnessDirForLog(log string) *string {

@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -79,6 +80,9 @@ func selectSessionManagerWithLease(options *RunOptions) (*core.SessionManager, *
 		if err != nil {
 			return nil, nil, err
 		}
+		if err := registerHeadlessSessionDir(manager, options.Config.AgentDir, dir); err != nil {
+			return nil, nil, err
+		}
 		manager, lease := leaseFreshSessionManager(manager, options.Config.AgentDir)
 		return manager, lease, nil
 	case headlessSessionOpen:
@@ -96,6 +100,9 @@ func selectSessionManagerWithLease(options *RunOptions) (*core.SessionManager, *
 		return core.OpenSession(openedCWD, dir, selected.path), lease, nil
 	case headlessSessionFresh:
 		manager := core.Persisted(cwd, dir)
+		if err := registerHeadlessSessionDir(manager, options.Config.AgentDir, dir); err != nil {
+			return nil, nil, err
+		}
 		manager, lease := leaseFreshSessionManager(manager, options.Config.AgentDir)
 		return manager, lease, nil
 	}
@@ -186,4 +193,12 @@ func renderSessionSelectorError(err error) error {
 		return err
 	}
 	return fmt.Errorf("%s.%s\nOpen beehive and press left-arrow to browse sessions.", selectorErr.Message(), selectorErr.Suggestion())
+}
+
+func registerHeadlessSessionDir(manager *core.SessionManager, home, dir string) error {
+	store, err := core.TranscriptsForHome(home)
+	if err != nil {
+		return err
+	}
+	return store.RegisterSessionDir(context.Background(), manager.SessionID(), dir)
 }

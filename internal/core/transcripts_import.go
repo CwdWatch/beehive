@@ -62,7 +62,7 @@ func importTranscripts(ctx context.Context, home string, d *db.DB) error {
 			}
 			defer update.Close()
 			for _, path := range batch {
-				if err := importTranscriptFile(ctx, path, session, entry, update, &sessionIDs); err != nil {
+				if err := importTranscriptFile(ctx, path, tx, session, entry, update, &sessionIDs); err != nil {
 					return fmt.Errorf("import %s: %w", path, err)
 				}
 			}
@@ -92,7 +92,7 @@ func importTranscripts(ctx context.Context, home string, d *db.DB) error {
 	return nil
 }
 
-func importTranscriptFile(ctx context.Context, path string, session, entry, update *sql.Stmt, sessionIDs *[]string) error {
+func importTranscriptFile(ctx context.Context, path string, tx *sql.Tx, session, entry, update *sql.Stmt, sessionIDs *[]string) error {
 	f, err := os.Open(path)
 	if err != nil {
 		return err
@@ -122,6 +122,9 @@ func importTranscriptFile(ctx context.Context, path string, session, entry, upda
 		slog.Warn("session transcript has no header; synthesized one", "path", path, "id", id)
 	}
 	id := *meta.ID
+	if _, err := tx.ExecContext(ctx, `INSERT OR IGNORE INTO session_dirs (session_id, session_dir) VALUES (?, ?)`, id, filepath.Dir(path)); err != nil {
+		return err
+	}
 	result, err := session.ExecContext(ctx, id, meta.parentID(), meta.CWD, meta.Timestamp, meta.Timestamp, header)
 	if err != nil {
 		return err

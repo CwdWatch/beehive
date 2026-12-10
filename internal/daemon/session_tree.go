@@ -1,6 +1,7 @@
 package daemon
 
 import (
+	"context"
 	"encoding/json"
 	"path/filepath"
 
@@ -396,6 +397,13 @@ func (s *SessionFile) CreateBranchedFile(leafID, sessionDir string) (*SessionFil
 		forked.appendIndexedEntry(entry)
 		forked.LeafID = id
 		parent = &id
+	}
+	transcripts, err := core.DefaultTranscripts()
+	if err != nil {
+		return nil, err
+	}
+	if err := transcripts.RegisterSessionDir(context.Background(), forked.SessionID(), sessionDir); err != nil {
+		return nil, err
 	}
 	if err := forked.Rewrite(); err != nil {
 		return nil, fmt.Errorf("write forked session file: %w", err)

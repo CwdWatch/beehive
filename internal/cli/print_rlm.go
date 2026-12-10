@@ -575,6 +575,9 @@ func (h *inlineHost) Spawn(request core.RlmSpawnRequest) (core.RlmSpawnHandle, e
 		depth := uint64(node.Depth + 1)
 		parentFile := node.SessionFile
 		manager.NewSession(core.NewSessionOptions{ParentSession: &parentFile, RLMDepth: &depth})
+		if err := registerHeadlessSessionDir(manager, config.AgentDir, childDir); err != nil {
+			return core.RlmSpawnHandle{}, err
+		}
 	} else {
 		manager = core.InMemoryInSessionDir(config.Cwd, childDir)
 	}

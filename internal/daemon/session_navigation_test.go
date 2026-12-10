@@ -423,3 +423,20 @@ func seedTranscript(t *testing.T, rows ...string) {
 		t.Fatal(err)
 	}
 }
+
+func TestSessionArtifactDirectoryBeforeTranscriptPersistence(t *testing.T) {
+	home := t.TempDir()
+	store, err := core.TranscriptsForHome(home)
+	if err != nil {
+		t.Fatal(err)
+	}
+	sessionDir := filepath.Join(home, "session-artifacts", "parent", "child")
+	if err := store.RegisterSessionDir(context.Background(), "child-session", sessionDir); err != nil {
+		t.Fatal(err)
+	}
+	got := core.SessionArtifactDirForHome(home, "child-session")
+	want := filepath.Join(filepath.Dir(sessionDir), "session-artifacts", "child-session")
+	if got == nil || *got != want {
+		t.Fatalf("artifact directory = %v, want %s", got, want)
+	}
+}

@@ -12,6 +12,7 @@ import (
 )
 
 func init() {
+	db.Register(db.Migration{Area: "sessions", Version: 4, SQL: `CREATE TABLE session_dirs (session_id TEXT PRIMARY KEY, session_dir TEXT NOT NULL)`})
 	db.Register(db.Migration{Area: "sessions", Version: 3, SQL: `CREATE TABLE session_info_stats (session_id TEXT PRIMARY KEY REFERENCES sessions(id) ON DELETE CASCADE, through_seq INTEGER NOT NULL, info TEXT NOT NULL)`})
 	db.Register(db.Migration{Area: "sessions", Version: 1, SQL: `
 CREATE TABLE sessions (
@@ -52,6 +53,12 @@ type Transcripts struct{ d *db.DB }
 
 // OpenTranscripts returns the transcript store of an open database.
 func OpenTranscripts(d *db.DB) *Transcripts { return &Transcripts{d: d} }
+
+// RegisterSessionDir records where a session's legacy transcript would live.
+func (t *Transcripts) RegisterSessionDir(ctx context.Context, sessionID, dir string) error {
+	_, err := t.d.ExecContext(ctx, `INSERT OR IGNORE INTO session_dirs (session_id, session_dir) VALUES (?, ?)`, sessionID, dir)
+	return err
+}
 
 // Database returns the database backing this transcript store.
 func (t *Transcripts) Database() *db.DB { return t.d }

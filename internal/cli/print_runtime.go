@@ -176,6 +176,9 @@ func rpcEngineFactory(options *RunOptions) daemon.RPCEngineFactory {
 			if request.ParentSession != nil {
 				manager.NewSession(core.NewSessionOptions{ParentSession: request.ParentSession})
 			}
+			if err := registerHeadlessSessionDir(manager, replacement.Config.AgentDir, sessionDir); err != nil {
+				return nil, err
+			}
 			path := manager.GetSessionFile()
 			if path == nil {
 				return nil, fmt.Errorf("new RPC session has no session file")
@@ -255,6 +258,9 @@ func daemonAcpCreate(options *RunOptions) (string, types.DaemonCommand, error) {
 		case headlessSessionFork:
 			manager, err := core.ForkFrom(selected.path, config.Cwd, sessionDir)
 			if err != nil {
+				return "", types.DaemonCommand{}, err
+			}
+			if err := registerHeadlessSessionDir(manager, config.AgentDir, sessionDir); err != nil {
 				return "", types.DaemonCommand{}, err
 			}
 			sessionPath = manager.GetSessionFile()

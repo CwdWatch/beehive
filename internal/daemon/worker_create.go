@@ -293,6 +293,15 @@ func (w *Worker) HandleCreate(ctx context.Context, payload json.RawMessage) Daem
 			}
 		}
 	}
+	if !request.NoSession && !opened {
+		transcripts, err := core.TranscriptsForHome(w.Config.AgentDir)
+		if err != nil {
+			return responseFailure(nil, command, err.Error(), nil)
+		}
+		if err := transcripts.RegisterSessionDir(ctx, store.SessionID(), request.SessionDir); err != nil {
+			return responseFailure(nil, command, err.Error(), nil)
+		}
+	}
 	store.publishStoreState()
 	autoCompaction := true
 	var restoredScopedModels json.RawMessage

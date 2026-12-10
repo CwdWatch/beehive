@@ -62,6 +62,16 @@ func (n *sessionNavigation) prepareNewSession(parentSession *string) (*preparedR
 	if err != nil {
 		return nil, fmt.Errorf("acquire session lease: %w", err)
 	}
+	transcripts, err := core.DefaultTranscripts()
+	if err == nil {
+		err = transcripts.RegisterSessionDir(context.Background(), f.SessionID(), n.SessionDir)
+	}
+	if err != nil {
+		if acquired {
+			lease.Release()
+		}
+		return nil, err
+	}
 	if err := f.Rewrite(); err != nil {
 		if acquired {
 			lease.Release()
