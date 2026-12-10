@@ -180,15 +180,15 @@ func (w *Worker) admitAutonomousFollowUp(generation uint64, text string, valid f
 
 // AdmitKernelNotice routes detached completion rows through steering. Busy
 // sessions expose the row; an idle session receives an injected turn.
-func (w *Worker) AdmitKernelNotice(notice core.KernelNotice, closed func() bool) error {
+func (w *Worker) AdmitKernelNotice(notice core.KernelNotice, engine *AgentSessionEngine) error {
 	if w == nil {
 		return fmt.Errorf("worker is unavailable")
 	}
-	return w.admitKernelNotice(w.replacementGeneration.Load(), notice, closed)
+	return w.admitKernelNotice(w.replacementGeneration.Load(), notice, engine)
 }
 
-func (w *Worker) admitKernelNotice(generation uint64, notice core.KernelNotice, closed func() bool) error {
-	if w == nil || w.Core == nil || closed != nil && closed() {
+func (w *Worker) admitKernelNotice(generation uint64, notice core.KernelNotice, engine *AgentSessionEngine) error {
+	if w == nil || w.Core == nil || engine != nil && engine.SessionIsClosed() {
 		return nil
 	}
 	content := notice.Row.Content.Text
@@ -199,27 +199,43 @@ func (w *Worker) admitKernelNotice(generation uint64, notice core.KernelNotice, 
 	if err := w.lockEngineAdmission(generation); err != nil {
 		return err
 	}
-	w.lockCore()
-	if closed != nil && closed() {
-		w.unlockCore()
+	if engine != nil && engine.SessionIsClosed() {
 		w.recoveryMu.Unlock()
 		return nil
 	}
-	policy, visible := TurnInjected, false
-	if w.Core.Busy {
-		policy, visible = TurnQueued, true
-	}
-	preview := notice.PreviewLabel + ": " + content
-	item := QueuedItem{Message: content, Priority: PriorityBackground, Preview: &preview, CustomMessage: custom, QueueVisible: visible, Policy: policy}
-	if _, err := w.acceptQueueInputLocked(&item, LaneSteering); err != nil {
-		w.unlockCore()
-		w.recoveryMu.Unlock()
-		return fmt.Errorf("persist kernel notice: %w", err)
-	}
-	w.Core.setQueue(LaneSteering, append(w.Core.steeringItems(), item))
-	hasMailbox := w.mailbox != nil
-	w.unlockCore()
+	loop, release := w.acquireSessionLoop()
+	var hasMailbox, admitted bool
+	err = loop.Do(context.Background(), func(session *SessionCore) error {
+		if session == nil {
+			return fmt.Errorf("session core is unavailable")
+		}
+		if err := w.checkEngineAdmissionGeneration(generation); err != nil {
+			return err
+		}
+		if engine != nil && engine.SessionIsClosed() {
+			return nil
+		}
+		policy, visible := TurnInjected, false
+		if session.Busy {
+			policy, visible = TurnQueued, true
+		}
+		preview := notice.PreviewLabel + ": " + content
+		item := QueuedItem{Message: content, Priority: PriorityBackground, Preview: &preview, CustomMessage: custom, QueueVisible: visible, Policy: policy}
+		if _, err := w.acceptQueueInputLocked(&item, LaneSteering); err != nil {
+			return fmt.Errorf("persist kernel notice: %w", err)
+		}
+		session.setQueue(LaneSteering, append(session.steeringItems(), item))
+		hasMailbox, admitted = w.mailbox != nil, true
+		return nil
+	})
+	release()
 	w.recoveryMu.Unlock()
+	if err != nil {
+		return err
+	}
+	if !admitted {
+		return nil
+	}
 	if !hasMailbox {
 		if err := w.checkpointQueueRecovery(QueueCheckpoint{Admitted: true, Operation: "steer_queued"}); err != nil {
 			return err
@@ -258,35 +274,57 @@ func (w *Worker) admitGoalFollowUp(generation uint64, work GoalTurnEndWork) erro
 	if err := w.lockEngineAdmission(generation); err != nil {
 		return err
 	}
-	w.lockCore()
-	_, err = w.acceptQueueInputLocked(&item, lane)
-	if err != nil {
-		w.unlockCore()
-		w.recoveryMu.Unlock()
-		return fmt.Errorf("persist goal continuation: %w", err)
-	}
-	steering := append([]QueuedItem(nil), w.Core.steeringItems()...)
-	followUp := append([]QueuedItem(nil), w.Core.followUpItems()...)
-	if lane == LaneFollowUp {
-		followUp = EnqueuePriority(followUp, item)
-	} else {
-		steering = EnqueuePriority(steering, item)
-	}
-	if journal := w.recoveryJournal; journal != nil && w.mailbox == nil {
-		if err := w.recordInboxQueue(journal, operation, true, steering, followUp); err != nil {
-			w.unlockCore()
-			w.recoveryMu.Unlock()
+	loop, release := w.acquireSessionLoop()
+	err = loop.Do(context.Background(), func(session *SessionCore) error {
+		if session == nil {
+			return fmt.Errorf("session core is unavailable")
+		}
+		if err := w.checkEngineAdmissionGeneration(generation); err != nil {
+			return err
+		}
+		if _, err := w.acceptQueueInputLocked(&item, lane); err != nil {
 			return fmt.Errorf("persist goal continuation: %w", err)
 		}
-	}
-	w.Core.setQueues(steering, followUp)
-	if work.GoalUpdate != nil {
-		w.Core.PersistGoalState(json.RawMessage(*work.GoalUpdate))
-	}
-	w.unlockCore()
+		steering := append([]QueuedItem(nil), session.steeringItems()...)
+		followUp := append([]QueuedItem(nil), session.followUpItems()...)
+		if lane == LaneFollowUp {
+			followUp = EnqueuePriority(followUp, item)
+		} else {
+			steering = EnqueuePriority(steering, item)
+		}
+		if journal := w.recoveryJournal; journal != nil && w.mailbox == nil {
+			if err := w.recordInboxQueue(journal, operation, true, steering, followUp); err != nil {
+				return fmt.Errorf("persist goal continuation: %w", err)
+			}
+		}
+		session.setQueues(steering, followUp)
+		if work.GoalUpdate != nil {
+			session.PersistGoalState(json.RawMessage(*work.GoalUpdate))
+		}
+		return nil
+	})
+	release()
 	w.recoveryMu.Unlock()
+	if err != nil {
+		return err
+	}
 	if work.GoalUpdate != nil {
-		w.emitEngineWorkerEvent(map[string]any{"type": "goal_update", "goal": json.RawMessage(*work.GoalUpdate)})
+		frame, marshalErr := json.Marshal(map[string]any{"type": "goal_update", "goal": json.RawMessage(*work.GoalUpdate)})
+		if marshalErr != nil {
+			slogDaemonError("encode goal update", marshalErr)
+		} else {
+			loop, release := w.acquireSessionLoop()
+			emitErr := loop.Do(context.Background(), func(session *SessionCore) error {
+				if session == nil || w.checkEngineAdmissionGeneration(generation) != nil {
+					return nil
+				}
+				return w.enqueueSessionEventLocked(session, frame)
+			})
+			release()
+			if emitErr != nil {
+				slogDaemonError("enqueue goal update", emitErr)
+			}
+		}
 	}
 	w.notifyInboxWork()
 	return nil

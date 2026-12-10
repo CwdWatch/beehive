@@ -413,7 +413,7 @@ func (w *Worker) workerEngineWiring(engine *AgentSessionEngine) EngineWiring {
 		},
 		AdmitKernelNotice: func(notice core.KernelNotice) error {
 			if live, worker := engineRef.Value(), workerRef.Value(); live != nil && worker != nil {
-				return worker.admitKernelNotice(generation, notice, live.SessionIsClosed)
+				return worker.admitKernelNotice(generation, notice, live)
 			}
 			return nil
 		},
