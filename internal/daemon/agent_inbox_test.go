@@ -5,6 +5,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/csmoke66/beehive/internal/core"
 )
@@ -375,7 +376,7 @@ func TestInboxReadPublishesReconciledQueue(t *testing.T) {
 			if envelope.Event.Type != "session_action_update" || envelope.Event.Actions.QueuedCount != step.count {
 				t.Fatalf("event = %s", frame.Payload)
 			}
-		default:
+		case <-time.After(time.Second):
 			t.Fatal("read did not publish action update")
 		}
 		worker.lockCore()

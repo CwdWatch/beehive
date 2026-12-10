@@ -16,6 +16,7 @@ type sessionFileSnapshot struct {
 	leafIndex                                      int
 	windowLoadedEntries                            int
 	windowRetainedIDs                              map[string]bool
+	windowOlderPathStats                           json.RawMessage
 	windowed                                       bool
 	Path, SessionID, LeafID                        string
 	header                                         SessionHeader
@@ -122,6 +123,7 @@ func (s *SessionFile) publishStoreState() {
 	snap.windowed = windowed
 	if windowed {
 		snap.windowLoadedEntries, snap.windowRetainedIDs = window.LoadedEntries, window.RetainedIDs
+		snap.windowOlderPathStats = append(json.RawMessage(nil), window.OlderPathStats...)
 	}
 	if leaf := s.ActiveLeafID(); leaf != nil {
 		snap.ActiveLeafID, snap.HasActiveLeaf = *leaf, true
