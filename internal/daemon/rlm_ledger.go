@@ -135,20 +135,32 @@ func (l *RLMChildLedger) ResolveLiveSessionPath(recorded string) (string, bool) 
 
 // EdgeIsLive reports whether both endpoints of an undeleted edge exist.
 func (l *RLMChildLedger) EdgeIsLive(childID string, child string) bool {
-	canonical := CanonicalSessionPath(child)
 	edges, _, err := l.Read()
 	if err != nil {
 		return false
 	}
+	return l.liveEdges(edges)[liveEdgeKey{childID, CanonicalSessionPath(child)}]
+}
+
+type liveEdgeKey struct{ childID, child string }
+
+// liveEdges decides liveness from the first undeleted edge of each child, in
+// one pass over a ledger read.
+func (l *RLMChildLedger) liveEdges(edges []ReplayLedgerEdge) map[liveEdgeKey]bool {
+	live := make(map[liveEdgeKey]bool)
 	for _, edge := range edges {
-		if edge.ChildID != childID || edge.Deleted || CanonicalSessionPath(edge.Child) != canonical {
+		if edge.Deleted {
+			continue
+		}
+		key := liveEdgeKey{edge.ChildID, CanonicalSessionPath(edge.Child)}
+		if _, seen := live[key]; seen {
 			continue
 		}
 		_, parentOK := l.ResolveLiveSessionPath(edge.Parent)
 		_, childOK := l.ResolveLiveSessionPath(edge.Child)
-		return parentOK && childOK
+		live[key] = parentOK && childOK
 	}
-	return false
+	return live
 }
 
 func (l *RLMChildLedger) Edges(includeDeleted bool) ([]RlmLedgerEdge, error) {

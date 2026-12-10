@@ -134,8 +134,9 @@ func (s *Supervisor) SeedRosterFamilyEdges(ctx context.Context, root string) []A
 	}
 	changed := make([]AgentRosterEntry, 0)
 	retry := make([]AgentRosterEntry, 0)
+	live := ledger.liveEdges(edges)
 	for _, edge := range edges {
-		if edge.Deleted || !ledger.EdgeIsLive(edge.ChildID, edge.Child) || !FamilyDescendsFrom(parentByChild, CanonicalSessionPath(edge.Parent), map[string]struct{}{familyRoot: {}}) {
+		if edge.Deleted || !live[liveEdgeKey{edge.ChildID, CanonicalSessionPath(edge.Child)}] || !FamilyDescendsFrom(parentByChild, CanonicalSessionPath(edge.Parent), map[string]struct{}{familyRoot: {}}) {
 			continue
 		}
 		candidate := RlmLedgerEdge{ChildID: edge.ChildID, Parent: edge.Parent, Child: edge.Child, Depth: edge.Depth, Name: edge.Name}
