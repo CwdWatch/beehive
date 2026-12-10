@@ -424,25 +424,26 @@ class HarnessState:
     ):
         # in_memory mode never resolves or touches a path. It is the safe fallback when
         # path resolution itself fails, so constructing it cannot re-raise that error.
-        if in_memory:
-            self.file_path: Path | None = None
-        else:
-            self.file_path = (
-                Path(file_path).expanduser().resolve()
-                if file_path
-                else _state_file(scope=scope)
-            )
+        address = None if in_memory else (
+            Path(file_path).expanduser().resolve() if file_path else _state_file(scope=scope)
+        )
+        identity = str(address).partition("#") if address else ("", "", "")
+        if identity[1] and identity[0] == str(_agent_dir() / "beehive.db"):
+            scope = identity[2].partition(":")[0]
         self.scope: HarnessScope = scope
-        if self.file_path is None:
+        if identity[1] and identity[0] == str(_agent_dir() / "beehive.db"):
+            self._db_scope = identity[2]
+        elif address is None:
             self._db_scope = ""
         elif scope == "global":
             self._db_scope = "global"
         elif scope == "group":
-            self._db_scope = f"group:{self.file_path.parent.name}"
+            self._db_scope = f"group:{address.parent.name}"
         else:
-            directory = self.file_path.parent
+            directory = address.parent
             session_dir = directory.parent if directory.name == _DEFAULT_HARNESS_DIR_NAME else directory
             self._db_scope = f"local:{session_dir.name}"
+        self.file_path: Path | None = Path(f"{_agent_dir() / 'beehive.db'}#{self._db_scope}") if address else None
         self._conn = None
         # When set, local mutations raise instead of vanishing into a volatile
         # store; reads and global_=True delegation keep working.

@@ -806,7 +806,7 @@ class HarnessStateTest(unittest.TestCase):
             again = get_harness_state(temp_dir)
 
             self.assertIs(state, again)
-            self.assertEqual(state.file_path, Path(temp_dir).resolve() / "harness_state.json")
+            self.assertEqual(state.file_path, Path(f"{_factory_gate_dir.name}/beehive.db#local:{Path(temp_dir).name}"))
 
     def test_explicit_state_dir_global_flag_uses_matching_state_file(self) -> None:
         previous_global = os.environ.get("RLM_GLOBAL_HARNESS_STATE_DIR")
@@ -899,7 +899,7 @@ class HarnessStateTest(unittest.TestCase):
                 else:
                     os.environ["RLM_HARNESS_STATE_DIR"] = previous
 
-            self.assertEqual(state.file_path, Path(temp_dir).resolve() / "harness_state.json")
+            self.assertEqual(state.file_path, Path(f"{_factory_gate_dir.name}/beehive.db#local:{Path(temp_dir).name}"))
 
     def test_global_scope_default_state_uses_global_harness_env_dir(self) -> None:
         previous_local = os.environ.get("RLM_HARNESS_STATE_DIR")
@@ -922,7 +922,7 @@ class HarnessStateTest(unittest.TestCase):
                     os.environ["RLM_GLOBAL_HARNESS_STATE_DIR"] = previous_global
 
             self.assertEqual(state.scope, "global")
-            self.assertEqual(state.file_path, global_dir.resolve() / "harness_state.json")
+            self.assertEqual(state.file_path, Path(f"{_factory_gate_dir.name}/beehive.db#global"))
 
     def test_default_state_is_local_and_global_flag_targets_global_store(self) -> None:
         previous_local = os.environ.get("RLM_HARNESS_STATE_DIR")
@@ -953,8 +953,8 @@ class HarnessStateTest(unittest.TestCase):
                 else:
                     os.environ["RLM_GLOBAL_HARNESS_STATE_DIR"] = previous_global
 
-            self.assertEqual(state.file_path, local_dir.resolve() / "harness_state.json")
-            self.assertEqual(global_state.file_path, global_dir.resolve() / "harness_state.json")
+            self.assertEqual(state.file_path, Path(f"{_factory_gate_dir.name}/beehive.db#local:{local_dir.name}"))
+            self.assertEqual(global_state.file_path, Path(f"{_factory_gate_dir.name}/beehive.db#global"))
             self.assertEqual(local_entry.scope, "local")
             self.assertEqual(global_entry.scope, "global")
             self.assertEqual(kwargs_entry.scope, "global")
@@ -994,7 +994,7 @@ class HarnessStateTest(unittest.TestCase):
                     os.environ["RLM_GLOBAL_HARNESS_STATE_DIR"] = previous_global
 
             self.assertIsNot(state, global_state)
-            self.assertEqual(state.file_path, global_state.file_path)
+            self.assertNotEqual(state.file_path, global_state.file_path)
             self.assertEqual(state.scope, "local")
             self.assertEqual(global_state.scope, "global")
             self.assertEqual(local_entry.scope, "local")
@@ -1195,7 +1195,7 @@ class HarnessStateTest(unittest.TestCase):
                 # With a session dir it takes the session fallback instead.
                 os.environ["RLM_SESSION_DIR"] = temp_dir
                 state = HarnessState()
-                self.assertEqual(state.file_path, Path(temp_dir).resolve() / "harness" / "harness_state.json")
+                self.assertEqual(state.file_path, Path(f"{_factory_gate_dir.name}/beehive.db#local:{Path(temp_dir).name}"))
 
                 # A whitespace-only session dir is also unset.
                 os.environ["RLM_SESSION_DIR"] = "   "
