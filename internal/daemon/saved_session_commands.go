@@ -1,13 +1,15 @@
 package daemon
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"strings"
+
+	"github.com/csmoke66/beehive/internal/core"
 )
 
 type NameScope struct {
@@ -59,28 +61,18 @@ func DeleteSessionFile(path string) SavedDeleteResult {
 
 // DeleteSessionFileAfterRemoved runs its hook after the file is gone but before artifacts are deleted.
 func DeleteSessionFileAfterRemoved(path string, afterRemoved func(string)) SavedDeleteResult {
-	runErr := exec.Command("trash", "--", path).Run()
-	_, statErr := os.Stat(path)
-	var exitErr *exec.ExitError
-	removed := errors.As(runErr, &exitErr) && statErr != nil
-	if runErr == nil || removed {
-		if afterRemoved != nil {
-			afterRemoved(path)
-		}
-		RemoveSessionArtifacts(path)
-		return SavedDeleteResult{OK: true, Method: "trash"}
+	transcripts, err := core.DefaultTranscripts()
+	if err != nil {
+		return SavedDeleteResult{Error: err.Error()}
 	}
-	if info, err := os.Lstat(path); err == nil && info.IsDir() {
-		return SavedDeleteResult{Error: fmt.Sprintf("remove %s: is a directory", path)}
-	}
-	if err := os.Remove(path); err != nil {
+	if err := transcripts.Delete(context.Background(), core.SessionIDFromRef(path)); err != nil {
 		return SavedDeleteResult{Error: err.Error()}
 	}
 	if afterRemoved != nil {
 		afterRemoved(path)
 	}
 	RemoveSessionArtifacts(path)
-	return SavedDeleteResult{OK: true, Method: "unlink"}
+	return SavedDeleteResult{OK: true, Method: "delete"}
 }
 
 type familyRow struct {
@@ -375,19 +367,14 @@ type savedSessionDeleteCapture struct {
 }
 
 func captureSavedSessionDelete(path string, knownRuntimeKind *string) savedSessionDeleteCapture {
-	fileInfo, statErr := os.Stat(path)
-	regular := statErr == nil && fileInfo.Mode().IsRegular()
-	info, infoFound := SessionInfo{}, false
-	if regular {
-		info, infoFound = ReadSessionInfo(path)
-	}
+	info, infoFound := ReadSessionInfo(path)
 	knownChild := knownRuntimeKind != nil && *knownRuntimeKind == "subagent" ||
 		infoFound && (info.ParentSessionPath != nil || info.RLMDepth > 0)
 	if !knownChild && (knownRuntimeKind != nil || infoFound) {
 		return savedSessionDeleteCapture{}
 	}
 	capture := savedSessionDeleteCapture{child: true, canonicalPath: CanonicalSessionPath(path)}
-	if regular {
+	if infoFound {
 		capture.usage = readOwnUsageSummary(path)
 		if capture.usage != nil {
 			capture.usageByModel, _ = OwnUsageByModelOf(path, *capture.usage)
@@ -416,8 +403,7 @@ func RemoveSessionArtifacts(sessionPath string) {
 	if stem == "" {
 		return
 	}
-	dir, ok := SessionArtifactDir(sessionPath, stem)
-	if ok {
-		_ = os.RemoveAll(dir)
+	if dir := core.SessionArtifactDirForLog(sessionPath); dir != nil {
+		_ = os.RemoveAll(*dir)
 	}
 }
