@@ -82,8 +82,12 @@ func TestHeadlessAutonomousChargesCacheWrites(t *testing.T) {
 	if err := loop.Prompt(t.Context(), agent.AgentPromptInput{Text: new("fixture prompt")}); err != nil {
 		t.Fatal(err)
 	}
-	if state := h.State(); state.TurnsUsed != 1 || state.TokensUsed != 12 {
-		t.Fatalf("accounted %d turns and %d tokens, want 1 turn and 12 tokens", state.TurnsUsed, state.TokensUsed)
+	stateMu, state := h.StateHandle()
+	stateMu.Lock()
+	snapshot := *state
+	stateMu.Unlock()
+	if snapshot.TurnsUsed != 1 || snapshot.TokensUsed != 12 {
+		t.Fatalf("accounted %d turns and %d tokens, want 1 turn and 12 tokens", snapshot.TurnsUsed, snapshot.TokensUsed)
 	}
 	if _, continued := h.FollowUp(t.Context(), string(agent.StopReasonStop)); continued {
 		t.Fatal("headless autonomous continued after reaching its token budget")

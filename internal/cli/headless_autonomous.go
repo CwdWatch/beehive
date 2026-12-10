@@ -2,7 +2,6 @@ package cli
 
 import (
 	"context"
-	"encoding/json"
 	"fmt"
 	"path/filepath"
 	"sync"
@@ -48,16 +47,8 @@ func NewHeadlessAutonomous(config *AutonomousConfig, cwd string) *HeadlessAutono
 	}
 	return newHeadlessAutonomous(core.CreateAutonomousRuntimeState(runtime, nil), cwd)
 }
-func NewDisabledHeadlessAutonomous(cwd string) *HeadlessAutonomous {
-	return newHeadlessAutonomous(core.CreateAutonomousRuntimeState(nil, nil), cwd)
-}
 func newHeadlessAutonomous(state core.AutonomousRuntimeState, cwd string) *HeadlessAutonomous {
 	return &HeadlessAutonomous{state: state, driver: core.NewShellAutonomousDriver(filepath.Clean(cwd))}
-}
-func (h *HeadlessAutonomous) State() core.AutonomousRuntimeState {
-	h.stateMu.Lock()
-	defer h.stateMu.Unlock()
-	return h.state
 }
 func (h *HeadlessAutonomous) StateHandle() (*sync.Mutex, *core.AutonomousRuntimeState) {
 	return &h.stateMu, &h.state
@@ -117,7 +108,6 @@ func (h *HeadlessAutonomous) TakeHeldContinuation() (string, bool) {
 	h.held = nil
 	return v, true
 }
-func (h *HeadlessAutonomous) ConsumeRLMContinuationHold() bool { return h.awaitsRLM.Swap(false) }
 func (h *HeadlessAutonomous) ExitStderr() string {
 	h.stateMu.Lock()
 	defer h.stateMu.Unlock()
@@ -213,27 +203,4 @@ func (h *HeadlessAutonomous) DriveBoundary(ctx context.Context, engine Autonomou
 		ran = true
 	}
 	return ran, nil
-}
-func LatestAssistantError(messages []agent.AgentMessage) (*string, bool) {
-	for i := len(messages) - 1; i >= 0; i-- {
-		m := messages[i].Assistant
-		if m == nil {
-			continue
-		}
-		if m.StopReason != agent.StopReasonError {
-			return nil, true
-		}
-		return m.ErrorMessage, true
-	}
-	return nil, false
-}
-func CustomRowWireValue(row types.CustomMessage) json.RawMessage {
-	wire, err := json.Marshal(struct {
-		Type   string              `json:"type"`
-		Custom types.CustomMessage `json:"custom"`
-	}{"custom", row})
-	if err != nil {
-		return json.RawMessage("null")
-	}
-	return wire
 }
