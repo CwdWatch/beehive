@@ -12,7 +12,7 @@ import (
 	"github.com/csmoke66/beehive/internal/core"
 )
 
-func TestScheduledFireAndWithdrawalUseSessionLoopWithoutCoreLock(t *testing.T) {
+func TestScheduledFireAndWithdrawalUseSessionLoop(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "session.jsonl")
 	store := writeWorkerSavedSession(t, path, "test")
 	f, err := os.OpenFile(path, os.O_APPEND|os.O_WRONLY, 0)
@@ -26,37 +26,35 @@ func TestScheduledFireAndWithdrawalUseSessionLoopWithoutCoreLock(t *testing.T) {
 		t.Fatal(err)
 	}
 	w := NewWorker(WorkerConfig{}, nil)
-	w.lockCore()
-	w.Core.Store, w.Core.Created = store, true
-	w.unlockCore()
-	ctx, stop := context.WithCancel(context.Background())
-	loop := newSessionLoop(ctx, w.Core)
-	w.sessionLoop, w.sessionRefs = loop, 1
-	defer func() { stop(); <-loop.stopped }()
+	w.mutateCoreForTest(t, func(session *SessionCore) {
+		session.Store, session.Created = store, true
+	})
 	job := core.AgentCronJob{ID: "job", Status: core.JobStatusActive, SessionID: store.Header.ID, SessionFile: path, Prompt: "prompt"}
 	result := make(chan error, 1)
 	fireCtx, cancelFire := context.WithCancel(context.Background())
 	defer cancelFire()
-	w.Mu.Lock()
+	release := w.holdSessionLoopForTest(t)
 	go func() { _, err := w.QueueScheduledFire(fireCtx, job, "dispatch"); result <- err }()
 	select {
 	case <-w.Work:
+		t.Fatal("admission bypassed busy session loop")
+	case <-time.After(200 * time.Millisecond):
+	}
+	release()
+	select {
+	case <-w.Work:
 	case <-time.After(2 * time.Second):
-		w.Mu.Unlock()
-		t.Fatal("admission waited for core lock")
+		t.Fatal("admission did not complete")
 	}
 	cancelFire()
 	select {
 	case err := <-result:
 		if !errors.Is(err, context.Canceled) {
-			w.Mu.Unlock()
 			t.Fatalf("fire error = %v", err)
 		}
 	case <-time.After(2 * time.Second):
-		w.Mu.Unlock()
-		t.Fatal("withdrawal waited for core lock")
+		t.Fatal("withdrawal did not complete")
 	}
-	w.Mu.Unlock()
 }
 
 func TestScheduledFirePayload(t *testing.T) {
@@ -101,17 +99,17 @@ func TestScheduledFirePayload(t *testing.T) {
 			case <-ctx.Done():
 				t.Fatal("fire did not enqueue")
 			}
-			w.lockCore()
-			queue := w.Core.followUpItems()
-			if heartbeat {
-				queue = w.Core.steeringItems()
-			}
+			var queue []QueuedItem
+			w.mutateCoreForTest(t, func(session *SessionCore) {
+				queue = session.followUpItems()
+				if heartbeat {
+					queue = session.steeringItems()
+				}
+			})
 			if len(queue) != 1 {
-				w.unlockCore()
 				t.Fatalf("queue length = %d, want 1", len(queue))
 			}
 			item := queue[0]
-			w.unlockCore()
 			if heartbeat {
 				var row core.CustomMessage
 				if err := json.Unmarshal(item.CustomMessage, &row); err != nil {
@@ -152,20 +150,20 @@ func TestScheduledFirePayload(t *testing.T) {
 	})
 }
 
-func TestScheduledWorkerReadsPublishedStateWithoutCoreLock(t *testing.T) {
+func TestScheduledWorkerReadsPublishedStateWhileSessionLoopBusy(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "sessions", "session.jsonl")
 	store := writeWorkerSavedSession(t, path, "test")
 	w := NewWorker(WorkerConfig{ActiveSessionID: "active"}, nil)
-	w.lockCore()
-	w.Core.Store = store
-	w.Core.Created = true
-	w.Core.CWD = "/work"
-	w.Core.RuntimeKind = "daemon"
-	w.Core.Busy = true
-	w.Core.RetryAbortRequested = true
-	w.Core.PendingNextTurn = []parkedTurnRow{{Row: json.RawMessage(`{}`)}}
-	w.Core.setQueue(LaneFollowUp, []QueuedItem{{Message: "work"}})
-	w.unlockCore()
+	w.mutateCoreForTest(t, func(session *SessionCore) {
+		session.Store = store
+		session.Created = true
+		session.CWD = "/work"
+		session.RuntimeKind = "daemon"
+		session.Busy = true
+		session.RetryAbortRequested = true
+		session.PendingNextTurn = []parkedTurnRow{{Row: json.RawMessage(`{}`)}}
+		session.setQueue(LaneFollowUp, []QueuedItem{{Message: "work"}})
+	})
 	type state struct {
 		binding        SessionJobBinding
 		activity       core.HeartbeatSessionActivity
@@ -174,7 +172,7 @@ func TestScheduledWorkerReadsPublishedStateWithoutCoreLock(t *testing.T) {
 		workflowDir    string
 	}
 	done := make(chan state, 1)
-	w.Mu.Lock()
+	release := w.holdSessionLoopForTest(t)
 	go func() {
 		binding, activity, runtime := w.sessionJobBinding(), w.Activity(), w.runtimeKind()
 		payload, _ := json.Marshal(map[string]string{"sessionPath": path})
@@ -193,10 +191,10 @@ func TestScheduledWorkerReadsPublishedStateWithoutCoreLock(t *testing.T) {
 		ready = true
 	case <-time.After(2 * time.Second):
 	}
-	w.Mu.Unlock()
+	release()
 	if !ready {
 		got = <-done
-		t.Fatal("scheduled state readers waited for core lock")
+		t.Fatal("scheduled state readers waited for busy session loop")
 	}
 	dir := core.LocalHarnessDirForLog(path)
 	want := state{SessionJobBinding{ActiveSessionID: "active", SessionID: store.Header.ID, SessionFile: path, Cwd: "/work"}, core.HeartbeatSessionActivity{IsStreaming: true, IsRetrying: true, HasPendingSessionWork: true, UnfinishedActionCount: 1}, "daemon", true, *dir}
@@ -207,18 +205,18 @@ func TestScheduledWorkerReadsPublishedStateWithoutCoreLock(t *testing.T) {
 
 func TestScheduledWorkerActivityIncludesPausedQueue(t *testing.T) {
 	w := NewWorker(WorkerConfig{}, nil)
-	w.lockCore()
-	w.Core.QueuedInputSuspended = true
-	w.Core.setQueue(LaneFollowUp, []QueuedItem{{Message: "user"}})
-	w.unlockCore()
+	w.mutateCoreForTest(t, func(session *SessionCore) {
+		session.QueuedInputSuspended = true
+		session.setQueue(LaneFollowUp, []QueuedItem{{Message: "user"}})
+	})
 	source := "heartbeat"
 	if !core.ShouldDeferHeartbeatCronJob(core.AgentCronJob{Source: &source}, w.Activity()) {
 		t.Fatal("heartbeat must defer for a paused user queue")
 	}
-	w.lockCore()
-	w.Core.setQueue(LaneFollowUp, nil)
-	w.Core.RunningToolCalls["tool"] = struct{}{}
-	w.unlockCore()
+	w.mutateCoreForTest(t, func(session *SessionCore) {
+		session.setQueue(LaneFollowUp, nil)
+		session.RunningToolCalls["tool"] = struct{}{}
+	})
 	if core.ShouldDeferHeartbeatCronJob(core.AgentCronJob{Source: &source}, w.Activity()) {
 		t.Fatal("a tool alone is not queued work")
 	}
@@ -260,10 +258,11 @@ func TestScheduledWorkerFireSettleAndPolicy(t *testing.T) {
 		case got := <-result:
 			t.Fatalf("fire returned before enqueue: %v", got)
 		}
-		w.lockCore()
-		item := w.Core.followUpItems()[0]
-		w.Core.setQueue(LaneFollowUp, nil)
-		w.unlockCore()
+		var item QueuedItem
+		w.mutateCoreForTest(t, func(session *SessionCore) {
+			item = session.followUpItems()[0]
+			session.setQueue(LaneFollowUp, nil)
+		})
 		if item.Policy != TurnInjected {
 			t.Errorf("policy = %v, want injected", item.Policy)
 		}
@@ -330,9 +329,8 @@ func TestScheduledFireDeadlineRecordsAdmissionAndCoalescesHeartbeat(t *testing.T
 		if got := <-result; got != ScheduledJobRan {
 			t.Fatalf("deadline outcome %v, want admitted", got)
 		}
-		w.lockCore()
-		count := len(w.Core.steeringItems())
-		w.unlockCore()
+		var count int
+		w.mutateCoreForTest(t, func(session *SessionCore) { count = len(session.steeringItems()) })
 		if count != 1 {
 			t.Fatalf("after fire %d queue has %d entries, want 1", i, count)
 		}
@@ -344,13 +342,13 @@ func TestScheduledFireDeadlineRecordsAdmissionAndCoalescesHeartbeat(t *testing.T
 		result <- outcome
 	}()
 	<-w.Work
-	w.lockCore()
-	admissionID := *w.Core.steeringItems()[0].AdmissionID
-	w.Core.setQueue(LaneSteering, nil)
-	w.Core.RunningAdmissionIDs[admissionID] = struct{}{}
 	cancelled := false
-	w.turnCancel = func() { cancelled = true }
-	w.unlockCore()
+	w.mutateCoreForTest(t, func(session *SessionCore) {
+		admissionID := *session.steeringItems()[0].AdmissionID
+		session.setQueue(LaneSteering, nil)
+		session.RunningAdmissionIDs[admissionID] = struct{}{}
+		w.turnCancel = func() { cancelled = true }
+	})
 	close(ctx.done)
 	if got := <-result; got != ScheduledJobRan || cancelled {
 		t.Fatalf("running deadline: outcome %v, cancelled %v", got, cancelled)

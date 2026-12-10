@@ -121,11 +121,11 @@ func TestContextRebuildCannotApplyToReplacement(t *testing.T) {
 	engine := &blockedContextRebuilder{started: make(chan struct{}), release: make(chan struct{}), applied: make(chan string, 1)}
 	worker := NewWorker(WorkerConfig{}, engine)
 	engine.worker = worker
-	worker.lockCore()
-	worker.Core.Store = NewSessionFile(t.TempDir(), nil, 0)
-	worker.Core.Generation = "old"
-	worker.Core.Created = true
-	worker.unlockCore()
+	worker.mutateCoreForTest(t, func(session *SessionCore) {
+		session.Store = NewSessionFile(t.TempDir(), nil, 0)
+		session.Generation = "old"
+		session.Created = true
+	})
 	done := make(chan DaemonResponse, 1)
 	go func() {
 		done <- worker.HandleSetSessionContext(json.RawMessage(`{"messages":[{"role":"user","content":"old context"}]}`))
@@ -177,11 +177,11 @@ func TestContextRebuildCannotApplyToReplacement(t *testing.T) {
 func TestStaleContextRebuildReleasesOldCompactionBarrier(t *testing.T) {
 	engine := &blockedContextRebuilder{started: make(chan struct{}), release: make(chan struct{})}
 	worker := NewWorker(WorkerConfig{}, engine)
-	worker.lockCore()
-	worker.Core.Store = NewSessionFile(t.TempDir(), nil, 0)
-	worker.Core.Generation = "old"
-	worker.Core.Created = true
-	worker.unlockCore()
+	worker.mutateCoreForTest(t, func(session *SessionCore) {
+		session.Store = NewSessionFile(t.TempDir(), nil, 0)
+		session.Generation = "old"
+		session.Created = true
+	})
 	done := make(chan DaemonResponse, 1)
 	go func() {
 		done <- worker.HandleSetSessionContext(json.RawMessage(`{"messages":[{"role":"user","content":"old"}]}`))
@@ -209,10 +209,10 @@ func TestStaleContextRebuildReleasesOldCompactionBarrier(t *testing.T) {
 func TestContextEditRejectsReplacementBeforePreparation(t *testing.T) {
 	worker := NewWorker(WorkerConfig{}, nil)
 	store := NewSessionFile(t.TempDir(), nil, 0)
-	worker.lockCore()
-	worker.Core.Store = store
-	worker.Core.Created = true
-	worker.unlockCore()
+	worker.mutateCoreForTest(t, func(session *SessionCore) {
+		session.Store = store
+		session.Created = true
+	})
 	ctx, cancel := context.WithCancel(context.Background())
 	loop := newSessionLoop(ctx, worker.Core)
 	worker.sessionMu.Lock()

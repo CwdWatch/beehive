@@ -13,10 +13,10 @@ func TestServiceTierReportsPersistenceFailure(t *testing.T) {
 	worker := NewWorker(WorkerConfig{}, nil)
 	store := NewSessionFile(t.TempDir(), nil, 0)
 	store.Path = t.TempDir()
-	worker.lockCore()
-	worker.Core.Store = store
-	worker.Core.Created = true
-	worker.unlockCore()
+	worker.mutateCoreForTest(t, func(session *SessionCore) {
+		session.Store = store
+		session.Created = true
+	})
 	response := worker.HandleSetServiceTier(json.RawMessage(`{"serviceTier":"default"}`))
 	if response.Success {
 		t.Fatal("service tier swallowed transcript persistence failure")

@@ -11,20 +11,20 @@ import (
 	"time"
 )
 
-func TestNavigationReadersDoNotWaitForWorkerCoreLock(t *testing.T) {
+func TestNavigationReadersDoNotWaitForBusySessionLoop(t *testing.T) {
 	dir := t.TempDir()
 	store := NewSessionFile(dir, nil, 0)
 	store.AppendMessage(json.RawMessage(`{"role":"user","content":"hello"}`), "2026-01-01T00:00:00.000Z")
 	worker := NewWorker(WorkerConfig{}, nil)
-	worker.lockCore()
-	worker.Core.Store, worker.Core.CWD = store, dir
-	worker.Core.Created = true
-	worker.unlockCore()
+	worker.mutateCoreForTest(t, func(session *SessionCore) {
+		session.Store, session.CWD = store, dir
+		session.Created = true
+	})
 	jsonPayload, _ := json.Marshal(map[string]string{"outputPath": filepath.Join(dir, "snapshot.jsonl")})
 	htmlPayload, _ := json.Marshal(map[string]string{"outputPath": filepath.Join(dir, "snapshot.html")})
 	type results struct{ tree, jsonl, html DaemonResponse }
 	done := make(chan results, 1)
-	worker.Mu.Lock()
+	release := worker.holdSessionLoopForTest(t)
 	go func() {
 		done <- results{worker.HandleGetContextTree(), worker.HandleExportJSONL(jsonPayload), worker.HandleExportHTML(context.Background(), htmlPayload)}
 	}()
@@ -35,10 +35,10 @@ func TestNavigationReadersDoNotWaitForWorkerCoreLock(t *testing.T) {
 		ready = true
 	case <-time.After(2 * time.Second):
 	}
-	worker.Mu.Unlock()
+	release()
 	if !ready {
 		<-done
-		t.Fatal("navigation readers waited for worker core lock")
+		t.Fatal("navigation readers waited for busy session loop")
 	}
 	if !got.tree.Success || !got.jsonl.Success || !got.html.Success {
 		t.Fatalf("navigation readers: %+v", got)
@@ -54,9 +54,9 @@ func TestNavigationExportOmitsUnconfirmedTail(t *testing.T) {
 	}
 	store.AppendMessage(json.RawMessage(`{"role":"user","content":"not yet durable"}`), "2026-01-01T00:00:00.000Z")
 	worker := NewWorker(WorkerConfig{}, nil)
-	worker.lockCore()
-	worker.Core.Store, worker.Core.CWD = store, dir
-	worker.unlockCore()
+	worker.mutateCoreForTest(t, func(session *SessionCore) {
+		session.Store, session.CWD = store, dir
+	})
 	target := filepath.Join(dir, "export.jsonl")
 	payload, _ := json.Marshal(map[string]string{"outputPath": target})
 	if response := worker.HandleExportJSONL(payload); !response.Success {
@@ -74,11 +74,11 @@ func TestNavigationExportOmitsUnconfirmedTail(t *testing.T) {
 func TestSetSessionCWDWaitsForSessionLoop(t *testing.T) {
 	dir := t.TempDir()
 	worker := NewWorker(WorkerConfig{}, nil)
-	worker.lockCore()
-	worker.Core.Store = NewSessionFile(dir, nil, 0)
-	worker.Core.Busy = true
-	worker.Core.Created = true
-	worker.unlockCore()
+	worker.mutateCoreForTest(t, func(session *SessionCore) {
+		session.Store = NewSessionFile(dir, nil, 0)
+		session.Busy = true
+		session.Created = true
+	})
 	ctx, cancel := context.WithCancel(context.Background())
 	loop := newSessionLoop(ctx, worker.Core)
 	worker.sessionMu.Lock()

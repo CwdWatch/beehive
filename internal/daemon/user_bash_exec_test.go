@@ -15,11 +15,11 @@ func TestAwaitedBashReportsResultPersistenceFailure(t *testing.T) {
 	worker := NewWorker(WorkerConfig{AgentDir: dir}, nil)
 	store := NewSessionFile(dir, nil, 0)
 	store.Path = t.TempDir()
-	worker.lockCore()
-	worker.Core.Store = store
-	worker.Core.CWD = dir
-	worker.Core.Created = true
-	worker.unlockCore()
+	worker.mutateCoreForTest(t, func(session *SessionCore) {
+		session.Store = store
+		session.CWD = dir
+		session.Created = true
+	})
 	response := worker.HandleExecuteBashAndWait(json.RawMessage(`{"command":"true"}`))
 	if response.Success {
 		t.Fatal("bash result persistence error was swallowed")
@@ -71,20 +71,20 @@ func TestBashAdmissionWaitsForSessionLoop(t *testing.T) {
 
 func TestBashResultRejectsReplacementStore(t *testing.T) {
 	worker := NewWorker(WorkerConfig{}, nil)
-	worker.lockCore()
-	worker.Core.Created = true
-	worker.Core.Store = NewSessionFile(t.TempDir(), nil, 0)
-	worker.unlockCore()
+	worker.mutateCoreForTest(t, func(session *SessionCore) {
+		session.Created = true
+		session.Store = NewSessionFile(t.TempDir(), nil, 0)
+	})
 	admission, err := worker.admitAwaitedBash()
 	if err != nil {
 		t.Fatal(err)
 	}
 	admission.run.Close()
 	replacement := NewSessionFile(t.TempDir(), nil, 0)
-	worker.lockCore()
-	worker.Core.Store = replacement
-	worker.replacementGeneration.Add(1)
-	worker.unlockCore()
+	worker.mutateCoreForTest(t, func(session *SessionCore) {
+		session.Store = replacement
+		worker.replacementGeneration.Add(1)
+	})
 	if err := worker.recordBashResult(admission.origin, "echo old", bashOutcome{}, false); err == nil {
 		t.Fatal("accepted old bash result into replacement session")
 	}
@@ -96,9 +96,9 @@ func TestBashResultRejectsReplacementStore(t *testing.T) {
 func TestUserBashReportsSignalExitCode(t *testing.T) {
 	dir := t.TempDir()
 	w := NewWorker(WorkerConfig{AgentDir: dir}, nil)
-	w.lockCore()
-	w.Core.CWD = dir
-	w.unlockCore()
+	w.mutateCoreForTest(t, func(session *SessionCore) {
+		session.CWD = dir
+	})
 	result, err := w.runUserBash(context.Background(), "kill -TERM $$", false)
 	if err != nil || result.ExitCode == nil || *result.ExitCode != 143 || result.Cancelled {
 		t.Fatalf("signaled shell: %+v, %v", result, err)
@@ -137,9 +137,9 @@ func TestBashStreamWriterPreservesSplitUTF8(t *testing.T) {
 func TestBashAdmissionRejectsShutdown(t *testing.T) {
 	worker := &Worker{Core: NewSessionCore("test"), userBash: NewUserBash()}
 	setCreatedForTest(worker)
-	worker.lockCore()
-	worker.Core.ShutdownRequested = true
-	worker.unlockCore()
+	worker.mutateCoreForTest(t, func(session *SessionCore) {
+		session.ShutdownRequested = true
+	})
 	if _, err := worker.admitStreamedBash(); err == nil || err.Error() != "Session is shutting down" {
 		t.Fatalf("streamed admission error = %v", err)
 	}

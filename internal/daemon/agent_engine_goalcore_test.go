@@ -119,9 +119,9 @@ func TestRejectedGoalMintRollsBackAtSettlementAndRetirement(t *testing.T) {
 			}
 			ctx := context.Background()
 			if tc.fail {
-				worker.lockCore()
-				worker.Core.Busy = true
-				worker.unlockCore()
+				worker.mutateCoreForTest(t, func(session *SessionCore) {
+					session.Busy = true
+				})
 				var cancel context.CancelFunc
 				ctx, cancel = context.WithCancel(ctx)
 				cancel()
