@@ -207,19 +207,31 @@ func (w *Worker) HandleRestoreActions(payload map[string]any) map[string]any {
 	if err != nil {
 		return map[string]any{"success": false, "error": err.Error()}
 	}
+	w.recoveryMu.Lock()
 	w.lockCore()
+	steering := append([]QueuedItem(nil), w.Core.Steering...)
+	followUp := append([]QueuedItem(nil), w.Core.FollowUp...)
 	for _, action := range actions {
 		item := action.Item
 		item.Images = action.Images
 		if action.FollowUp {
-			w.Core.FollowUp = append(w.Core.FollowUp, item)
+			followUp = append(followUp, item)
 		} else {
-			w.Core.Steering = append(w.Core.Steering, item)
+			steering = append(steering, item)
 		}
 	}
+	if len(actions) > 0 && w.recoveryJournal != nil {
+		busy := w.Core.Busy || len(steering) != 0 || len(followUp) != 0
+		if err := w.recordInboxQueue(w.recoveryJournal, "actions_restored", busy, steering, followUp); err != nil {
+			w.unlockCore()
+			w.recoveryMu.Unlock()
+			return map[string]any{"success": false, "error": "Could not persist restored actions: " + err.Error()}
+		}
+	}
+	w.Core.Steering, w.Core.FollowUp = steering, followUp
 	w.unlockCore()
+	w.recoveryMu.Unlock()
 	if len(actions) > 0 {
-		w.checkpointQueueRecovery(QueueCheckpoint{Operation: "actions_restored"})
 		select {
 		case w.Work <- struct{}{}:
 		default:

@@ -28,3 +28,4 @@
 - A model refusal now reports "Model refused to respond" instead of "Unknown error".
 - Fixed agents that ended their turn to wait for a bash command never waking when it finished (the ignored-wake pause held new completions too).
 - Fixed sessions on ChatGPT (Codex) models hanging forever when a reused WebSocket connection had already failed; the request now fails and is retried on a new connection.
+- Queue edits, restored actions, and scheduled runs now fail without changing the queue when their saved state cannot be written, instead of continuing with unsaved changes.
