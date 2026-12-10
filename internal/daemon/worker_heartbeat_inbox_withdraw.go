@@ -43,7 +43,26 @@ func (w *Worker) withdrawHeartbeat(jobID string, scope heartbeatWithdrawal) (boo
 	}
 	if w.mailbox != nil {
 		var ids []string
+		queued := make(map[string]bool)
+		for _, lane := range [][]QueuedItem{w.Core.steeringItems(), w.Core.followUpItems()} {
+			for _, item := range lane {
+				if item.InputID != "" {
+					queued[item.InputID] = true
+				}
+			}
+		}
 		for _, input := range w.mailbox.Pending() {
+			if input.Kind == "queue" && scope == withdrawAllHeartbeatRows && queued[input.ID] {
+				var record WorkerQueueItemRecord
+				if err := json.Unmarshal(input.Message, &record); err != nil {
+					w.unlockCore()
+					return false, fmt.Errorf("decode queued input: %w", err)
+				}
+				if record.QueueKey != nil && *record.QueueKey == "heartbeat:"+jobID {
+					ids = append(ids, input.ID)
+				}
+				continue
+			}
 			if input.Kind != "inbox" {
 				continue
 			}

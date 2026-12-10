@@ -8,6 +8,33 @@ import (
 	"github.com/csmoke66/beehive/internal/core"
 )
 
+func TestHeartbeatWithdrawalLeavesRunningFirePending(t *testing.T) {
+	worker := NewWorker(WorkerConfig{}, nil)
+	mailbox, err := core.OpenMailbox(filepath.Join(t.TempDir(), "mailbox"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer mailbox.Close()
+	worker.mailbox = mailbox
+	key := "heartbeat:job"
+	running := QueuedItem{InputID: "running", Message: "running", QueueKey: &key}
+	queued := QueuedItem{InputID: "queued", Message: "queued", QueueKey: &key}
+	if _, err := worker.acceptQueueInputLocked(&running, LaneSteering); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := worker.acceptQueueInputLocked(&queued, LaneSteering); err != nil {
+		t.Fatal(err)
+	}
+	worker.Core.setQueue(LaneSteering, []QueuedItem{queued})
+	if removed, err := worker.withdrawHeartbeat("job", withdrawAllHeartbeatRows); err != nil || !removed {
+		t.Fatalf("withdrawal: %v, %v", removed, err)
+	}
+	pending := mailbox.Pending()
+	if len(pending) != 1 || pending[0].ID != "running" || !mailbox.Withdrawn("queued") {
+		t.Fatalf("wrong inputs withdrawn: %+v", pending)
+	}
+}
+
 func TestHeartbeatWithdrawalReportsCheckpointFailure(t *testing.T) {
 	dir := t.TempDir()
 	inbox := core.NewMemorySessionInbox()

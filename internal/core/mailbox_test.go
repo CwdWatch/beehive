@@ -8,6 +8,33 @@ import (
 	"testing"
 )
 
+func TestMailboxAcceptReplacingSurvivesReopen(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "mailbox")
+	mailbox, err := OpenMailbox(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	old := Input{ID: "old", Kind: "queue"}
+	if err := mailbox.Accept(&old); err != nil {
+		t.Fatal(err)
+	}
+	current := Input{ID: "new", Kind: "queue"}
+	if err := mailbox.AcceptReplacing(&current, []string{old.ID}); err != nil {
+		t.Fatal(err)
+	}
+	if err := mailbox.Close(); err != nil {
+		t.Fatal(err)
+	}
+	mailbox, err = OpenMailbox(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer mailbox.Close()
+	if pending := mailbox.Pending(); !reflect.DeepEqual(pending, []Input{current}) || !mailbox.Withdrawn(old.ID) {
+		t.Fatalf("reopened replacement: %+v", pending)
+	}
+}
+
 func TestMailboxLifecycle(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "mailbox")
 	m, err := OpenMailbox(path)

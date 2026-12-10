@@ -49,7 +49,7 @@ func (h *orderingHooks) BeginDispatch(d core.AgentCronDispatch) func() {
 	}
 	return nil
 }
-func (h *orderingHooks) QueueScheduledFire(ctx context.Context, job core.AgentCronJob) (ScheduledJobOutcome, error) {
+func (h *orderingHooks) QueueScheduledFire(ctx context.Context, job core.AgentCronJob, _ string) (ScheduledJobOutcome, error) {
 	h.started <- job.ID
 	if job.ID == "a1" {
 		select {

@@ -378,7 +378,7 @@ func (e *AgentSessionEngine) runPromptInner(ctx context.Context, admission TurnA
 				kind = "tool_result_message"
 			case event.Message.User != nil:
 				kind = "user_message"
-			case event.Message.RoleName() == "custom" && (event.Message.Payload["customType"] == core.GoalContextCustomType || event.Message.Payload["customType"] == core.AgentMessageCustomType || event.Message.Payload["customType"] == types.InboxNoticeCustomType):
+			case event.Message.RoleName() == "custom" && (event.Message.Payload["customType"] == core.GoalContextCustomType || event.Message.Payload["customType"] == core.AgentMessageCustomType || event.Message.Payload["customType"] == core.HEARTBEAT_PROMPT_CUSTOM_TYPE || event.Message.Payload["customType"] == types.InboxNoticeCustomType):
 				kind = "custom_message"
 			}
 			if kind != "" {

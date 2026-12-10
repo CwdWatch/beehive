@@ -538,7 +538,7 @@ func persistProjectedEvent(c *SessionCore, e engineEventProjection, agentDir str
 				fields["inputIds"] = ids
 			}
 			switch rawStringValue(fields["customType"]) {
-			case core.IPYTHON_STATE_CUSTOM_TYPE, core.GoalContextCustomType, core.AgentMessageCustomType, types.InboxNoticeCustomType:
+			case core.IPYTHON_STATE_CUSTOM_TYPE, core.GoalContextCustomType, core.AgentMessageCustomType, core.HEARTBEAT_PROMPT_CUSTOM_TYPE, types.InboxNoticeCustomType:
 				delete(fields, "timestamp")
 				delete(fields, "role")
 				if _, ok := fields["details"]; !ok {

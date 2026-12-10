@@ -31,7 +31,7 @@ func TestHeartbeatAcceptanceSurvivesInboxAndQueueRestart(t *testing.T) {
 	source := "heartbeat"
 	mode := core.DeliveryModeSteer
 	job := core.AgentCronJob{ID: "heartbeat-1", Source: &source, Status: core.JobStatusActive, Prompt: "check progress", DeliveryMode: &mode}
-	outcome, err := worker.scheduled.hooks.QueueScheduledFire(context.Background(), job)
+	outcome, err := worker.scheduled.hooks.QueueScheduledFire(context.Background(), job, "")
 	if err != nil {
 		t.Fatalf("fire: %v", err)
 	}
