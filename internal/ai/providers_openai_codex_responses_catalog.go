@@ -7,7 +7,6 @@ import (
 	"fmt"
 	"io"
 	"net/http"
-	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -131,29 +130,4 @@ func CodexModels(ctx context.Context, account, token string) ([]CatalogModel, er
 	codexCatalog.entry = &codexCatalogCache{identity: identity, expires: now.Add(ttl), models: models, err: err}
 	codexCatalogRevision.Add(1)
 	return append([]CatalogModel(nil), models...), err
-}
-func SearchableCodexModels(ctx context.Context, account, token string) ([]CatalogModel, error) {
-	models, err := CodexModels(ctx, account, token)
-	if err != nil {
-		return nil, err
-	}
-	out := models[:0]
-	for _, model := range models {
-		if model.Searchable {
-			out = append(out, model)
-		}
-	}
-	return out, nil
-}
-func ApplyDaybreakToRawJSON(body []byte, enabled bool) ([]byte, error) {
-	var value map[string]any
-	if err := json.Unmarshal(body, &value); err != nil {
-		return nil, err
-	}
-	ApplyDaybreak(value, enabled)
-	return json.Marshal(value)
-}
-func CodexCatalogIdentity(token string) string {
-	sum := sha256.Sum256([]byte(token))
-	return strings.ToLower(fmt.Sprintf("%x", sum))
 }

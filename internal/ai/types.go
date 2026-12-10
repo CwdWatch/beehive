@@ -107,10 +107,6 @@ func SupportsVideoInput(m *types.Model) bool {
 	}
 	return false
 }
-func ThinkingLevelMapValue(m *types.Model, level types.ModelThinkingLevel) (*string, bool) {
-	v, ok := m.ThinkingLevelMap[level]
-	return v, ok
-}
 func DoneReason(reason types.StopReason) types.DoneStopReason {
 	switch reason {
 	case types.StopReasonStop:
@@ -130,7 +126,6 @@ func ErrorReason(reason types.StopReason) types.ErrorStopReason {
 	return "error"
 }
 func UsageTotalTokens(u *types.Usage) uint64 { return u.Input + u.Output + u.CacheRead + u.CacheWrite }
-func ZeroModelCost() types.ModelCost         { return types.ModelCost{} }
 
 func UserBlockPayloadFor(block types.UserContentBlock) UserBlockPayload {
 	if block.Type == "text" {
