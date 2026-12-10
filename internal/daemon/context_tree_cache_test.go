@@ -25,7 +25,9 @@ func TestContextTreeReadsFullHistoryWithoutChangingResidentWindow(t *testing.T) 
 	store.Entries = store.Entries[1:]
 	store.byID = map[string]int{"tail": 0}
 	store.SetWindowView(SessionWindowView{LoadedEntries: 1})
-	store.AppendEntry("message", map[string]json.RawMessage{"message": json.RawMessage(`{"role":"assistant","content":[],"usage":{"input":7,"output":1,"totalTokens":8}}`)}, "t")
+	if _, err := store.PersistEntry("message", map[string]json.RawMessage{"message": json.RawMessage(`{"role":"assistant","content":[],"usage":{"input":7,"output":1,"totalTokens":8}}`)}, "t"); err != nil {
+		t.Fatal(err)
+	}
 	leaf := store.LeafID
 	worker := NewWorker(WorkerConfig{ActiveSessionID: "s"}, nil)
 	worker.Core.Store = store
@@ -60,6 +62,8 @@ func TestContextTreeRefreshLoadsLiveChildOutsideArtifacts(t *testing.T) {
 	worker := NewWorker(WorkerConfig{AgentDir: dir}, nil)
 	worker.Engine = &AgentSessionEngine{children: children}
 	worker.Core.Store = &SessionFile{Header: SessionHeader{ID: "parent"}}
+	worker.Core.Store.publishStoreState()
+	setCreatedForTest(worker)
 	worker.pokeContextTreeRefresh()
 	worker.contextTree.refreshMu.Lock()
 	worker.contextTree.refreshMu.Unlock()

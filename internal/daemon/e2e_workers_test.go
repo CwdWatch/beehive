@@ -2077,6 +2077,45 @@ print("PYGOAL" + "SUCCESS")
 		}
 	})
 	f.t = t
+	run("goals-restart", "fork cwd and export keep session history", func(t *testing.T) {
+		f.t = t
+		session := create("fork-export", nil)
+		active := id(session)
+		originalPath := session["sessionFile"].(string)
+		f.command(map[string]any{"type": "prompt_and_wait", "activeSessionId": active, "message": "NAVIGATION_FORK_MARKER"})
+		response := f.command(map[string]any{"type": "get_user_messages_for_forking", "activeSessionId": active})
+		messages := response["data"].(map[string]any)["messages"].([]any)
+		var entryID string
+		for _, value := range messages {
+			if row, ok := value.(map[string]any); ok && row["text"] == "NAVIGATION_FORK_MARKER" {
+				entryID, _ = row["entryId"].(string)
+			}
+		}
+		if entryID == "" {
+			t.Fatalf("fork entry not found: %+v", messages)
+		}
+		f.command(map[string]any{"type": "fork", "activeSessionId": active, "entryId": entryID, "position": "at"})
+		state := f.command(map[string]any{"type": "get_state", "activeSessionId": active})["data"].(map[string]any)
+		if state["sessionFile"] == originalPath {
+			t.Fatal("fork did not switch to a new session")
+		}
+		cwd := t.TempDir()
+		f.command(map[string]any{"type": "set_session_cwd", "activeSessionId": active, "cwd": cwd})
+		state = f.command(map[string]any{"type": "get_state", "activeSessionId": active})["data"].(map[string]any)
+		if state["cwd"] != cwd {
+			t.Fatalf("cwd after replacement: %v", state["cwd"])
+		}
+		output := filepath.Join(cwd, "export.jsonl")
+		f.command(map[string]any{"type": "export_jsonl", "activeSessionId": active, "outputPath": output})
+		body, err := os.ReadFile(output)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !strings.Contains(string(body), "NAVIGATION_FORK_MARKER") {
+			t.Fatalf("fork export lost selected history: %s", body)
+		}
+		f.command(map[string]any{"type": "get_context_tree", "activeSessionId": active})
+	})
 	run("goals-restart", "goal waits for child", func(t *testing.T) {
 		f.t = t
 		defer releaseGoal.Do(func() { close(releaseGoalChild) })

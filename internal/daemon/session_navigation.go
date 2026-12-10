@@ -18,6 +18,8 @@ type preparedReplacement struct {
 	File  *SessionFile
 	CWD   *string
 	Lease *SessionLease
+	// sourceStore is an identity token for a fork prepared from a live session.
+	sourceStore *SessionFile
 }
 
 // sessionNavigation prepares session replacements before callers retire their current runtime.

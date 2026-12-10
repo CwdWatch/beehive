@@ -18,6 +18,7 @@ type sessionFileSnapshot struct {
 	windowRetainedIDs                              map[string]bool
 	windowed                                       bool
 	Path, SessionID, LeafID                        string
+	header                                         SessionHeader
 	ActiveLeafID                                   string
 	HasActiveLeaf                                  bool
 	Goal                                           json.RawMessage
@@ -65,6 +66,39 @@ func (s *sessionFileSnapshot) contextUsage(window *uint64) map[string]any {
 	return map[string]any{"tokens": tokens, "contextWindow": *window, "percent": percent}
 }
 
+func cloneSessionHeader(header SessionHeader) SessionHeader {
+	if header.Version != nil {
+		value := *header.Version
+		header.Version = &value
+	}
+	if header.ParentSession != nil {
+		value := *header.ParentSession
+		header.ParentSession = &value
+	}
+	if header.RLMDepth != nil {
+		value := *header.RLMDepth
+		header.RLMDepth = &value
+	}
+	header.Git = append(json.RawMessage(nil), header.Git...)
+	header.Rest.Keys = append([]string(nil), header.Rest.Keys...)
+	if header.Rest.Values != nil {
+		values := make(map[string]json.RawMessage, len(header.Rest.Values))
+		for key, value := range header.Rest.Values {
+			values[key] = append(json.RawMessage(nil), value...)
+		}
+		header.Rest.Values = values
+	}
+	return header
+}
+
+func (s *sessionFileSnapshot) detachedSessionFile() *SessionFile {
+	byID := make(map[string]int, len(s.entries))
+	for i, entry := range s.entries {
+		byID[entry.ID] = i
+	}
+	return &SessionFile{Path: s.Path, Header: cloneSessionHeader(s.header), Entries: s.entries, byID: byID, chain: s.chain, LeafID: s.LeafID, leafCleared: !s.HasActiveLeaf}
+}
+
 func (s *SessionFile) publishedSnapshot() *sessionFileSnapshot { return s.published.Load() }
 
 // publishStoreState is used after hydration or branch changes, not on the append path.
@@ -75,7 +109,7 @@ func (s *SessionFile) publishStoreState() {
 	if len(s.chain) != len(s.Entries) {
 		s.byID, s.chain = indexSessionEntries(s.Entries)
 	}
-	snap := &sessionFileSnapshot{Path: s.Path, SessionID: s.SessionID(), LeafID: s.LeafID, MessageCount: s.MessageCount(), CompactionCount: s.CompactionCount(), Created: s.Header.Timestamp, AnthropicWarning: s.AnthropicWarningShown(), Goal: rawJSON(GoalStateInSessionStore(s))}
+	snap := &sessionFileSnapshot{Path: s.Path, SessionID: s.SessionID(), LeafID: s.LeafID, header: cloneSessionHeader(s.Header), MessageCount: s.MessageCount(), CompactionCount: s.CompactionCount(), Created: s.Header.Timestamp, AnthropicWarning: s.AnthropicWarningShown(), Goal: rawJSON(GoalStateInSessionStore(s))}
 	snap.entries = s.Entries[:len(s.Entries):len(s.Entries)]
 	snap.chain = s.chain[:len(s.chain):len(s.chain)]
 	snap.leafIndex = -1

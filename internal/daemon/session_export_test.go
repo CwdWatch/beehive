@@ -68,9 +68,13 @@ func TestHTMLExportReadsCompleteWindowedHistory(t *testing.T) {
 	file.Entries, file.byID = file.Entries[1:], map[string]int{latest: 0}
 	file.SetWindowView(SessionWindowView{LoadedEntries: 1, RetainedIDs: map[string]bool{latest: true}})
 	t.Cleanup(file.ClearWindowView)
-	pending := file.AppendMessage(json.RawMessage(`{"role":"user","content":"in-memory tail"}`), stamp)
+	pending, err := file.PersistEntry("message", map[string]json.RawMessage{"message": json.RawMessage(`{"role":"user","content":"in-memory tail"}`)}, stamp)
+	if err != nil {
+		t.Fatal(err)
+	}
 	worker := NewWorker(WorkerConfig{}, nil)
 	worker.Core.Store = file
+	setCreatedForTest(worker)
 	dest := filepath.Join(dir, "out.html")
 	request, _ := json.Marshal(map[string]string{"outputPath": dest})
 	if result := worker.HandleExportHTML(context.Background(), request); !result.Success {
@@ -112,6 +116,7 @@ func TestExportPreservesEmptyActiveLeaf(t *testing.T) {
 	}
 	worker := NewWorker(WorkerConfig{}, nil)
 	worker.Core.Store = store
+	setCreatedForTest(worker)
 	dest := filepath.Join(dir, "out.html")
 	request, _ := json.Marshal(map[string]string{"outputPath": dest})
 	if result := worker.HandleExportHTML(context.Background(), request); !result.Success {

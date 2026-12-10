@@ -12,6 +12,28 @@ import (
 	"github.com/csmoke66/beehive/internal/types"
 )
 
+func TestPublishedSessionHeaderIsDetached(t *testing.T) {
+	store := NewSessionFile(t.TempDir(), nil, 1)
+	store.Header.Git = json.RawMessage(`{"branch":"one"}`)
+	store.Header.Rest = types.NewOrderedObject()
+	store.Header.Rest.Set("extra", json.RawMessage(`{"name":"one"}`))
+	store.publishStoreState()
+	view := store.publishedSnapshot()
+	want := cloneSessionHeader(store.Header)
+	*store.Header.RLMDepth = 99
+	store.Header.Git[2] = 'X'
+	store.Header.Rest.Values["extra"][2] = 'Y'
+	if got := view.detachedSessionFile().Header; !reflect.DeepEqual(got, want) {
+		t.Fatalf("published header changed: %+v", got)
+	}
+	detached := view.detachedSessionFile()
+	*detached.Header.RLMDepth = 42
+	detached.Header.Git[2] = 'Z'
+	if got := view.detachedSessionFile().Header; !reflect.DeepEqual(got, want) {
+		t.Fatalf("detached header aliases snapshot: %+v", got)
+	}
+}
+
 func TestSessionFilePublishedSnapshot(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "session.jsonl")
 	data := `{"type":"session","version":3,"id":"history","timestamp":"t","cwd":"/work"}` + "\n" +
@@ -30,7 +52,7 @@ func TestSessionFilePublishedSnapshot(t *testing.T) {
 		check := func() {
 			t.Helper()
 			got := s.publishedSnapshot()
-			want := sessionFileSnapshot{Path: s.Path, SessionID: s.SessionID(), LeafID: s.LeafID, MessageCount: s.MessageCount(), CompactionCount: s.CompactionCount(), Created: s.Header.Timestamp, AnthropicWarning: s.AnthropicWarningShown(), Goal: rawJSON(GoalStateInSessionStore(s))}
+			want := sessionFileSnapshot{Path: s.Path, SessionID: s.SessionID(), LeafID: s.LeafID, header: cloneSessionHeader(s.Header), MessageCount: s.MessageCount(), CompactionCount: s.CompactionCount(), Created: s.Header.Timestamp, AnthropicWarning: s.AnthropicWarningShown(), Goal: rawJSON(GoalStateInSessionStore(s))}
 			if leaf := s.ActiveLeafID(); leaf != nil {
 				want.ActiveLeafID, want.HasActiveLeaf = *leaf, true
 			}

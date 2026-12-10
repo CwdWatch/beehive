@@ -49,6 +49,12 @@ func (w *Worker) requireCreatedResponse(command string) *DaemonResponse {
 func (w *Worker) runSessionReplacement(ctx context.Context, command string, target *preparedReplacement) DaemonResponse {
 	w.replacementGate.Lock()
 	defer w.replacementGate.Unlock()
+	if target.sourceStore != nil && w.coreSnapshot().storeSlot != &target.sourceStore.published {
+		if target.Lease != nil {
+			target.Lease.Release()
+		}
+		return responseFailure(nil, command, "Session changed while preparing fork", nil)
+	}
 	w.recoveryMu.Lock()
 	previousGeneration := w.replacementGeneration.Load()
 	state := &sessionReplacementState{generation: w.replacementGeneration.Add(1), done: make(chan struct{})}
@@ -285,22 +291,24 @@ func (w *Worker) HandleSetSessionCWD(ctx context.Context, payload json.RawMessag
 	if info, statErr := os.Stat(resolved); statErr != nil || !info.IsDir() {
 		return responseFailure(nil, command, "Not a directory: "+request.CWD, nil)
 	}
-	w.lockCore()
-	if w.Core.Busy || w.Core.Compacting {
-		w.unlockCore()
-		return responseFailure(nil, command, "Cannot change the working directory while a turn or compaction is running", nil)
-	}
-	store := w.Core.Store
-	if store == nil {
-		w.unlockCore()
-		return responseFailure(nil, command, "Session is still initializing", nil)
-	}
-	if _, err := store.PersistEntry("cwd_change", sessionEntryFields(map[string]any{"cwd": resolved}), NowISO()); err != nil {
-		w.unlockCore()
+	loop, release := w.acquireSessionLoop()
+	defer release()
+	var sessionPath string
+	if err := loop.Do(context.Background(), func(session *SessionCore) error {
+		if session == nil || session.Store == nil {
+			return errors.New("Session is still initializing")
+		}
+		if session.Busy || session.Compacting {
+			return errors.New("Cannot change the working directory while a turn or compaction is running")
+		}
+		if _, err := session.Store.PersistEntry("cwd_change", sessionEntryFields(map[string]any{"cwd": resolved}), NowISO()); err != nil {
+			return err
+		}
+		sessionPath = session.Store.Path
+		return nil
+	}); err != nil {
 		return responseFailure(nil, command, err.Error(), nil)
 	}
-	sessionPath := store.Path
-	w.unlockCore()
 	reopen, _ := json.Marshal(map[string]any{"sessionPath": sessionPath, "cwdOverride": resolved})
 	response := w.HandleSwitchSession(ctx, reopen)
 	if !response.Success {
@@ -361,13 +369,29 @@ func (w *Worker) HandleFork(ctx context.Context, payload json.RawMessage) Daemon
 	if err := w.waitTurnEnd(ctx); err != nil {
 		return responseFailure(nil, command, err.Error(), nil)
 	}
-	w.lockCore()
-	source := w.Core.Store
-	cwd := w.Core.CWD
-	currentLease := w.sessionLease
-	w.unlockCore()
-	if source == nil {
-		return responseFailure(nil, command, "Session is still initializing", nil)
+	loop, release := w.acquireSessionLoop()
+	defer release()
+	var sourceStore *SessionFile
+	var view *sessionFileSnapshot
+	var cwd string
+	var hadLease bool
+	if err := loop.Do(context.Background(), func(session *SessionCore) error {
+		if session == nil || session.Store == nil {
+			return errors.New("Session is still initializing")
+		}
+		sourceStore, cwd, hadLease = session.Store, session.CWD, w.sessionLease != nil
+		view = sourceStore.published.Load()
+		if view == nil {
+			return errors.New("Session is still initializing")
+		}
+		return nil
+	}); err != nil {
+		return responseFailure(nil, command, err.Error(), nil)
+	}
+	source := view.detachedSessionFile()
+	if view.windowed {
+		source.SetWindowView(SessionWindowView{LoadedEntries: view.windowLoadedEntries, RetainedIDs: view.windowRetainedIDs})
+		defer source.ClearWindowView()
 	}
 	forked, selectedText, err := PrepareSessionFork(source, request.EntryID, request.Position, "")
 	if err != nil {
@@ -382,13 +406,13 @@ func (w *Worker) HandleFork(ctx context.Context, payload json.RawMessage) Daemon
 		}
 	}
 	var lease *SessionLease
-	if currentLease != nil && forked.Path != "" {
+	if hadLease && forked.Path != "" {
 		lease, err = AcquireRuntimeSessionLease(forked.Path, w.Config.AgentDir)
 		if err != nil {
 			return responseFailure(nil, command, err.Error(), nil)
 		}
 	}
-	response := w.runSessionReplacement(ctx, command, &preparedReplacement{File: forked, Lease: lease})
+	response := w.runSessionReplacement(ctx, command, &preparedReplacement{File: forked, Lease: lease, sourceStore: sourceStore})
 	if !response.Success {
 		return response
 	}
@@ -430,25 +454,25 @@ func (w *Worker) HandleExportHTML(ctx context.Context, payload json.RawMessage) 
 		OutputPath *string `json:"outputPath"`
 	}
 	_ = json.Unmarshal(payload, &request)
-	w.lockCore()
-	store := w.Core.Store
-	var snapshot *SessionFile
-	var leaf *string
-	var windowed bool
-	if store != nil {
-		snapshot = cloneSessionFile(store)
-		leaf = store.ActiveLeafID()
-		var window SessionWindowView
-		window, windowed = store.windowView()
-		snapshot.Entries = append([]SessionStoreEntry(nil), store.Entries[window.LoadedEntries:]...)
-		// The snapshot is read outside the lock; the resident ID map is mutable.
-		snapshot.byID = nil
-		snapshot.chain = nil
-	}
-	w.unlockCore()
-	if store == nil {
+	state := w.coreSnapshot()
+	if state.storeSlot == nil {
 		return responseFailure(nil, command, "Session is still initializing", nil)
 	}
+	view := state.storeSlot.Load()
+	if view == nil {
+		return responseFailure(nil, command, "Session is still initializing", nil)
+	}
+	snapshot := view.detachedSessionFile()
+	var leaf *string
+	if view.HasActiveLeaf {
+		value := view.ActiveLeafID
+		leaf = &value
+	}
+	windowed := view.windowed
+	if windowed {
+		snapshot.Entries = view.entries[view.windowLoadedEntries:]
+	}
+
 	if windowed {
 		// Load older rows without expanding the resident window or changing its selected leaf.
 		full, err := OpenSessionFile(snapshot.Path)
@@ -489,10 +513,27 @@ func (w *Worker) HandleExportJSONL(payload json.RawMessage) DaemonResponse {
 		OutputPath *string `json:"outputPath"`
 	}
 	_ = json.Unmarshal(payload, &request)
-	w.lockCore()
-	snapshot, err := snapshotJSONLExport(w.Core.Store)
-	cwd := w.Core.CWD
-	w.unlockCore()
+	state := w.coreSnapshot()
+	if state.storeSlot == nil {
+		return responseFailure(nil, command, "Session is still initializing", nil)
+	}
+	view := state.storeSlot.Load()
+	if view == nil {
+		return responseFailure(nil, command, "Session is still initializing", nil)
+	}
+	var snapshot jsonlExportSnapshot
+	var err error
+	if view.windowed {
+		path := view.Path
+		snapshot = jsonlExportSnapshot{id: view.SessionID, windowPath: &path}
+		if view.HasActiveLeaf {
+			leaf := view.ActiveLeafID
+			snapshot.leaf = &leaf
+		}
+	} else {
+		snapshot, err = snapshotJSONLExport(view.detachedSessionFile())
+	}
+	cwd := state.CWD
 	if err != nil {
 		return responseFailure(nil, command, err.Error(), nil)
 	}
@@ -505,15 +546,10 @@ func (w *Worker) HandleExportJSONL(payload json.RawMessage) DaemonResponse {
 
 // pokeContextTreeRefresh arms the background context-tree walk for the current store.
 func (w *Worker) pokeContextTreeRefresh() {
-	w.lockCore()
-	store := w.Core.Store
-	var sessionID, file string
-	if store != nil {
-		sessionID, file = store.SessionID(), store.Path
-	}
-	w.unlockCore()
+	snapshot := w.coreSnapshot()
+	sessionID, file := snapshot.SessionID, snapshot.SessionFilePath
 	engine, ok := w.Engine.(*AgentSessionEngine)
-	if store == nil || !ok {
+	if snapshot.storeSlot == nil || !ok {
 		return
 	}
 	engine.modelRegistryMu.RLock()
@@ -547,20 +583,15 @@ func (w *Worker) HandleGetContextTree() DaemonResponse {
 	var contextUsage map[string]any
 	own, total := Usage{}, Usage{}
 	var byModel []usageModelBucket
-	w.lockCore()
+	snapshot := w.coreSnapshot()
 	var store *SessionFile
 	var windowed bool
-	if resident := w.Core.Store; resident != nil {
-		snapshot := cloneSessionFile(resident)
-		snapshot.Entries = append([]SessionStoreEntry(nil), resident.Entries...)
-		snapshot.byID = make(map[string]int, len(resident.byID))
-		for id, index := range resident.byID {
-			snapshot.byID[id] = index
+	if snapshot.storeSlot != nil {
+		if view := snapshot.storeSlot.Load(); view != nil {
+			store, windowed = view.detachedSessionFile(), view.windowed
 		}
-		_, windowed = resident.windowView()
-		store = snapshot
 	}
-	w.unlockCore()
+
 	if store != nil {
 		if windowed {
 			full, err := OpenSessionFile(store.Path)
