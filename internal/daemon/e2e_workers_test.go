@@ -369,6 +369,7 @@ print("PYGOAL" + "SUCCESS")
 	// Runs before provider.Close (cleanups are last-in, first-out) so blocked handlers return.
 	t.Cleanup(func() { close(stopProvider) })
 	dir := t.TempDir()
+	t.Setenv("BEEHIVE_CODING_AGENT_DIR", dir)
 	socket := filepath.Join(dir, "d.sock")
 	models := fmt.Sprintf(`{"providers":{"openai":{"api":"openai-completions","baseUrl":%q,"apiKey":"fixture","models":[{"id":"text","name":"Text"}]}}}`, provider.URL+"/v1")
 	if err := os.WriteFile(filepath.Join(dir, "models.json"), []byte(models), 0600); err != nil {
