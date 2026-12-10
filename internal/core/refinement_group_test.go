@@ -1,7 +1,9 @@
 package core
 
 import (
+	"context"
 	"encoding/json"
+	"github.com/csmoke66/beehive/internal/db"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -53,6 +55,13 @@ func TestGroupRefinementHistoryReadsRustRecord(t *testing.T) {
 	}
 	row := `{"id":"rust-group","summary":"summary","rationale":"reason","expectedOutcome":"outcome","appliedEdits":[],"harnessStatePath":"state","scope":"group"}`
 	if err := os.WriteFile(GetRefinementHistoryPath(group.Dir), []byte(row+"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	d, err := db.OpenHome(agentDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := importRefinementHistory(context.Background(), agentDir, d); err != nil {
 		t.Fatal(err)
 	}
 	history := LoadGlobalRefinementHistory(group.Dir)
