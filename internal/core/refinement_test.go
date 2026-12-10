@@ -1,8 +1,11 @@
 package core
 
 import (
+	"context"
 	"encoding/json"
+	"github.com/csmoke66/beehive/internal/db"
 	"os"
+	"path/filepath"
 	"testing"
 )
 
@@ -33,9 +36,23 @@ func TestSaveHarnessStateWritesRustKindOrder(t *testing.T) {
 }
 
 func TestRefinementHistoryPreservesOnlyStoredCreatedAt(t *testing.T) {
-	dir := t.TempDir()
+	home := t.TempDir()
+	dir := filepath.Join(home, "harness")
+	if err := os.MkdirAll(dir, 0700); err != nil {
+		t.Fatal(err)
+	}
 	rows := `{"id":"rust","summary":"summary","rationale":"reason","expectedOutcome":"outcome","appliedEdits":[],"harnessStatePath":"state"}` + "\n" + `{"id":"go","summary":"summary","rationale":"reason","expectedOutcome":"outcome","appliedEdits":[],"harnessStatePath":"state","createdAt":"2026-01-01T00:00:00Z"}` + "\n"
 	if err := os.WriteFile(GetRefinementHistoryPath(dir), []byte(rows), 0600); err != nil {
+		t.Fatal(err)
+	}
+	d, err := db.OpenHome(home)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := importRefinementHistory(context.Background(), home, d); err != nil {
+		t.Fatal(err)
+	}
+	if err := importRefinementHistory(context.Background(), home, d); err != nil {
 		t.Fatal(err)
 	}
 	got := LoadGlobalRefinementHistory(dir)

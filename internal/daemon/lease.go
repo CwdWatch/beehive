@@ -1,8 +1,8 @@
 package daemon
 
 import (
-	"crypto/sha256"
-	"encoding/hex"
+	"context"
+	"database/sql"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -15,6 +15,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/csmoke66/beehive/internal/db"
 	"github.com/csmoke66/beehive/internal/types"
 )
 
@@ -46,13 +47,13 @@ type LiveLeaseOwner struct {
 	ActiveSessionID *string
 }
 type SessionLease struct {
-	SessionPath      string
-	directory, token string
-	once             sync.Once
-	mu               sync.Mutex
-	idle             *sync.Cond
-	released         bool
-	appendInFlight   int
+	SessionPath    string
+	home, token    string
+	once           sync.Once
+	mu             sync.Mutex
+	idle           *sync.Cond
+	released       bool
+	appendInFlight int
 }
 
 func CanonicalSessionPath(path string) string {
@@ -78,30 +79,81 @@ func CanonicalSessionPath(path string) string {
 		cur = parent
 	}
 }
-func leaseDir(agentDir, sessionPath string) string {
-	sum := sha256.Sum256([]byte(CanonicalSessionPath(sessionPath)))
-	return filepath.Join(agentDir, "session-leases", hex.EncodeToString(sum[:])+".lock")
+func init() {
+	db.Register(db.Migration{Area: "leases", Version: 1, SQL: `CREATE TABLE session_leases (session_path TEXT PRIMARY KEY, token TEXT NOT NULL, pid INTEGER NOT NULL, process_start_id TEXT, active_session_id TEXT, created_at TEXT NOT NULL)`})
+	db.RegisterImporter(db.Importer{Area: "leases", Run: importLegacyLeases})
 }
+
 func readLeaseOwner(dir string) (*leaseOwner, error) {
-	b, e := os.ReadFile(filepath.Join(dir, "owner.json"))
-	if errors.Is(e, os.ErrNotExist) {
+	b, err := os.ReadFile(filepath.Join(dir, "owner.json"))
+	if errors.Is(err, os.ErrNotExist) {
 		return nil, nil
 	}
-	if e != nil {
-		return nil, e
+	if err != nil {
+		return nil, err
 	}
 	var fields map[string]json.RawMessage
-	if e = json.Unmarshal(b, &fields); e != nil {
-		return nil, fmt.Errorf("corrupt session lease owner file: %s: %w", filepath.Join(dir, "owner.json"), e)
+	if err := json.Unmarshal(b, &fields); err != nil {
+		return nil, err
 	}
 	for _, key := range []string{"version", "token", "pid", "sessionPath", "createdAt"} {
 		if value, ok := fields[key]; !ok || string(value) == "null" {
-			return nil, fmt.Errorf("corrupt session lease owner file: %s: missing or null %s", filepath.Join(dir, "owner.json"), key)
+			return nil, fmt.Errorf("corrupt lease %s: missing %s", dir, key)
 		}
 	}
+	var owner leaseOwner
+	if err := json.Unmarshal(b, &owner); err != nil {
+		return nil, err
+	}
+	return &owner, nil
+}
+
+func importLegacyLeases(ctx context.Context, home string, d *db.DB) error {
+	src := filepath.Join(home, "session-leases")
+	entries, err := os.ReadDir(src)
+	if errors.Is(err, os.ErrNotExist) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	err = d.Tx(ctx, func(tx *sql.Tx) error {
+		for _, entry := range entries {
+			if !entry.IsDir() || !strings.EqualFold(filepath.Ext(entry.Name()), ".lock") {
+				continue
+			}
+			owner, err := readLeaseOwner(filepath.Join(src, entry.Name()))
+			if err != nil {
+				return err
+			}
+			if owner == nil {
+				continue
+			}
+			_, err = tx.ExecContext(ctx, `INSERT OR IGNORE INTO session_leases VALUES (?, ?, ?, ?, ?, ?)`, CanonicalSessionPath(owner.SessionPath), owner.Token, owner.PID, owner.ProcessStartID, owner.ActiveSessionID, owner.CreatedAt)
+			if err != nil {
+				return err
+			}
+		}
+		return nil
+	})
+	if err != nil {
+		return err
+	}
+	dest := db.LegacyDir(home, "leases")
+	if err := os.MkdirAll(dest, 0700); err != nil {
+		return err
+	}
+	return os.Rename(src, filepath.Join(dest, "session-leases"))
+}
+
+func queryLease(row *sql.Row) (*leaseOwner, error) {
 	var o leaseOwner
-	if e = json.Unmarshal(b, &o); e != nil {
-		return nil, fmt.Errorf("corrupt session lease owner file: %s: %w", filepath.Join(dir, "owner.json"), e)
+	err := row.Scan(&o.Token, &o.PID, &o.ProcessStartID, &o.ActiveSessionID, &o.CreatedAt)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
 	}
 	return &o, nil
 }
@@ -109,11 +161,6 @@ func readLeaseOwner(dir string) (*leaseOwner, error) {
 func (e *SessionAlreadyActiveError) ErrorInfo() map[string]any {
 	return map[string]any{"sessionPath": e.SessionPath, "activeSessionId": e.ActiveSessionID}
 }
-func leaseReclaimable(owner *leaseOwner) bool { return !ownerAlive(owner) }
-func isRenameTargetContention(err error) bool {
-	return errors.Is(err, os.ErrExist) || errors.Is(err, syscall.ENOTEMPTY)
-}
-
 func processAlive(pid uint32) bool {
 	if pid == 0 {
 		return false
@@ -160,163 +207,51 @@ func ownerAlive(o *leaseOwner) bool {
 	return current == nil || *current == *o.ProcessStartID
 }
 func LiveLeaseOwnerFor(agentDir, sessionPath string) *LiveLeaseOwner {
-	o, e := readLeaseOwner(leaseDir(agentDir, sessionPath))
-	if e != nil || !ownerAlive(o) {
+	d, err := db.OpenHome(agentDir)
+	if err != nil {
+		return nil
+	}
+	o, err := queryLease(d.QueryRow(`SELECT token, pid, process_start_id, active_session_id, created_at FROM session_leases WHERE session_path = ?`, CanonicalSessionPath(sessionPath)))
+	if err != nil || !ownerAlive(o) {
 		return nil
 	}
 	return &LiveLeaseOwner{PID: o.PID, ActiveSessionID: o.ActiveSessionID}
 }
 
-type leaseGuardWait int
-
-const (
-	fastGuard leaseGuardWait = iota
-	throughStaleGuard
-)
-
-// withLeaseGuard serializes lease-directory mutations and only reclaims an old
-// guard when its owner is provably dead (a missing owner is reclaimable).
-func withLeaseGuard(dir string, wait leaseGuardWait, action func() (any, error)) (any, error) {
-	guard := dir + ".guard"
-	attempts := 0
-	deadline := time.Time{}
-	if wait == throughStaleGuard {
-		deadline = time.Now().Add(5500 * time.Millisecond)
-	}
-	for {
-		err := os.Mkdir(guard, 0700)
-		if err == nil {
-			break
-		}
-		if !errors.Is(err, os.ErrExist) {
-			return nil, err
-		}
-		attempts++
-		if (wait == fastGuard && attempts >= 100) || (wait == throughStaleGuard && time.Now().After(deadline)) {
-			return nil, fmt.Errorf("Could not coordinate session lease: %s", dir)
-		}
-		if info, e := os.Stat(guard); e == nil && time.Since(info.ModTime()) > 5*time.Second {
-			owner, e := readLeaseOwner(dir)
-			if e == nil && !ownerAlive(owner) {
-				_ = os.Remove(guard)
-				continue
-			}
-		}
-		time.Sleep(time.Duration(10+attempts%5) * time.Millisecond)
-	}
-	defer os.Remove(guard)
-	return action()
-}
-
-func reclaimStaleLease(dir string) bool {
-	stale := fmt.Sprintf("%s.stale-%d-%d", dir, os.Getpid(), time.Now().UnixNano())
-	if err := os.Rename(dir, stale); err == nil {
-		_ = os.RemoveAll(stale)
-		return true
-	} else if errors.Is(err, os.ErrNotExist) {
-		return true
-	}
-	return false
-}
-
 func AcquireRuntimeSessionLease(sessionPath, agentDir string) (*SessionLease, error) {
 	canonical := CanonicalSessionPath(sessionPath)
-	dir := leaseDir(agentDir, canonical)
-	if e := os.MkdirAll(filepath.Dir(dir), 0700); e != nil {
-		return nil, e
+	d, err := db.OpenHome(agentDir)
+	if err != nil {
+		return nil, err
 	}
-	guard := dir + ".guard"
-	deadline := time.Now().Add(5*time.Second + 500*time.Millisecond)
-	for {
-		e := os.Mkdir(guard, 0700)
-		if e == nil {
-			break
-		}
-		if !errors.Is(e, os.ErrExist) {
-			return nil, e
-		}
-		if time.Now().After(deadline) {
-			return nil, fmt.Errorf("could not coordinate session lease: %s", dir)
-		}
-		if info, err := os.Stat(guard); err == nil && time.Since(info.ModTime()) > 5*time.Second {
-			o, readErr := readLeaseOwner(dir)
-			if readErr == nil && !ownerAlive(o) {
-				_ = os.Remove(guard)
-			}
-		}
-		time.Sleep(10 * time.Millisecond)
+	token := fmt.Sprintf("%d-%d", os.Getpid(), time.Now().UnixNano())
+	pid := uint32(os.Getpid())
+	var active *string
+	if id := os.Getenv(SessionLeaseOwnerIDEnv); id != "" {
+		active = &id
 	}
-	defer os.Remove(guard)
-	for i := 0; i < 3; i++ {
-		token := fmt.Sprintf("%d-%d", os.Getpid(), time.Now().UnixNano())
-		candidate := dir + fmt.Sprintf(".candidate-%d", time.Now().UnixNano())
-		if e := os.Mkdir(candidate, 0700); e != nil {
-			return nil, e
-		}
-		pid := uint32(os.Getpid())
-		owner := leaseOwner{Version: 1, Token: token, PID: pid, ProcessStartID: leaseProcessStartID(os.Getpid()), SessionPath: canonical, CreatedAt: time.Now().UTC().Format(time.RFC3339Nano)}
-		if id := os.Getenv(SessionLeaseOwnerIDEnv); id != "" {
-			owner.ActiveSessionID = &id
-		}
-		b, _ := json.MarshalIndent(owner, "", "  ")
-		if e := os.WriteFile(filepath.Join(candidate, "owner.json"), append(b, '\n'), 0600); e != nil {
-			_ = os.RemoveAll(candidate)
-			return nil, e
-		}
-		e := os.Rename(candidate, dir)
-		if e == nil {
-			lease := &SessionLease{SessionPath: canonical, directory: dir, token: token}
-			lease.idle = sync.NewCond(&lease.mu)
-			return lease, nil
-		}
-		_ = os.RemoveAll(candidate)
-		if errors.Is(e, os.ErrNotExist) {
-			continue
-		}
-		if !errors.Is(e, os.ErrExist) && !errors.Is(e, syscall.ENOTEMPTY) {
-			return nil, e
-		}
-		o, re := readLeaseOwner(dir)
-		if re != nil {
-			return nil, re
+	err = d.Tx(context.Background(), func(tx *sql.Tx) error {
+		o, err := queryLease(tx.QueryRow(`SELECT token, pid, process_start_id, active_session_id, created_at FROM session_leases WHERE session_path = ?`, canonical))
+		if err != nil {
+			return err
 		}
 		if ownerAlive(o) {
-			var active *string
+			who := "another process (pid " + strconv.Itoa(int(o.PID)) + ")"
 			if o.ActiveSessionID != nil && *o.ActiveSessionID != "" {
-				active = o.ActiveSessionID
+				who = *o.ActiveSessionID
 			}
-			who := "another process"
-			if active != nil {
-				who = *active
-			} else {
-				who = "another process (pid " + strconv.Itoa(int(o.PID)) + ")"
-			}
-			pid := o.PID
-			return nil, &SessionAlreadyActiveError{SessionPath: canonical, ActiveSessionID: active, Owner: who, HolderPID: &pid}
+			holder := o.PID
+			return &SessionAlreadyActiveError{SessionPath: canonical, ActiveSessionID: o.ActiveSessionID, Owner: who, HolderPID: &holder}
 		}
-		if !reclaimStaleLease(dir) {
-			continue
-		}
+		_, err = tx.Exec(`INSERT INTO session_leases VALUES (?, ?, ?, ?, ?, ?) ON CONFLICT(session_path) DO UPDATE SET token=excluded.token, pid=excluded.pid, process_start_id=excluded.process_start_id, active_session_id=excluded.active_session_id, created_at=excluded.created_at`, canonical, token, pid, leaseProcessStartID(os.Getpid()), active, time.Now().UTC().Format(time.RFC3339Nano))
+		return err
+	})
+	if err != nil {
+		return nil, err
 	}
-	o, e := readLeaseOwner(dir)
-	if e != nil {
-		return nil, e
-	}
-	if ownerAlive(o) {
-		var active *string
-		if o.ActiveSessionID != nil && *o.ActiveSessionID != "" {
-			active = o.ActiveSessionID
-		}
-		who := "another process"
-		if active != nil {
-			who = *active
-		} else {
-			who = "another process (pid " + strconv.Itoa(int(o.PID)) + ")"
-		}
-		pid := o.PID
-		return nil, &SessionAlreadyActiveError{SessionPath: canonical, ActiveSessionID: active, Owner: who, HolderPID: &pid}
-	}
-	return nil, fmt.Errorf("could not acquire session lease: %s", canonical)
+	lease := &SessionLease{SessionPath: canonical, home: agentDir, token: token}
+	lease.idle = sync.NewCond(&lease.mu)
+	return lease, nil
 }
 func AcquireSessionLease(sessionPath, agentDir string) (*SessionLease, error) {
 	if sessionPath == "" {
@@ -339,18 +274,9 @@ func (l *SessionLease) Release() {
 			l.idle.Wait()
 		}
 		l.mu.Unlock()
-		guard := l.directory + ".guard"
-		lockDeadline := time.Now().Add(time.Second)
-		for os.Mkdir(guard, 0700) != nil {
-			if time.Now().After(lockDeadline) {
-				return
-			}
-			time.Sleep(10 * time.Millisecond)
-		}
-		defer os.Remove(guard)
-		o, e := readLeaseOwner(l.directory)
-		if e == nil && o != nil && o.Token == l.token {
-			_ = os.RemoveAll(l.directory)
+		d, err := db.OpenHome(l.home)
+		if err == nil {
+			_, _ = d.Exec(`DELETE FROM session_leases WHERE session_path = ? AND token = ?`, l.SessionPath, l.token)
 		}
 	})
 }
@@ -390,36 +316,44 @@ func (l *SessionLease) AcquireTarget(path, agentDir string) (*SessionLease, erro
 	return AcquireRuntimeSessionLease(path, agentDir)
 }
 func ReclaimDeadOwnerLeases(agentDir string) int {
-	entries, err := os.ReadDir(filepath.Join(agentDir, "session-leases"))
+	d, err := db.OpenHome(agentDir)
 	if err != nil {
 		return 0
 	}
 	removed := 0
-	for _, entry := range entries {
-		path := filepath.Join(agentDir, "session-leases", entry.Name())
-		if !entry.IsDir() {
-			continue
+	_ = d.Tx(context.Background(), func(tx *sql.Tx) error {
+		rows, err := tx.Query(`SELECT session_path, token, pid, process_start_id, active_session_id, created_at FROM session_leases`)
+		if err != nil {
+			return err
 		}
-		if strings.EqualFold(filepath.Ext(entry.Name()), ".lock") {
-			result, guardErr := withLeaseGuard(path, fastGuard, func() (any, error) {
-				owner, e := readLeaseOwner(path)
-				if e != nil {
-					return false, e
-				}
-				if ownerAlive(owner) {
-					return false, nil
-				}
-				return reclaimStaleLease(path), nil
-			})
-			if guardErr == nil && result == true {
-				removed++
+		type item struct {
+			path  string
+			owner leaseOwner
+		}
+		var dead []item
+		for rows.Next() {
+			var i item
+			if err := rows.Scan(&i.path, &i.owner.Token, &i.owner.PID, &i.owner.ProcessStartID, &i.owner.ActiveSessionID, &i.owner.CreatedAt); err != nil {
+				rows.Close()
+				return err
 			}
-		} else if strings.Contains(entry.Name(), ".lock.stale-") {
-			if os.RemoveAll(path) == nil {
-				removed++
+			if !ownerAlive(&i.owner) {
+				dead = append(dead, i)
 			}
 		}
-	}
+		err = rows.Err()
+		rows.Close()
+		if err != nil {
+			return err
+		}
+		for _, i := range dead {
+			if _, err := tx.Exec(`DELETE FROM session_leases WHERE session_path = ? AND token = ?`, i.path, i.owner.Token); err != nil {
+				return err
+			}
+			removed++
+		}
+		return nil
+	})
 	return removed
 }
 
@@ -449,7 +383,7 @@ func IsProcessAlive(pid uint32) (bool, error) {
 	return false, err
 }
 func (l *SessionLease) acquireTarget(path string) (*SessionLease, error) {
-	return AcquireRuntimeSessionLease(path, filepath.Dir(filepath.Dir(l.directory)))
+	return AcquireRuntimeSessionLease(path, l.home)
 }
 func (l *SessionLease) release() { l.Release() }
 func (l *SessionLease) withOwnedMutation(path string, action func() error) error {

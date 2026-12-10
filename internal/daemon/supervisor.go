@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/csmoke66/beehive/internal/core"
+	"github.com/csmoke66/beehive/internal/db"
 	"github.com/csmoke66/beehive/internal/types"
 )
 
@@ -58,6 +59,13 @@ type Supervisor struct {
 // NewSupervisor prepares the descriptor and agent directories and persists
 // enough configuration for a successor daemon to recover this supervisor.
 func NewSupervisor(options SupervisorOptions) (*Supervisor, error) {
+	database, err := db.OpenHome(options.AgentDir)
+	if err != nil {
+		return nil, fmt.Errorf("open database: %w", err)
+	}
+	if err := database.ImportLegacy(context.Background(), options.AgentDir); err != nil {
+		return nil, fmt.Errorf("import legacy database state: %w", err)
+	}
 	descriptorDir := filepath.Join(options.AgentDir, "daemon-workers", HashKey(options.SocketPath, 12))
 	if err := EnsureDir(descriptorDir); err != nil {
 		return nil, fmt.Errorf("create supervisor descriptor directory: %w", err)
@@ -166,11 +174,11 @@ func (s *Supervisor) Run(ctx context.Context) error {
 		s.mu.Unlock()
 		return fmt.Errorf("restrict supervisor socket: %w", err)
 	}
-	s.adoptionDone = make(chan struct{})
 	s.listener = listener
 	identity, _ := os.Stat(s.options.SocketPath)
 	s.boundSocketIdentity = identity
 	s.mu.Unlock()
+	s.adoptionDone = make(chan struct{})
 	journal, err := OpenTerminalCompactionJournal(filepath.Join(s.descriptorDir, "compaction-supervision.jsonl"))
 	if err != nil {
 		_ = listener.Close()
