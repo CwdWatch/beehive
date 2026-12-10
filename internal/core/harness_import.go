@@ -12,7 +12,7 @@ import (
 	"github.com/csmoke66/beehive/internal/db"
 )
 
-// Register importHarness when all harness readers and writers use the database.
+func init() { db.RegisterImporter(db.Importer{Area: "harness", Run: importHarness}) }
 
 func importHarness(ctx context.Context, home string, d *db.DB) error {
 	var files []string

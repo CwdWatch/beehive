@@ -24,6 +24,13 @@ func TestImportHarnessIdempotent(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	// Simulate a crash after committing rows but before moving the source file.
+	if _, err := d.Exec(`INSERT INTO harness_entries(scope,kind,id,payload,updated_at) VALUES(?,?,?,?,?)`, "local:child", "memory", "m", `{"id":"m","updated_at":"now"}`, "now"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := d.Exec(`INSERT INTO harness_refinements(scope,seq,id,payload) VALUES(?,?,?,?)`, "local:child", 0, "r", `{"id":"r"}`); err != nil {
+		t.Fatal(err)
+	}
 	for range 2 {
 		if err := importHarness(context.Background(), home, d); err != nil {
 			t.Fatal(err)

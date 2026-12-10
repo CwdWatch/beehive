@@ -2,22 +2,18 @@ package core
 
 import (
 	"bytes"
+	"context"
+	"database/sql"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
-	"os"
 	"path/filepath"
 	"reflect"
-	"sort"
 	"strconv"
 	"strings"
-	"time"
-
-	"github.com/csmoke66/beehive/internal/types"
 )
 
-// WorkflowMemory is the versioned memory row a workflow may return for replacement.
 type WorkflowMemory struct {
 	Scope   HarnessScope `json:"scope"`
 	ID      string       `json:"id"`
@@ -27,479 +23,258 @@ type WorkflowMemory struct {
 	Path    string       `json:"path"`
 }
 
-func readHarnessDocument(path string) (map[string]json.RawMessage, error) {
-	data, err := os.ReadFile(path)
-	if errors.Is(err, os.ErrNotExist) {
-		return nil, nil
-	}
-	if err != nil {
-		return nil, fmt.Errorf("cannot read harness state at %s: %w", path, err)
-	}
-	if err := types.ValidateSerdeJSONNumbers(data); err != nil {
-		return nil, fmt.Errorf("malformed harness state at %s: %w", path, err)
-	}
-	var document map[string]json.RawMessage
-	if err := json.Unmarshal(data, &document); err != nil || document == nil {
-		if err == nil {
-			err = errors.New("expected an object")
-		}
-		return nil, fmt.Errorf("malformed harness state at %s: %w", path, err)
-	}
-	if raw, ok := document["schema"]; ok {
-		var schema uint64
-		if err := json.Unmarshal(raw, &schema); err != nil || bytes.Equal(bytes.TrimSpace(raw), []byte("null")) {
-			return nil, fmt.Errorf("malformed harness state at %s: invalid schema", path)
-		}
-	}
-	if raw, ok := document["refinements"]; ok {
-		var refinements []json.RawMessage
-		if err := json.Unmarshal(raw, &refinements); err != nil || refinements == nil {
-			return nil, fmt.Errorf("malformed harness state at %s: invalid refinements", path)
-		}
-	}
-	return document, nil
-}
-
-func harnessEntriesObject(document map[string]json.RawMessage, path string) (map[string]json.RawMessage, error) {
-	raw, ok := document["entries"]
-	if !ok {
-		return nil, fmt.Errorf("malformed harness state at %s: expected an entries object", path)
-	}
-	var entries map[string]json.RawMessage
-	if err := json.Unmarshal(raw, &entries); err != nil || entries == nil {
-		return nil, fmt.Errorf("malformed harness state at %s: expected an entries object", path)
-	}
-	return entries, nil
-}
-
 func decodeHarnessObject(raw json.RawMessage) (map[string]any, error) {
 	decoder := json.NewDecoder(bytes.NewReader(raw))
 	decoder.UseNumber()
-	var object map[string]any
-	if err := decoder.Decode(&object); err != nil || object == nil {
-		if err == nil {
-			err = errors.New("expected an object")
-		}
+	var obj map[string]any
+	if err := decoder.Decode(&obj); err != nil {
 		return nil, err
 	}
-	return object, nil
+	if obj == nil {
+		return nil, errors.New("expected an object")
+	}
+	return obj, nil
 }
 
-// ReadHarnessEntries validates and labels every known entry in a store.
 func ReadHarnessEntries(dir string, scope HarnessScope) ([]map[string]any, error) {
-	path := GetHarnessStatePath(dir)
-	document, err := readHarnessDocument(path)
+	d, key, err := harnessStore(dir, scope)
 	if err != nil {
 		return nil, err
 	}
-	if document == nil {
-		return []map[string]any{}, nil
-	}
-	entries, err := harnessEntriesObject(document, path)
+	rows, err := d.Query(`SELECT kind,id,payload FROM harness_entries WHERE scope=? AND kind IN ('prompt','memory','skill','subagent','factory') ORDER BY CASE kind WHEN 'prompt' THEN 0 WHEN 'memory' THEN 1 WHEN 'skill' THEN 2 WHEN 'subagent' THEN 3 ELSE 4 END,id`, key)
 	if err != nil {
 		return nil, err
 	}
-	rows := make([]map[string]any, 0)
-	for _, kind := range REFINEMENT_KINDS {
-		raw, ok := entries[kind]
-		if !ok {
-			continue
+	defer rows.Close()
+	result := []map[string]any{}
+	for rows.Next() {
+		var kind, id, payload string
+		if err := rows.Scan(&kind, &id, &payload); err != nil {
+			return nil, err
 		}
-		var records map[string]json.RawMessage
-		if err := json.Unmarshal(raw, &records); err != nil || records == nil {
-			return nil, fmt.Errorf("malformed harness state at %s: expected an object for %s entries", path, kind)
+		entry, err := decodeHarnessObject(json.RawMessage(payload))
+		if err != nil {
+			return nil, err
 		}
-		ids := make([]string, 0, len(records))
-		for id := range records {
-			ids = append(ids, id)
+		if entry["kind"] != kind || entry["id"] != id {
+			return nil, fmt.Errorf("invalid harness entry %s:%s", kind, id)
 		}
-		sort.Strings(ids)
-		for _, id := range ids {
-			entry, err := decodeHarnessObject(records[id])
-			if err != nil {
-				return nil, fmt.Errorf("malformed harness state at %s: invalid %s entry %s", path, kind, id)
-			}
-			entryKind, kindOK := entry["kind"].(string)
-			entryID, idOK := entry["id"].(string)
-			_, titleOK := entry["title"].(string)
-			_, contentOK := entry["content"].(string)
-			if !kindOK || entryKind != kind || !idOK || entryID != id || !titleOK || !contentOK {
-				return nil, fmt.Errorf("malformed harness state at %s: invalid %s entry %s", path, kind, id)
-			}
-			entry["scope"] = string(scope)
-			rows = append(rows, entry)
+		if _, ok := entry["title"].(string); !ok {
+			return nil, fmt.Errorf("invalid harness entry %s:%s", kind, id)
 		}
+		if _, ok := entry["content"].(string); !ok {
+			return nil, fmt.Errorf("invalid harness entry %s:%s", kind, id)
+		}
+		entry["scope"] = string(scope)
+		result = append(result, entry)
 	}
-	return rows, nil
+	return result, rows.Err()
 }
 
-// ReadWorkflowMemories returns validated memories in stable ID order.
 func ReadWorkflowMemories(dir string, scope HarnessScope) ([]WorkflowMemory, error) {
 	entries, err := ReadHarnessEntries(dir, scope)
 	if err != nil {
 		return nil, err
 	}
-	memories := make([]WorkflowMemory, 0)
+	result := []WorkflowMemory{}
 	for _, entry := range entries {
-		if entry["kind"] != string(RefinementKindMemory) {
+		if entry["kind"] != "memory" {
 			continue
 		}
-		data, err := json.Marshal(entry)
+		b, err := json.Marshal(entry)
 		if err != nil {
-			return nil, fmt.Errorf("invalid workflow memory snapshot: %w", err)
-		}
-		var row HarnessEntry
-		if err := json.Unmarshal(data, &row); err != nil {
-			return nil, fmt.Errorf("invalid workflow memory snapshot: %w", err)
-		}
-		memories = append(memories, WorkflowMemory{Scope: scope, ID: row.ID, Version: row.Version, Title: row.Title, Content: row.Content, Path: row.Path})
-	}
-	return memories, nil
-}
-
-func resolvedStateFile(path string) string {
-	current := path
-	for range 40 {
-		target, err := os.Readlink(current)
-		if err != nil {
-			return current
-		}
-		if filepath.IsAbs(target) {
-			current = target
-		} else {
-			current = filepath.Join(filepath.Dir(current), target)
-		}
-	}
-	return current
-}
-
-func writeHarnessStateFile(path string, value any) error {
-	data, err := json.MarshalIndent(value, "", "  ")
-	if err != nil {
-		return err
-	}
-	data = append(data, '\n')
-	return AtomicWrite(path, data)
-}
-
-func acquireHarnessStateLock(path string) (*LockDir, error) {
-	var err error
-	for attempt := range 50 {
-		var lock *LockDir
-		lock, err = AcquireLockDir(path, 10*time.Second)
-		if err == nil {
-			return lock, nil
-		}
-		if !errors.Is(err, os.ErrExist) || attempt == 49 {
 			return nil, err
 		}
-		time.Sleep(20 * time.Millisecond)
+		var row HarnessEntry
+		if err = json.Unmarshal(b, &row); err != nil {
+			return nil, err
+		}
+		result = append(result, WorkflowMemory{Scope: scope, ID: row.ID, Version: row.Version, Title: row.Title, Content: row.Content, Path: row.Path})
 	}
-	return nil, err
+	return result, nil
 }
 
-func ensureHarnessStateLock(lock *LockDir) error {
-	info, err := os.Stat(lock.path)
-	if err != nil {
-		return err
-	}
-	if !info.ModTime().Equal(lock.created) {
-		return fmt.Errorf("harness state lock lost: %s", lock.path)
-	}
-	return nil
-}
+func resolvedStateFile(path string) string { return filepath.Clean(path) }
 
-// rewriteWorkflowObject keeps existing field positions and appends new fields in update order.
-func rewriteWorkflowObject(raw json.RawMessage, update func(*types.OrderedObject)) (json.RawMessage, error) {
-	var object types.OrderedObject
-	if err := json.Unmarshal(raw, &object); err != nil {
-		return nil, err
-	}
-	update(&object)
-	return object.MarshalJSON()
-}
-
-// ApplyWorkflowMemories replaces all memories after validating their scope, identity, and versions.
-// An empty returned path means there was no state file to back up or no rewrite was needed.
 func ApplyWorkflowMemories(dir string, scope HarnessScope, output any) (string, error) {
 	data, err := json.Marshal(output)
 	if err != nil {
-		return "", fmt.Errorf("workflow memory output must be an array of memory records: %w", err)
+		return "", err
 	}
-	trimmed := bytes.TrimSpace(data)
-	if len(trimmed) == 0 || trimmed[0] != '[' {
-		return "", errors.New("workflow memory output must be an array of memory records")
+	if len(bytes.TrimSpace(data)) == 0 || bytes.TrimSpace(data)[0] != '[' {
+		return "", errors.New("workflow memory output must be an array")
 	}
-	var rawRewrites []json.RawMessage
-	if err := json.Unmarshal(data, &rawRewrites); err != nil {
-		return "", fmt.Errorf("workflow memory output must be an array of memory records: %w", err)
+	var raw []json.RawMessage
+	if err = json.Unmarshal(data, &raw); err != nil {
+		return "", err
 	}
-	for _, raw := range rawRewrites {
-		if !harnessRequiredFields(raw, "scope", "id", "version", "title", "content", "path") {
+	for _, item := range raw {
+		if !harnessRequiredFields(item, "scope", "id", "version", "title", "content", "path") {
 			return "", errors.New("workflow memory output must contain all required fields")
 		}
 	}
-	decoder := json.NewDecoder(bytes.NewReader(data))
-	decoder.DisallowUnknownFields()
+	dec := json.NewDecoder(bytes.NewReader(data))
+	dec.DisallowUnknownFields()
 	var rewrites []WorkflowMemory
-	if err := decoder.Decode(&rewrites); err != nil {
-		return "", fmt.Errorf("workflow memory output must be an array of memory records: %w", err)
+	if err = dec.Decode(&rewrites); err != nil {
+		return "", err
 	}
 	var trailing any
-	if err := decoder.Decode(&trailing); err != io.EOF {
+	if err = dec.Decode(&trailing); err != io.EOF {
 		return "", errors.New("workflow memory output must contain one JSON array")
 	}
-	statePath := resolvedStateFile(GetHarnessStatePath(dir))
-	lock, err := acquireHarnessStateLock(statePath)
-	if errors.Is(err, os.ErrNotExist) && len(rewrites) == 0 {
-		return "", nil
-	}
-	if err != nil {
-		return "", fmt.Errorf("cannot lock harness state at %s: %w", statePath, err)
-	}
-	defer lock.Close()
-	document, err := readHarnessDocument(statePath)
+	d, key, err := harnessStore(dir, scope)
 	if err != nil {
 		return "", err
 	}
-	if document == nil {
-		return "", fmt.Errorf("harness state disappeared at %s", statePath)
-	}
-	entries, err := harnessEntriesObject(document, statePath)
-	if err != nil {
-		return "", err
-	}
-	memoryRaw, ok := entries[string(RefinementKindMemory)]
-	if !ok {
-		return "", errors.New("malformed harness state: missing memory entries")
-	}
-	var records map[string]json.RawMessage
-	if err := json.Unmarshal(memoryRaw, &records); err != nil || records == nil {
-		return "", errors.New("malformed harness state: memory entries must be an object")
-	}
-	if len(rewrites) != len(records) {
-		return "", errors.New("workflow memory output must contain every selected memory exactly once")
-	}
-	seen := make(map[string]bool, len(rewrites))
-	for _, rewrite := range rewrites {
-		if rewrite.Scope != scope || seen[rewrite.ID] {
-			return "", errors.New("workflow memory output contains a duplicate or wrong-scope record")
-		}
-		seen[rewrite.ID] = true
-		if strings.TrimSpace(rewrite.Title) == "" || strings.TrimSpace(rewrite.Content) == "" || strings.TrimSpace(rewrite.Path) == "" {
-			return "", errors.New("workflow memory title, content, and path cannot be blank")
-		}
-		raw, ok := records[rewrite.ID]
-		if !ok {
-			return "", fmt.Errorf("workflow memory %q no longer exists", rewrite.ID)
-		}
-		current, err := decodeHarnessObject(raw)
+	ctx := context.Background()
+	err = d.Tx(ctx, func(tx *sql.Tx) error {
+		rows, err := tx.QueryContext(ctx, `SELECT id,payload FROM harness_entries WHERE scope=? AND kind='memory'`, key)
 		if err != nil {
-			return "", fmt.Errorf("workflow memory %q no longer exists", rewrite.ID)
+			return err
 		}
-		version, versionOK := current["version"].(json.Number)
-		parsedVersion, versionErr := strconv.ParseUint(version.String(), 10, 64)
-		storedID, idOK := current["id"].(string)
-		storedKind, kindOK := current["kind"].(string)
-		storedScope, hasScope := current["scope"].(string)
-		if !versionOK || versionErr != nil || parsedVersion != rewrite.Version || !idOK || storedID != rewrite.ID || !kindOK || storedKind != string(RefinementKindMemory) || hasScope && storedScope != string(scope) {
-			return "", fmt.Errorf("workflow memory %q changed while the workflow was running", rewrite.ID)
+		records := map[string]map[string]any{}
+		for rows.Next() {
+			var id, payload string
+			if err = rows.Scan(&id, &payload); err != nil {
+				rows.Close()
+				return err
+			}
+			obj, e := decodeHarnessObject(json.RawMessage(payload))
+			if e != nil {
+				rows.Close()
+				return e
+			}
+			records[id] = obj
 		}
-	}
-	if len(rewrites) == 0 {
-		return "", nil
-	}
-	backup := fmt.Sprintf("%s.pre-workflow-%d-%d.json", strings.TrimSuffix(statePath, filepath.Ext(statePath)), time.Now().UnixNano(), os.Getpid())
-	original, err := os.ReadFile(statePath)
-	if err != nil {
-		return "", fmt.Errorf("cannot back up harness state to %s: %w", backup, err)
-	}
-	if _, err := types.NormalizeSerdeJSONValue(bytes.TrimSpace(original)); err != nil {
-		return "", fmt.Errorf("malformed harness state at %s: %w", statePath, err)
-	}
-	if err := os.WriteFile(backup, original, 0600); err != nil {
-		return "", fmt.Errorf("cannot back up harness state to %s: %w", backup, err)
-	}
-	updatedRecords := make(map[string]json.RawMessage, len(rewrites))
-	for _, rewrite := range rewrites {
-		title, _ := json.Marshal(rewrite.Title)
-		content, _ := json.Marshal(rewrite.Content)
-		path, _ := json.Marshal(rewrite.Path)
-		version := rewrite.Version
-		if version != ^uint64(0) {
-			version++
-		}
-		updated, err := rewriteWorkflowObject(records[rewrite.ID], func(object *types.OrderedObject) {
-			object.Set("title", title)
-			object.Set("content", content)
-			object.Set("path", path)
-			object.Set("version", json.RawMessage(strconv.FormatUint(version, 10)))
-		})
+		err = rows.Err()
+		rows.Close()
 		if err != nil {
-			return "", err
+			return err
 		}
-		updatedRecords[rewrite.ID] = updated
-	}
-	memory, err := rewriteWorkflowObject(memoryRaw, func(object *types.OrderedObject) {
-		for _, rewrite := range rewrites {
-			object.Set(rewrite.ID, updatedRecords[rewrite.ID])
+		if len(rewrites) != len(records) {
+			return errors.New("workflow memory output must contain every selected memory exactly once")
 		}
+		seen := map[string]bool{}
+		for _, r := range rewrites {
+			if r.Scope != scope || seen[r.ID] {
+				return errors.New("workflow memory output contains a duplicate or wrong-scope record")
+			}
+			seen[r.ID] = true
+			if strings.TrimSpace(r.Title) == "" || strings.TrimSpace(r.Content) == "" || strings.TrimSpace(r.Path) == "" {
+				return errors.New("workflow memory title, content, and path cannot be blank")
+			}
+			obj, ok := records[r.ID]
+			if !ok {
+				return fmt.Errorf("workflow memory %q no longer exists", r.ID)
+			}
+			version, ok := obj["version"].(json.Number)
+			v, e := strconv.ParseUint(version.String(), 10, 64)
+			if !ok || e != nil || v != r.Version || obj["id"] != r.ID || obj["kind"] != "memory" {
+				return fmt.Errorf("workflow memory %q changed while the workflow was running", r.ID)
+			}
+			if stored, ok := obj["scope"].(string); ok && stored != string(scope) {
+				return fmt.Errorf("workflow memory %q changed while the workflow was running", r.ID)
+			}
+		}
+		for _, r := range rewrites {
+			obj := records[r.ID]
+			obj["title"] = r.Title
+			obj["content"] = r.Content
+			obj["path"] = r.Path
+			if r.Version != ^uint64(0) {
+				obj["version"] = r.Version + 1
+			}
+			b, e := json.Marshal(obj)
+			if e != nil {
+				return e
+			}
+			if _, e = tx.ExecContext(ctx, `UPDATE harness_entries SET payload=? WHERE scope=? AND kind='memory' AND id=?`, string(b), key, r.ID); e != nil {
+				return e
+			}
+		}
+		return nil
 	})
-	if err != nil {
-		return "", err
-	}
-	updatedEntries, err := rewriteWorkflowObject(document["entries"], func(object *types.OrderedObject) { object.Set("memory", memory) })
-	if err != nil {
-		return "", err
-	}
-	updatedDocument, err := rewriteWorkflowObject(original, func(object *types.OrderedObject) { object.Set("entries", updatedEntries) })
-	if err != nil {
-		return "", err
-	}
-	updatedDocument, err = types.NormalizeSerdeJSONValue(updatedDocument)
-	if err != nil {
-		return "", err
-	}
-	if err := ensureHarnessStateLock(lock); err != nil {
-		return "", err
-	}
-	if err := writeHarnessStateFile(statePath, updatedDocument); err != nil {
-		return "", err
-	}
-	return backup, nil
+	return "", err
 }
 
-// DeleteHarnessEntryFromStore removes the unchanged snapshot from its original store.
 func DeleteHarnessEntryFromStore(dir string, snapshot any) error {
 	data, err := json.Marshal(snapshot)
 	if err != nil {
-		return errors.New("invalid harness entry snapshot")
+		return err
 	}
-	snapshotMap, err := decodeHarnessObject(data)
+	obj, err := decodeHarnessObject(data)
 	if err != nil {
-		return errors.New("invalid harness entry snapshot")
+		return err
 	}
-	kind, ok := snapshotMap["kind"].(string)
+	kind, ok := obj["kind"].(string)
 	if !ok {
 		return errors.New("invalid harness entry kind")
 	}
-	validKind := false
-	for _, knownKind := range REFINEMENT_KINDS {
-		if kind == knownKind {
-			validKind = true
-			break
-		}
-	}
-	if !validKind {
-		return errors.New("invalid harness entry kind")
-	}
-	id, ok := snapshotMap["id"].(string)
+	id, ok := obj["id"].(string)
 	if !ok {
 		return errors.New("invalid harness entry ID")
 	}
+	scope := harnessDirScope(dir)
+	d, key, err := harnessStore(dir, scope)
+	if err != nil {
+		return err
+	}
+	ctx := context.Background()
 	stale := fmt.Errorf("harness entry %s:%s changed or was removed; reopen /harness", kind, id)
-	path := resolvedStateFile(GetHarnessStatePath(dir))
-	lock, err := acquireHarnessStateLock(path)
-	if err != nil {
-		return fmt.Errorf("%w: %v", stale, err)
-	}
-	defer lock.Close()
-	document, err := readHarnessDocument(path)
-	if err != nil {
-		return err
-	}
-	if document == nil {
-		return stale
-	}
-	entries, err := harnessEntriesObject(document, path)
-	if err != nil {
-		return err
-	}
-	kindRaw, ok := entries[kind]
-	if !ok {
-		return stale
-	}
-	var records map[string]json.RawMessage
-	if err := json.Unmarshal(kindRaw, &records); err != nil || records == nil {
-		return fmt.Errorf("malformed harness state at %s: expected an object for %s entries", path, kind)
-	}
-	currentRaw, ok := records[id]
-	if !ok {
-		return stale
-	}
-	current, err := decodeHarnessObject(currentRaw)
-	if err != nil {
-		return fmt.Errorf("malformed harness state at %s: invalid %s entry %s", path, kind, id)
-	}
-	for key, value := range current {
-		if key == "scope" {
-			continue
+	return d.Tx(ctx, func(tx *sql.Tx) error {
+		var payload string
+		if err := tx.QueryRowContext(ctx, `SELECT payload FROM harness_entries WHERE scope=? AND kind=? AND id=?`, key, kind, id).Scan(&payload); errors.Is(err, sql.ErrNoRows) {
+			return stale
+		} else if err != nil {
+			return err
 		}
-		if snapshotValue, ok := snapshotMap[key]; !ok || !reflect.DeepEqual(value, snapshotValue) {
+		current, err := decodeHarnessObject(json.RawMessage(payload))
+		if err != nil {
+			return err
+		}
+		delete(current, "scope")
+		delete(obj, "scope")
+		if !reflect.DeepEqual(current, obj) {
 			return stale
 		}
-	}
-	for key := range snapshotMap {
-		if key != "scope" {
-			if _, ok := current[key]; !ok {
-				return stale
-			}
-		}
-	}
-	updatedKind, err := rewriteWorkflowObject(kindRaw, func(object *types.OrderedObject) { delete(object.Values, id) })
-	if err != nil {
+		_, err = tx.ExecContext(ctx, `DELETE FROM harness_entries WHERE scope=? AND kind=? AND id=?`, key, kind, id)
 		return err
-	}
-	updatedEntries, err := rewriteWorkflowObject(document["entries"], func(object *types.OrderedObject) { object.Set(kind, updatedKind) })
-	if err != nil {
-		return err
-	}
-	original, err := os.ReadFile(path)
-	if err != nil {
-		return err
-	}
-	updatedDocument, err := rewriteWorkflowObject(original, func(object *types.OrderedObject) { object.Set("entries", updatedEntries) })
-	if err != nil {
-		return err
-	}
-	updatedDocument, err = types.NormalizeSerdeJSONValue(updatedDocument)
-	if err != nil {
-		return err
-	}
-	if err := ensureHarnessStateLock(lock); err != nil {
-		return err
-	}
-	return writeHarnessStateFile(path, updatedDocument)
+	})
 }
 
-// UpdateHarnessState performs a locked read-modify-write and returns the callback result.
 func UpdateHarnessState[R any](dir string, scope HarnessScope, update func(*HarnessState) R) (R, string, error) {
 	return TryUpdateHarnessState(dir, scope, func(state *HarnessState) (R, error) { return update(state), nil })
 }
-
-// TryUpdateHarnessState leaves the persisted document untouched when update returns an error.
 func TryUpdateHarnessState[R any](dir string, scope HarnessScope, update func(*HarnessState) (R, error)) (R, string, error) {
 	var zero R
-	if err := os.MkdirAll(dir, 0700); err != nil {
-		return zero, "", err
-	}
-	path := resolvedStateFile(GetHarnessStatePath(dir))
-	lock, err := acquireHarnessStateLock(path)
+	d, key, err := harnessStore(dir, scope)
 	if err != nil {
 		return zero, "", err
 	}
-	defer lock.Close()
-	state := LoadHarnessState(dir, scope)
-	result, err := update(&state)
+	ctx := context.Background()
+	var result R
+	err = d.Tx(ctx, func(tx *sql.Tx) error {
+		before, err := readHarnessDB(ctx, tx, key, scope)
+		if err != nil {
+			return err
+		}
+		b, err := json.Marshal(before)
+		if err != nil {
+			return err
+		}
+		var state HarnessState
+		if err = json.Unmarshal(b, &state); err != nil {
+			return err
+		}
+		result, err = update(&state)
+		if err != nil {
+			return err
+		}
+		return writeHarnessDiff(ctx, tx, key, before, state)
+	})
 	if err != nil {
 		return zero, "", err
 	}
-	if err := ensureHarnessStateLock(lock); err != nil {
-		return zero, "", err
-	}
-	written, err := SaveHarnessState(dir, state)
-	if err != nil {
-		return zero, "", err
-	}
-	return result, written, nil
+	return result, GetHarnessStatePath(dir), nil
 }
