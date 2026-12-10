@@ -353,14 +353,4 @@ func SupportsServiceTierFields(provider, api, model string, t ServiceTier) bool 
 func SupportsServiceTier(m *Model, t ServiceTier) bool {
 	return SupportsServiceTierFields(m.Provider, m.Api, m.ID, t)
 }
-func ClampServiceTier(m *Model, t *ServiceTier) *ServiceTier {
-	if t == nil || *t == ServiceTierDefault {
-		return t
-	}
-	if m != nil && SupportsServiceTier(m, *t) {
-		return t
-	}
-	v := ServiceTierDefault
-	return &v
-}
 func SupportsFastMode(m *Model) bool { return SupportsServiceTier(m, ServiceTierPriority) }

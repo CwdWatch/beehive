@@ -3,7 +3,6 @@ package types
 import (
 	"encoding/json"
 	"fmt"
-	"strings"
 )
 
 var assistantEventOrder = map[string][]string{"start": {"type", "partial"}, "text_start": {"type", "contentIndex", "partial"}, "text_delta": {"type", "contentIndex", "delta", "partial"}, "text_end": {"type", "contentIndex", "content", "partial"}, "thinking_start": {"type", "contentIndex", "partial"}, "thinking_delta": {"type", "contentIndex", "delta", "partial"}, "thinking_end": {"type", "contentIndex", "content", "partial"}, "toolcall_start": {"type", "contentIndex", "partial"}, "toolcall_delta": {"type", "contentIndex", "delta", "partial"}, "toolcall_end": {"type", "contentIndex", "toolCall", "partial"}, "done": {"type", "reason", "message"}, "error": {"type", "reason", "error"}}
@@ -80,4 +79,3 @@ func (e AssistantMessageEvent) MarshalJSON() ([]byte, error) {
 	}
 	return nil, fmt.Errorf("assistant event has no raw JSON")
 }
-func AssistantEventType(v string) bool { _, ok := assistantEventOrder[strings.ToLower(v)]; return ok }
