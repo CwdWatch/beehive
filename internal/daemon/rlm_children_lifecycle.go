@@ -13,15 +13,6 @@ import (
 	"github.com/google/uuid"
 )
 
-// LastAssistantTextFromFile returns the newest non-empty assistant message text.
-func LastAssistantTextFromFile(sessionFile string) string {
-	store, err := core.DefaultTranscripts()
-	if err != nil {
-		return ""
-	}
-	return lastAssistantText(store, sessionFile)
-}
-
 func lastAssistantText(store *core.Transcripts, ref string) string {
 	lines, _, err := store.Lines(context.Background(), core.SessionIDFromRef(ref), 0)
 	if err != nil {

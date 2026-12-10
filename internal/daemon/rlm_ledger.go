@@ -38,16 +38,6 @@ const (
 	RlmLedgerDeleteGC             RlmLedgerDeleteReason = "gc"
 )
 
-func RlmLedgerDeleteReasonFromWire(value string) (RlmLedgerDeleteReason, bool) {
-	reason := RlmLedgerDeleteReason(value)
-	switch reason {
-	case RlmLedgerDeleteUser, RlmLedgerDeleteParentTeardown, RlmLedgerDeleteRevoked, RlmLedgerDeleteGC:
-		return reason, true
-	default:
-		return "", false
-	}
-}
-
 type RlmSpawnInput struct {
 	ChildID string
 	Parent  string
