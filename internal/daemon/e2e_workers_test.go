@@ -1,6 +1,7 @@
 package daemon
 
 import (
+	"bufio"
 	"bytes"
 	"context"
 	"encoding/json"
@@ -1837,6 +1838,180 @@ print("PYGOAL" + "SUCCESS")
 			case <-timer.C:
 				t.Fatal("idle goal session was not revived and resumed after restart")
 			}
+		}
+	})
+	f.t = t
+	run("messaging", "child marker crash after parent receipt", func(t *testing.T) {
+		f.t = t
+		parent := create("marker-parent", nil)
+		child := create("marker-child", parent)
+		parentID, parentPath := id(parent), parent["sessionFile"].(string)
+		childID, childPath := id(child), child["sessionFile"].(string)
+		f.command(map[string]any{"type": "acquire_session_input_pause", "activeSessionId": parentID, "leaseKey": "marker-test"})
+		realSocket := filepath.Join(dir, "marker-real.sock")
+		if err := os.Rename(socket, realSocket); err != nil {
+			t.Fatal(err)
+		}
+		proxy, err := net.Listen("unix", socket)
+		if err != nil {
+			_ = os.Rename(realSocket, socket)
+			t.Fatal(err)
+		}
+		blocked := make(chan string, 1)
+		release := make(chan struct{})
+		var restoreOnce sync.Once
+		restore := func() {
+			restoreOnce.Do(func() { _ = proxy.Close(); _ = os.Remove(socket); _ = os.Rename(realSocket, socket); close(release) })
+		}
+		defer restore()
+		go func() {
+			for {
+				client, err := proxy.Accept()
+				if err != nil {
+					return
+				}
+				go func(client net.Conn) {
+					defer client.Close()
+					server, err := net.Dial("unix", realSocket)
+					if err != nil {
+						return
+					}
+					defer server.Close()
+					var mu sync.Mutex
+					blockedIDs := make(map[string]string)
+					go func() {
+						reader := bufio.NewReader(client)
+						for {
+							line, err := reader.ReadBytes('\n')
+							if err != nil {
+								_ = server.Close()
+								return
+							}
+							var frame struct {
+								ID      string `json:"id"`
+								Command struct {
+									Type      string `json:"type"`
+									From      string `json:"fromActiveSessionId"`
+									MessageID string `json:"messageId"`
+								} `json:"command"`
+							}
+							if json.Unmarshal(line, &frame) == nil && frame.Command.Type == "send_message" && frame.Command.From == childID && strings.HasPrefix(frame.Command.MessageID, "child-turn:") {
+								mu.Lock()
+								blockedIDs[frame.ID] = frame.Command.MessageID
+								mu.Unlock()
+							}
+							if _, err := server.Write(line); err != nil {
+								return
+							}
+						}
+					}()
+					reader := bufio.NewReader(server)
+					for {
+						line, err := reader.ReadBytes('\n')
+						if err != nil {
+							return
+						}
+						var frame struct {
+							ID      string `json:"id"`
+							Success bool   `json:"success"`
+						}
+						if json.Unmarshal(line, &frame) == nil && frame.Success {
+							mu.Lock()
+							noticeID := blockedIDs[frame.ID]
+							mu.Unlock()
+							if noticeID != "" {
+								select {
+								case blocked <- noticeID:
+								default:
+								}
+								<-release
+							}
+						}
+						if _, err := client.Write(line); err != nil {
+							return
+						}
+					}
+				}(client)
+			}
+		}()
+		f.command(map[string]any{"type": "prompt", "activeSessionId": childID, "message": "CHILD_MARKER_WINDOW"})
+		var noticeID string
+		select {
+		case noticeID = <-blocked:
+		case <-time.After(20 * time.Second):
+			t.Fatal("parent receipt was not observed at proxy")
+		}
+		mailbox, err := core.OpenMailbox(parentPath + ".mailbox")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !mailbox.Has(noticeID) || mailbox.Withdrawn(noticeID) {
+			t.Fatalf("parent did not durably receive %s", noticeID)
+		}
+		if err := mailbox.Close(); err != nil {
+			t.Fatal(err)
+		}
+		childStore, err := OpenSessionFile(childPath)
+		if err != nil {
+			t.Fatal(err)
+		}
+		turnID, _, pending := pendingChildTurnNotice(childStore.Branch())
+		if !pending {
+			t.Fatal("sender marker was already persisted")
+		}
+		worker, err := supervisor.registry.Resolve(childID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := syscall.Kill(int(worker.DescriptorSnapshot().PID), syscall.SIGKILL); err != nil {
+			t.Fatal(err)
+		}
+		restore()
+		restart(t)
+		parent = reopen(parentPath)
+		_ = reopen(childPath)
+		deadline := time.NewTimer(20 * time.Second)
+		defer deadline.Stop()
+		for {
+			select {
+			case <-deadline.C:
+				t.Fatal("child did not persist its recovery marker")
+			default:
+			}
+			childStore, err = OpenSessionFile(childPath)
+			if err != nil {
+				t.Fatal(err)
+			}
+			found := false
+			for _, row := range childStore.Branch() {
+				var typ string
+				var marker struct {
+					TurnID string `json:"turnId"`
+				}
+				_ = json.Unmarshal(row.Fields["customType"], &typ)
+				_ = json.Unmarshal(row.Fields["data"], &marker)
+				if row.Type == "custom" && typ == "rlm_turn_end_notice" && marker.TurnID == turnID {
+					found = true
+					break
+				}
+			}
+			if found {
+				break
+			}
+		}
+		f.command(map[string]any{"type": "prompt_and_wait", "activeSessionId": id(parent), "message": "CHILD_MARKER_BARRIER"})
+		store, err := OpenSessionFile(parentPath)
+		if err != nil {
+			t.Fatal(err)
+		}
+		count := 0
+		for _, row := range store.Entries {
+			if row.Type == "custom_message" && strings.Contains(string(row.Fields["content"]), "Automatic child turn-end notice") {
+				count++
+			}
+		}
+		if count != 1 {
+			t.Fatalf("parent received child notice %d times", count)
 		}
 	})
 	f.t = t
