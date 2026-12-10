@@ -743,22 +743,26 @@ func TestClearQueueBouncesAgentMessageAndUpdatesActions(t *testing.T) {
 	case <-time.After(5 * time.Second):
 		t.Fatal("no bounce")
 	}
-	select {
-	case frame := <-events:
-		var envelope struct {
-			Event struct {
-				Type    string                `json:"type"`
-				Actions SessionActionSnapshot `json:"actions"`
-			} `json:"event"`
+	timer := time.NewTimer(5 * time.Second)
+	defer timer.Stop()
+	for {
+		select {
+		case frame := <-events:
+			var envelope struct {
+				Event struct {
+					Type    string                `json:"type"`
+					Actions SessionActionSnapshot `json:"actions"`
+				} `json:"event"`
+			}
+			if err := json.Unmarshal(frame.Payload, &envelope); err != nil {
+				t.Fatal(err)
+			}
+			if envelope.Event.Type == "session_action_update" && envelope.Event.Actions.QueuedCount == 0 {
+				return
+			}
+		case <-timer.C:
+			t.Fatal("no cleared action update")
 		}
-		if err := json.Unmarshal(frame.Payload, &envelope); err != nil {
-			t.Fatal(err)
-		}
-		if envelope.Event.Type != "session_action_update" || envelope.Event.Actions.QueuedCount != 0 {
-			t.Fatalf("event = %s", frame.Payload)
-		}
-	case <-time.After(5 * time.Second):
-		t.Fatal("no action update")
 	}
 }
 

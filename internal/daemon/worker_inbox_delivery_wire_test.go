@@ -20,8 +20,8 @@ func TestDurableInboxDeliveryIncludesNamedTargetAndMetadata(t *testing.T) {
 	inbox := core.OpenSessionInbox(dir)
 	engine.SetInbox(inbox)
 	worker := NewWorker(WorkerConfig{ActiveSessionID: "active", AgentDir: dir}, engine)
-	setCreatedForTest(worker)
 	worker.Core.Store = store
+	setCreatedForTest(worker)
 	response := worker.HandleWorkerDeliverMessage(json.RawMessage(`{"message":"hello","priority":"low","inboxOnly":true,"sender":{"sessionName":"child","parentActiveSessionId":"active"}}`))
 	if !response.Success {
 		t.Fatalf("delivery: %+v", response)
