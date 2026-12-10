@@ -5,10 +5,14 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
+
+	"github.com/csmoke66/beehive/internal/core"
 )
 
 func TestSwitchSessionReportsMissingStoredDirectory(t *testing.T) {
+	t.Setenv("BEEHIVE_CODING_AGENT_DIR", t.TempDir())
 	dir := t.TempDir()
 	missing := filepath.Join(dir, "missing")
 	target := NewSessionFile(missing, nil, 0)
@@ -46,11 +50,12 @@ func TestSwitchSessionReportsMissingStoredDirectory(t *testing.T) {
 }
 
 func TestNavigationReportsActiveSession(t *testing.T) {
+	t.Setenv("BEEHIVE_CODING_AGENT_DIR", t.TempDir())
 	t.Setenv(SessionLeasesEnabledEnv, "1")
 	t.Setenv(SessionLeaseOwnerIDEnv, "holder")
 	dir, agent := t.TempDir(), t.TempDir()
-	target := filepath.Join(dir, "target.jsonl")
-	if err := os.WriteFile(target, []byte("active"), 0600); err != nil {
+	target := "target"
+	if err := os.WriteFile(filepath.Join(dir, "active"), []byte("active"), 0600); err != nil {
 		t.Fatal(err)
 	}
 	lease, err := AcquireRuntimeSessionLease(target, agent)
@@ -59,7 +64,7 @@ func TestNavigationReportsActiveSession(t *testing.T) {
 	}
 	t.Cleanup(lease.Release)
 	input := filepath.Join(t.TempDir(), "target.jsonl")
-	if err := os.WriteFile(input, []byte("replacement"), 0600); err != nil {
+	if err := os.WriteFile(input, []byte(`{"type":"session","id":"target","timestamp":"t","cwd":"/"}`+"\n"), 0600); err != nil {
 		t.Fatal(err)
 	}
 	current := NewSessionFile(dir, nil, 0)
@@ -88,7 +93,7 @@ func TestNavigationReportsActiveSession(t *testing.T) {
 			if worker.Core.Store != current {
 				t.Fatal("failed navigation replaced current session")
 			}
-			got, err := os.ReadFile(target)
+			got, err := os.ReadFile(filepath.Join(dir, "active"))
 			if err != nil || string(got) != "active" {
 				t.Fatalf("target changed: %q, %v", got, err)
 			}
@@ -97,6 +102,7 @@ func TestNavigationReportsActiveSession(t *testing.T) {
 }
 
 func TestSessionNavigationPrepareNewAndSwitch(t *testing.T) {
+	t.Setenv("BEEHIVE_CODING_AGENT_DIR", t.TempDir())
 	dir := t.TempDir()
 	cwd := t.TempDir()
 	n := sessionNavigation{SessionDir: dir, CurrentCWD: cwd}
@@ -117,6 +123,7 @@ func TestSessionNavigationPrepareNewAndSwitch(t *testing.T) {
 	}
 }
 func TestSwitchSessionUsesLatestSavedCWD(t *testing.T) {
+	t.Setenv("BEEHIVE_CODING_AGENT_DIR", t.TempDir())
 	original, moved := t.TempDir(), t.TempDir()
 	file := NewSessionFile(original, nil, 0)
 	file.Path = filepath.Join(t.TempDir(), "session.jsonl")
@@ -140,6 +147,7 @@ func TestSwitchSessionUsesLatestSavedCWD(t *testing.T) {
 }
 
 func TestSessionNavigationImportCopiesFile(t *testing.T) {
+	t.Setenv("BEEHIVE_CODING_AGENT_DIR", t.TempDir())
 	dir := t.TempDir()
 	cwd := t.TempDir()
 	input := filepath.Join(t.TempDir(), "import.jsonl")
@@ -163,15 +171,13 @@ func TestImportDoesNotOverwriteLeasedSession(t *testing.T) {
 	t.Setenv(SessionLeasesEnabledEnv, "1")
 	t.Setenv(SessionLeaseOwnerIDEnv, "import-test")
 	dir, agent := t.TempDir(), t.TempDir()
+	t.Setenv("BEEHIVE_CODING_AGENT_DIR", agent)
+	seedTranscript(t, `{"type":"session","id":"import","timestamp":"original","cwd":"/"}`)
 	input := filepath.Join(t.TempDir(), "import.jsonl")
-	target := filepath.Join(dir, "import.jsonl")
-	if err := os.WriteFile(input, []byte("replacement"), 0600); err != nil {
+	if err := os.WriteFile(input, []byte(`{"type":"session","id":"import","timestamp":"replacement","cwd":"/"}`+"\n"), 0600); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(target, []byte("active"), 0600); err != nil {
-		t.Fatal(err)
-	}
-	lease, err := AcquireRuntimeSessionLease(target, agent)
+	lease, err := AcquireRuntimeSessionLease("import", agent)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -180,19 +186,31 @@ func TestImportDoesNotOverwriteLeasedSession(t *testing.T) {
 	if _, err := n.prepareImportJSONL(input, nil); err == nil {
 		t.Fatal("import into an active session succeeded")
 	}
-	got, err := os.ReadFile(target)
-	if err != nil || string(got) != "active" {
-		t.Fatalf("active session changed: %q, %v", got, err)
+	store, err := core.DefaultTranscripts()
+	if err != nil {
+		t.Fatal(err)
+	}
+	header, err := store.Header(context.Background(), "import")
+	if err != nil || !strings.Contains(header, `"timestamp":"original"`) {
+		t.Fatalf("active session changed: %q, %v", header, err)
 	}
 }
 
 func mustSessionBytes(t *testing.T, f *SessionFile) []byte {
 	t.Helper()
-	b, err := os.ReadFile(f.Path)
+	store, err := core.DefaultTranscripts()
 	if err != nil {
 		t.Fatal(err)
 	}
-	return b
+	header, err := store.Header(context.Background(), f.SessionID())
+	if err != nil {
+		t.Fatal(err)
+	}
+	lines, _, err := store.Lines(context.Background(), f.SessionID(), 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return []byte(strings.Join(append([]string{header}, lines...), "\n") + "\n")
 }
 
 type replacementHooks struct {
@@ -287,6 +305,7 @@ func TestFailedWorkerReplacementReleasesTargetLease(t *testing.T) {
 }
 
 func TestRunSessionReplacementOrder(t *testing.T) {
+	t.Setenv("BEEHIVE_CODING_AGENT_DIR", t.TempDir())
 	dir := t.TempDir()
 	n := sessionNavigation{SessionDir: dir}
 	target, err := n.prepareNewSession(nil)
@@ -310,6 +329,7 @@ func TestRunSessionReplacementOrder(t *testing.T) {
 	}
 }
 func TestPersistSessionCWD(t *testing.T) {
+	t.Setenv("BEEHIVE_CODING_AGENT_DIR", t.TempDir())
 	dir := t.TempDir()
 	n := sessionNavigation{SessionDir: dir}
 	fresh, err := n.prepareNewSession(nil)
@@ -333,6 +353,7 @@ func (h *replacementHooks) SessionStarted()                  { h.calls = append(
 func (h *replacementHooks) ReplacementFailed()               { h.calls = append(h.calls, "failed") }
 
 func TestSessionNavigationRetainsRuntimeLeaseWhenSwitching(t *testing.T) {
+	t.Setenv("BEEHIVE_CODING_AGENT_DIR", t.TempDir())
 	t.Setenv(SessionLeasesEnabledEnv, "")
 	dir := t.TempDir()
 	current := filepath.Join(dir, "current.jsonl")
@@ -358,6 +379,7 @@ func TestSessionNavigationRetainsRuntimeLeaseWhenSwitching(t *testing.T) {
 }
 
 func TestSessionNavigationSharesLeaseForSameSession(t *testing.T) {
+	t.Setenv("BEEHIVE_CODING_AGENT_DIR", t.TempDir())
 	t.Setenv(SessionLeasesEnabledEnv, "1")
 	t.Setenv(SessionLeaseOwnerIDEnv, "navigation-test")
 	dir := t.TempDir()
@@ -380,4 +402,24 @@ func TestSessionNavigationSharesLeaseForSameSession(t *testing.T) {
 		t.Fatal("same-session lease was not shared")
 	}
 	target.Lease.Release()
+}
+
+func seedTranscript(t *testing.T, rows ...string) {
+	t.Helper()
+	store, err := core.DefaultTranscripts()
+	if err != nil {
+		t.Fatal(err)
+	}
+	var header struct {
+		ID string `json:"id"`
+	}
+	if err := json.Unmarshal([]byte(rows[0]), &header); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.Create(context.Background(), header.ID, rows[0]); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.Append(context.Background(), header.ID, rows[1:]...); err != nil {
+		t.Fatal(err)
+	}
 }

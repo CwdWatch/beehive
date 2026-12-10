@@ -225,17 +225,17 @@ func TestLoadedWorkerPreservesOpaqueFieldsDuringLifecycleMutation(t *testing.T) 
 
 func TestAdoptionChecksArchiveStateOfRepairedIdentity(t *testing.T) {
 	dir := t.TempDir()
+	t.Setenv("BEEHIVE_CODING_AGENT_DIR", dir)
 	socket := filepath.Join(dir, "daemon.sock")
 	supervisor, err := NewSupervisor(SupervisorOptions{AgentDir: dir, SocketPath: socket})
 	if err != nil {
 		t.Fatal(err)
 	}
 	moved := filepath.Join(dir, "moved.jsonl")
-	if err := os.WriteFile(moved, []byte(`{"type":"session","version":3,"id":"moved","timestamp":"2026-12-04T00:00:00Z","cwd":"/"}
-{"type":"session_state","id":"mode","parentId":null,"timestamp":"2026-12-04T00:00:00Z","state":{"status":"archived"}}
-`), 0o600); err != nil {
-		t.Fatal(err)
-	}
+	seedTranscript(t,
+		`{"type":"session","version":3,"id":"moved","timestamp":"2026-12-04T00:00:00Z","cwd":"/"}`,
+		`{"type":"session_state","id":"mode","parentId":null,"timestamp":"2026-12-04T00:00:00Z","state":{"status":"archived"}}`,
+	)
 	journalPath := filepath.Join(dir, "recovery.jsonl")
 	journal, err := OpenWorkerRecoveryJournal(dir, journalPath)
 	if err != nil {

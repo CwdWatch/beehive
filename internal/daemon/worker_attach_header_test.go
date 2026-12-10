@@ -1,20 +1,20 @@
 package daemon
 
 import (
+	"context"
 	"encoding/json"
-	"os"
-	"path/filepath"
+	"github.com/csmoke66/beehive/internal/core"
 	"reflect"
+	"strings"
 	"testing"
 )
 
 func TestLiveSummaryUsesHeaderAndSavedFileUsage(t *testing.T) {
-	path := filepath.Join(t.TempDir(), "session.jsonl")
+	t.Setenv("BEEHIVE_CODING_AGENT_DIR", t.TempDir())
+	path := "s"
 	rows := `{"type":"session","id":"s","timestamp":"disk-time","cwd":"/work","parentSession":"disk-parent"}` + "\n" +
 		`{"type":"message","id":"m","timestamp":"t","message":{"role":"assistant","timestamp":1,"usage":{"input":10}}}` + "\n"
-	if err := os.WriteFile(path, []byte(rows), 0600); err != nil {
-		t.Fatal(err)
-	}
+	seedTranscript(t, strings.Split(strings.TrimSpace(rows), "\n")...)
 	store, err := OpenSessionFile(path)
 	if err != nil {
 		t.Fatal(err)
@@ -24,15 +24,11 @@ func TestLiveSummaryUsesHeaderAndSavedFileUsage(t *testing.T) {
 	store.Header.ParentSession = &liveParent
 	store.publishStoreState()
 	// A later durable usage row must still win over the older in-memory entries.
-	file, err := os.OpenFile(path, os.O_APPEND|os.O_WRONLY, 0600)
+	transcripts, err := core.DefaultTranscripts()
 	if err != nil {
 		t.Fatal(err)
 	}
-	_, err = file.WriteString(`{"type":"message","id":"n","timestamp":"t","message":{"role":"assistant","timestamp":2,"usage":{"input":20}}}` + "\n")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := file.Close(); err != nil {
+	if err := transcripts.Append(context.Background(), "s", `{"type":"message","id":"n","timestamp":"t","message":{"role":"assistant","timestamp":2,"usage":{"input":20}}}`); err != nil {
 		t.Fatal(err)
 	}
 	info, ok := ReadSessionInfo(path)

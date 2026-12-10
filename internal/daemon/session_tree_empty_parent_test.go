@@ -1,22 +1,20 @@
 package daemon
 
 import (
-	"os"
-	"path/filepath"
+	"strings"
 	"testing"
 )
 
 // Rust create_branched_file uses Some("") for the path tail, not None.
 func TestForkCarriesLabelWithEmptyIDParent(t *testing.T) {
+	t.Setenv("BEEHIVE_CODING_AGENT_DIR", t.TempDir())
 	dir := t.TempDir()
-	sourcePath := filepath.Join(dir, "source.jsonl")
+	sourcePath := "source"
 	data := `{"type":"session","version":3,"id":"source","timestamp":"t","cwd":"/"}` + "\n" +
 		`{"type":"message","id":"root","timestamp":"t","message":{"role":"user","content":"root"}}` + "\n" +
 		`{"type":"message","id":"","parentId":"root","timestamp":"t","message":{"role":"user","content":"tail"}}` + "\n" +
 		`{"type":"label","id":"label","parentId":"","timestamp":"label-time","targetId":"root","label":"marked"}` + "\n"
-	if err := os.WriteFile(sourcePath, []byte(data), 0600); err != nil {
-		t.Fatal(err)
-	}
+	seedTranscript(t, strings.Split(strings.TrimSpace(data), "\n")...)
 	source, err := OpenSessionFile(sourcePath)
 	if err != nil {
 		t.Fatal(err)

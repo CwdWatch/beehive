@@ -4,10 +4,9 @@ import (
 	"context"
 	"encoding/json"
 	"github.com/csmoke66/beehive/internal/workerdescriptors"
-	"os"
 	"path/filepath"
+	"strings"
 	"testing"
-	"time"
 )
 
 func TestDaemonShutdownPreservesIdleSessionDescriptor(t *testing.T) {
@@ -36,16 +35,11 @@ func TestDaemonShutdownPreservesIdleSessionDescriptor(t *testing.T) {
 }
 
 func TestActiveGoalSurvivesLongDaemonDowntime(t *testing.T) {
-	path := filepath.Join(t.TempDir(), "session.jsonl")
+	t.Setenv("BEEHIVE_CODING_AGENT_DIR", t.TempDir())
+	path := "s"
 	rows := "{\"type\":\"session\",\"version\":3,\"id\":\"s\",\"timestamp\":\"2026-01-01T00:00:00.000Z\",\"cwd\":\"/tmp\"}\n" +
 		"{\"type\":\"custom\",\"id\":\"g1\",\"timestamp\":\"2026-01-01T00:00:01.000Z\",\"customType\":\"thread_goal_state\",\"data\":{\"active\":true,\"status\":\"active\",\"goalId\":\"id\",\"objective\":\"objective\",\"tokensUsed\":0,\"timeUsedSeconds\":0,\"continuationsUsed\":0}}\n"
-	if err := os.WriteFile(path, []byte(rows), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	old := time.Now().Add(-24 * time.Hour)
-	if err := os.Chtimes(path, old, old); err != nil {
-		t.Fatal(err)
-	}
+	seedTranscript(t, strings.Split(strings.TrimSpace(rows), "\n")...)
 	if !activeGoalPersisted(path) {
 		t.Fatal("active goal lost after daemon downtime")
 	}

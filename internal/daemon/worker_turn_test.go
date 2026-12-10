@@ -2,6 +2,7 @@ package daemon
 
 import (
 	"context"
+	"os"
 	"path/filepath"
 	"reflect"
 	"testing"
@@ -19,8 +20,12 @@ func TestTurnRunnerRetriesFailedStartCheckpointWithoutDuplicatingInput(t *testin
 	}
 	defer worker.closeRecoveryJournal()
 	worker.recoveryJournalReady = true
-	path := journal.path
-	journal.path = dir
+	home := journal.home
+	badHome := filepath.Join(dir, "not-a-directory")
+	if err := os.WriteFile(badHome, nil, 0600); err != nil {
+		t.Fatal(err)
+	}
+	journal.home = badHome
 	mailbox, err := openTestMailbox(filepath.Join(dir, "mailbox"))
 	if err != nil {
 		t.Fatal(err)
@@ -44,7 +49,7 @@ func TestTurnRunnerRetriesFailedStartCheckpointWithoutDuplicatingInput(t *testin
 		if attempts == 2 {
 			close(retryReady)
 			<-retryProceed
-			journal.path = path
+			journal.home = home
 		}
 		return worker.checkpointTurnBoundary(&WorkerTurnInFlight{ID: "turn", InputIDs: []string{input.ID}}, "turn_started")
 	}, Execute: func(context.Context, Lane, []QueuedItem) TurnSettle {

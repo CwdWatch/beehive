@@ -3,6 +3,7 @@ package daemon
 import (
 	"context"
 	"encoding/json"
+	"os"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -130,7 +131,11 @@ func TestAgentMessageClearReportsCheckpointFailure(t *testing.T) {
 				t.Fatal(err)
 			}
 			defer worker.closeRecoveryJournal()
-			journal.path = dir
+			badHome := filepath.Join(dir, "not-a-directory")
+			if err := os.WriteFile(badHome, nil, 0600); err != nil {
+				t.Fatal(err)
+			}
+			journal.home = badHome
 			if response := worker.DispatchCommand(context.Background(), command, json.RawMessage(`{}`)); response.Success {
 				t.Fatal("clear falsely reported durable success")
 			}

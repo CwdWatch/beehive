@@ -29,7 +29,8 @@ func TestShutdownAfterPickupBeforeTurnCancellationInstallation(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 	var sink *WorkerTurnEventSink
-	loop := newSessionLoop(ctx, w.Core)
+	loop, releaseLoop := w.acquireSessionLoop()
+	defer releaseLoop()
 	runner := &TurnRunner{Worker: w, loop: loop, Work: w.Work,
 		BeforeExecute: func(Lane, []QueuedItem) error {
 			close(picked)
@@ -50,7 +51,9 @@ func TestShutdownAfterPickupBeforeTurnCancellationInstallation(t *testing.T) {
 			return nil
 		},
 	}
-	go runner.Run(ctx)
+	runnerDone := make(chan struct{})
+	go func() { defer close(runnerDone); _ = runner.Run(ctx) }()
+	defer func() { cancel(); <-runnerDone }()
 	if response := w.HandlePrompt(json.RawMessage(`{"message":"pending"}`), false); !response.Success {
 		t.Fatal(response.Error)
 	}

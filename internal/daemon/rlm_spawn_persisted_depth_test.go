@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"fmt"
 	"net"
-	"os"
 	"path/filepath"
 	"testing"
 
@@ -14,15 +13,12 @@ import (
 
 func TestSpawnChildUsesPersistedParentDepth(t *testing.T) {
 	dir := t.TempDir()
-	root := filepath.Join(dir, "root.jsonl")
+	t.Setenv("BEEHIVE_CODING_AGENT_DIR", dir)
+	root := "root"
 	parent := filepath.Join(dir, "parent.jsonl")
-	if err := os.WriteFile(root, []byte(`{"type":"session","version":3,"id":"root","timestamp":"2026-01-01T00:00:00.000Z","cwd":"/work"}`+"\n"), 0600); err != nil {
-		t.Fatal(err)
-	}
+	seedTranscript(t, `{"type":"session","version":3,"id":"root","timestamp":"2026-01-01T00:00:00.000Z","cwd":"/work"}`)
 	row := fmt.Sprintf(`{"type":"session","version":3,"id":"parent","timestamp":"2026-01-01T00:00:01.000Z","cwd":"/work","parentSession":%q,"rlmDepth":1}`, root)
-	if err := os.WriteFile(parent, []byte(row+"\n"), 0600); err != nil {
-		t.Fatal(err)
-	}
+	seedTranscript(t, row)
 	listener, err := net.Listen("unix", filepath.Join(dir, "supervisor.sock"))
 	if err != nil {
 		t.Fatal(err)
