@@ -32,7 +32,7 @@ func TestAutonomousContinuationRetriesWorkThatSettlesBeforeHold(t *testing.T) {
 		}
 		return 0
 	}})
-	if err := loop.Prompt(context.Background(), agent.PromptText("start")); err != nil {
+	if err := loop.Prompt(context.Background(), agent.AgentPromptInput{Text: new("start")}); err != nil {
 		t.Fatal(err)
 	}
 	if admitted != 1 || engine.autonomousContinuation.Held() {
