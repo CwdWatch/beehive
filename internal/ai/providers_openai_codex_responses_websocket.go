@@ -47,23 +47,6 @@ func BunWebsocketConnectFailure(url, cause string) WebSocketTransportError {
 func WebsocketCloseError(code uint16, reason string) WebSocketTransportError {
 	return NewWebSocketCloseError(code, reason)
 }
-func WebsocketProtocolError(message string) CodexProtocolError {
-	return CodexProtocolError{Message: message}
-}
-func BuildCachedWebsocketRequestBody(previous json.RawMessage, responseID string, items []json.RawMessage) json.RawMessage {
-	var body map[string]json.RawMessage
-	if json.Unmarshal(previous, &body) != nil || body == nil {
-		return json.RawMessage(`{}`)
-	}
-	id, _ := json.Marshal(responseID)
-	body["previous_response_id"] = id
-	var input []json.RawMessage
-	_ = json.Unmarshal(body["input"], &input)
-	input = append(input, items...)
-	body["input"], _ = json.Marshal(input)
-	out, _ := json.Marshal(body)
-	return out
-}
 
 // GetCachedWebsocketInputDelta returns the suffix after the prior request and its response items,
 // but only when every other request parameter and the entire prefix match.
@@ -594,26 +577,6 @@ func (connection *AcquiredConnection) BuildRequestBody(body json.RawMessage) jso
 	return BuildCachedWebsocketContinuationBody(body, connection.continuation, connection.ConnectionID)
 }
 
-func CloseCodexWebsocketSession(sessionID string) {
-	codexWebsocketCache.Lock()
-	entry := codexWebsocketCache.entries[sessionID]
-	delete(codexWebsocketCache.entries, sessionID)
-	codexWebsocketCache.Unlock()
-	if entry != nil {
-		entry.worker.Close()
-	}
-}
-
-func CloseAllCodexWebsocketSessions() {
-	codexWebsocketCache.Lock()
-	entries := codexWebsocketCache.entries
-	codexWebsocketCache.entries = map[string]*websocketCacheEntry{}
-	codexWebsocketCache.Unlock()
-	for _, entry := range entries {
-		entry.worker.Close()
-	}
-}
-
 func ReleaseWebsocket(connection *AcquiredConnection, keep bool, continuation *ContinuationState) {
 	if connection == nil {
 		return
@@ -652,16 +615,4 @@ func ReleaseWebsocket(connection *AcquiredConnection, keep bool, continuation *C
 			current.worker.Close()
 		}
 	})
-}
-
-func TakeWebsocketContinuation(sessionID string, connectionID uint64) *ContinuationState {
-	codexWebsocketCache.Lock()
-	defer codexWebsocketCache.Unlock()
-	entry := codexWebsocketCache.entries[sessionID]
-	if entry == nil || entry.worker.connectionID != connectionID {
-		return nil
-	}
-	continuation := entry.continuation
-	entry.continuation = nil
-	return continuation
 }
