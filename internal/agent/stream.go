@@ -227,12 +227,6 @@ func cloneAssistantMessageEvent(event AssistantMessageEvent) AssistantMessageEve
 	return event
 }
 
-func NewLlmContext() LlmContext {
-	return LlmContext{Messages: []AgentMessage{}, Tools: []ToolDefinition{}}
-}
-func DefaultStreamRequestOptions() StreamRequestOptions {
-	return StreamRequestOptions{Reasoning: ThinkingOff, Signal: Never()}
-}
 func (o StreamRequestOptions) String() string {
 	key := "<unset>"
 	if o.APIKey != nil {
