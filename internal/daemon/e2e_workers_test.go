@@ -86,7 +86,16 @@ func (f *e2eFixture) command(cmd map[string]any) map[string]any {
 		}
 	}
 }
-func TestE2EWorkersMessaging(t *testing.T) {
+func TestE2EWorkersMailbox(t *testing.T)         { runE2EWorkers(t, "mailbox") }
+func TestE2EWorkersMessaging(t *testing.T)       { runE2EWorkers(t, "messaging") }
+func TestE2EWorkersGoalsAndRestart(t *testing.T) { runE2EWorkers(t, "goals-restart") }
+
+func runE2EWorkers(t *testing.T, group string) {
+	run := func(owner, name string, test func(*testing.T)) {
+		if group == owner {
+			t.Run(name, test)
+		}
+	}
 	requests := make(chan string, 32)
 	stopProvider := make(chan struct{})
 	var spawnOnce, blockOnce, goalOnce, slashBusyOnce, goalAPIOnce, deleteOnce, nestedOnce, nestedChildOnce, siblingSetupOnce, siblingSendOnce, siblingPromptOnce, siblingAliasOnce atomic.Bool
@@ -438,7 +447,7 @@ print("PYGOAL" + "SUCCESS")
 		return row["data"].(map[string]any)
 	}
 	f.t = t
-	t.Run("low agent message retry after piggyback", func(t *testing.T) {
+	run("mailbox", "low agent message retry after piggyback", func(t *testing.T) {
 		f.t = t
 		sender := create("low-agent-sender", nil)
 		receiver := create("low-agent-receiver", nil)
@@ -488,7 +497,7 @@ print("PYGOAL" + "SUCCESS")
 		}
 	})
 	f.t = t
-	t.Run("cleared agent mailbox input does not replay", func(t *testing.T) {
+	run("mailbox", "cleared agent mailbox input does not replay", func(t *testing.T) {
 		f.t = t
 		sender := create("clear-agent-sender", nil)
 		receiver := create("clear-agent-receiver", nil)
@@ -513,7 +522,7 @@ print("PYGOAL" + "SUCCESS")
 		}
 	})
 	f.t = t
-	t.Run("agent mailbox recovers without inbox journal", func(t *testing.T) {
+	run("mailbox", "agent mailbox recovers without inbox journal", func(t *testing.T) {
 		f.t = t
 		sender := create("mailbox-agent-sender", nil)
 		receiver := create("mailbox-agent-receiver", nil)
@@ -551,7 +560,7 @@ print("PYGOAL" + "SUCCESS")
 		}
 	})
 	f.t = t
-	t.Run("agent message retry after worker kill", func(t *testing.T) {
+	run("mailbox", "agent message retry after worker kill", func(t *testing.T) {
 		f.t = t
 		sender := create("retry-agent-sender", nil)
 		receiver := create("retry-agent-receiver", nil)
@@ -598,7 +607,7 @@ print("PYGOAL" + "SUCCESS")
 		}
 	})
 	f.t = t
-	t.Run("agent message remains in transcript after worker kill", func(t *testing.T) {
+	run("mailbox", "agent message remains in transcript after worker kill", func(t *testing.T) {
 		f.t = t
 		sender := create("agent-restart-sender", nil)
 		receiver := create("agent-restart-receiver", nil)
@@ -633,7 +642,7 @@ print("PYGOAL" + "SUCCESS")
 		}
 	})
 	f.t = t
-	t.Run("mailbox follows session replacement", func(t *testing.T) {
+	run("mailbox", "mailbox follows session replacement", func(t *testing.T) {
 		f.t = t
 		session := create("mailbox-switch", nil)
 		active := id(session)
@@ -669,7 +678,7 @@ print("PYGOAL" + "SUCCESS")
 		}
 	})
 	f.t = t
-	t.Run("mailbox recovers transcript without delivered marker", func(t *testing.T) {
+	run("mailbox", "mailbox recovers transcript without delivered marker", func(t *testing.T) {
 		f.t = t
 		session := create("mailbox-transcript", nil)
 		active := id(session)
@@ -727,7 +736,7 @@ print("PYGOAL" + "SUCCESS")
 		}
 	})
 	f.t = t
-	t.Run("mailbox retry after worker kill", func(t *testing.T) {
+	run("mailbox", "mailbox retry after worker kill", func(t *testing.T) {
 		f.t = t
 		session := create("mailbox-retry", nil)
 		active := id(session)
@@ -763,7 +772,7 @@ print("PYGOAL" + "SUCCESS")
 		}
 	})
 	f.t = t
-	t.Run("delete running child retires worker", func(t *testing.T) {
+	run("messaging", "delete running child retires worker", func(t *testing.T) {
 		f.t = t
 		defer close(releaseDeleteChild)
 		_ = f.conn.SetDeadline(time.Now().Add(90 * time.Second))
@@ -801,7 +810,7 @@ print("PYGOAL" + "SUCCESS")
 		}
 	})
 	f.t = t
-	t.Run("delete running child closes grandchildren", func(t *testing.T) {
+	run("messaging", "delete running child closes grandchildren", func(t *testing.T) {
 		f.t = t
 		defer close(releaseNested)
 		_ = f.conn.SetDeadline(time.Now().Add(90 * time.Second))
@@ -838,7 +847,7 @@ print("PYGOAL" + "SUCCESS")
 		}
 	})
 	f.t = t
-	t.Run("passive sibling after restart", func(t *testing.T) {
+	run("messaging", "passive sibling after restart", func(t *testing.T) {
 		f.t = t
 		owner := create("sibling-owner", nil)
 		f.command(map[string]any{"type": "prompt_and_wait", "activeSessionId": id(owner), "message": "PASSIVE_SIBLING_SETUP"})
@@ -933,7 +942,7 @@ print("PYGOAL" + "SUCCESS")
 		waitForRecipient("OLD_ID_DELIVERED")
 	})
 	f.t = t
-	t.Run("restart and messaging", func(t *testing.T) {
+	run("messaging", "restart and messaging", func(t *testing.T) {
 		f.t = t
 		paths := []string{parent["sessionFile"].(string), children[0]["sessionFile"].(string), children[1]["sessionFile"].(string)}
 		passiveContext := create("passive-context", parent)
@@ -1004,7 +1013,7 @@ print("PYGOAL" + "SUCCESS")
 		}
 	})
 	f.t = t
-	t.Run("message after abort", func(t *testing.T) {
+	run("messaging", "message after abort", func(t *testing.T) {
 		f.t = t
 		f.command(map[string]any{"type": "prompt", "activeSessionId": id(parent), "message": "BLOCK_PARENT_TURN"})
 		nextRequestWith(t, requests, "BLOCK_PARENT_TURN")
@@ -1017,7 +1026,7 @@ print("PYGOAL" + "SUCCESS")
 		}
 	})
 	f.t = t
-	t.Run("child plain-text completion", func(t *testing.T) {
+	run("messaging", "child plain-text completion", func(t *testing.T) {
 		f.t = t
 		f.command(map[string]any{"type": "prompt_and_wait", "activeSessionId": id(parent), "message": "SPAWN_FIXTURE_CHILD", "streamingBehavior": "followUp"})
 		timer := time.NewTimer(15 * time.Second)
@@ -1041,7 +1050,7 @@ print("PYGOAL" + "SUCCESS")
 		}
 	})
 	f.t = t
-	t.Run("goal waits for child", func(t *testing.T) {
+	run("goals-restart", "goal waits for child", func(t *testing.T) {
 		f.t = t
 		defer releaseGoal.Do(func() { close(releaseGoalChild) })
 		goalParent := create("goal-parent", nil)
@@ -1083,7 +1092,7 @@ print("PYGOAL" + "SUCCESS")
 		}
 	})
 	f.t = t
-	t.Run("slash goal on idle and busy sessions", func(t *testing.T) {
+	run("goals-restart", "slash goal on idle and busy sessions", func(t *testing.T) {
 		f.t = t
 		_ = f.conn.SetDeadline(time.Now().Add(90 * time.Second))
 		expect := func(marker, what string) {
@@ -1114,7 +1123,7 @@ print("PYGOAL" + "SUCCESS")
 		expect("SLASH_BUSY_OBJECTIVE", "busy session")
 	})
 	f.t = t
-	t.Run("python goal API", func(t *testing.T) {
+	run("goals-restart", "python goal API", func(t *testing.T) {
 		f.t = t
 		_ = f.conn.SetDeadline(time.Now().Add(90 * time.Second))
 		target := create("python-goal-target", nil)
@@ -1130,7 +1139,7 @@ print("PYGOAL" + "SUCCESS")
 		}
 	})
 	f.t = t
-	t.Run("goal resumes after restart", func(t *testing.T) {
+	run("goals-restart", "goal resumes after restart", func(t *testing.T) {
 		f.t = t
 		// Do not reuse an earlier goal: its no-progress backoff may already be minutes long.
 		goalParent := create("restart-goal-parent", nil)
@@ -1156,7 +1165,7 @@ print("PYGOAL" + "SUCCESS")
 		}
 	})
 	f.t = t
-	t.Run("message wakes a stopped child under its own id", func(t *testing.T) {
+	run("messaging", "message wakes a stopped child under its own id", func(t *testing.T) {
 		f.t = t
 		home := create("wake-parent", nil)
 		child := create("wake-child", home)
@@ -1173,7 +1182,7 @@ print("PYGOAL" + "SUCCESS")
 		}
 	})
 	f.t = t
-	t.Run("boot failure is isolated and retryable", func(t *testing.T) {
+	run("goals-restart", "boot failure is isolated and retryable", func(t *testing.T) {
 		f.t = t
 		original := create("boot-unaffected", nil)
 		badOriginal := create("boot-affected", nil)
@@ -1214,7 +1223,7 @@ print("PYGOAL" + "SUCCESS")
 			t.Fatalf("retry id = %s, want %s", got, id(badOriginal))
 		}
 	})
-	t.Run("boot blocks session commands until adoption", func(t *testing.T) {
+	run("goals-restart", "boot blocks session commands until adoption", func(t *testing.T) {
 		f.t = t
 		original := create("boot-adoption-gate", nil)
 		var release func()
@@ -1237,7 +1246,7 @@ print("PYGOAL" + "SUCCESS")
 			t.Fatalf("adoption changed worker identity: %#v", state)
 		}
 	})
-	t.Run("roster wake reuses dormant worker", func(t *testing.T) {
+	run("goals-restart", "roster wake reuses dormant worker", func(t *testing.T) {
 		f.t = t
 		original := create("roster-dormant", nil)
 		originalID := id(original)
@@ -1254,7 +1263,7 @@ print("PYGOAL" + "SUCCESS")
 			t.Fatalf("roster wake did not reuse %s: found=%v outcome=%+v", originalID, found, outcome)
 		}
 	})
-	t.Run("reopen keeps active id across restart", func(t *testing.T) {
+	run("goals-restart", "reopen keeps active id across restart", func(t *testing.T) {
 		f.t = t
 		original := create("stable-restart-id", nil)
 		dormant := create("stable-dormant-id", nil)
@@ -1334,7 +1343,7 @@ print("PYGOAL" + "SUCCESS")
 			t.Fatalf("session has %d worker descriptors, want 1", count)
 		}
 	})
-	t.Run("concurrent wake and open serialize on session file", func(t *testing.T) {
+	run("goals-restart", "concurrent wake and open serialize on session file", func(t *testing.T) {
 		path := filepath.Join(dir, "concurrent-wake-open.jsonl")
 		writeWorkerSavedSession(t, path, "concurrent-wake-open")
 		payload, err := json.Marshal(map[string]any{"sessionPath": path, "config": map[string]any{"provider": "openai", "model": "text", "cwd": dir}})
