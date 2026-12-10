@@ -254,8 +254,6 @@ type Usage struct {
 	Cost        UsageCost `json:"cost"`
 }
 
-func ZeroUsage() Usage { return Usage{} }
-
 type AssistantMessageDiagnostic struct {
 	Kind      string `json:"type"`
 	Timestamp int64  `json:"timestamp"`

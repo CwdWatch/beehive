@@ -32,7 +32,7 @@ func TestUsageCostFloatWireFormat(t *testing.T) {
 func TestAgentMessageUsesRustTaggedWireShape(t *testing.T) {
 	message := AgentMessage{Assistant: &AssistantMessage{
 		Content: []AssistantContent{}, API: "messages", Provider: "provider", Model: "model",
-		Usage: ZeroUsage(), StopReason: StopReasonStop,
+		Usage: Usage{}, StopReason: StopReasonStop,
 	}}
 	encoded, err := json.Marshal(message)
 	if err != nil {

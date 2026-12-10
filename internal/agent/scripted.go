@@ -197,7 +197,7 @@ func cloneScriptValue(value any) any {
 }
 
 func emptyPartial(model Model) AssistantMessage {
-	return AssistantMessage{Content: []AssistantContent{}, API: model.API, Provider: model.Provider, Model: model.ID, Usage: ZeroUsage(), StopReason: StopReasonStop, Timestamp: NowMs()}
+	return AssistantMessage{Content: []AssistantContent{}, API: model.API, Provider: model.Provider, Model: model.ID, Usage: Usage{}, StopReason: StopReasonStop, Timestamp: NowMs()}
 }
 func textDeltaSteps(base AssistantMessage, index int, text string) []ScriptStep {
 	partial := cloneAssistantMessage(base)
