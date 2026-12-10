@@ -255,6 +255,3 @@ func isQueuedCompletionRow(row agent.AgentMessage, notice BashConsumedNotice) bo
 	command, ok := details["command"].(string)
 	return ok && pid == uint64(notice.PID) && command == notice.Command
 }
-
-// KernelNoticeRow extracts the persisted custom row for tests and host integrations.
-func KernelNoticeRow(notice KernelNotice) types.CustomMessage { return notice.Row }

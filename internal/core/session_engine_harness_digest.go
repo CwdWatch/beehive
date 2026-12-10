@@ -67,10 +67,6 @@ func DigestQueryTerms(goalObjective *string, recentTextsNewestFirst []string) Ha
 	return terms
 }
 
-func HarnessDigestText(context *HarnessDigestContext, terms HarnessQueryTerms) string {
-	return renderDigestWithFingerprint(context, terms).Digest
-}
-
 func renderDigestWithFingerprint(context *HarnessDigestContext, terms HarnessQueryTerms) HarnessDigestRender {
 	global := LoadHarnessState(context.GlobalDir, HarnessScopeGlobal)
 	var local *HarnessState

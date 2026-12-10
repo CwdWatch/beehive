@@ -30,9 +30,6 @@ func ManifestPathIn(artifactDir string) string {
 	return filepath.Join(artifactDir, kernelStateBasename+".json")
 }
 
-func NewSnapshotResult(path string) SnapshotResult {
-	return SnapshotResult{Saved: []string{}, Skipped: []SnapshotSkip{}, Path: path}
-}
 func NewRestoreResult(path string) RestoreResult {
 	return RestoreResult{Restored: []string{}, Failed: []SnapshotSkip{}, Path: path}
 }
