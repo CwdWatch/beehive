@@ -316,9 +316,6 @@ func RegisterFauxProvider(opts RegisterFauxProviderOptions) *FauxProviderRegistr
 func FauxAssistantMessageStep(m types.AssistantMessage) FauxResponseStep {
 	return FauxResponseStep{Message: &m}
 }
-func FauxDelayedMessageStep(m types.AssistantMessage, delay uint64) FauxResponseStep {
-	return FauxResponseStep{Message: &m, DelayMS: delay}
-}
 
 func newFauxError(text, api, provider, model string) types.AssistantMessage {
 	return types.AssistantMessage{Content: []types.AssistantContentBlock{}, Api: api, Provider: provider, Model: model, Diagnostics: []types.AssistantMessageDiagnostic{}, Usage: types.Usage{}, StopReason: types.StopReasonError, ErrorMessage: &text, Timestamp: uint64(time.Now().UnixMilli()), Rest: types.NewOrderedObject()}

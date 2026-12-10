@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"net"
 	"net/http"
-	"net/url"
 	"os"
 	"strings"
 	"sync"
@@ -152,9 +151,4 @@ func oauthCallbackQuery(conn net.Conn, callbackPath string) (string, bool) {
 
 func writeOAuthCallbackResponse(conn net.Conn, status int, body string) {
 	_, _ = fmt.Fprintf(conn, "HTTP/1.1 %d %s\r\nContent-Type: text/html; charset=utf-8\r\nContent-Length: %d\r\nConnection: close\r\n\r\n%s", status, http.StatusText(status), len([]byte(body)), body)
-}
-
-func CodexCallbackQuery(raw string) url.Values {
-	values, _ := url.ParseQuery(raw)
-	return values
 }
