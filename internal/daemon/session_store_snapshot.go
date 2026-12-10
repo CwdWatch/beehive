@@ -3,20 +3,55 @@ package daemon
 import (
 	"strings"
 	"time"
+
+	"github.com/csmoke66/beehive/internal/types"
 )
 
 // sessionFileSnapshot is an immutable, independently published view of store facts.
 // It need not represent the same instant as a worker or engine snapshot.
 type sessionFileSnapshot struct {
-	Path, SessionID, LeafID                 string
-	MessageCount, CompactionCount           int
-	LastUserPromptMS                        uint64
-	HasLastUserPrompt                       bool
-	Name, FirstMessage, Created, ParentPath string
-	HasName, HasFirstMessage, HasParentPath bool
-	LastActivityMS                          uint64
-	HasLastActivity                         bool
-	AnthropicWarning                        bool
+	Path, SessionID, LeafID                        string
+	MessageCount, CompactionCount                  int
+	LastUserPromptMS                               uint64
+	HasLastUserPrompt                              bool
+	Name, FirstMessage, Created, ParentPath        string
+	HasName, HasFirstMessage, HasParentPath        bool
+	LastActivityMS                                 uint64
+	HasLastActivity                                bool
+	AnthropicWarning                               bool
+	contextTokens                                  uint64
+	contextHasCompaction, contextPostUsagePositive bool
+}
+
+func (s *sessionFileSnapshot) foldContext(e SessionStoreEntry) {
+	if e.Type == "compaction" {
+		s.contextHasCompaction, s.contextPostUsagePositive = true, false
+	}
+	if e.Type != "message" {
+		return
+	}
+	raw := e.Fields["message"]
+	usage := types.ValidAssistantUsage(raw)
+	if len(usage) > 0 {
+		s.contextTokens = types.CalculateContextTokens(usage)
+		if s.contextHasCompaction {
+			s.contextPostUsagePositive = s.contextTokens > 0
+		}
+	} else {
+		s.contextTokens += types.EstimateTokens(raw)
+	}
+}
+
+func (s *sessionFileSnapshot) contextUsage(window *uint64) map[string]any {
+	if window == nil || *window == 0 {
+		return nil
+	}
+	var tokens, percent any
+	if !s.contextHasCompaction || s.contextPostUsagePositive {
+		tokens = s.contextTokens
+		percent = float64(s.contextTokens) / float64(*window) * 100
+	}
+	return map[string]any{"tokens": tokens, "contextWindow": *window, "percent": percent}
 }
 
 func (s *SessionFile) publishedSnapshot() *sessionFileSnapshot { return s.published.Load() }
@@ -36,6 +71,9 @@ func (s *SessionFile) publishStoreState() {
 	if p := s.ScanMessageScalars().LastTimestampMS; p != nil {
 		snap.LastActivityMS, snap.HasLastActivity = *p, true
 	}
+	for _, entry := range s.Branch() {
+		snap.foldContext(entry)
+	}
 	if ts := s.LastUserPromptTimestamp(); ts != nil {
 		snap.LastUserPromptMS = *ts
 		snap.HasLastUserPrompt = true
@@ -50,6 +88,14 @@ func (s *SessionFile) publishStoreAppend(e SessionStoreEntry) {
 		return
 	}
 	snap := *old
+	if e.Type == "child_usage_attributed" {
+		snap.contextTokens, snap.contextHasCompaction, snap.contextPostUsagePositive = 0, false, false
+		for _, entry := range s.Branch() {
+			snap.foldContext(entry)
+		}
+	} else {
+		snap.foldContext(e)
+	}
 	snap.Path, snap.SessionID, snap.LeafID = s.Path, s.SessionID(), s.LeafID
 	snap.Created = s.Header.Timestamp
 	snap.ParentPath, snap.HasParentPath = "", false
