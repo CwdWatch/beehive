@@ -2296,6 +2296,14 @@ print("PYGOAL" + "SUCCESS")
 		if value, ok := text.(string); !ok || value == "" {
 			t.Fatalf("last assistant text: %v", text)
 		}
+		page := f.command(map[string]any{"type": "get_messages", "activeSessionId": active, "page": map[string]any{"from": "start", "limit": 20}})["data"].(map[string]any)
+		if !strings.Contains(fmt.Sprint(page["messages"]), "NAVIGATION_FORK_MARKER") {
+			t.Fatalf("transcript page: %+v", page)
+		}
+		history := f.command(map[string]any{"type": "get_session_messages", "activeSessionId": active, "start": 0, "limit": 20, "roles": []string{"user"}})["data"].(map[string]any)
+		if !strings.Contains(fmt.Sprint(history["messages"]), "NAVIGATION_FORK_MARKER") {
+			t.Fatalf("role-filtered history: %+v", history)
+		}
 		response := f.command(map[string]any{"type": "get_user_messages_for_forking", "activeSessionId": active})
 		messages := response["data"].(map[string]any)["messages"].([]any)
 		var entryID string

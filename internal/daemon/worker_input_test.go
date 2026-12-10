@@ -466,6 +466,76 @@ probe:
 	}
 }
 
+func TestTranscriptReadCommandsDoNotWaitForWorkerLock(t *testing.T) {
+	worker := NewWorker(WorkerConfig{}, nil)
+	store := NewSessionFile(t.TempDir(), nil, 0)
+	store.AppendMessage(json.RawMessage(`{"role":"user","content":"hello"}`), "")
+	worker.lockCore()
+	worker.Core.Created = true
+	worker.Core.Store = store
+	worker.unlockCore()
+	for name, read := range map[string]func() DaemonResponse{
+		"messages": func() DaemonResponse { return worker.HandleGetMessages(json.RawMessage(`{}`)) },
+		"session messages": func() DaemonResponse {
+			return worker.HandleGetSessionMessages(json.RawMessage(`{"start":0,"limit":10}`))
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			worker.lockCore()
+			done := make(chan DaemonResponse, 1)
+			go func() { done <- read() }()
+			var early bool
+			var response DaemonResponse
+			select {
+			case response = <-done:
+				early = true
+			case <-time.After(200 * time.Millisecond):
+			}
+			worker.unlockCore()
+			if !early {
+				response = <-done
+			}
+			if !early {
+				t.Fatal("transcript read waited for worker lock")
+			}
+			if !response.Success {
+				t.Fatal(responseError(response))
+			}
+		})
+	}
+}
+
+func TestSessionMessagesUsePublishedRunningToolCalls(t *testing.T) {
+	store := NewSessionFile(t.TempDir(), nil, 0)
+	store.AppendMessage(json.RawMessage(`{"role":"assistant","content":[{"type":"toolCall","id":"running","name":"test"}]}`), "")
+	worker := NewWorker(WorkerConfig{}, nil)
+	worker.lockCore()
+	worker.Core.Created = true
+	worker.Core.Store = store
+	worker.Core.RunningToolCalls["running"] = struct{}{}
+	worker.unlockCore()
+	captured := worker.coreSnapshot()
+	response := worker.HandleGetSessionMessages(json.RawMessage(`{"start":0,"limit":10}`))
+	if !response.Success {
+		t.Fatal(responseError(response))
+	}
+	var result struct {
+		Total int `json:"total"`
+	}
+	if err := json.Unmarshal(response.Data.(json.RawMessage), &result); err != nil {
+		t.Fatal(err)
+	}
+	if result.Total != 0 {
+		t.Fatalf("running assistant row exposed: %s", response.Data)
+	}
+	worker.lockCore()
+	delete(worker.Core.RunningToolCalls, "running")
+	worker.unlockCore()
+	if _, ok := captured.runningToolCalls["running"]; !ok {
+		t.Fatal("published running-tool set aliased mutable core")
+	}
+}
+
 func TestAgentDeliveryDistinguishesNullFromOmittedPriority(t *testing.T) {
 	if _, err := ParseAgentDeliveryInput(json.RawMessage(`{"message":"hello","priority":null}`), false); err == nil {
 		t.Fatal("accepted explicit null priority")
@@ -1326,8 +1396,10 @@ func TestWorkerGetMessagesSupportsTranscriptPages(t *testing.T) {
 		}
 	}
 	worker := NewWorker(WorkerConfig{ActiveSessionID: "s1"}, nil)
-	setCreatedForTest(worker)
+	worker.lockCore()
+	worker.Core.Created = true
 	worker.Core.Store = store
+	worker.unlockCore()
 	response := worker.DispatchCommand(context.Background(), "get_messages", json.RawMessage(`{"page":{"from":"start","limit":1}}`))
 	if !response.Success {
 		t.Fatalf("messages: %+v", response)
@@ -1419,7 +1491,9 @@ func TestWorkerTranscriptReadsDuringAppends(t *testing.T) {
 	worker := NewWorker(WorkerConfig{ActiveSessionID: "s1"}, nil)
 	setCreatedForTest(worker)
 	store := NewSessionFile(t.TempDir(), nil, 0)
+	worker.lockCore()
 	worker.Core.Store = store
+	worker.unlockCore()
 	message := json.RawMessage(`{"role":"user","content":"entry"}`)
 	start, done := make(chan struct{}), make(chan struct{})
 	go func() {
@@ -1457,8 +1531,10 @@ func TestWorkerGetSessionMessagesAppliesRoleFilter(t *testing.T) {
 		}
 	}
 	worker := NewWorker(WorkerConfig{ActiveSessionID: "s1"}, nil)
-	setCreatedForTest(worker)
+	worker.lockCore()
+	worker.Core.Created = true
 	worker.Core.Store = store
+	worker.unlockCore()
 	response := worker.DispatchCommand(context.Background(), "get_session_messages", json.RawMessage(`{"start":0,"limit":10,"roles":["user"]}`))
 	if !response.Success {
 		t.Fatalf("session messages: %+v", response)

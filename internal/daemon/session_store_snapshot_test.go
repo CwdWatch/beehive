@@ -12,6 +12,37 @@ import (
 	"github.com/csmoke66/beehive/internal/types"
 )
 
+func TestDetachedSessionSnapshotRetainsIndependentWindow(t *testing.T) {
+	store := NewSessionFile(t.TempDir(), nil, 0)
+	name := "window-name"
+	model := [2]string{"provider", "model"}
+	window := SessionWindowView{RetainedIDs: map[string]bool{"kept": true}, DisplayRows: map[string]int{"user": 3}, OlderPathStats: json.RawMessage(`{"total_messages":3}`), Name: &name, Model: &model}
+	store.SetWindowView(window)
+	t.Cleanup(store.ClearWindowView)
+	view := store.publishedSnapshot()
+	if view == nil {
+		t.Fatal("missing published view")
+	}
+	detached := view.detachedSessionFile()
+	got, ok := detached.windowView()
+	if !ok {
+		t.Fatal("detached window missing")
+	}
+	expected := SessionWindowView{RetainedIDs: map[string]bool{"kept": true}, DisplayRows: map[string]int{"user": 3}, OlderPathStats: json.RawMessage(`{"total_messages":3}`), Name: cloneString(&name), Model: &[2]string{"provider", "model"}}
+	if !reflect.DeepEqual(got, expected) {
+		t.Fatalf("window: got %#v, want %#v", got, expected)
+	}
+	window.RetainedIDs["kept"] = false
+	window.DisplayRows["user"] = 9
+	window.OlderPathStats[0] = 'x'
+	name = "changed"
+	model[1] = "changed"
+	got, _ = detached.windowView()
+	if !reflect.DeepEqual(got, expected) {
+		t.Fatalf("window aliased source: got %#v, want %#v", got, expected)
+	}
+}
+
 func TestPublishedSessionHeaderIsDetached(t *testing.T) {
 	store := NewSessionFile(t.TempDir(), nil, 1)
 	store.Header.Git = json.RawMessage(`{"branch":"one"}`)

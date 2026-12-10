@@ -1468,7 +1468,7 @@ func (w *Worker) HandleGetSessionStats() DaemonResponse {
 		return responseFailure(nil, command, "Session is still initializing", nil)
 	}
 
-	stats := sessionStats(view.detachedSessionFile(), window, view.windowOlderPathStats)
+	stats := SessionStats(view.detachedSessionFile(), window)
 	if usage, ok := stats["contextUsage"].(map[string]any); ok {
 		stats["contextUsage"] = contextUsageWire(usage)
 	}
@@ -1488,13 +1488,24 @@ func (w *Worker) HandleGetMessages(payload json.RawMessage) DaemonResponse {
 	}
 	_ = json.Unmarshal(payload, &request)
 	elide := WantsImageElision(request.Capabilities)
-	w.lockCore()
-	defer w.unlockCore()
-	store := w.Core.Store
+	snapshot := w.coreSnapshot()
+	var view *sessionFileSnapshot
+	if snapshot.storeSlot != nil {
+		view = snapshot.storeSlot.Load()
+	}
+	if snapshot.storeSlot != nil && view == nil {
+		return responseFailure(nil, command, "Session store snapshot is not available", nil)
+	}
+	var store *SessionFile
+	if view != nil {
+		store = view.detachedSessionFile()
+	}
 	if page == nil {
 		messages := []json.RawMessage{}
 		if store != nil {
-			messages = store.Messages()
+			for _, message := range store.Messages() {
+				messages = append(messages, cloneRaw(message))
+			}
 		}
 		if elide {
 			ElideSnapshotImagePayloads(messages)
@@ -1504,22 +1515,26 @@ func (w *Worker) HandleGetMessages(payload json.RawMessage) DaemonResponse {
 	if store == nil {
 		return responseFailure(nil, command, "History branch changed", nil)
 	}
-	if _, windowed := store.windowView(); page.ReadsHistory() && windowed {
-		path := store.Path
-		w.unlockCore()
+	if page.ReadsHistory() && view.windowed {
+		path := view.Path
 		full, err := OpenSessionFile(path)
-		w.lockCore()
 		if err != nil {
 			return responseFailure(nil, command, err.Error(), nil)
 		}
-		if w.Core.Store != store || store.Path != path {
+		current := w.coreSnapshot()
+		if current.storeSlot != snapshot.storeSlot {
 			return responseFailure(nil, command, "History branch changed", nil)
 		}
-		if window, ok := store.windowView(); ok {
-			full.mergeWindowTail(store.Entries[window.LoadedEntries:])
-			full.LeafID = store.LeafID
-			full.leafCleared = store.leafCleared
+		view = current.storeSlot.Load()
+		if view == nil || view.Path != path {
+			return responseFailure(nil, command, "History branch changed", nil)
+		}
+		if view.windowed {
+			full.mergeWindowTail(view.entries[view.windowLoadedEntries:])
+			full.LeafID, full.leafCleared = view.LeafID, !view.HasActiveLeaf
 			store = full
+		} else {
+			store = view.detachedSessionFile()
 		}
 	}
 	historyLeaf := store.LeafID
@@ -1533,6 +1548,9 @@ func (w *Worker) HandleGetMessages(payload json.RawMessage) DaemonResponse {
 	rows := store.TranscriptPage(*page)
 	if rows == nil {
 		return responseFailure(nil, command, "History branch changed", nil)
+	}
+	for i, message := range rows.Messages {
+		rows.Messages[i] = cloneRaw(message)
 	}
 	if elide {
 		ElideSnapshotImagePayloads(rows.Messages)
@@ -1558,38 +1576,40 @@ func (w *Worker) HandleGetSessionMessages(payload json.RawMessage) DaemonRespons
 	if err != nil {
 		return responseFailure(nil, command, err.Error(), nil)
 	}
-	w.lockCore()
-	if w.Core == nil || w.Core.Store == nil {
-		w.unlockCore()
+	snapshot := w.coreSnapshot()
+	if snapshot.storeSlot == nil {
 		return responseFailure(nil, command, "Session history is unavailable", nil)
 	}
-	if w.Core.ShutdownRequested {
-		w.unlockCore()
+	if snapshot.ShutdownRequested {
 		return responseFailure(nil, command, "Session is shutting down", nil)
 	}
-	store := w.Core.Store
-	path := store.Path
-	messages := query.Read(store, w.Core.RunningToolCalls)
-	w.unlockCore()
+	view := snapshot.storeSlot.Load()
+	if view == nil {
+		return responseFailure(nil, command, "Session history is unavailable", nil)
+	}
+	store := view.detachedSessionFile()
+	messages := query.Read(store, snapshot.runningToolCalls)
 	if messages == nil {
+		path := view.Path
 		full, err := OpenSessionFile(path)
 		if err != nil {
 			return responseFailure(nil, command, err.Error(), nil)
 		}
-		w.lockCore()
-		if w.Core == nil || w.Core.Store != store {
-			w.unlockCore()
+		current := w.coreSnapshot()
+		if current.storeSlot != snapshot.storeSlot {
 			return responseFailure(nil, command, "Session changed while reading history", nil)
 		}
-		if window, ok := store.windowView(); ok {
-			full.mergeWindowTail(store.Entries[window.LoadedEntries:])
-			full.LeafID = store.LeafID
-			full.leafCleared = store.leafCleared
-			messages = query.Read(full, w.Core.RunningToolCalls)
-		} else {
-			messages = query.Read(store, w.Core.RunningToolCalls)
+		view = current.storeSlot.Load()
+		if view == nil || view.Path != path {
+			return responseFailure(nil, command, "Session changed while reading history", nil)
 		}
-		w.unlockCore()
+		if view.windowed {
+			full.mergeWindowTail(view.entries[view.windowLoadedEntries:])
+			full.LeafID, full.leafCleared = view.LeafID, !view.HasActiveLeaf
+			messages = query.Read(full, current.runningToolCalls)
+		} else {
+			messages = query.Read(view.detachedSessionFile(), current.runningToolCalls)
+		}
 	}
 	if messages == nil {
 		return responseFailure(nil, command, "Session history is unavailable", nil)

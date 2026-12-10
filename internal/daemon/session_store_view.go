@@ -1067,6 +1067,7 @@ var sessionWindowViews sync.Map // map[*SessionFile]SessionWindowView
 
 // SetWindowView installs validated retained-prefix metadata for a store.
 func (s *SessionFile) SetWindowView(window SessionWindowView) {
+	s.detachedWindow = nil
 	window.RetainedIDs = maps.Clone(window.RetainedIDs)
 	window.indexedFloor = 0
 	if window.RetainedIDs != nil && window.LoadedEntries > len(s.Entries) {
@@ -1090,11 +1091,15 @@ func (s *SessionFile) SetWindowView(window SessionWindowView) {
 
 // ClearWindowView removes window metadata after the store is fully hydrated.
 func (s *SessionFile) ClearWindowView() {
+	s.detachedWindow = nil
 	sessionWindowViews.Delete(s)
 	anthropicWarningViews.Delete(s)
 	s.publishStoreState()
 }
 func (s *SessionFile) windowView() (SessionWindowView, bool) {
+	if s.detachedWindow != nil {
+		return *s.detachedWindow, true
+	}
 	value, ok := sessionWindowViews.Load(s)
 	if !ok {
 		return SessionWindowView{}, false

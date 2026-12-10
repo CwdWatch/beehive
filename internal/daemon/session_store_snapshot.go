@@ -2,6 +2,7 @@ package daemon
 
 import (
 	"encoding/json"
+	"maps"
 	"strings"
 	"time"
 
@@ -16,7 +17,7 @@ type sessionFileSnapshot struct {
 	leafIndex                                      int
 	windowLoadedEntries                            int
 	windowRetainedIDs                              map[string]bool
-	windowOlderPathStats                           json.RawMessage
+	window                                         *SessionWindowView
 	windowed                                       bool
 	Path, SessionID, LeafID                        string
 	header                                         SessionHeader
@@ -97,7 +98,7 @@ func (s *sessionFileSnapshot) detachedSessionFile() *SessionFile {
 	for i, entry := range s.entries {
 		byID[entry.ID] = i
 	}
-	return &SessionFile{Path: s.Path, Header: cloneSessionHeader(s.header), Entries: s.entries, byID: byID, chain: s.chain, LeafID: s.LeafID, leafCleared: !s.HasActiveLeaf}
+	return &SessionFile{Path: s.Path, Header: cloneSessionHeader(s.header), Entries: s.entries, byID: byID, chain: s.chain, LeafID: s.LeafID, leafCleared: !s.HasActiveLeaf, detachedWindow: s.window}
 }
 
 func (s *SessionFile) publishedSnapshot() *sessionFileSnapshot { return s.published.Load() }
@@ -122,8 +123,29 @@ func (s *SessionFile) publishStoreState() {
 	window, windowed := s.windowView()
 	snap.windowed = windowed
 	if windowed {
+		window.RetainedIDs = maps.Clone(window.RetainedIDs)
+		window.DisplayRows = maps.Clone(window.DisplayRows)
+		window.ServiceTier = cloneRaw(window.ServiceTier)
+		window.OlderPathStats = cloneRaw(window.OlderPathStats)
+		window.FirstMessage, window.Name, window.State = cloneString(window.FirstMessage), cloneString(window.Name), cloneString(window.State)
+		if window.Model != nil {
+			value := *window.Model
+			window.Model = &value
+		}
+		if window.BoundaryModel != nil {
+			value := *window.BoundaryModel
+			window.BoundaryModel = &value
+		}
+		if window.LastTimestampMS != nil {
+			value := *window.LastTimestampMS
+			window.LastTimestampMS = &value
+		}
+		if window.LastUserPromptMS != nil {
+			value := *window.LastUserPromptMS
+			window.LastUserPromptMS = &value
+		}
+		snap.window = &window
 		snap.windowLoadedEntries, snap.windowRetainedIDs = window.LoadedEntries, window.RetainedIDs
-		snap.windowOlderPathStats = append(json.RawMessage(nil), window.OlderPathStats...)
 	}
 	if leaf := s.ActiveLeafID(); leaf != nil {
 		snap.ActiveLeafID, snap.HasActiveLeaf = *leaf, true

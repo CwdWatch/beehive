@@ -11,11 +11,6 @@ import (
 // SessionStats computes transcript counts, usage totals, and estimated context load.
 // A missing or zero context window omits contextUsage.
 func SessionStats(store *SessionFile, contextWindow *uint64) map[string]any {
-	view, _ := store.windowView()
-	return sessionStats(store, contextWindow, view.OlderPathStats)
-}
-
-func sessionStats(store *SessionFile, contextWindow *uint64, olderPathStats json.RawMessage) map[string]any {
 	branch := store.BranchBridged()
 	counts := map[string]uint64{"userMessages": 0, "assistantMessages": 0, "toolCalls": 0, "toolResults": 0}
 	boundary := -1
@@ -64,9 +59,9 @@ func sessionStats(store *SessionFile, contextWindow *uint64, olderPathStats json
 	tokenTotals := map[string]uint64{"input": spend.Input, "output": spend.Output, "cacheRead": spend.CacheRead, "cacheWrite": spend.CacheWrite}
 	cost := spend.Cost.Total
 	olderMessages := uint64(0)
-	if len(olderPathStats) > 0 {
+	if view, ok := store.windowView(); ok && len(view.OlderPathStats) > 0 {
 		var older core.WindowStats
-		if json.Unmarshal(olderPathStats, &older) == nil {
+		if json.Unmarshal(view.OlderPathStats, &older) == nil {
 			tokenTotals["input"] += older.Input
 			tokenTotals["output"] += older.Output
 			tokenTotals["cacheRead"] += older.CacheRead

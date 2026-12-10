@@ -3,6 +3,7 @@ package daemon
 import (
 	"context"
 	"encoding/json"
+	"maps"
 	"sync"
 	"sync/atomic"
 )
@@ -34,6 +35,7 @@ type SessionSnapshot struct {
 	queuedBashCompletions      uint64
 	stateChanged               <-chan struct{}
 	activeAction               *SessionActionActive
+	runningToolCalls           map[string]struct{}
 	summary                    summaryCoreFacts
 }
 
@@ -99,6 +101,7 @@ func snapshotSessionCore(core *SessionCore) *SessionSnapshot {
 	}
 	s := &SessionSnapshot{ActiveSessionID: core.ActiveSessionID, Generation: core.Generation, LastEventSequence: core.LastEventSequence, CWD: core.CWD, Busy: core.Busy, Created: core.Created, Compacting: core.Compacting, SteeringCount: len(core.steeringItems()), FollowUpCount: len(core.followUpItems()), QueuedInputSuspended: core.QueuedInputSuspended, ShutdownRequested: core.ShutdownRequested, ActiveServiceTier: cloneString(core.ActiveServiceTier), SteeringMode: core.SteeringMode, FollowUpMode: core.FollowUpMode, AutoCompactionEnabled: core.AutoCompactionEnabled}
 	s.RuntimeKind, s.Retrying, s.HasPendingWork = core.RuntimeKind, core.RetryAbortRequested, len(core.PendingNextTurn) != 0
+	s.runningToolCalls = maps.Clone(core.RunningToolCalls)
 	s.summary = snapshotSummaryCore(core)
 	if core.ScopedModels != nil {
 		s.ScopedModels = make([]json.RawMessage, len(core.ScopedModels))
