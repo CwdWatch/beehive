@@ -208,8 +208,6 @@ func formatBootstrapFailure(err error) error {
 	}
 	return errors.New(message)
 }
-func KernelVenvDirPublic() string               { return KernelVenvDir() }
-func KernelVenvPythonPublic(venv string) string { return KernelVenvPython(venv) }
 func ParseUnavailableSkillReport(stdout string) []UnavailablePythonSkill {
 	return ParseUnavailablePythonSkills(stdout)
 }

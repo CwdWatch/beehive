@@ -6,7 +6,6 @@ import (
 	"errors"
 	"fmt"
 	"os"
-	"path/filepath"
 	"strings"
 
 	"github.com/csmoke66/beehive/internal/types"
@@ -366,5 +365,3 @@ func (m *SessionManager) ErrorIfWindowed() error {
 	}
 	return nil
 }
-func pathDisplay(path string) string      { return filepath.Clean(path) }
-func isEmptySessionPath(path string) bool { return strings.TrimSpace(path) == "" }
