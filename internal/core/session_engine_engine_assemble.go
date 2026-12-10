@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"os"
+	"slices"
 	"strings"
 	"weak"
 
@@ -77,7 +78,7 @@ func prepareMCP(ctx context.Context, config *SessionEngineConfig, settings *Sett
 	all = append(all, overrides...)
 	generic := append([]string(nil), config.GenericMCPServers...)
 	for _, s := range servers {
-		if !sliceContainsString(generic, s) {
+		if !slices.Contains(generic, s) {
 			generic = append(generic, s)
 		}
 	}

@@ -3,6 +3,7 @@ package core
 import (
 	"fmt"
 	"os"
+	"slices"
 )
 
 func (m *PackageManager) Resolve() (ResolvedPaths, error) { return m.ResolveWithOnMissing(nil) }
@@ -75,7 +76,7 @@ func (m *PackageManager) ResolveWithOnMissing(policy func(string) MissingSourceA
 			meta := PathMetadata{Source: LocalResourceSource, Scope: SourceScope(scope), Origin: TopLevelOrigin, BaseDir: base}
 			for _, path := range paths {
 				var disabled *DisabledBy
-				if !sliceContainsString(enabled, path) {
+				if !slices.Contains(enabled, path) {
 					reason := DisabledBySettings
 					disabled = &reason
 				}

@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"slices"
 	"sync"
 	"weak"
 
@@ -149,7 +150,7 @@ func CreateSession(ctx context.Context, config *SessionEngineConfig) (*SessionEn
 			group = &lookup
 		}
 	}
-	digest := HarnessDigestContext{GlobalDir: GetGlobalHarnessStateDir(config.AgentDir), LocalDir: host.LocalHarnessDir, Group: group, IncludeIPython: activeToolNamesContain(kernel.ActiveToolNames, "python_repl"), IncludeShellExamples: activeToolNamesContain(kernel.ActiveToolNames, "bash"), IncludeRefine: kernel.HasRefineSkill}
+	digest := HarnessDigestContext{GlobalDir: GetGlobalHarnessStateDir(config.AgentDir), LocalDir: host.LocalHarnessDir, Group: group, IncludeIPython: slices.Contains(kernel.ActiveToolNames, "python_repl"), IncludeShellExamples: slices.Contains(kernel.ActiveToolNames, "bash"), IncludeRefine: kernel.HasRefineSkill}
 	thinking := agent.ThinkingOff
 	if config.ThinkingLevel != nil {
 		thinking = *config.ThinkingLevel
@@ -176,14 +177,6 @@ func CreateSession(ctx context.Context, config *SessionEngineConfig) (*SessionEn
 	factory := NewFactoryHost(FactoryHostConfig{AgentDir: config.AgentDir, GlobalHarnessDir: GetGlobalHarnessStateDir(config.AgentDir), LocalHarnessDir: host.LocalHarnessDir, Group: group, SessionModel: &factoryModel, AllowedModels: snap.FactoryAllowedModels})
 	published = true
 	return &SessionEngine{Session: session, Skills: resources.Skills, SkillDiagnostics: resources.SkillDiagnostics, PromptTemplates: resources.Prompts, AgentsFiles: resources.AgentsFiles, SystemPrompt: systemPrompt, GoalDriver: goal, QueuedGoalContextPurge: config.QueuedGoalContextPurge, MCPManager: mcp.Manager, TurnBoundary: host.TurnBoundary, RlmUsage: wiring.RlmUsage, FactoryHost: factory, RlmProgressNotes: wiring.Rlm.Notes, Provisioner: kernel.Provisioner, ToolOutputStats: toolStats}, nil
-}
-func activeToolNamesContain(values []string, want string) bool {
-	for _, value := range values {
-		if value == want {
-			return true
-		}
-	}
-	return false
 }
 func (e *SessionEngine) RetainedToolOutput() ToolOutputStats {
 	return e.ToolOutputStats.snapshot()
