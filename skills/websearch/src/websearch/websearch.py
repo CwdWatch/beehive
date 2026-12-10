@@ -31,7 +31,6 @@ def _agent_dir() -> Path:
     """Resolve the Beehive config dir the same way the runtime does."""
     raw = (
         os.environ.get("BEEHIVE_CODING_AGENT_DIR")
-        or os.environ.get("BEEHIVE_CODING_AGENT_DIR")
         or str(Path.home() / ".beehive")
     )
     return Path(raw).expanduser()
