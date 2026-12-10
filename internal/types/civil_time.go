@@ -1,7 +1,5 @@
 package types
 
-import "fmt"
-
 func DaysFromCivil(year int64, month, day uint32) (int64, bool) {
 	if year < -999999999 || year > 999999999 {
 		return 0, false
@@ -45,14 +43,4 @@ func CivilFromDays(days int64) (int64, uint32, uint32) {
 		y++
 	}
 	return y, uint32(m), uint32(d)
-}
-func CivilFromUnixSecs(s int64) (int64, uint32, uint32, uint32, uint32, uint32) {
-	y, m, d := CivilFromDays(floorDiv(s, 86400))
-	r := s - floorDiv(s, 86400)*86400
-	return y, m, d, uint32(r / 3600), uint32(r % 3600 / 60), uint32(r % 60)
-}
-func IsoFromUnixMs(ms int64) string {
-	y, m, d, h, mi, s := CivilFromUnixSecs(floorDiv(ms, 1000))
-	rem := ms - floorDiv(ms, 1000)*1000
-	return fmt.Sprintf("%04d-%02d-%02dT%02d:%02d:%02d.%03dZ", y, m, d, h, mi, s, rem)
 }

@@ -2,7 +2,6 @@ package types
 
 import (
 	"encoding/json"
-	"fmt"
 )
 
 type OpenAiCompletionsCompat struct {
@@ -78,23 +77,3 @@ func (c ModelCompat) Kind() (CompatKind, error) {
 	return CompatKind{OpenAiCompletions: &v}, e
 }
 func marshalRawObject(o OrderedObject) []byte { b, _ := json.Marshal(o); return b }
-func ModelCompatFromKind(v CompatKind) (ModelCompat, error) {
-	var x any
-	switch {
-	case v.AnthropicMessages != nil && v.OpenAiResponses == nil && v.OpenAiCompletions == nil:
-		x = v.AnthropicMessages
-	case v.AnthropicMessages == nil && v.OpenAiResponses != nil && v.OpenAiCompletions == nil:
-		x = v.OpenAiResponses
-	case v.AnthropicMessages == nil && v.OpenAiResponses == nil && v.OpenAiCompletions != nil:
-		x = v.OpenAiCompletions
-	default:
-		return ModelCompat{}, fmt.Errorf("compat kind must have exactly one variant")
-	}
-	b, e := json.Marshal(x)
-	if e != nil {
-		return ModelCompat{}, e
-	}
-	var o OrderedObject
-	e = json.Unmarshal(b, &o)
-	return ModelCompat{Raw: o}, e
-}

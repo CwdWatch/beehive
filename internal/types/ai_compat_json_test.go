@@ -18,24 +18,12 @@ func TestCompatEnumsRejectUnknownValues(t *testing.T) {
 	}
 }
 
-func TestModelCompatFromKindRequiresExactlyOneVariant(t *testing.T) {
-	if _, err := ModelCompatFromKind(CompatKind{}); err == nil {
-		t.Fatal("accepted empty compat kind")
-	}
-	anthropic := &AnthropicMessagesCompat{}
-	responses := &OpenAiResponsesCompat{}
-	if _, err := ModelCompatFromKind(CompatKind{AnthropicMessages: anthropic, OpenAiResponses: responses}); err == nil {
-		t.Fatal("accepted multiple compat variants")
-	}
-}
-
 func TestModelCompatKindRoundTripsTypedCompletions(t *testing.T) {
-	field := MaxTokensFieldMaxTokens
-	original := CompatKind{OpenAiCompletions: &OpenAiCompletionsCompat{MaxTokensField: &field}}
-	compat, err := ModelCompatFromKind(original)
-	if err != nil {
+	var raw OrderedObject
+	if err := json.Unmarshal([]byte(`{"maxTokensField":"max_tokens"}`), &raw); err != nil {
 		t.Fatal(err)
 	}
+	compat := ModelCompat{Raw: raw}
 	decoded, err := compat.Kind()
 	if err != nil {
 		t.Fatal(err)
