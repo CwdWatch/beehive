@@ -13,6 +13,121 @@ import (
 	"github.com/csmoke66/beehive/internal/core"
 )
 
+func TestWaitForIdleDoesNotWaitForWorkerCoreLock(t *testing.T) {
+	worker := NewWorker(WorkerConfig{}, nil)
+	done := make(chan error, 1)
+	worker.Mu.Lock()
+	go func() { done <- worker.WaitForIdle(context.Background()) }()
+	var early bool
+	var err error
+	select {
+	case err = <-done:
+		early = true
+	case <-time.After(2 * time.Second):
+	}
+	worker.Mu.Unlock()
+	if !early {
+		<-done
+		t.Fatal("idle reader waited for worker core lock")
+	}
+	if err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestCompactionAdmissionWaitsForSessionLoop(t *testing.T) {
+	engine, err := NewScriptedEngine(json.RawMessage(`{}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	worker := NewWorker(WorkerConfig{}, engine)
+	setCreatedForTest(worker)
+	ctx, cancel := context.WithCancel(context.Background())
+	loop := newSessionLoop(ctx, worker.Core)
+	worker.sessionMu.Lock()
+	worker.sessionLoop, worker.sessionRefs = loop, 1
+	worker.sessionMu.Unlock()
+	worker.lockCore()
+	changed := worker.stateChanged
+	worker.unlockCore()
+	entered, unblock := make(chan struct{}), make(chan struct{})
+	barrier := make(chan error, 1)
+	go func() {
+		barrier <- loop.Do(context.Background(), func(*SessionCore) error { close(entered); <-unblock; return nil })
+	}()
+	<-entered
+	done := make(chan DaemonResponse, 1)
+	go func() { done <- worker.HandleCompaction(context.Background(), json.RawMessage(`{}`)) }()
+	var early bool
+	select {
+	case <-changed:
+		early = true
+	case <-time.After(200 * time.Millisecond):
+	}
+	close(unblock)
+	if err := <-barrier; err != nil {
+		t.Fatal(err)
+	}
+	<-done
+	cancel()
+	<-loop.stopped
+	if early {
+		t.Fatal("compaction state bypassed the session loop")
+	}
+}
+
+type blockedCompactionEngine struct {
+	*ScriptedEngine
+	started chan struct{}
+	release chan struct{}
+}
+
+func (e *blockedCompactionEngine) RunCompaction(context.Context, CompactionRequest) (CompactionOutcome, error) {
+	close(e.started)
+	<-e.release
+	return CompactionOutcome{Kind: "skipped", Message: "not needed"}, nil
+}
+
+func TestCompactionNetworkWorkLeavesSessionLoopResponsive(t *testing.T) {
+	scripted, err := NewScriptedEngine(json.RawMessage(`{}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	engine := &blockedCompactionEngine{ScriptedEngine: scripted, started: make(chan struct{}), release: make(chan struct{})}
+	worker := NewWorker(WorkerConfig{}, engine)
+	setCreatedForTest(worker)
+	done := make(chan DaemonResponse, 1)
+	go func() { done <- worker.HandleCompaction(context.Background(), json.RawMessage(`{}`)) }()
+	select {
+	case <-engine.started:
+	case <-time.After(2 * time.Second):
+		close(engine.release)
+		t.Fatal("compaction did not start")
+	}
+	loop, release := worker.acquireSessionLoop()
+	checked := make(chan error, 1)
+	go func() { checked <- loop.Do(context.Background(), func(*SessionCore) error { return nil }) }()
+	var early bool
+	var loopErr error
+	select {
+	case loopErr = <-checked:
+		early = true
+	case <-time.After(2 * time.Second):
+	}
+	close(engine.release)
+	<-done
+	if !early {
+		loopErr = <-checked
+	}
+	release()
+	if !early {
+		t.Fatal("compaction network work blocked the session loop")
+	}
+	if loopErr != nil {
+		t.Fatal(loopErr)
+	}
+}
+
 type compactionGoalTestEngine struct{ *ScriptedEngine }
 
 func (*compactionGoalTestEngine) ReleaseGoalContinuationHandle(*atomic.Bool) {}

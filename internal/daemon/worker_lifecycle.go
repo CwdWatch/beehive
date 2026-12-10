@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"log"
 	"sync"
 	"sync/atomic"
@@ -126,11 +127,9 @@ func (w *Worker) WaitForIdle(ctx context.Context) error {
 		return nil
 	}
 	for {
-		w.lockCore()
-		core := w.Core
-		idle := !core.Busy && (len(core.steeringItems()) == 0 && len(core.followUpItems()) == 0 || core.QueuedInputSuspended || w.inputPauses.Paused())
-		changed := w.stateChanged
-		w.unlockCore()
+		state := w.coreSnapshot()
+		idle := !state.Busy && (state.SteeringCount == 0 && state.FollowUpCount == 0 || state.QueuedInputSuspended || w.inputPauses.Paused())
+		changed := state.stateChanged
 		if idle {
 			return nil
 		}
@@ -197,7 +196,7 @@ const (
 	compactionQueued
 )
 
-func (w *Worker) handleCompaction(ctx context.Context, payload json.RawMessage, admission compactionAdmission) DaemonResponse {
+func (w *Worker) handleCompaction(ctx context.Context, payload json.RawMessage, admission compactionAdmission) (response DaemonResponse) {
 	const command = "compact"
 	if err := w.requireCreated(command); err != nil {
 		return responseFailure(nil, command, err.Error(), nil)
@@ -217,9 +216,12 @@ func (w *Worker) handleCompaction(ctx context.Context, payload json.RawMessage, 
 	if raw, ok := requestFields["whenBusy"]; ok {
 		_ = json.Unmarshal(raw, &whenBusy)
 	}
-	w.lockCore()
-	busy, compacting := w.Core.Busy, w.Core.Compacting
-	w.unlockCore()
+	loop, release := w.acquireSessionLoop()
+	defer release()
+	state := w.coreSnapshot()
+	busy, compacting := state.Busy, state.Compacting
+	var expectedStore *SessionFile
+	var expectedGeneration string
 	if busy && whenBusy == "boundary" {
 		engine, ok := w.Engine.(interface{ ScheduleBoundaryCompaction(*string) bool })
 		if !ok {
@@ -228,36 +230,48 @@ func (w *Worker) handleCompaction(ctx context.Context, payload json.RawMessage, 
 		return responseSuccess(nil, command, map[string]any{"scheduled": engine.ScheduleBoundaryCompaction(customInstructions)})
 	}
 	if admission == compactionExternal {
+		var wasSuppressAbortedRow, wasInputSuspended bool
 		w.recoveryMu.Lock()
-		w.lockCore()
-		wasSuppressAbortedRow := w.Core.SuppressAbortedRow
-		wasInputSuspended := w.Core.QueuedInputSuspended
-		if journal := w.recoveryJournal; journal != nil {
-			var sessionID string
-			var sessionFile *string
-			if w.Core.Store != nil {
-				sessionID, sessionFile = w.Core.Store.Header.ID, &w.Core.Store.Path
+		err := loop.Do(context.Background(), func(session *SessionCore) error {
+			if session == nil {
+				return errors.New("session core is unavailable")
 			}
-			if err := journal.RecordQueueState(w.Core.ActiveSessionID, sessionID, sessionFile, w.Core.Busy || len(w.Core.steeringItems()) != 0 || len(w.Core.followUpItems()) != 0, "queue_suspended", true); err != nil {
-				w.unlockCore()
-				w.recoveryMu.Unlock()
-				return responseFailure(nil, command, "Could not persist queue suspension state", nil)
+			expectedStore, expectedGeneration = session.Store, session.Generation
+			busy, compacting = session.Busy, session.Compacting
+			wasSuppressAbortedRow, wasInputSuspended = session.SuppressAbortedRow, session.QueuedInputSuspended
+			if journal := w.recoveryJournal; journal != nil {
+				var sessionID string
+				var sessionFile *string
+				if session.Store != nil {
+					sessionID, sessionFile = session.Store.Header.ID, &session.Store.Path
+				}
+				if err := journal.RecordQueueState(session.ActiveSessionID, sessionID, sessionFile, session.Busy || len(session.steeringItems()) != 0 || len(session.followUpItems()) != 0, "queue_suspended", true); err != nil {
+					return err
+				}
 			}
-		}
-		w.Core.QueuedInputSuspended = true
-		if busy {
-			w.Core.AbortRequested = true
-			w.Core.TurnCancelled = true
-			w.Core.SuppressAbortedRow = true
-		}
-		w.unlockCore()
+			session.QueuedInputSuspended = true
+			if busy {
+				session.AbortRequested, session.TurnCancelled, session.SuppressAbortedRow = true, true, true
+			}
+			return nil
+		})
 		w.recoveryMu.Unlock()
+		if err != nil {
+			return responseFailure(nil, command, "Could not persist queue suspension state", nil)
+		}
 		defer func() {
-			w.lockCore()
-			w.Core.SuppressAbortedRow = wasSuppressAbortedRow
-			w.unlockCore()
-			w.signalStateChanged()
+			if err := loop.Do(context.Background(), func(session *SessionCore) error {
+				if session != nil && session.Store == expectedStore && session.Generation == expectedGeneration {
+					session.SuppressAbortedRow = wasSuppressAbortedRow
+					close(w.stateChanged)
+					w.stateChanged = make(chan struct{})
+				}
+				return nil
+			}); err != nil {
+				response = responseFailure(nil, command, fmt.Sprintf("Could not restore compaction state: %v", err), nil)
+			}
 		}()
+
 		if busy || compacting {
 			if engine, ok := w.Engine.(interface{ AbortCompaction() bool }); ok {
 				engine.AbortCompaction()
@@ -278,24 +292,48 @@ func (w *Worker) handleCompaction(ctx context.Context, payload json.RawMessage, 
 			defer w.resumeQueuedInput()
 		}
 	}
-	w.lockCore()
-	w.Core.Compacting = true
-	close(w.stateChanged)
-	w.stateChanged = make(chan struct{})
-	w.unlockCore()
-	ownsCompactionState := true
-	clearCompactionState := func() {
-		if !ownsCompactionState {
-			return
+	if err := loop.Do(context.Background(), func(session *SessionCore) error {
+		if session == nil {
+			return errors.New("session core is unavailable")
 		}
-		w.lockCore()
-		w.Core.Compacting = false
+		if admission == compactionExternal {
+			if session.Store != expectedStore || session.Generation != expectedGeneration {
+				return errors.New("Session changed before compaction")
+			}
+		} else {
+			expectedStore, expectedGeneration = session.Store, session.Generation
+		}
+		session.Compacting = true
 		close(w.stateChanged)
 		w.stateChanged = make(chan struct{})
-		w.unlockCore()
-		ownsCompactionState = false
+		return nil
+	}); err != nil {
+		return responseFailure(nil, command, err.Error(), nil)
 	}
-	defer clearCompactionState()
+	ownsCompactionState := true
+	clearCompactionState := func() error {
+		if !ownsCompactionState {
+			return nil
+		}
+		err := loop.Do(context.Background(), func(session *SessionCore) error {
+			if session != nil && session.Store == expectedStore && session.Generation == expectedGeneration {
+				session.Compacting = false
+				close(w.stateChanged)
+				w.stateChanged = make(chan struct{})
+			}
+			return nil
+		})
+		if err == nil {
+			ownsCompactionState = false
+		}
+		return err
+	}
+	defer func() {
+		if err := clearCompactionState(); err != nil {
+			response = responseFailure(nil, command, err.Error(), nil)
+		}
+	}()
+
 	eventSink := newWorkerTurnEventSink(w, nil, LaneSteering)
 	defer eventSink.coalescer.Close()
 	emitEvent := func(kind string, payload any) bool {
@@ -356,7 +394,9 @@ func (w *Worker) handleCompaction(ctx context.Context, payload json.RawMessage, 
 	} else {
 		emitEnd(outcome)
 	}
-	clearCompactionState()
+	if err := clearCompactionState(); err != nil {
+		return responseFailure(nil, command, err.Error(), nil)
+	}
 	w.PushRosterDelta()
 	select {
 	case w.Work <- struct{}{}:
@@ -369,9 +409,8 @@ func (w *Worker) handleCompaction(ctx context.Context, payload json.RawMessage, 
 			MintPostCompactionGoalContinuation(context.Context) (*GoalContinuation, error)
 			ReleaseGoalContinuationHandle(*atomic.Bool)
 		}); ok && isActiveGoal(engine.GoalStateValue()) {
-			w.lockCore()
-			hasQueued := len(w.Core.steeringItems()) != 0 || len(w.Core.followUpItems()) != 0
-			w.unlockCore()
+			state := w.coreSnapshot()
+			hasQueued := state.SteeringCount != 0 || state.FollowUpCount != 0
 			if !hasQueued {
 				continuation, mintErr := engine.MintPostCompactionGoalContinuation(ctx)
 				if mintErr != nil {

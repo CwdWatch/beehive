@@ -193,6 +193,7 @@ func (w *Worker) publishLocked() {
 	previous := w.publishedCore.Load()
 	snapshot := snapshotSessionCore(w.Core)
 	snapshot.userBash = w.userBash
+	snapshot.stateChanged = w.stateChanged
 	snapshot.queueView = w.queueCache.viewFor(w.Core)
 	snapshot.queuedBashCompletions = w.queueCache.bashCompletions
 	w.publishedCore.Store(snapshot)

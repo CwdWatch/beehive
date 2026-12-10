@@ -32,6 +32,7 @@ type SessionSnapshot struct {
 	attachStore                *sessionFileSnapshot
 	queueView                  *SessionActionSnapshot
 	queuedBashCompletions      uint64
+	stateChanged               <-chan struct{}
 	activeAction               *SessionActionActive
 	summary                    summaryCoreFacts
 }
