@@ -16,11 +16,19 @@ import (
 
 func TestRPCExportSessionUsesEditedSystemPrompt(t *testing.T) {
 	dir := t.TempDir()
+	t.Setenv("BEEHIVE_CODING_AGENT_DIR", dir)
 	manager := core.NewSessionManager(dir)
-	path := filepath.Join(dir, "session.jsonl")
+	path := "export-test"
 	const header = `{"type":"session","version":3,"id":"export-test","timestamp":"2026-01-01T00:00:00.000Z","cwd":"/fixture"}`
 	const message = `{"type":"message","id":"row","parentId":null,"timestamp":"2026-01-01T00:00:01.000Z","message":{"role":"user","content":"hello"}}`
-	if err := os.WriteFile(path, []byte(header+"\n"+message+"\n"), 0600); err != nil {
+	transcripts, err := core.TranscriptsForHome(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := transcripts.Create(context.Background(), path, header); err != nil {
+		t.Fatal(err)
+	}
+	if err := transcripts.Append(context.Background(), path, message); err != nil {
 		t.Fatal(err)
 	}
 	manager.SetSessionFile(path, nil)

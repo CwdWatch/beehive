@@ -6,8 +6,8 @@ import (
 	"errors"
 	"fmt"
 	"net"
-	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
 	"time"
@@ -202,11 +202,10 @@ func TestWorkflowResultDoesNotRewriteMemoryAfterSessionChange(t *testing.T) {
 	scope := core.HarnessScopeGlobal
 	state := core.EmptyHarnessState()
 	state.Entries[core.RefinementKindMemory]["one"] = core.HarnessEntry{ID: "one", Kind: core.RefinementKindMemory, Title: "before", Content: "text", Path: "general", Scope: &scope, Version: 1}
-	path, err := core.SaveHarnessState(dir, state)
-	if err != nil {
+	if _, err := core.SaveHarnessState(dir, state); err != nil {
 		t.Fatal(err)
 	}
-	before, err := os.ReadFile(path)
+	before, err := core.ReadWorkflowMemories(dir, scope)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -220,11 +219,11 @@ func TestWorkflowResultDoesNotRewriteMemoryAfterSessionChange(t *testing.T) {
 	id, _ := registry.Begin("old", "rewrite", json.RawMessage(`{}`))
 	task := workflowTask{w: worker, runs: registry, session: "old", runID: id, name: "rewrite", memoryApply: &workflowMemoryApply{field: "memories", dir: dir, scope: scope}}
 	task.complete(map[string]any{"memories": memories}, nil)
-	after, err := os.ReadFile(path)
+	after, err := core.ReadWorkflowMemories(dir, scope)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if string(after) != string(before) {
+	if !reflect.DeepEqual(after, before) {
 		t.Fatal("stale workflow rewrote memory")
 	}
 }

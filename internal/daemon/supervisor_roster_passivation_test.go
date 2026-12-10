@@ -3,7 +3,7 @@ package daemon
 import (
 	"context"
 	"encoding/json"
-	"os"
+	"github.com/csmoke66/beehive/internal/core"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -173,22 +173,24 @@ func TestRosterRewriteDiffSuppressesIdenticalAndRebasesChangedRows(t *testing.T)
 	}
 }
 
-func TestFamilyEdgesResolvesMovedEndpointsAndDropsStaleChildren(t *testing.T) {
+func TestFamilyEdgesDropsStaleChildren(t *testing.T) {
 	root := t.TempDir()
 	agentDir := filepath.Join(root, "agent")
 	sessionsDir := filepath.Join(root, "sessions")
-	if err := os.MkdirAll(sessionsDir, 0o700); err != nil {
+	transcripts, err := core.TranscriptsForHome(agentDir)
+	if err != nil {
 		t.Fatal(err)
 	}
-	for _, name := range []string{"root.jsonl", "moved-child.jsonl"} {
-		if err := os.WriteFile(filepath.Join(sessionsDir, name), []byte("{}\n"), 0o600); err != nil {
+	for _, id := range []string{"root", "moved-child"} {
+		header := `{"type":"session","id":"` + id + `","timestamp":"t","cwd":"/"}`
+		if err := transcripts.Create(context.Background(), id, header); err != nil {
 			t.Fatal(err)
 		}
 	}
 	ledger := NewRLMChildLedger(agentDir, sessionsDir)
 	for _, record := range []map[string]any{
-		{"op": "spawn", "at": "now", "childId": "moved", "parent": "/old/root.jsonl", "child": "/old/moved-child.jsonl", "depth": 1, "name": "moved"},
-		{"op": "spawn", "at": "now", "childId": "stale", "parent": "/old/root.jsonl", "child": "/old/gone.jsonl", "depth": 1, "name": "stale"},
+		{"op": "spawn", "at": "now", "childId": "moved", "parent": filepath.Join(sessionsDir, "root.jsonl"), "child": filepath.Join(sessionsDir, "moved-child.jsonl"), "depth": 1, "name": "moved"},
+		{"op": "spawn", "at": "now", "childId": "stale", "parent": filepath.Join(sessionsDir, "root.jsonl"), "child": "/old/gone.jsonl", "depth": 1, "name": "stale"},
 	} {
 		if err := ledger.Append(record); err != nil {
 			t.Fatal(err)

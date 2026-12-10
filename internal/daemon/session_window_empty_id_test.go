@@ -1,17 +1,28 @@
 package daemon
 
 import (
-	"os"
-	"path/filepath"
+	"context"
+	"strings"
 	"testing"
+
+	"github.com/csmoke66/beehive/internal/core"
 )
 
 func TestWindowedSessionRetainsEmptyLeafID(t *testing.T) {
-	path := filepath.Join(t.TempDir(), "session.jsonl")
+	t.Setenv("BEEHIVE_CODING_AGENT_DIR", t.TempDir())
+	path := "s"
 	body := `{"type":"session","id":"s","version":3,"cwd":"/work","timestamp":"2026-01-01T00:00:00Z"}` + "\n" +
 		`{"type":"custom","id":"parent","parentId":null,"timestamp":"t","customType":"test"}` + "\n" +
 		`{"type":"custom","id":"","parentId":"parent","timestamp":"t","customType":"test"}` + "\n"
-	if err := os.WriteFile(path, []byte(body), 0600); err != nil {
+	transcripts, err := core.DefaultTranscripts()
+	if err != nil {
+		t.Fatal(err)
+	}
+	lines := strings.Split(strings.TrimSpace(body), "\n")
+	if err := transcripts.Create(context.Background(), path, lines[0]); err != nil {
+		t.Fatal(err)
+	}
+	if err := transcripts.Append(context.Background(), path, lines[1:]...); err != nil {
 		t.Fatal(err)
 	}
 	for _, phase := range []string{"cold", "warm"} {

@@ -1,10 +1,6 @@
 package daemon
 
-import (
-	"os"
-	"path/filepath"
-	"testing"
-)
+import "testing"
 
 func TestSavedSessionModelProjectionPriority(t *testing.T) {
 	const header = `{"type":"session","id":"s","timestamp":"2026-01-01T00:00:00.000Z","cwd":"/work"}` + "\n"
@@ -21,11 +17,8 @@ func TestSavedSessionModelProjectionPriority(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			path := filepath.Join(t.TempDir(), "session.jsonl")
-			if err := os.WriteFile(path, []byte(header+tt.rows), 0600); err != nil {
-				t.Fatal(err)
-			}
-			got, ok := ReadSessionInfo(path)
+			transcripts := seedMessageTranscript(t, "s", header+tt.rows)
+			got, ok := readTranscriptInfo(transcripts, "s")
 			if tt.want == nil {
 				if ok {
 					t.Fatalf("invalid model change accepted: %#v", got)

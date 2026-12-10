@@ -18,11 +18,19 @@ func TestReviewUsageSurvivesTranscriptScan(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	path := filepath.Join(t.TempDir(), "session.jsonl")
-	if err := os.WriteFile(path, append(row, '\n'), 0600); err != nil {
+	home := t.TempDir()
+	t.Setenv("BEEHIVE_CODING_AGENT_DIR", home)
+	transcripts, err := core.TranscriptsForHome(home)
+	if err != nil {
 		t.Fatal(err)
 	}
-	got := readSessionUsage(path)
+	if err := transcripts.Create(context.Background(), "session", `{"type":"session","id":"session","timestamp":"t","cwd":"/"}`); err != nil {
+		t.Fatal(err)
+	}
+	if err := transcripts.Append(context.Background(), "session", string(row)); err != nil {
+		t.Fatal(err)
+	}
+	got := readSessionUsage("session")
 	want := SessionUsageTotals{Own: Usage{Input: 7, Output: 5, CacheRead: 2, CacheWrite: 1, TotalTokens: 15, Cost: UsageCost{Total: 0.25}}, Total: Usage{Input: 7, Output: 5, CacheRead: 2, CacheWrite: 1, TotalTokens: 15, Cost: UsageCost{Total: 0.25}}}
 	if got == nil || *got != want {
 		t.Fatalf("usage = %#v, want %#v", got, want)
@@ -31,6 +39,7 @@ func TestReviewUsageSurvivesTranscriptScan(t *testing.T) {
 
 func TestWindowedSessionAppendsUUIDsWithoutChangingFullStoreIDs(t *testing.T) {
 	dir := t.TempDir()
+	t.Setenv("BEEHIVE_CODING_AGENT_DIR", dir)
 	full := NewSessionFile(dir, nil, 0)
 	full.Path = filepath.Join(dir, "session.jsonl")
 	root := full.AppendMessage(json.RawMessage(`{"role":"user","content":"hello","timestamp":1}`), NowISO())
@@ -74,10 +83,19 @@ func TestWindowedSessionAppendsUUIDsWithoutChangingFullStoreIDs(t *testing.T) {
 
 func TestWindowedSessionDoesNotRewritePartialHistory(t *testing.T) {
 	dir := t.TempDir()
-	path := filepath.Join(dir, "session.jsonl")
+	t.Setenv("BEEHIVE_CODING_AGENT_DIR", dir)
+	path := "fixture"
 	original := []byte(`{"type":"session","version":3,"id":"fixture","timestamp":"t","cwd":"/"}` + "\n" +
 		`{"type":"message","id":"root","parentId":null,"timestamp":"t","message":{"role":"user","content":"saved","timestamp":1}}` + "\n")
-	if err := os.WriteFile(path, original, 0600); err != nil {
+	transcripts, err := core.DefaultTranscripts()
+	if err != nil {
+		t.Fatal(err)
+	}
+	lines := strings.Split(strings.TrimSpace(string(original)), "\n")
+	if err := transcripts.Create(context.Background(), path, lines[0]); err != nil {
+		t.Fatal(err)
+	}
+	if err := transcripts.Append(context.Background(), path, lines[1:]...); err != nil {
 		t.Fatal(err)
 	}
 	store, err := OpenSessionFileWindowed(path)
@@ -91,18 +109,18 @@ func TestWindowedSessionDoesNotRewritePartialHistory(t *testing.T) {
 	if err := store.Rewrite(); err == nil {
 		t.Fatal("rewrite accepted a windowed store")
 	}
-	got, err := os.ReadFile(path)
-	if err != nil || string(got) != string(original) {
+	got, _, err := transcripts.Lines(context.Background(), path, 0)
+	if err != nil || len(got) != 1 || got[0] != lines[1] {
 		t.Fatalf("refused rewrite changed transcript: %q, %v", got, err)
 	}
-	if err := os.Remove(path); err != nil {
+	if err := transcripts.Delete(context.Background(), path); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := store.PersistEntry("session_state", nil, "t"); err == nil {
 		t.Fatal("append recreated a missing window-backed file")
 	}
-	if _, err := os.Stat(path); !os.IsNotExist(err) || store.LeafID != "root" {
-		t.Fatalf("failed append changed state: stat error=%v, leaf=%q", err, store.LeafID)
+	if _, err := transcripts.Header(context.Background(), path); err != core.ErrNoTranscript || store.LeafID != "root" {
+		t.Fatalf("failed append changed state: header error=%v, leaf=%q", err, store.LeafID)
 	}
 }
 
@@ -301,15 +319,12 @@ func TestSessionHeaderBoundedRejectsOverlongFirstLine(t *testing.T) {
 }
 
 func TestReadSessionInfoScansMessagesAndSessionMetadata(t *testing.T) {
-	path := filepath.Join(t.TempDir(), "info.jsonl")
 	data := "{\"type\":\"session\",\"id\":\"id1\",\"timestamp\":\"2026-01-01T00:00:00.000Z\",\"cwd\":\"/work\"}\n" +
 		"{\"type\":\"session_info\",\"name\":\" title \"}\n" +
 		"{\"type\":\"message\",\"id\":\"m1\",\"timestamp\":\"t\",\"message\":{\"role\":\"user\",\"content\":\"hello\"}}\n" +
 		"{\"type\":\"message\",\"id\":\"m2\",\"timestamp\":\"t\",\"message\":{\"role\":\"assistant\",\"provider\":\"openai\",\"model\":\"gpt-x\",\"timestamp\":1767225600000,\"content\":\"hi\"}}\n"
-	if err := os.WriteFile(path, []byte(data), 0600); err != nil {
-		t.Fatal(err)
-	}
-	info, ok := ReadSessionInfo(path)
+	transcripts := seedMessageTranscript(t, "id1", data)
+	info, ok := readTranscriptInfo(transcripts, "id1")
 	if !ok {
 		t.Fatal("session info unavailable")
 	}
@@ -319,15 +334,12 @@ func TestReadSessionInfoScansMessagesAndSessionMetadata(t *testing.T) {
 }
 
 func TestReadSessionInfoUsesAggregateAndSubtractsAttributedChildUsageOnce(t *testing.T) {
-	path := filepath.Join(t.TempDir(), "usage.jsonl")
 	data := `{"type":"session","id":"usage","timestamp":"2026-01-01T00:00:00.000Z","cwd":"/work"}` + "\n" +
 		`{"type":"message","id":"a","timestamp":"t","message":{"role":"assistant","usage":{"input":100,"output":10,"cacheRead":5,"cacheWrite":2,"totalTokens":117,"cost":{"input":1,"output":2,"cacheRead":0.5,"cacheWrite":0.2,"total":3.7}}}}` + "\n" +
 		`{"type":"child_usage_attributed","id":"child-1","timestamp":"t","targetId":"a","childUsage":{"input":20,"output":2,"totalTokens":22,"cost":{"input":0.2,"output":0.4,"total":0.6}},"aggregateUsage":{"input":120,"output":12,"cacheRead":5,"cacheWrite":2,"totalTokens":139,"cost":{"input":1.2,"output":2.4,"cacheRead":0.5,"cacheWrite":0.2,"total":4.3}}}` + "\n" +
 		`{"type":"child_usage_attributed","id":"child-1","timestamp":"t","targetId":"a","childUsage":{"input":20,"output":2,"totalTokens":22,"cost":{"input":0.2,"output":0.4,"total":0.6}},"aggregateUsage":{"input":130,"output":13,"cacheRead":5,"cacheWrite":2,"totalTokens":150,"cost":{"input":1.3,"output":2.6,"cacheRead":0.5,"cacheWrite":0.2,"total":4.6}}}` + "\n"
-	if err := os.WriteFile(path, []byte(data), 0600); err != nil {
-		t.Fatal(err)
-	}
-	info, ok := ReadSessionInfo(path)
+	transcripts := seedMessageTranscript(t, "usage", data)
+	info, ok := readTranscriptInfo(transcripts, "usage")
 	if !ok {
 		t.Fatal("session info unavailable")
 	}
@@ -337,15 +349,12 @@ func TestReadSessionInfoUsesAggregateAndSubtractsAttributedChildUsageOnce(t *tes
 }
 
 func TestReadSessionInfoIncludesBilledSummaryAndModelUsageRows(t *testing.T) {
-	path := filepath.Join(t.TempDir(), "billed.jsonl")
 	data := `{"type":"session","id":"billed","timestamp":"2026-01-01T00:00:00.000Z","cwd":"/work"}` + "\n" +
 		`{"type":"message","id":"a","timestamp":"t","message":{"role":"assistant","usage":{"input":100,"output":10,"totalTokens":110,"cost":{"total":1}}}}` + "\n" +
 		`{"type":"compaction","id":"c","timestamp":"t","usage":{"input":10,"output":2,"totalTokens":12,"cost":{"total":0.2}}}` + "\n" +
 		`{"type":"custom","id":"u","timestamp":"t","customType":"model_usage","data":{"provider":"openai","modelId":"gpt-x","usage":{"input":5,"output":1,"totalTokens":6,"cost":{"total":0.1}}}}` + "\n"
-	if err := os.WriteFile(path, []byte(data), 0600); err != nil {
-		t.Fatal(err)
-	}
-	info, ok := ReadSessionInfo(path)
+	transcripts := seedMessageTranscript(t, "billed", data)
+	info, ok := readTranscriptInfo(transcripts, "billed")
 	if !ok {
 		t.Fatal("session info unavailable")
 	}
@@ -355,23 +364,20 @@ func TestReadSessionInfoIncludesBilledSummaryAndModelUsageRows(t *testing.T) {
 }
 
 func TestReadSessionInfoInvalidatesSameSizeRewrite(t *testing.T) {
-	path := filepath.Join(t.TempDir(), "rewrite.jsonl")
 	header := `{"type":"session","id":"rewrite","timestamp":"2026-01-01T00:00:00.000Z","cwd":"/work"}` + "\n"
 	row := `{"type":"message","id":"m1","timestamp":"t","message":{"role":"user","timestamp":1767225600000,"content":"first"}}` + "\n"
-	if err := os.WriteFile(path, []byte(header+row), 0600); err != nil {
-		t.Fatal(err)
-	}
-	if info, ok := ReadSessionInfo(path); !ok || info.FirstMessage != "first" {
+	transcripts := seedMessageTranscript(t, "rewrite", header+row)
+	if info, ok := readTranscriptInfo(transcripts, "rewrite"); !ok || info.FirstMessage != "first" {
 		t.Fatalf("initial scan %#v %v", info, ok)
 	}
 	rewritten := strings.Replace(row, "first", "other", 1)
 	if len(rewritten) != len(row) {
 		t.Fatal("test rewrite changed byte length")
 	}
-	if err := os.WriteFile(path, []byte(header+rewritten), 0600); err != nil {
+	if err := transcripts.Replace(context.Background(), "rewrite", strings.TrimSpace(header), []string{strings.TrimSpace(rewritten)}); err != nil {
 		t.Fatal(err)
 	}
-	info, ok := ReadSessionInfo(path)
+	info, ok := readTranscriptInfo(transcripts, "rewrite")
 	if !ok || info.FirstMessage != "other" {
 		t.Fatalf("stale cached scan %#v %v", info, ok)
 	}
@@ -400,29 +406,22 @@ func TestSameSessionCWDCanonicalizesExistingPathsAndFallsBackToRaw(t *testing.T)
 }
 
 func TestReadSessionInfoRejectsMissingHeaderAndIncompleteModelChange(t *testing.T) {
-	path := filepath.Join(t.TempDir(), "invalid-info.jsonl")
 	for _, data := range []string{
 		`{"type":"message","id":"m","timestamp":"t","message":{"role":"user","content":"hello"}}` + "\n",
 		`{"type":"session","id":"x","timestamp":"t","cwd":"/"}` + "\n" + `{"type":"model_change","id":"change","timestamp":"t","modelId":"gpt-x"}` + "\n",
 	} {
-		if err := os.WriteFile(path, []byte(data), 0600); err != nil {
-			t.Fatal(err)
-		}
-		if _, ok := ReadSessionInfo(path); ok {
+		transcripts := seedMessageTranscript(t, "x", data)
+		if _, ok := readTranscriptInfo(transcripts, "x"); ok {
 			t.Fatalf("accepted invalid info transcript: %s", data)
 		}
 	}
 }
-
 func TestReadSessionInfoBilledTypeKeyIsCaseSensitive(t *testing.T) {
-	path := filepath.Join(t.TempDir(), "billed-type.jsonl")
 	data := `{"type":"session","id":"billed","timestamp":"2026-01-01T00:00:00.000Z","cwd":"/work"}` + "\n" +
 		`{"Type":"compaction","id":"a","timestamp":"t","usage":{"input":100}}` + "\n" +
 		`{"type":"compaction","Type":123,"id":"b","timestamp":"t","usage":{"input":7}}` + "\n"
-	if err := os.WriteFile(path, []byte(data), 0600); err != nil {
-		t.Fatal(err)
-	}
-	info, ok := ReadSessionInfo(path)
+	transcripts := seedMessageTranscript(t, "billed", data)
+	info, ok := readTranscriptInfo(transcripts, "billed")
 	if !ok || info.Usage == nil || info.Usage.InputTokens != 7 {
 		t.Fatalf("info = %#v, want billed input 7", info)
 	}

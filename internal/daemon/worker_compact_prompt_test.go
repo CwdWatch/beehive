@@ -3,8 +3,7 @@ package daemon
 import (
 	"context"
 	"encoding/json"
-	"os"
-	"path/filepath"
+	"github.com/csmoke66/beehive/internal/core"
 	"testing"
 	"time"
 )
@@ -69,11 +68,15 @@ func (e *blockingCompactEngine) RunPrompt(_ context.Context, req PromptRequest, 
 }
 func TestTypedCompactPromptAndWaitPreservesFollowingQueue(t *testing.T) {
 	dir := t.TempDir()
-	path := filepath.Join(dir, "session.jsonl")
-	if err := os.WriteFile(path, []byte(`{"type":"session","version":3,"id":"session","timestamp":"2026-01-01T00:00:00Z","cwd":"/tmp"}`+"\n"), 0600); err != nil {
+	t.Setenv("BEEHIVE_CODING_AGENT_DIR", dir)
+	transcripts, err := core.TranscriptsForHome(dir)
+	if err != nil {
 		t.Fatal(err)
 	}
-	store, err := OpenSessionFile(path)
+	if err := transcripts.Create(context.Background(), "session", `{"type":"session","version":3,"id":"session","timestamp":"2026-01-01T00:00:00Z","cwd":"/tmp"}`); err != nil {
+		t.Fatal(err)
+	}
+	store, err := OpenSessionTranscript(transcripts, "session")
 	if err != nil {
 		t.Fatal(err)
 	}

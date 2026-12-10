@@ -2,6 +2,7 @@ package daemon
 
 import (
 	"context"
+	"os"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -81,13 +82,17 @@ func TestHeartbeatWithdrawalReportsCheckpointFailure(t *testing.T) {
 	dir := t.TempDir()
 	inbox := core.NewMemorySessionInbox()
 	engine := &AgentSessionEngine{inbox: inbox}
-	worker := NewWorker(WorkerConfig{ActiveSessionID: "session", RecoveryJournalPath: filepath.Join(dir, "recovery")}, engine)
+	worker := NewWorker(WorkerConfig{ActiveSessionID: "session", AgentDir: dir, RecoveryJournalPath: filepath.Join(dir, "recovery")}, engine)
 	journal, err := worker.recoveryJournalLocked()
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer worker.closeRecoveryJournal()
-	journal.path = dir
+	badHome := filepath.Join(dir, "not-a-directory")
+	if err := os.WriteFile(badHome, nil, 0600); err != nil {
+		t.Fatal(err)
+	}
+	journal.home = badHome
 	job := "job"
 	inbox.Push(core.InboxNotice{Class: core.InboxClassHeartbeat, Sender: &job, Text: "pending"}, 1)
 	if _, err := worker.WithdrawHeartbeat(job); err == nil {
