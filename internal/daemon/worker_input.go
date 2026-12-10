@@ -974,42 +974,46 @@ func (w *Worker) HandleResumeQueue() DaemonResponse {
 		return fail("Session is still initializing")
 	}
 	w.recoveryMu.Lock()
-	w.lockCore()
-	core := w.Core
-	if core == nil || !core.Created || core.ShutdownRequested {
-		shuttingDown := core != nil && core.Created
-		w.unlockCore()
-		w.recoveryMu.Unlock()
-		if shuttingDown {
-			return fail("Session is shutting down")
+	loop, release := w.acquireSessionLoop()
+	defer release()
+	hasQueue := false
+	var checkpointErr error
+	err := loop.Do(context.Background(), func(session *SessionCore) error {
+		if session == nil || !session.Created {
+			return fmt.Errorf("Session is still initializing")
 		}
-		return fail("Session is still initializing")
-	}
-	hasQueue := len(core.steeringItems()) > 0 || len(core.followUpItems()) > 0
-	if journal := w.recoveryJournal; journal != nil && core.QueuedInputSuspended && !core.Busy {
-		var sessionID string
-		var sessionFile *string
-		if core.Store != nil {
-			sessionID, sessionFile = core.Store.Header.ID, &core.Store.Path
+		if session.ShutdownRequested {
+			return fmt.Errorf("Session is shutting down")
 		}
-		if err := journal.RecordQueueState(core.ActiveSessionID, sessionID, sessionFile, hasQueue, "queue_resumed", false); err != nil {
-			w.unlockCore()
-			w.recoveryMu.Unlock()
-			log.Printf("beehive: queue resume checkpoint failed: %v", err)
-			return fail("Could not persist queue resume state")
+		hasQueue = len(session.steeringItems()) > 0 || len(session.followUpItems()) > 0
+		if journal := w.recoveryJournal; journal != nil && session.QueuedInputSuspended && !session.Busy {
+			var sessionID string
+			var sessionFile *string
+			if session.Store != nil {
+				sessionID, sessionFile = session.Store.Header.ID, &session.Store.Path
+			}
+			if err := journal.RecordQueueState(session.ActiveSessionID, sessionID, sessionFile, hasQueue, "queue_resumed", false); err != nil {
+				checkpointErr = err
+				return err
+			}
 		}
-	}
-	core.QueuedInputSuspended = false
-	core.AbortRequested = false
-	core.TurnCancelled = false
-	w.unlockCore()
+		session.QueuedInputSuspended = false
+		session.AbortRequested = false
+		session.TurnCancelled = false
+		return nil
+	})
 	w.recoveryMu.Unlock()
+	if checkpointErr != nil {
+		log.Printf("beehive: queue resume checkpoint failed: %v", checkpointErr)
+		return fail("Could not persist queue resume state")
+	}
+	if err != nil {
+		return fail(err.Error())
+	}
 	w.wakeQueuedInput()
 	if !hasQueue {
-		w.lockCore()
-		hasQueue = len(w.Core.steeringItems()) > 0 || len(w.Core.followUpItems()) > 0
-		w.unlockCore()
-		if !hasQueue {
+		snapshot := w.coreSnapshot()
+		if snapshot.SteeringCount == 0 && snapshot.FollowUpCount == 0 {
 			return fail("No queued work to resume")
 		}
 	}
