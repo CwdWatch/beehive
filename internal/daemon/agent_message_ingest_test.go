@@ -11,7 +11,7 @@ import (
 	"github.com/csmoke66/beehive/internal/core"
 )
 
-func TestAgentMessageWithdrawalDoesNotWaitForWorkerLock(t *testing.T) {
+func TestAgentMessageWithdrawalDoesNotWaitForBusySessionLoop(t *testing.T) {
 	for _, pause := range []bool{false, true} {
 		name := "clear"
 		if pause {
@@ -35,13 +35,8 @@ func TestAgentMessageWithdrawalDoesNotWaitForWorkerLock(t *testing.T) {
 			worker.sessionLoop, worker.sessionRefs = loop, 1
 			worker.sessionMu.Unlock()
 			defer func() { stopLoop(); <-loop.stopped }()
-			worker.Mu.Lock()
-			locked := true
-			defer func() {
-				if locked {
-					worker.Mu.Unlock()
-				}
-			}()
+			release := worker.holdSessionLoopForTest(t)
+			defer release()
 			done := make(chan DaemonResponse, 1)
 			go func() {
 				if pause {
@@ -56,13 +51,12 @@ func TestAgentMessageWithdrawalDoesNotWaitForWorkerLock(t *testing.T) {
 					t.Fatalf("response: %+v", response)
 				}
 			case <-ctx.Done():
-				t.Fatal("agent-message withdrawal waited for worker lock")
+				t.Fatal("agent-message withdrawal waited for busy session loop")
 			}
 			if loop.Snapshot().SteeringCount != 0 || worker.agentMessages.Paused() != pause {
 				t.Fatal("agent messages were not withdrawn")
 			}
-			worker.Mu.Unlock()
-			locked = false
+			release()
 		})
 	}
 }

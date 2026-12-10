@@ -55,7 +55,8 @@ func TestWorkerStateFacade(t *testing.T) {
 func TestWorkerIdleAndRegistrationDoNotWaitForCoreMutex(t *testing.T) {
 	w := NewWorker(WorkerConfig{ActiveSessionID: "active"}, nil)
 	h := &RegistrationHandle{signals: make(chan struct{}, 1), retired: make(chan struct{})}
-	w.Mu.Lock()
+	release := w.holdSessionLoopForTest(t)
+	defer release()
 	done := make(chan error, 1)
 	go func() {
 		w.SetRegistration(h)
@@ -64,14 +65,14 @@ func TestWorkerIdleAndRegistrationDoNotWaitForCoreMutex(t *testing.T) {
 	}()
 	select {
 	case err := <-done:
-		w.Mu.Unlock()
+		release()
 		if err != nil {
 			t.Fatal(err)
 		}
 	case <-time.After(time.Second):
-		w.Mu.Unlock()
+		release()
 		<-done
-		t.Fatal("idle or registration waited for the core mutex")
+		t.Fatal("idle or registration waited for the busy session loop")
 	}
 	if id := h.currentSessionID(); id == nil || *id != "durable" {
 		t.Fatalf("unexpected durable session ID: %v", id)

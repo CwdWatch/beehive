@@ -18,16 +18,15 @@ func TestBranchReadPathsDoNotWaitForWorkerCoreLock(t *testing.T) {
 	store := NewSessionFile(t.TempDir(), nil, 0)
 	store.AppendMessage(json.RawMessage(`{"role":"user","content":"hello"}`), "2026-01-01T00:00:00.000Z")
 	w := NewWorker(WorkerConfig{}, nil)
-	w.lockCore()
-	w.Core.Store = store
-	w.unlockCore()
+	w.mutateCoreForTest(t, func(c *SessionCore) { c.Store = store })
 	type results struct{ tree, users DaemonResponse }
 	want := results{w.HandleGetSessionTree(), w.HandleGetUserMessagesForForking()}
 	if !want.tree.Success || !want.users.Success {
 		t.Fatalf("baseline read: %+v", want)
 	}
 	done := make(chan results, 1)
-	w.Mu.Lock()
+	release := w.holdSessionLoopForTest(t)
+	defer release()
 	go func() { done <- results{w.HandleGetSessionTree(), w.HandleGetUserMessagesForForking()} }()
 	var got results
 	var ready bool
@@ -36,10 +35,10 @@ func TestBranchReadPathsDoNotWaitForWorkerCoreLock(t *testing.T) {
 		ready = true
 	case <-time.After(2 * time.Second):
 	}
-	w.Mu.Unlock()
+	release()
 	if !ready {
 		<-done
-		t.Fatal("branch readers waited for the worker core lock")
+		t.Fatal("branch readers waited for the busy session loop")
 	}
 	if !reflect.DeepEqual(got, want) {
 		t.Fatalf("branch reads = %+v, want %+v", got, want)
@@ -58,9 +57,7 @@ func TestNavigateTreeWaitsForSessionLoop(t *testing.T) {
 	target := store.AppendMessage(json.RawMessage(`{"role":"user","content":"first"}`), "2026-01-01T00:00:00.000Z")
 	store.AppendMessage(json.RawMessage(`{"role":"user","content":"second"}`), "2026-01-01T00:00:01.000Z")
 	w := NewWorker(WorkerConfig{}, nil)
-	w.lockCore()
-	w.Core.Store = store
-	w.unlockCore()
+	w.mutateCoreForTest(t, func(c *SessionCore) { c.Store = store })
 	ctx, cancel := context.WithCancel(context.Background())
 	loop := newSessionLoop(ctx, w.Core)
 	w.sessionMu.Lock()
@@ -116,9 +113,7 @@ func TestBranchSummaryDoesNotBlockSessionLoop(t *testing.T) {
 	store.AppendMessage(json.RawMessage(`{"role":"user","content":"second"}`), "2026-01-01T00:00:01.000Z")
 	engine := &blockedBranchSummaryEngine{entered: make(chan struct{})}
 	w := NewWorker(WorkerConfig{}, engine)
-	w.lockCore()
-	w.Core.Store = store
-	w.unlockCore()
+	w.mutateCoreForTest(t, func(c *SessionCore) { c.Store = store })
 	payload, _ := json.Marshal(map[string]any{"targetId": target, "summarize": true})
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
@@ -153,20 +148,18 @@ func TestBranchSummaryDoesNotBlockSessionLoop(t *testing.T) {
 	}
 }
 
-func TestBranchSummaryCancellationDoesNotWaitForWorkerLock(t *testing.T) {
+func TestBranchSummaryCancellationDoesNotWaitForBusySessionLoop(t *testing.T) {
 	store := NewSessionFile(t.TempDir(), nil, 0)
 	target := store.AppendMessage(json.RawMessage(`{"role":"user","content":"first"}`), NowISO())
 	store.AppendMessage(json.RawMessage(`{"role":"user","content":"second"}`), NowISO())
 	engine := &blockedBranchSummaryEngine{entered: make(chan struct{})}
 	w := NewWorker(WorkerConfig{}, engine)
-	w.Core.Store = store
-	w.publishLocked()
+	w.mutateCoreForTest(t, func(c *SessionCore) { c.Store = store })
 	installNavigationLoop(t, w)
 	payload, _ := json.Marshal(map[string]any{"targetId": target, "summarize": true})
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	done := make(chan DaemonResponse, 1)
-	w.Mu.Lock()
 	go func() { done <- w.HandleNavigateTree(ctx, payload) }()
 	started := false
 	select {
@@ -174,6 +167,8 @@ func TestBranchSummaryCancellationDoesNotWaitForWorkerLock(t *testing.T) {
 		started = true
 	case <-time.After(2 * time.Second):
 	}
+	release := w.holdSessionLoopForTest(t)
+	defer release()
 	aborted := make(chan struct{})
 	go func() { w.AbortBranchSummary(); close(aborted) }()
 	cancelled := false
@@ -182,7 +177,7 @@ func TestBranchSummaryCancellationDoesNotWaitForWorkerLock(t *testing.T) {
 		cancelled = true
 	case <-time.After(2 * time.Second):
 	}
-	w.Mu.Unlock()
+	release()
 	if !started || !cancelled {
 		cancel()
 		<-aborted
@@ -220,8 +215,7 @@ func TestOldBranchSummaryDoesNotClearReplacementCancellation(t *testing.T) {
 	store, target := newStore()
 	engine := &replacementSummaryEngine{calls: make(chan chan struct{}, 2)}
 	w := NewWorker(WorkerConfig{}, engine)
-	w.Core.Store = store
-	w.publishLocked()
+	w.mutateCoreForTest(t, func(c *SessionCore) { c.Store = store })
 	loop := installNavigationLoop(t, w)
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
@@ -244,7 +238,8 @@ func TestOldBranchSummaryDoesNotClearReplacementCancellation(t *testing.T) {
 		t.Fatalf("old summary: %v", responseError(response))
 	}
 	aborted := make(chan struct{})
-	w.Mu.Lock()
+	release := w.holdSessionLoopForTest(t)
+	defer release()
 	go func() { w.AbortBranchSummary(); close(aborted) }()
 	var ready bool
 	select {
@@ -252,12 +247,12 @@ func TestOldBranchSummaryDoesNotClearReplacementCancellation(t *testing.T) {
 		ready = true
 	case <-time.After(2 * time.Second):
 	}
-	w.Mu.Unlock()
+	release()
 	if !ready {
 		<-aborted
 		cancel()
 		<-newDone
-		t.Fatal("abort waited for worker lock")
+		t.Fatal("abort waited for busy session loop")
 	}
 	select {
 	case response := <-newDone:
@@ -493,9 +488,7 @@ func TestBranchSelectorsStreamEarlierWindowedEntries(t *testing.T) {
 	store.SetWindowView(SessionWindowView{LoadedEntries: 1, RetainedIDs: map[string]bool{latest: true}})
 	t.Cleanup(store.ClearWindowView)
 	worker := NewWorker(WorkerConfig{}, nil)
-	worker.lockCore()
-	worker.Core.Store = store
-	worker.unlockCore()
+	worker.mutateCoreForTest(t, func(c *SessionCore) { c.Store = store })
 	for key, response := range map[string]DaemonResponse{
 		"flatNodes": worker.HandleGetSessionTree(),
 		"messages":  worker.HandleGetUserMessagesForForking(),
@@ -531,9 +524,7 @@ func TestBranchCommandsAddressEarlierWindowedEntries(t *testing.T) {
 			window.SetWindowView(SessionWindowView{LoadedEntries: 1, RetainedIDs: map[string]bool{later: true}})
 			t.Cleanup(window.ClearWindowView)
 			worker := NewWorker(WorkerConfig{}, nil)
-			worker.lockCore()
-			worker.Core.Store = window
-			worker.unlockCore()
+			worker.mutateCoreForTest(t, func(c *SessionCore) { c.Store = window })
 			var response DaemonResponse
 			switch command {
 			case "navigate":

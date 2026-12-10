@@ -9,12 +9,11 @@ import (
 	"github.com/csmoke66/beehive/internal/core"
 )
 
-func TestACPBusyCheckDoesNotWaitForWorkerLock(t *testing.T) {
+func TestACPBusyCheckDoesNotWaitForBusySessionLoop(t *testing.T) {
 	worker := NewWorker(WorkerConfig{}, nil)
-	worker.lockCore()
-	worker.Core.Busy = true
-	worker.unlockCore()
-	worker.lockCore()
+	worker.mutateCoreForTest(t, func(c *SessionCore) { c.Busy = true })
+	release := worker.holdSessionLoopForTest(t)
+	defer release()
 	done := make(chan DaemonResponse, 1)
 	go func() {
 		done <- worker.HandleReplaceAcpMcpServers(json.RawMessage(`{"ownerId":"owner","servers":[{"type":"stdio","name":"x","command":"cat"}]}`))
@@ -26,12 +25,12 @@ func TestACPBusyCheckDoesNotWaitForWorkerLock(t *testing.T) {
 		early = true
 	case <-time.After(200 * time.Millisecond):
 	}
-	worker.unlockCore()
+	release()
 	if !early {
 		response = <-done
 	}
 	if !early {
-		t.Fatal("ACP busy check waited for worker lock")
+		t.Fatal("ACP busy check waited for busy session loop")
 	}
 	if response.Success {
 		t.Fatal("busy server replacement succeeded")
@@ -180,9 +179,7 @@ func TestWorkerReplaceAcpMcpServersOwnerAndBusySemantics(t *testing.T) {
 		t.Fatalf("installed ACP servers = %+v", got)
 	}
 
-	worker.lockCore()
-	worker.Core.Busy = true
-	worker.unlockCore()
+	worker.mutateCoreForTest(t, func(c *SessionCore) { c.Busy = true })
 	busy := worker.DispatchCommand(context.Background(), "replace_acp_mcp_servers", servers)
 	if busy.Success || busy.Error == nil || *busy.Error != "Cannot replace ACP MCP servers while the agent is running" {
 		t.Fatalf("busy replacement = %+v", busy)

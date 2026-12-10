@@ -13,10 +13,11 @@ import (
 	"github.com/csmoke66/beehive/internal/core"
 )
 
-func TestWaitForIdleDoesNotWaitForWorkerCoreLock(t *testing.T) {
+func TestWaitForIdleDoesNotWaitForBusySessionLoop(t *testing.T) {
 	worker := NewWorker(WorkerConfig{}, nil)
 	done := make(chan error, 1)
-	worker.Mu.Lock()
+	release := worker.holdSessionLoopForTest(t)
+	defer release()
 	go func() { done <- worker.WaitForIdle(context.Background()) }()
 	var early bool
 	var err error
@@ -25,10 +26,10 @@ func TestWaitForIdleDoesNotWaitForWorkerCoreLock(t *testing.T) {
 		early = true
 	case <-time.After(2 * time.Second):
 	}
-	worker.Mu.Unlock()
+	release()
 	if !early {
 		<-done
-		t.Fatal("idle reader waited for worker core lock")
+		t.Fatal("idle reader waited for busy session loop")
 	}
 	if err != nil {
 		t.Fatal(err)
@@ -47,9 +48,7 @@ func TestCompactionAdmissionWaitsForSessionLoop(t *testing.T) {
 	worker.sessionMu.Lock()
 	worker.sessionLoop, worker.sessionRefs = loop, 1
 	worker.sessionMu.Unlock()
-	worker.lockCore()
 	changed := worker.stateChanged
-	worker.unlockCore()
 	entered, unblock := make(chan struct{}), make(chan struct{})
 	barrier := make(chan error, 1)
 	go func() {
@@ -159,9 +158,7 @@ func TestWorkerRequireCreatedRejectsInitializationAndShutdown(t *testing.T) {
 		t.Fatalf("requireCreated during initialization = %v", err)
 	}
 	setCreatedForTest(worker)
-	worker.lockCore()
-	worker.Core.ShutdownRequested = true
-	worker.unlockCore()
+	worker.mutateCoreForTest(t, func(c *SessionCore) { c.ShutdownRequested = true })
 	if err := worker.requireCreated("set_model"); err == nil || err.Error() != "Session is shutting down" {
 		t.Fatalf("requireCreated during shutdown = %v", err)
 	}
@@ -224,11 +221,7 @@ func TestWorkerWaitForIdleTracksBusyAndQueuedState(t *testing.T) {
 	defer cancel()
 	done := make(chan error, 1)
 	go func() { done <- worker.WaitForIdle(ctx) }()
-	worker.lockCore()
-	worker.Core.Busy = false
-	close(worker.stateChanged)
-	worker.stateChanged = make(chan struct{})
-	worker.unlockCore()
+	worker.mutateCoreForTest(t, func(c *SessionCore) { c.Busy = false })
 	select {
 	case err := <-done:
 		if err != nil {

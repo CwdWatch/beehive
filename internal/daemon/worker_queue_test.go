@@ -93,33 +93,14 @@ func TestKernelNoticeRechecksClosedStateOnSessionLoop(t *testing.T) {
 	defer mailbox.Close()
 	worker.mailbox = mailbox
 	engine := &AgentSessionEngine{}
-	entered, releaseGuard := make(chan struct{}), make(chan struct{})
-	unblock := sync.OnceFunc(func() { close(releaseGuard) })
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
 	defer cancel()
-	loopCtx, stopLoop := context.WithCancel(context.Background())
-	guardCalls := 0
-	loop := newGuardedSessionLoop(loopCtx, worker.Core, func(fn func()) {
-		guardCalls++
-		if guardCalls > 1 {
-			close(entered)
-			<-releaseGuard
-		}
-		fn()
-	})
-	worker.sessionMu.Lock()
-	worker.sessionLoop, worker.sessionRefs = loop, 1
-	worker.sessionMu.Unlock()
-	defer func() { unblock(); stopLoop(); <-loop.stopped }()
+	release := worker.holdSessionLoopForTest(t)
+	defer release()
 	result := make(chan error, 1)
 	go func() { result <- worker.AdmitKernelNotice(core.BashCompletionNotice(42, "fixture", 0), engine) }()
-	select {
-	case <-entered:
-	case <-ctx.Done():
-		t.Fatal("admission did not reach session loop")
-	}
 	engine.publishedCoreState.Store(&CoreSessionState{state: coreClosed})
-	unblock()
+	release()
 	select {
 	case err := <-result:
 		if err != nil {
@@ -128,7 +109,7 @@ func TestKernelNoticeRechecksClosedStateOnSessionLoop(t *testing.T) {
 	case <-ctx.Done():
 		t.Fatal("admission did not finish")
 	}
-	if len(mailbox.Pending()) != 0 || loop.Snapshot().SteeringCount != 0 {
+	if len(mailbox.Pending()) != 0 || worker.coreSnapshot().SteeringCount != 0 {
 		t.Fatal("closed engine notice was admitted")
 	}
 }
@@ -150,12 +131,12 @@ func TestGoalAdmissionEventCannotFollowReplacement(t *testing.T) {
 	defer cancel()
 	loopCtx, stopLoop := context.WithCancel(context.Background())
 	guardCalls := 0
-	loop := newGuardedSessionLoop(loopCtx, worker.Core, func(fn func()) {
+	loop := newSessionLoopWithPublisher(loopCtx, worker.Core, func() {
 		guardCalls++
-		fn()
-		if guardCalls == 2 {
+		if guardCalls == 1 {
 			close(entered)
 			<-releaseGuard
+			worker.Core.Generation = "new"
 		}
 	})
 	worker.sessionMu.Lock()
@@ -170,7 +151,6 @@ func TestGoalAdmissionEventCannotFollowReplacement(t *testing.T) {
 	case <-ctx.Done():
 		t.Fatal("goal admission did not reach session boundary")
 	}
-	worker.Core.Generation = "new"
 	worker.replacementGeneration.Add(1)
 	unblock()
 	select {
@@ -223,13 +203,8 @@ func TestKernelAndGoalAdmissionDoNotWaitForWorkerLock(t *testing.T) {
 			worker.sessionLoop, worker.sessionRefs = loop, 1
 			worker.sessionMu.Unlock()
 			defer func() { stopLoop(); <-loop.stopped }()
-			worker.Mu.Lock()
-			locked := true
-			defer func() {
-				if locked {
-					worker.Mu.Unlock()
-				}
-			}()
+			release := worker.holdSessionLoopForTest(t)
+			defer release()
 			result := make(chan error, 1)
 			go func() {
 				if kind == "kernel" {
@@ -244,14 +219,13 @@ func TestKernelAndGoalAdmissionDoNotWaitForWorkerLock(t *testing.T) {
 					t.Fatal(err)
 				}
 			case <-ctx.Done():
-				t.Fatal("admission waited for worker lock")
+				t.Fatal("admission waited for busy session loop")
 			}
 			snapshot := loop.Snapshot()
 			if len(mailbox.Pending()) != 1 || kind == "goal" && snapshot.FollowUpCount != 1 || kind != "goal" && snapshot.SteeringCount != 1 {
 				t.Fatal("input was not durably admitted to its lane")
 			}
-			worker.Mu.Unlock()
-			locked = false
+			release()
 		})
 	}
 }
@@ -270,7 +244,7 @@ func TestDrainedInboxNoticeRejectsReplacedEngine(t *testing.T) {
 	}
 }
 
-func TestDrainedInboxNoticeDoesNotWaitForWorkerLock(t *testing.T) {
+func TestDrainedInboxNoticeDoesNotWaitForBusySessionLoop(t *testing.T) {
 	inbox := core.NewMemorySessionInbox()
 	engine := &AgentSessionEngine{inbox: inbox}
 	worker := NewWorker(WorkerConfig{ActiveSessionID: "session"}, engine)
@@ -283,13 +257,8 @@ func TestDrainedInboxNoticeDoesNotWaitForWorkerLock(t *testing.T) {
 	worker.sessionLoop, worker.sessionRefs = loop, 1
 	worker.sessionMu.Unlock()
 	defer func() { stopLoop(); <-loop.stopped }()
-	worker.Mu.Lock()
-	locked := true
-	defer func() {
-		if locked {
-			worker.Mu.Unlock()
-		}
-	}()
+	release := worker.holdSessionLoopForTest(t)
+	defer release()
 	result := make(chan bool, 1)
 	go func() { result <- worker.WithdrawDrainedInboxNotice(engine, inbox) }()
 	select {
@@ -298,16 +267,15 @@ func TestDrainedInboxNoticeDoesNotWaitForWorkerLock(t *testing.T) {
 			t.Fatal("inbox row was not withdrawn")
 		}
 	case <-ctx.Done():
-		t.Fatal("inbox withdrawal waited for worker lock")
+		t.Fatal("inbox withdrawal waited for busy session loop")
 	}
 	if loop.Snapshot().SteeringCount != 0 {
 		t.Fatal("drained inbox row remains queued")
 	}
-	worker.Mu.Unlock()
-	locked = false
+	release()
 }
 
-func TestAutonomousFollowUpDoesNotWaitForWorkerLock(t *testing.T) {
+func TestAutonomousFollowUpDoesNotWaitForBusySessionLoop(t *testing.T) {
 	worker := NewWorker(WorkerConfig{ActiveSessionID: "session"}, nil)
 	mailbox, err := core.OpenMailbox(filepath.Join(t.TempDir(), "mailbox"))
 	if err != nil {
@@ -323,13 +291,8 @@ func TestAutonomousFollowUpDoesNotWaitForWorkerLock(t *testing.T) {
 	worker.sessionLoop, worker.sessionRefs = loop, 1
 	worker.sessionMu.Unlock()
 	defer func() { stopLoop(); <-loop.stopped }()
-	worker.Mu.Lock()
-	locked := true
-	defer func() {
-		if locked {
-			worker.Mu.Unlock()
-		}
-	}()
+	release := worker.holdSessionLoopForTest(t)
+	defer release()
 	result := make(chan error, 1)
 	go func() { result <- worker.AdmitAutonomousFollowUp("continue") }()
 	select {
@@ -338,13 +301,12 @@ func TestAutonomousFollowUpDoesNotWaitForWorkerLock(t *testing.T) {
 			t.Fatal(err)
 		}
 	case <-ctx.Done():
-		t.Fatal("autonomous admission waited for worker lock")
+		t.Fatal("autonomous admission waited for busy session loop")
 	}
 	if loop.Snapshot().FollowUpCount != 1 || len(mailbox.Pending()) != 1 {
 		t.Fatal("autonomous input was not admitted")
 	}
-	worker.Mu.Unlock()
-	locked = false
+	release()
 }
 
 func TestAutonomousFollowUpRefusesFailedMailbox(t *testing.T) {
@@ -437,13 +399,8 @@ func TestRecoveryCheckpointsDoNotWaitForWorkerLock(t *testing.T) {
 	worker.sessionLoop, worker.sessionRefs = loop, 1
 	worker.sessionMu.Unlock()
 	defer func() { stopLoop(); <-loop.stopped }()
-	worker.Mu.Lock()
-	locked := true
-	defer func() {
-		if locked {
-			worker.Mu.Unlock()
-		}
-	}()
+	release := worker.holdSessionLoopForTest(t)
+	defer release()
 	result := make(chan error, 1)
 	go func() {
 		if err := worker.checkpointTurnBoundary(&WorkerTurnInFlight{ID: "turn"}, "turn_started"); err != nil {
@@ -458,17 +415,16 @@ func TestRecoveryCheckpointsDoNotWaitForWorkerLock(t *testing.T) {
 			t.Fatal(err)
 		}
 	case <-ctx.Done():
-		t.Fatal("recovery checkpoint waited for worker lock")
+		t.Fatal("recovery checkpoint waited for busy session loop")
 	}
 	record := journal.latest["session"]
 	if record.InFlight == nil || record.InFlight.ID != "turn" || record.QueueSuspended == nil || !*record.QueueSuspended {
 		t.Fatalf("checkpoint = %+v", record)
 	}
-	worker.Mu.Unlock()
-	locked = false
+	release()
 }
 
-func TestQueueMutationDoesNotWaitForWorkerLock(t *testing.T) {
+func TestQueueMutationDoesNotWaitForBusySessionLoop(t *testing.T) {
 	worker := NewWorker(WorkerConfig{ActiveSessionID: "session"}, nil)
 	mailbox, err := core.OpenMailbox(filepath.Join(t.TempDir(), "mailbox"))
 	if err != nil {
@@ -489,13 +445,8 @@ func TestQueueMutationDoesNotWaitForWorkerLock(t *testing.T) {
 	worker.sessionLoop, worker.sessionRefs = loop, 1
 	worker.sessionMu.Unlock()
 	defer func() { stopLoop(); <-loop.stopped }()
-	worker.Mu.Lock()
-	locked := true
-	defer func() {
-		if locked {
-			worker.Mu.Unlock()
-		}
-	}()
+	release := worker.holdSessionLoopForTest(t)
+	defer release()
 	result := make(chan error, 1)
 	go func() {
 		status, changed, err := worker.mutateQueueLane(LaneSteering, 0, "original", map[string]any{"text": "updated"}, "replace")
@@ -510,7 +461,7 @@ func TestQueueMutationDoesNotWaitForWorkerLock(t *testing.T) {
 			t.Fatal(err)
 		}
 	case <-ctx.Done():
-		t.Fatal("queue mutation waited for worker lock")
+		t.Fatal("queue mutation waited for busy session loop")
 	}
 	if got := loop.Snapshot().sessionActions().Steering; len(got) != 1 || got[0] != "updated" {
 		t.Fatalf("queue = %v", got)
@@ -519,8 +470,7 @@ func TestQueueMutationDoesNotWaitForWorkerLock(t *testing.T) {
 	if len(pending) != 1 || !strings.Contains(string(pending[0].Message), "updated") {
 		t.Fatalf("mailbox = %+v", pending)
 	}
-	worker.Mu.Unlock()
-	locked = false
+	release()
 }
 
 func TestQueueMoveRequiresAnIntegerDirection(t *testing.T) {
@@ -656,7 +606,7 @@ func TestInboxNoticeWithoutWakePersistsWithoutQueueRow(t *testing.T) {
 	}
 }
 
-func TestInboxReminderAdmissionDoesNotWaitForWorkerLock(t *testing.T) {
+func TestInboxReminderAdmissionDoesNotWaitForBusySessionLoop(t *testing.T) {
 	worker := NewWorker(WorkerConfig{ActiveSessionID: "session"}, nil)
 	inbox := core.NewMemorySessionInbox()
 	inbox.Push(core.InboxNotice{Class: core.InboxClassAgentMessage, Text: "urgent", Meta: map[string]any{"priority": "high"}}, 1)
@@ -669,25 +619,19 @@ func TestInboxReminderAdmissionDoesNotWaitForWorkerLock(t *testing.T) {
 	worker.sessionLoop, worker.sessionRefs = loop, 1
 	worker.sessionMu.Unlock()
 	defer func() { stopLoop(); <-loop.stopped }()
-	worker.Mu.Lock()
-	locked := true
-	defer func() {
-		if locked {
-			worker.Mu.Unlock()
-		}
-	}()
+	release := worker.holdSessionLoopForTest(t)
+	defer release()
 	done := make(chan struct{})
 	go func() { worker.AdmitInboxReminder(inbox, engine); close(done) }()
 	select {
 	case <-done:
 	case <-ctx.Done():
-		t.Fatal("reminder admission waited for worker lock")
+		t.Fatal("reminder admission waited for busy session loop")
 	}
 	if got := loop.Snapshot().SteeringCount; got != 1 {
 		t.Fatalf("reminder queue count = %d", got)
 	}
-	worker.Mu.Unlock()
-	locked = false
+	release()
 }
 
 func TestInboxReminderAdmissionCoalescesAndPreservesUnreadMail(t *testing.T) {
