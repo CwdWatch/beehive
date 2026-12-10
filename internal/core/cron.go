@@ -381,36 +381,6 @@ func normalizeCronAlias(text string) string {
 		return text
 	}
 }
-func formatAgentCronJob(job AgentCronJob) string {
-	next := "-"
-	if job.NextRunAt != nil {
-		next = *job.NextRunAt
-	}
-	last := "-"
-	if job.LastRunAt != nil {
-		last = *job.LastRunAt
-	}
-	words := strings.Fields(job.Prompt)
-	preview := strings.Join(words, " ")
-	runes := []rune(preview)
-	if len(runes) > 80 {
-		preview = string(runes[:80])
-	}
-	errorText := ""
-	if job.LastError != nil {
-		errorText = " error=" + *job.LastError
-	}
-	label := ""
-	if job.Label != nil {
-		label = " label=\"" + *job.Label + "\""
-	}
-	skipped := ""
-	if job.LastSkippedAt != nil {
-		skipped = " skipped=" + *job.LastSkippedAt
-	}
-	status := string(job.Status)
-	return fmt.Sprintf("%s %s%s next=%s last=%s%s runs=%d schedule=\"%s\" prompt=\"%s\"%s", job.ID, status, label, next, last, skipped, job.RunCount, job.Schedule.Expression, preview, errorText)
-}
 func parseISOMillis(text string) (uint64, bool) {
 	text = strings.TrimSpace(text)
 	date, clock, ok := strings.Cut(text, "T")
@@ -542,10 +512,6 @@ func parseOffset(text string) (int64, bool) {
 		}
 	}
 	return sign * (h*60 + m) * 60000, true
-}
-func civilTime(timestampMs uint64) (uint32, uint32, uint32, uint32, uint32) {
-	t := time.UnixMilli(int64(timestampMs)).UTC()
-	return uint32(t.Minute()), uint32(t.Hour()), uint32(t.Day()), uint32(t.Month()), uint32(t.Weekday())
 }
 func NextRunAtForSchedule(schedule AgentCronSchedule, after uint64) (*uint64, error) {
 	switch schedule.Kind {

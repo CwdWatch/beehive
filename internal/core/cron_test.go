@@ -32,7 +32,8 @@ func TestCronScheduleParsingAndEvaluation(t *testing.T) {
 	if err != nil || s.Expression != "0 * * * *" {
 		t.Fatalf("alias: %#v %d %v", s, next, err)
 	}
-	minute, hour, _, _, _ := civilTime(next)
+	hourly := time.UnixMilli(int64(next)).UTC()
+	minute, hour := hourly.Minute(), hourly.Hour()
 	if minute != 0 || hour != 23 {
 		t.Fatalf("hourly next is %d:%02d", hour, minute)
 	}
@@ -99,10 +100,6 @@ func TestDueCronJobFormatting(t *testing.T) {
 	if IsDueJob(job, 946_684_800_001) {
 		t.Fatal("paused job is due")
 	}
-	job.Status = JobStatusActive
-	s := formatAgentCronJob(job)
-	if s != `job1 active label="sweep" next=2000-01-01T00:00:00Z last=- runs=3 schedule="every 5m" prompt="keep working" error=boom` {
-		t.Fatalf("format = %q", s)
-	}
+
 }
 func ptrString(s string) *string { return &s }
