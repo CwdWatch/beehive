@@ -1,15 +1,12 @@
 package daemon
 
 import (
-	"bufio"
 	"context"
 	"encoding/json"
 	"fmt"
-	"io"
 	"os"
 	"strings"
 	"time"
-	"unicode/utf8"
 
 	"github.com/csmoke66/beehive/internal/core"
 	"github.com/csmoke66/beehive/internal/types"
@@ -18,19 +15,21 @@ import (
 
 // LastAssistantTextFromFile returns the newest non-empty assistant message text.
 func LastAssistantTextFromFile(sessionFile string) string {
-	file, err := os.Open(sessionFile)
+	store, err := core.DefaultTranscripts()
 	if err != nil {
 		return ""
 	}
-	defer file.Close()
-	reader := bufio.NewReader(file)
+	return lastAssistantText(store, sessionFile)
+}
+
+func lastAssistantText(store *core.Transcripts, ref string) string {
+	lines, _, err := store.Lines(context.Background(), core.SessionIDFromRef(ref), 0)
+	if err != nil {
+		return ""
+	}
 	var last string
-	for {
-		line, err := reader.ReadBytes('\n')
-		if (err != nil && err != io.EOF) || !utf8.Valid(line) {
-			return ""
-		}
-		row := rawObject(line)
+	for _, line := range lines {
+		row := rawObject([]byte(line))
 		if rawStringValue(row["type"]) == "message" {
 			message := rawObject(row["message"])
 			if rawStringValue(message["role"]) == "assistant" {
@@ -39,28 +38,31 @@ func LastAssistantTextFromFile(sessionFile string) string {
 				}
 			}
 		}
-		if err == io.EOF {
-			return last
-		}
 	}
+	return last
 }
 
-// lastAssistantTextFromFile reads the final assistant answer from the replayable session journal.
-func lastAssistantTextFromFile(path string) *string {
-	text := LastAssistantTextFromFile(path)
+func lastAssistantTextFromFile(home, ref string) *string {
+	store, err := core.TranscriptsForHome(home)
+	if err != nil {
+		return nil
+	}
+	text := lastAssistantText(store, ref)
 	if text == "" {
 		return nil
 	}
 	return &text
 }
 
-// finalTurnErrorFromFile returns an error attached to the final model turn, if present.
-func finalTurnErrorFromFile(path string) *string {
-	data, err := os.ReadFile(path)
+func finalTurnErrorFromFile(home, ref string) *string {
+	store, err := core.TranscriptsForHome(home)
 	if err != nil {
 		return nil
 	}
-	lines := strings.Split(string(data), "\n")
+	lines, _, err := store.Lines(context.Background(), core.SessionIDFromRef(ref), 0)
+	if err != nil {
+		return nil
+	}
 	for i := len(lines) - 1; i >= 0; i-- {
 		var row map[string]any
 		if json.Unmarshal([]byte(lines[i]), &row) != nil {
@@ -84,10 +86,7 @@ func finalTurnErrorFromFile(path string) *string {
 			}
 		case "message":
 			m, _ := row["message"].(map[string]any)
-			if m["role"] != "assistant" {
-				return nil
-			}
-			if m["stopReason"] != "error" {
+			if m["role"] != "assistant" || m["stopReason"] != "error" {
 				return nil
 			}
 			e, _ := m["errorMessage"].(string)
@@ -350,7 +349,7 @@ func (s *SupervisorChildSessions) refreshRecord(ctx context.Context, childID str
 	}
 	answer, _ := s.childAnswerRaw(ctx, r.ActiveSessionID)
 	if answer == nil && r.SessionFile != nil {
-		answer = lastAssistantTextFromFile(*r.SessionFile)
+		answer = lastAssistantTextFromFile(s.agentDir, *r.SessionFile)
 	}
 	if answer != nil && (!r.answerCaptured || r.AnswerPreview == nil) {
 		preview := CompactRLMText(*answer)
@@ -361,7 +360,7 @@ func (s *SupervisorChildSessions) refreshRecord(ctx context.Context, childID str
 	}
 	var finalErr *string
 	if r.SessionFile != nil && wasRunning {
-		finalErr = finalTurnErrorFromFile(*r.SessionFile)
+		finalErr = finalTurnErrorFromFile(s.agentDir, *r.SessionFile)
 	}
 	if finalErr != nil {
 		compacted := CompactRLMText(*finalErr)
@@ -504,7 +503,7 @@ func (s *SupervisorChildSessions) settleFailed(childID, failure string) bool {
 	if !(r.answerCaptured && r.AnswerPreview != nil) {
 		exitText, _ = s.childAnswerRaw(context.Background(), r.ActiveSessionID)
 		if exitText == nil && r.SessionFile != nil {
-			exitText = lastAssistantTextFromFile(*r.SessionFile)
+			exitText = lastAssistantTextFromFile(s.agentDir, *r.SessionFile)
 		}
 	}
 	if r.Retirement.ClosedByParent() || r.noticeDelivered || !r.State.IsRunning() {
@@ -568,7 +567,7 @@ func (s *SupervisorChildSessions) deliverSettleNotice(r *ChildRecord) bool {
 		message = core.CreateRlmChildTerminalNotice(core.RlmChildTerminalNotice{Kind: core.RlmChildCompletedWithoutReply, ChildID: record.ChildID, SessionName: record.SessionName, LastAssistantTextPreview: record.AnswerPreview}, uint64(time.Now().UnixMilli()))
 		answer := record.answerText
 		if record.SessionFile != nil {
-			if full := lastAssistantTextFromFile(*record.SessionFile); full != nil {
+			if full := lastAssistantTextFromFile(s.agentDir, *record.SessionFile); full != nil {
 				answer = full
 			}
 		}
