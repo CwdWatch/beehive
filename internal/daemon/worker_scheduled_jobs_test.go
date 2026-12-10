@@ -43,7 +43,7 @@ func TestScheduledFirePayload(t *testing.T) {
 			defer cancel()
 			result := make(chan error, 1)
 			go func() {
-				_, err := w.QueueScheduledFire(ctx, job)
+				_, err := w.QueueScheduledFire(ctx, job, "")
 				result <- err
 			}()
 			select {
@@ -97,7 +97,7 @@ func TestScheduledFirePayload(t *testing.T) {
 		job := core.AgentCronJob{ID: "job", Status: core.JobStatusCancelled, SessionID: store.Header.ID, SessionFile: path, Prompt: "check now"}
 		ctx, cancel := context.WithTimeout(context.Background(), time.Second)
 		defer cancel()
-		outcome, err := w.QueueScheduledFire(ctx, job)
+		outcome, err := w.QueueScheduledFire(ctx, job, "")
 		if err != nil || outcome != ScheduledJobSkipped || len(w.Core.followUpItems()) != 0 || len(w.Core.steeringItems()) != 0 {
 			t.Fatalf("inactive fire: outcome=%v err=%v steering=%d follow-up=%d", outcome, err, len(w.Core.steeringItems()), len(w.Core.followUpItems()))
 		}
@@ -144,7 +144,7 @@ func TestScheduledWorkerFireSettleAndPolicy(t *testing.T) {
 	} {
 		result := make(chan ScheduledJobOutcome, 1)
 		go func() {
-			outcome, err := w.QueueScheduledFire(context.Background(), job)
+			outcome, err := w.QueueScheduledFire(context.Background(), job, "")
 			if err != nil {
 				t.Errorf("fire: %v", err)
 			}
@@ -210,7 +210,7 @@ func TestScheduledFireDeadlineRecordsAdmissionAndCoalescesHeartbeat(t *testing.T
 		ctx := scheduledDeadlineContext{done: make(chan struct{})}
 		result := make(chan ScheduledJobOutcome, 1)
 		go func() {
-			outcome, err := w.QueueScheduledFire(ctx, job)
+			outcome, err := w.QueueScheduledFire(ctx, job, "")
 			if err != nil {
 				t.Errorf("fire: %v", err)
 			}
@@ -235,7 +235,7 @@ func TestScheduledFireDeadlineRecordsAdmissionAndCoalescesHeartbeat(t *testing.T
 	ctx := scheduledDeadlineContext{done: make(chan struct{})}
 	result := make(chan ScheduledJobOutcome, 1)
 	go func() {
-		outcome, _ := w.QueueScheduledFire(ctx, job)
+		outcome, _ := w.QueueScheduledFire(ctx, job, "")
 		result <- outcome
 	}()
 	<-w.Work

@@ -29,6 +29,12 @@ func TestCancelOneOfTwoParkedPlainJobFires(t *testing.T) {
 	w := NewWorker(WorkerConfig{ActiveSessionID: "active"}, nil)
 	setCreatedForTest(w)
 	w.Core.Store = store
+	mailbox, err := core.OpenMailbox(path + ".mailbox")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer mailbox.Close()
+	w.mailbox = mailbox
 	job := core.AgentCronJob{ID: "job", Status: core.JobStatusActive, SessionID: store.Header.ID, SessionFile: path, Prompt: "prompt"}
 	deadline, stop := context.WithTimeout(context.Background(), 5*time.Second)
 	defer stop()
@@ -41,7 +47,7 @@ func TestCancelOneOfTwoParkedPlainJobFires(t *testing.T) {
 	first := make(chan result, 1)
 	second := make(chan result, 1)
 	start := func(ctx context.Context, results chan result) {
-		go func() { outcome, err := w.QueueScheduledFire(ctx, job); results <- result{outcome, err} }()
+		go func() { outcome, err := w.QueueScheduledFire(ctx, job, ""); results <- result{outcome, err} }()
 		select {
 		case <-w.Work:
 		case got := <-results:
@@ -76,6 +82,10 @@ func TestCancelOneOfTwoParkedPlainJobFires(t *testing.T) {
 	w.unlockCore()
 	if len(remaining) != 1 || remaining[0].AdmissionID == nil || *remaining[0].AdmissionID != *secondItem.AdmissionID {
 		t.Fatalf("remaining queue = %+v, want second fire", remaining)
+	}
+	pending := mailbox.Pending()
+	if !mailbox.Withdrawn(firstItem.InputID) || len(pending) != 1 || pending[0].ID != secondItem.InputID {
+		t.Fatalf("mailbox after cancellation = %+v", pending)
 	}
 	select {
 	case got := <-second:

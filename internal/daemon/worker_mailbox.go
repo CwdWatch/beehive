@@ -228,7 +228,10 @@ func (w *Worker) acceptInboxInputLocked(notice *core.InboxNotice, lane Lane, wit
 			return "", false, fmt.Errorf("agent message missing input id")
 		}
 	} else {
-		id = "heartbeat:" + uuid.NewString()
+		id, _ = meta["mailboxInputId"].(string)
+		if id == "" {
+			id = "heartbeat:" + uuid.NewString()
+		}
 		copyMeta := make(map[string]any, len(meta)+1)
 		for key, value := range meta {
 			copyMeta[key] = value

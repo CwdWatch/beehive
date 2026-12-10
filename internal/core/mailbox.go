@@ -133,6 +133,22 @@ func (m *Mailbox) apply(r mailboxRecord) error {
 		m.seen[r.Input.ID] = "accepted"
 		m.pending[r.Input.ID] = *r.Input
 		m.order = append(m.order, r.Input.ID)
+	case "replaced":
+		if r.Input == nil || r.Input.ID == "" || m.seen[r.Input.ID] != "" {
+			return errors.New("invalid replacement id")
+		}
+		for _, id := range r.IDs {
+			if _, ok := m.pending[id]; !ok {
+				return errors.New("invalid replaced id")
+			}
+		}
+		for _, id := range r.IDs {
+			m.seen[id] = "withdrawn"
+			delete(m.pending, id)
+		}
+		m.seen[r.Input.ID] = "accepted"
+		m.pending[r.Input.ID] = *r.Input
+		m.order = append(m.order, r.Input.ID)
 	case "discarded":
 		if _, ok := m.pending[r.ID]; !ok {
 			return errors.New("invalid discarded id")
@@ -250,6 +266,31 @@ func (m *Mailbox) Accept(item *Input) error {
 	copyItem.Message = append(json.RawMessage(nil), item.Message...)
 	copyItem.Images = append(json.RawMessage(nil), item.Images...)
 	return m.append(mailboxRecord{Action: "accepted", Input: &copyItem})
+}
+
+// AcceptReplacing admits an input and withdraws the given pending IDs in one durable record.
+func (m *Mailbox) AcceptReplacing(item *Input, ids []string) error {
+	if len(ids) == 0 {
+		return m.Accept(item)
+	}
+	if item == nil || item.ID == "" {
+		return errors.New("replacement input requires an id")
+	}
+	if m.failed != nil {
+		return fmt.Errorf("mailbox requires reopening: %w", m.failed)
+	}
+	if m.seen[item.ID] != "" {
+		return nil
+	}
+	for _, id := range ids {
+		if _, ok := m.pending[id]; !ok {
+			return fmt.Errorf("input %q is not pending", id)
+		}
+	}
+	copyItem := *item
+	copyItem.Message = append(json.RawMessage(nil), item.Message...)
+	copyItem.Images = append(json.RawMessage(nil), item.Images...)
+	return m.append(mailboxRecord{Action: "replaced", Input: &copyItem, IDs: append([]string(nil), ids...)})
 }
 
 // Discard rolls back a pending admission that failed before acknowledgement.

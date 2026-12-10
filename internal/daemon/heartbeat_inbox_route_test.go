@@ -38,7 +38,7 @@ func TestQueueHooksHeartbeatDurableInboxAdmission(t *testing.T) {
 					id, prompt = "second", "second prompt"
 				}
 				job := core.AgentCronJob{ID: id, Source: &source, Status: core.JobStatusActive, Prompt: prompt, DeliveryMode: &mode}
-				outcome, err := hooks.QueueScheduledFire(context.Background(), job)
+				outcome, err := hooks.QueueScheduledFire(context.Background(), job, "")
 				if err != nil || outcome != ScheduledJobRan {
 					t.Fatalf("fire %s: outcome=%v err=%v", id, outcome, err)
 				}

@@ -447,6 +447,111 @@ print("PYGOAL" + "SUCCESS")
 		return row["data"].(map[string]any)
 	}
 	f.t = t
+	run("mailbox", "direct scheduled heartbeat survives worker kill", func(t *testing.T) {
+		f.t = t
+		settings := filepath.Join(dir, "settings.json")
+		previous, readErr := os.ReadFile(settings)
+		if readErr != nil && !os.IsNotExist(readErr) {
+			t.Fatal(readErr)
+		}
+		if err := os.WriteFile(settings, []byte(`{"agentInbox":{"enabled":false}}`), 0600); err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() {
+			if readErr == nil {
+				_ = os.WriteFile(settings, previous, 0600)
+			} else {
+				_ = os.Remove(settings)
+			}
+		})
+		session := create("direct-scheduled-mailbox", nil)
+		active, path := id(session), session["sessionFile"].(string)
+		f.command(map[string]any{"type": "acquire_session_input_pause", "activeSessionId": active, "leaseKey": "direct-scheduled"})
+		eventConn, err := net.Dial("unix", socket)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer eventConn.Close()
+		events := make(chan struct{}, 16)
+		go func() {
+			decoder := json.NewDecoder(eventConn)
+			for {
+				var frame map[string]any
+				if decoder.Decode(&frame) != nil {
+					return
+				}
+				if frame["type"] == "heartbeats_changed" {
+					select {
+					case events <- struct{}{}:
+					default:
+					}
+				}
+			}
+		}()
+		set := f.command(map[string]any{"type": "heartbeat_set", "activeSessionId": active, "schedule": "every 10s", "prompt": "DIRECT_HEARTBEAT_MARKER"})
+		job := set["data"].(map[string]any)["heartbeat"].(map[string]any)
+		jobID := job["id"].(string)
+		firstRun := job["nextRunAt"]
+		deadline := time.NewTimer(35 * time.Second)
+		defer deadline.Stop()
+		claimed := false
+		for !claimed {
+			select {
+			case <-events:
+			case <-deadline.C:
+				t.Fatal("scheduled heartbeat was not claimed")
+			}
+			response := f.command(map[string]any{"type": "heartbeats_list"})
+			for _, raw := range response["data"].(map[string]any)["heartbeats"].([]any) {
+				row := raw.(map[string]any)["job"].(map[string]any)
+				if row["id"] == jobID && row["nextRunAt"] != firstRun {
+					claimed = true
+				}
+			}
+		}
+		for {
+			select {
+			case <-deadline.C:
+				t.Fatal("scheduled heartbeat was not queued")
+			default:
+			}
+			queue := f.command(map[string]any{"type": "get_queue", "activeSessionId": active})["data"].(map[string]any)
+			if len(queue["steering"].([]any)) > 0 {
+				break
+			}
+		}
+		mailbox, err := core.OpenMailbox(path + ".mailbox")
+		if err != nil {
+			t.Fatal(err)
+		}
+		pending := mailbox.Pending()
+		if len(pending) != 1 || pending[0].Kind != "queue" {
+			t.Fatalf("direct scheduled fire not in mailbox: %+v", pending)
+		}
+		if err := mailbox.Close(); err != nil {
+			t.Fatal(err)
+		}
+		worker, err := supervisor.registry.Resolve(active)
+		if err != nil {
+			t.Fatal(err)
+		}
+		descriptor := worker.DescriptorSnapshot()
+		if err := syscall.Kill(int(descriptor.PID), syscall.SIGKILL); err != nil {
+			t.Fatal(err)
+		}
+		restartAfterPrepared(t, stop, func(*Supervisor) {
+			if err := os.Remove(descriptor.RecoveryJournalPath); err != nil && !os.IsNotExist(err) {
+				t.Fatal(err)
+			}
+		})
+		session = reopen(path)
+		active = id(session)
+		if nextRequestWith(t, requests, "DIRECT_HEARTBEAT_MARKER") == "" {
+			t.Fatal("direct scheduled fire did not reach the model after restart")
+		}
+		f.command(map[string]any{"type": "heartbeat_manage", "activeSessionId": active, "jobId": jobID, "action": "pause"})
+	})
+	f.t = t
 	run("mailbox", "heartbeat mailbox withdrawal survives worker kill", func(t *testing.T) {
 		f.t = t
 		session := create("heartbeat-mailbox", nil)

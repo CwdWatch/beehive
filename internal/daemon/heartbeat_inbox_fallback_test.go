@@ -19,7 +19,7 @@ func (*fallbackTestQueue) Activity() core.HeartbeatSessionActivity {
 	return core.HeartbeatSessionActivity{}
 }
 func (*fallbackTestQueue) PersistedTargetGone(core.AgentCronJob) bool { return false }
-func (q *fallbackTestQueue) QueueScheduledFire(_ context.Context, job core.AgentCronJob) (ScheduledJobOutcome, error) {
+func (q *fallbackTestQueue) QueueScheduledFire(_ context.Context, job core.AgentCronJob, _ string) (ScheduledJobOutcome, error) {
 	q.calls = append(q.calls, job)
 	return ScheduledJobSkipped, q.err
 }
@@ -36,11 +36,42 @@ type fallbackTestRoute struct {
 	err   error
 }
 
-func (r *fallbackTestRoute) RouteHeartbeatFire(job core.AgentCronJob) (bool, error) {
+func (r *fallbackTestRoute) RouteHeartbeatFire(job core.AgentCronJob, _ string) (bool, error) {
 	r.calls = append(r.calls, job)
 	return r.admit, r.err
 }
 func (*fallbackTestRoute) WithdrawHeartbeat(string) (bool, error) { return false, nil }
+
+func TestHeartbeatInboxRetrySameDispatchIsNoop(t *testing.T) {
+	dir := t.TempDir()
+	engine, err := NewAgentSessionEngine(AgentEngineConfig{CWD: dir, AgentDir: dir})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer engine.Close()
+	inbox := core.NewMemorySessionInbox()
+	engine.SetInbox(inbox)
+	worker := NewWorker(WorkerConfig{ActiveSessionID: "active", AgentDir: dir}, engine)
+	setCreatedForTest(worker)
+	mailbox, err := core.OpenMailbox(filepath.Join(dir, "mailbox"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer mailbox.Close()
+	worker.mailbox = mailbox
+	source := "heartbeat"
+	job := core.AgentCronJob{ID: "heartbeat", Source: &source, Status: core.JobStatusActive, Prompt: "check"}
+	hooks := NewQueueHooks(worker)
+	hooks.SetHeartbeatInboxRoute(worker)
+	for i := 0; i < 2; i++ {
+		if _, err := hooks.QueueScheduledFire(context.Background(), job, "dispatch"); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if count, _, _ := inbox.Count(); count != 1 || len(mailbox.Pending()) != 1 {
+		t.Fatalf("retry duplicated heartbeat: inbox=%d pending=%+v", count, mailbox.Pending())
+	}
+}
 
 func TestHeartbeatInboxAdmissionErrorDoesNotFallback(t *testing.T) {
 	source := "heartbeat"
@@ -50,7 +81,7 @@ func TestHeartbeatInboxAdmissionErrorDoesNotFallback(t *testing.T) {
 	queue := &fallbackTestQueue{}
 	hooks := NewQueueHooks(queue)
 	hooks.SetHeartbeatInboxRoute(route)
-	_, err := hooks.QueueScheduledFire(context.Background(), job)
+	_, err := hooks.QueueScheduledFire(context.Background(), job, "")
 	if !errors.Is(err, failure) || len(queue.calls) != 0 {
 		t.Fatalf("error=%v direct queue=%v", err, queue.calls)
 	}
@@ -96,7 +127,7 @@ func TestHeartbeatInboxWorkerFallback(t *testing.T) {
 			queue := &fallbackTestQueue{err: sentinel}
 			hooks := NewQueueHooks(queue)
 			hooks.SetHeartbeatInboxRoute(worker)
-			outcome, err := hooks.QueueScheduledFire(context.Background(), job)
+			outcome, err := hooks.QueueScheduledFire(context.Background(), job, "")
 			messages := inbox.WaitingMessages()
 			if tc.fallback {
 				if len(queue.calls) != 1 || queue.calls[0].ID != job.ID || outcome != ScheduledJobSkipped || !errors.Is(err, sentinel) || len(messages) != 0 {
@@ -132,7 +163,7 @@ func TestHeartbeatInboxFallbackAndPlainJobBypass(t *testing.T) {
 			if tc.route != nil {
 				hooks.SetHeartbeatInboxRoute(tc.route)
 			}
-			outcome, err := hooks.QueueScheduledFire(context.Background(), tc.job)
+			outcome, err := hooks.QueueScheduledFire(context.Background(), tc.job, "")
 			routeCalls := 0
 			if tc.route != nil {
 				routeCalls = len(tc.route.calls)

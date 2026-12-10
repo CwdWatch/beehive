@@ -121,7 +121,7 @@ func (w *Worker) PersistedTargetGone(job core.AgentCronJob) bool {
 	return !ok || info.ID != job.SessionID || info.State == nil || *info.State != "active"
 }
 
-func (w *Worker) QueueScheduledFire(ctx context.Context, job core.AgentCronJob) (ScheduledJobOutcome, error) {
+func (w *Worker) QueueScheduledFire(ctx context.Context, job core.AgentCronJob, dispatchID string) (ScheduledJobOutcome, error) {
 	if w.PersistedTargetGone(job) {
 		return ScheduledJobSkipped, nil
 	}
@@ -130,7 +130,10 @@ func (w *Worker) QueueScheduledFire(ctx context.Context, job core.AgentCronJob) 
 	var preview, queueKey *string
 	lane := LaneFollowUp
 	jobID := job.ID
-	admissionID := "scheduled:" + uuid.NewString()
+	if dispatchID == "" {
+		dispatchID = uuid.NewString()
+	}
+	admissionID := "scheduled:" + dispatchID
 	if core.IsHeartbeatCronJob(job) {
 		row := core.CreateHeartbeatPromptMessage(job, core.NowMillis())
 		custom, err := json.Marshal(row)
@@ -148,6 +151,7 @@ func (w *Worker) QueueScheduledFire(ctx context.Context, job core.AgentCronJob) 
 		}
 	}
 	item := QueuedItem{
+		InputID:       admissionID,
 		Message:       message,
 		Preview:       preview,
 		Priority:      PriorityBackground,
@@ -164,6 +168,11 @@ func (w *Worker) QueueScheduledFire(ctx context.Context, job core.AgentCronJob) 
 		w.unlockCore()
 		w.recoveryMu.Unlock()
 		return ScheduledJobSkipped, nil
+	}
+	if w.mailbox != nil && w.mailbox.Has(admissionID) {
+		w.unlockCore()
+		w.recoveryMu.Unlock()
+		return ScheduledJobRan, nil
 	}
 	steering := append([]QueuedItem(nil), w.Core.steeringItems()...)
 	followUp := append([]QueuedItem(nil), w.Core.followUpItems()...)
@@ -183,12 +192,30 @@ func (w *Worker) QueueScheduledFire(ctx context.Context, job core.AgentCronJob) 
 		steering = remove(steering)
 		followUp = remove(followUp)
 	}
+	if w.mailbox != nil {
+		var ids []string
+		for _, old := range replaced {
+			if old.InputID != "" {
+				ids = append(ids, old.InputID)
+			}
+		}
+		data, err := json.Marshal(queueLaneRecords([]QueuedItem{item})[0])
+		if err == nil {
+			input := core.Input{ID: item.InputID, Kind: "queue", Lane: lane.String(), Message: data}
+			err = w.mailbox.AcceptReplacing(&input, ids)
+		}
+		if err != nil {
+			w.unlockCore()
+			w.recoveryMu.Unlock()
+			return ScheduledJobSkipped, fmt.Errorf("persist scheduled fire: %w", err)
+		}
+	}
 	if lane == LaneSteering {
 		steering = EnqueuePriority(steering, item)
 	} else {
 		followUp = EnqueuePriority(followUp, item)
 	}
-	if journal := w.recoveryJournal; journal != nil {
+	if journal := w.recoveryJournal; journal != nil && w.mailbox == nil {
 		if err := w.recordInboxQueue(journal, "scheduled_job_fire", true, steering, followUp); err != nil {
 			w.unlockCore()
 			w.recoveryMu.Unlock()
@@ -226,9 +253,13 @@ func (w *Worker) QueueScheduledFire(ctx context.Context, job core.AgentCronJob) 
 			// The admitted item remains queued or running after this deadline.
 			return ScheduledJobRan, nil
 		}
-		if w.withdrawScheduledItem(func(item QueuedItem) bool {
+		removed, err := w.withdrawScheduledItem(func(item QueuedItem) bool {
 			return item.AdmissionID != nil && *item.AdmissionID == admissionID
-		}) {
+		})
+		if err != nil {
+			return ScheduledJobSkipped, err
+		}
+		if removed {
 			return ScheduledJobSkipped, ctx.Err()
 		}
 		w.lockCore()
@@ -243,8 +274,24 @@ func (w *Worker) QueueScheduledFire(ctx context.Context, job core.AgentCronJob) 
 	}
 }
 
-func (w *Worker) withdrawScheduledItem(matches func(QueuedItem) bool) bool {
+func (w *Worker) withdrawScheduledItem(matches func(QueuedItem) bool) (bool, error) {
+	w.recoveryMu.Lock()
 	w.lockCore()
+	if w.mailbox != nil {
+		var ids []string
+		for _, lane := range [][]QueuedItem{w.Core.steeringItems(), w.Core.followUpItems()} {
+			for _, item := range lane {
+				if matches(item) && item.InputID != "" {
+					ids = append(ids, item.InputID)
+				}
+			}
+		}
+		if err := w.mailbox.WithdrawMany(ids); err != nil {
+			w.unlockCore()
+			w.recoveryMu.Unlock()
+			return false, fmt.Errorf("persist scheduled withdrawal: %w", err)
+		}
+	}
 	removed := false
 	remove := func(queue []QueuedItem) []QueuedItem {
 		kept := queue[:0]
@@ -265,11 +312,14 @@ func (w *Worker) withdrawScheduledItem(matches func(QueuedItem) bool) bool {
 	w.Core.setQueue(LaneFollowUp, remove(w.Core.followUpItems()))
 	w.clearWithdrawnProgressNoteLocked()
 	w.unlockCore()
+	w.recoveryMu.Unlock()
 	if removed {
 		w.signalStateChanged()
-		w.checkpointQueueRecovery(QueueCheckpoint{Operation: "withdraw_scheduled_job"})
+		if err := w.checkpointQueueRecovery(QueueCheckpoint{Operation: "withdraw_scheduled_job"}); err != nil {
+			return removed, err
+		}
 	}
-	return removed
+	return removed, nil
 }
 
 func (w *Worker) BeginDispatch(dispatch core.AgentCronDispatch) func() {
@@ -291,7 +341,11 @@ func (w *Worker) RemoveQueuedHeartbeat(job core.AgentCronJob, route HeartbeatInb
 		}
 	}
 	key := "heartbeat:" + job.ID
-	if !w.withdrawScheduledItem(func(item QueuedItem) bool { return item.QueueKey != nil && *item.QueueKey == key }) {
+	removed, err := w.withdrawScheduledItem(func(item QueuedItem) bool { return item.QueueKey != nil && *item.QueueKey == key })
+	if err != nil {
+		return err
+	}
+	if !removed {
 		return nil
 	}
 	return w.checkpointQueueRecovery(QueueCheckpoint{Operation: "remove_queued_heartbeat"})
