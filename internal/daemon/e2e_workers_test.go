@@ -88,7 +88,8 @@ func (f *e2eFixture) command(cmd map[string]any) map[string]any {
 		}
 	}
 }
-func TestE2EWorkersMailbox(t *testing.T)         { runE2EWorkers(t, "mailbox") }
+func TestE2EWorkersMailboxInputs(t *testing.T)   { runE2EWorkers(t, "mailbox-inputs") }
+func TestE2EWorkersMailboxRecovery(t *testing.T) { runE2EWorkers(t, "mailbox-recovery") }
 func TestE2EWorkersMessaging(t *testing.T)       { runE2EWorkers(t, "messaging") }
 func TestE2EWorkersGoalsAndRestart(t *testing.T) { runE2EWorkers(t, "goals-restart") }
 
@@ -516,7 +517,7 @@ print("PYGOAL" + "SUCCESS")
 		return row["data"].(map[string]any)
 	}
 	f.t = t
-	run("mailbox", "inflight turn survives kill without queue snapshot", func(t *testing.T) {
+	run("mailbox-recovery", "inflight turn survives kill without queue snapshot", func(t *testing.T) {
 		f.t = t
 		session := create("inflight-kill", nil)
 		active, path := id(session), session["sessionFile"].(string)
@@ -584,7 +585,7 @@ print("PYGOAL" + "SUCCESS")
 		}
 	})
 	f.t = t
-	run("mailbox", "shutdown continuation survives without queue snapshot", func(t *testing.T) {
+	run("mailbox-recovery", "shutdown continuation survives without queue snapshot", func(t *testing.T) {
 		f.t = t
 		session := create("shutdown-mailbox", nil)
 		active, path := id(session), session["sessionFile"].(string)
@@ -633,7 +634,7 @@ print("PYGOAL" + "SUCCESS")
 		}
 	})
 	f.t = t
-	run("mailbox", "inbox read follows the correct tool call", func(t *testing.T) {
+	run("mailbox-inputs", "inbox read follows the correct tool call", func(t *testing.T) {
 		f.t = t
 		sender := create("correlation-sender", nil)
 		receiver := create("correlation-receiver", nil)
@@ -674,7 +675,7 @@ print("PYGOAL" + "SUCCESS")
 		}
 	})
 	f.t = t
-	run("mailbox", "notified unread inbox survives worker kill", func(t *testing.T) {
+	run("mailbox-inputs", "notified unread inbox survives worker kill", func(t *testing.T) {
 		f.t = t
 		sender := create("unread-sender", nil)
 		receiver := create("unread-receiver", nil)
@@ -731,7 +732,7 @@ print("PYGOAL" + "SUCCESS")
 		}
 	})
 	f.t = t
-	run("mailbox", "legacy inputs import once", func(t *testing.T) {
+	run("mailbox-inputs", "legacy inputs import once", func(t *testing.T) {
 		f.t = t
 		session := create("legacy-import", nil)
 		active, path := id(session), session["sessionFile"].(string)
@@ -821,7 +822,7 @@ print("PYGOAL" + "SUCCESS")
 		}
 	})
 	f.t = t
-	run("mailbox", "goal continuation survives worker kill", func(t *testing.T) {
+	run("mailbox-recovery", "goal continuation survives worker kill", func(t *testing.T) {
 		f.t = t
 		defer releaseGoalMailbox.Do(func() { close(goalMailboxRelease) })
 		session := create("goal-mailbox", nil)
@@ -934,7 +935,7 @@ print("PYGOAL" + "SUCCESS")
 		}
 	})
 	f.t = t
-	run("mailbox", "direct kernel notice survives worker kill", func(t *testing.T) {
+	run("mailbox-inputs", "direct kernel notice survives worker kill", func(t *testing.T) {
 		f.t = t
 		settings := filepath.Join(dir, "settings.json")
 		previous, readErr := os.ReadFile(settings)
@@ -1024,7 +1025,7 @@ print("PYGOAL" + "SUCCESS")
 		}
 	})
 	f.t = t
-	run("mailbox", "direct scheduled heartbeat survives worker kill", func(t *testing.T) {
+	run("mailbox-recovery", "direct scheduled heartbeat survives worker kill", func(t *testing.T) {
 		f.t = t
 		settings := filepath.Join(dir, "settings.json")
 		previous, readErr := os.ReadFile(settings)
@@ -1129,7 +1130,7 @@ print("PYGOAL" + "SUCCESS")
 		f.command(map[string]any{"type": "heartbeat_manage", "activeSessionId": active, "jobId": jobID, "action": "pause"})
 	})
 	f.t = t
-	run("mailbox", "heartbeat mailbox withdrawal survives worker kill", func(t *testing.T) {
+	run("mailbox-recovery", "heartbeat mailbox withdrawal survives worker kill", func(t *testing.T) {
 		f.t = t
 		session := create("heartbeat-mailbox", nil)
 		active := id(session)
@@ -1243,7 +1244,7 @@ print("PYGOAL" + "SUCCESS")
 		}
 	})
 	f.t = t
-	run("mailbox", "low agent message retry after piggyback", func(t *testing.T) {
+	run("mailbox-inputs", "low agent message retry after piggyback", func(t *testing.T) {
 		f.t = t
 		sender := create("low-agent-sender", nil)
 		receiver := create("low-agent-receiver", nil)
@@ -1293,7 +1294,7 @@ print("PYGOAL" + "SUCCESS")
 		}
 	})
 	f.t = t
-	run("mailbox", "cleared agent mailbox input does not replay", func(t *testing.T) {
+	run("mailbox-inputs", "cleared agent mailbox input does not replay", func(t *testing.T) {
 		f.t = t
 		sender := create("clear-agent-sender", nil)
 		receiver := create("clear-agent-receiver", nil)
@@ -1318,7 +1319,7 @@ print("PYGOAL" + "SUCCESS")
 		}
 	})
 	f.t = t
-	run("mailbox", "agent mailbox recovers without inbox journal", func(t *testing.T) {
+	run("mailbox-inputs", "agent mailbox recovers without inbox journal", func(t *testing.T) {
 		f.t = t
 		sender := create("mailbox-agent-sender", nil)
 		receiver := create("mailbox-agent-receiver", nil)
@@ -1356,7 +1357,7 @@ print("PYGOAL" + "SUCCESS")
 		}
 	})
 	f.t = t
-	run("mailbox", "agent message retry after worker kill", func(t *testing.T) {
+	run("mailbox-inputs", "agent message retry after worker kill", func(t *testing.T) {
 		f.t = t
 		sender := create("retry-agent-sender", nil)
 		receiver := create("retry-agent-receiver", nil)
@@ -1403,7 +1404,7 @@ print("PYGOAL" + "SUCCESS")
 		}
 	})
 	f.t = t
-	run("mailbox", "agent message remains in transcript after worker kill", func(t *testing.T) {
+	run("mailbox-inputs", "agent message remains in transcript after worker kill", func(t *testing.T) {
 		f.t = t
 		sender := create("agent-restart-sender", nil)
 		receiver := create("agent-restart-receiver", nil)
@@ -1438,7 +1439,7 @@ print("PYGOAL" + "SUCCESS")
 		}
 	})
 	f.t = t
-	run("mailbox", "mailbox follows session replacement", func(t *testing.T) {
+	run("mailbox-recovery", "mailbox follows session replacement", func(t *testing.T) {
 		f.t = t
 		session := create("mailbox-switch", nil)
 		active := id(session)
@@ -1474,7 +1475,7 @@ print("PYGOAL" + "SUCCESS")
 		}
 	})
 	f.t = t
-	run("mailbox", "mailbox recovers transcript without delivered marker", func(t *testing.T) {
+	run("mailbox-recovery", "mailbox recovers transcript without delivered marker", func(t *testing.T) {
 		f.t = t
 		session := create("mailbox-transcript", nil)
 		active := id(session)
@@ -1532,7 +1533,7 @@ print("PYGOAL" + "SUCCESS")
 		}
 	})
 	f.t = t
-	run("mailbox", "mailbox retry after worker kill", func(t *testing.T) {
+	run("mailbox-recovery", "mailbox retry after worker kill", func(t *testing.T) {
 		f.t = t
 		session := create("mailbox-retry", nil)
 		active := id(session)
