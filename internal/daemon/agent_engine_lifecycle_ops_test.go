@@ -14,6 +14,7 @@ import (
 
 func TestDaemonCoreBuildRegistersSpawnedSessionSemanticEdge(t *testing.T) {
 	dir := t.TempDir()
+	t.Setenv("BEEHIVE_CODING_AGENT_DIR", dir)
 	t.Setenv("BEEHIVE_KERNEL_PYTHON", filepath.Join(dir, "unused-python"))
 	engine, err := NewAgentSessionEngine(AgentEngineConfig{CWD: dir, AgentDir: dir})
 	if err != nil {
@@ -32,10 +33,11 @@ func TestDaemonCoreBuildRegistersSpawnedSessionSemanticEdge(t *testing.T) {
 	if err := engine.EnsureCoreSessionAsync(t.Context(), model); err != nil {
 		t.Fatal(err)
 	}
-	data, err := os.ReadFile(filepath.Join(childDir, core.SemanticEdgesLedgerFilename))
-	if err != nil {
-		t.Fatal(err)
+	rows, _, err := core.ReadSemanticEdgeLedger(filepath.Join(childDir, core.SemanticEdgesLedgerFilename))
+	if err != nil || len(rows) != 1 {
+		t.Fatalf("ledger rows = %d, error = %v", len(rows), err)
 	}
+	data := rows[0]
 	var got core.SemanticEdgeLedgerEvent
 	if err := json.Unmarshal(data, &got); err != nil {
 		t.Fatal(err)

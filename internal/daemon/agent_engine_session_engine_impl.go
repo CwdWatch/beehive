@@ -1276,7 +1276,7 @@ func (e *AgentSessionEngine) ConfigureRLMIdentity(identity RlmSessionIdentity) e
 	e.childScript = cloneString(identity.ChildScript)
 	e.semanticIdentity = nil
 	if identity.SessionID != nil && *identity.SessionID != "" {
-		semantic := core.SemanticEdgeIdentity{SessionID: *identity.SessionID}
+		semantic := core.SemanticEdgeIdentity{SessionID: *identity.SessionID, AgentDir: e.config.AgentDir}
 		var artifactDir, childDir *string
 		if identity.SessionFile != nil && *identity.SessionFile != "" {
 			artifactDir = core.SessionArtifactDirForLog(*identity.SessionFile)

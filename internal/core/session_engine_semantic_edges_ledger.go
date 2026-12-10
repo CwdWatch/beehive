@@ -1,100 +1,165 @@
 package core
 
 import (
-	"bufio"
+	"context"
+	"database/sql"
 	"encoding/json"
 	"fmt"
-	"io"
 	"os"
 	"path/filepath"
 	"strings"
+
+	"github.com/csmoke66/beehive/internal/db"
+	"github.com/csmoke66/beehive/internal/types"
 )
 
-// ReadSemanticEdgeLedger replays only newline-terminated event rows; malformed interior rows fail closed.
-func ReadSemanticEdgeLedger(path string) ([]json.RawMessage, bool, error) {
-	b, e := os.ReadFile(path)
-	if os.IsNotExist(e) {
-		return nil, false, nil
-	}
-	if e != nil {
-		return nil, false, e
-	}
-	terminated := len(b) > 0 && b[len(b)-1] == '\n'
-	lines := strings.Split(string(b), "\n")
-	out := []json.RawMessage{}
-	for i, line := range lines {
-		line = strings.TrimSpace(line)
-		if line == "" {
-			continue
-		}
-		if i == len(lines)-1 && !terminated {
-			continue
-		}
-		var v json.RawMessage
-		if !json.Valid([]byte(line)) {
-			return nil, true, fmt.Errorf("corrupt semantic-edge ledger line %d", i+1)
-		}
-		v = append(v, []byte(line)...)
-		out = append(out, v)
-	}
-	return out, true, nil
+func init() {
+	db.Register(db.Migration{Area: "semantic_edges", Version: 1, SQL: `
+ CREATE TABLE semantic_edge_events (id INTEGER PRIMARY KEY, ledger_path TEXT NOT NULL, payload TEXT NOT NULL);
+ CREATE INDEX semantic_edge_events_ledger ON semantic_edge_events (ledger_path, id);
+ CREATE TABLE semantic_edge_imports (ledger_path TEXT PRIMARY KEY);`})
+	db.RegisterImporter(db.Importer{Area: "semantic_edges", Run: importSemanticEdges})
 }
 
-// AppendSemanticEdgeLedger writes one JSONL event and truncates any torn tail first.
+func semanticEdgeDB(home string) (*db.DB, error) {
+	if home == "" {
+		var ok bool
+		home, ok = types.AgentDir()
+		if !ok {
+			return nil, fmt.Errorf("agent directory not found")
+		}
+	}
+	return db.OpenHome(home)
+}
+
+// ReadSemanticEdgeLedger reads the ordered events for a ledger.
+func ReadSemanticEdgeLedger(path string) ([]json.RawMessage, bool, error) {
+	return readSemanticEdgeLedger("", path)
+}
+
+func readSemanticEdgeLedger(home, path string) ([]json.RawMessage, bool, error) {
+	d, err := semanticEdgeDB(home)
+	if err != nil {
+		return nil, false, err
+	}
+	path, err = filepath.Abs(path)
+	if err != nil {
+		return nil, false, err
+	}
+	rows, err := d.Query(`SELECT payload FROM semantic_edge_events WHERE ledger_path = ? ORDER BY id`, path)
+	if err != nil {
+		return nil, false, err
+	}
+	defer rows.Close()
+	var out []json.RawMessage
+	for rows.Next() {
+		var payload string
+		if err := rows.Scan(&payload); err != nil {
+			return nil, false, err
+		}
+		out = append(out, json.RawMessage(payload))
+	}
+	if err := rows.Err(); err != nil {
+		return nil, false, err
+	}
+	return out, len(out) != 0, nil
+}
+
+// AppendSemanticEdgeLedger atomically appends an event.
 func AppendSemanticEdgeLedger(path string, event any) error {
-	b, e := json.Marshal(event)
-	if e != nil {
-		return fmt.Errorf("semantic-edge event not serializable: %w", e)
+	return appendSemanticEdgeLedger("", path, event)
+}
+
+func appendSemanticEdgeLedger(home, path string, event any) error {
+	b, err := json.Marshal(event)
+	if err != nil {
+		return fmt.Errorf("semantic-edge event not serializable: %w", err)
 	}
-	if e = os.MkdirAll(filepath.Dir(path), 0700); e != nil {
-		return e
+	d, err := semanticEdgeDB(home)
+	if err != nil {
+		return err
 	}
-	f, e := os.OpenFile(path, os.O_CREATE|os.O_RDWR|os.O_APPEND, 0600)
-	if e != nil {
-		return e
+	path, err = filepath.Abs(path)
+	if err != nil {
+		return err
 	}
-	defer f.Close()
-	st, e := f.Stat()
-	if e != nil {
-		return e
+	_, err = d.Exec(`INSERT INTO semantic_edge_events (ledger_path, payload) VALUES (?, ?)`, path, string(b))
+	return err
+}
+
+func importSemanticEdges(ctx context.Context, home string, d *db.DB) error {
+	root := filepath.Join(home, "session-artifacts")
+	_, err := os.Stat(root)
+	if os.IsNotExist(err) {
+		return nil
 	}
-	if st.Size() > 0 {
-		var last [1]byte
-		if _, e = f.ReadAt(last[:], st.Size()-1); e != nil {
-			return e
+	if err != nil {
+		return err
+	}
+	var paths []string
+	err = d.Tx(ctx, func(tx *sql.Tx) error {
+		stmt, err := tx.PrepareContext(ctx, `INSERT INTO semantic_edge_events (ledger_path, payload) VALUES (?, ?)`)
+		if err != nil {
+			return err
 		}
-		if last[0] != '\n' {
-			bts, e := io.ReadAll(io.NewSectionReader(f, 0, st.Size()))
-			if e != nil {
-				return e
+		defer stmt.Close()
+		return filepath.WalkDir(root, func(path string, entry os.DirEntry, walkErr error) error {
+			if walkErr != nil {
+				return walkErr
 			}
-			cut := strings.LastIndexByte(string(bts), '\n') + 1
-			if e = f.Truncate(int64(cut)); e != nil {
-				return e
+			if entry.IsDir() || entry.Name() != SemanticEdgesLedgerFilename {
+				return nil
 			}
+			path, err := filepath.Abs(path)
+			if err != nil {
+				return err
+			}
+			paths = append(paths, path)
+			result, err := tx.ExecContext(ctx, `INSERT OR IGNORE INTO semantic_edge_imports (ledger_path) VALUES (?)`, path)
+			if err != nil {
+				return err
+			}
+			n, err := result.RowsAffected()
+			if err != nil || n == 0 {
+				return err
+			}
+			content, err := os.ReadFile(path)
+			if err != nil {
+				return err
+			}
+			lines := strings.Split(string(content), "\n")
+			// An unterminated final row was never committed by the old ledger.
+			lines = lines[:len(lines)-1]
+			for i, line := range lines {
+				line = strings.TrimSpace(line)
+				if line == "" {
+					continue
+				}
+				if !json.Valid([]byte(line)) {
+					return fmt.Errorf("corrupt semantic-edge ledger %s line %d", path, i+1)
+				}
+				if _, err := stmt.ExecContext(ctx, path, line); err != nil {
+					return err
+				}
+			}
+			return nil
+		})
+	})
+	if err != nil {
+		return err
+	}
+	for _, path := range paths {
+		rel, err := filepath.Rel(root, path)
+		if err != nil {
+			return err
 		}
-	}
-	line := append(b, '\n')
-	n, e := f.Write(line)
-	if e != nil {
-		return e
-	}
-	if n != len(line) {
-		return fmt.Errorf("semantic-edge ledger %s: short write (%d of %d bytes)", path, n, len(line))
+		dest := filepath.Join(db.LegacyDir(home, "semantic_edges"), "session-artifacts", rel)
+		if err := os.MkdirAll(filepath.Dir(dest), 0700); err != nil {
+			return err
+		}
+		if err := os.Rename(path, dest); err != nil && !os.IsNotExist(err) {
+			return err
+		}
 	}
 	return nil
-}
-func SemanticEdgeLedgerFile(dir string) string { return filepath.Join(dir, "semantic-edges.jsonl") }
-func ReadSemanticEdgeLedgerScanner(path string) ([][]byte, error) {
-	f, e := os.Open(path)
-	if e != nil {
-		return nil, e
-	}
-	defer f.Close()
-	out := [][]byte{}
-	sc := bufio.NewScanner(f)
-	for sc.Scan() {
-		out = append(out, append([]byte(nil), sc.Bytes()...))
-	}
-	return out, sc.Err()
 }

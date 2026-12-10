@@ -246,6 +246,7 @@ func (e *SemanticEdgeLedgerEvent) UnmarshalJSON(data []byte) error {
 }
 
 type SemanticEdgeIdentity struct {
+	AgentDir           string
 	SessionID          string
 	LedgerPath         *string
 	ParentSessionID    *string
@@ -284,12 +285,12 @@ func SemanticEdgeModelRequestHeaders(requestID string) map[string]string {
 }
 
 func OpenSemanticEdgeRecorder(identity SemanticEdgeIdentity) *SemanticEdgeRecorder {
-	recorder := &SemanticEdgeRecorder{SessionID: identity.SessionID, ledgerPath: identity.LedgerPath, state: semanticEdgeRecorderState{openCompactions: map[string]struct{}{}, cancelledChildren: map[string]struct{}{}}}
+	recorder := &SemanticEdgeRecorder{SessionID: identity.SessionID, ledgerPath: identity.LedgerPath, agentDir: identity.AgentDir, state: semanticEdgeRecorderState{openCompactions: map[string]struct{}{}, cancelledChildren: map[string]struct{}{}}}
 	recorder.Record = recorder.recordEvent
 	existing := []SemanticEdgeLedgerEvent{}
 	readFailed := false
 	if identity.LedgerPath != nil {
-		rows, _, err := ReadSemanticEdgeLedger(*identity.LedgerPath)
+		rows, _, err := readSemanticEdgeLedger(identity.AgentDir, *identity.LedgerPath)
 		if err != nil {
 			recorder.disable(err)
 			readFailed = true
@@ -335,7 +336,7 @@ func (recorder *SemanticEdgeRecorder) recordEvent(event SemanticEdgeLedgerEvent)
 		return
 	}
 	if recorder.ledgerPath != nil {
-		if err := AppendSemanticEdgeLedger(*recorder.ledgerPath, event); err != nil {
+		if err := appendSemanticEdgeLedger(recorder.agentDir, *recorder.ledgerPath, event); err != nil {
 			recorder.disableLocked(err)
 			return
 		}
@@ -473,7 +474,7 @@ func (recorder *SemanticEdgeRecorder) appendLocked(event SemanticEdgeLedgerEvent
 		return false
 	}
 	if recorder.ledgerPath != nil {
-		if err := AppendSemanticEdgeLedger(*recorder.ledgerPath, event); err != nil {
+		if err := appendSemanticEdgeLedger(recorder.agentDir, *recorder.ledgerPath, event); err != nil {
 			recorder.disableLocked(err)
 			return false
 		}
@@ -487,7 +488,16 @@ func mintSemanticEdgeID() string {
 }
 
 func LastCommittedRequestID(ledgerPath string) *string {
-	rows, _, err := ReadSemanticEdgeLedger(ledgerPath)
+	return lastCommittedRequestID("", ledgerPath)
+}
+
+// LastCommittedRequestID reads a child ledger from the recorder's database.
+func (recorder *SemanticEdgeRecorder) LastCommittedRequestID(ledgerPath string) *string {
+	return lastCommittedRequestID(recorder.agentDir, ledgerPath)
+}
+
+func lastCommittedRequestID(home, ledgerPath string) *string {
+	rows, _, err := readSemanticEdgeLedger(home, ledgerPath)
 	if err != nil {
 		return nil
 	}

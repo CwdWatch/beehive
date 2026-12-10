@@ -20,6 +20,7 @@ import (
 func TestHeadlessBuildRegistersSemanticEdge(t *testing.T) {
 	for _, kind := range []HeadlessEmbeddingKind{HeadlessEmbeddingRoot, HeadlessEmbeddingRPC} {
 		dir := t.TempDir()
+		t.Setenv("BEEHIVE_CODING_AGENT_DIR", dir)
 		t.Setenv("BEEHIVE_KERNEL_PYTHON", filepath.Join(dir, "unused-python"))
 		manager := core.Persisted(dir, filepath.Join(dir, "sessions"))
 		t.Setenv("BEEHIVE_SEMANTIC_FIXTURE_KEY", "fixture-key")
@@ -33,10 +34,11 @@ func TestHeadlessBuildRegistersSemanticEdge(t *testing.T) {
 			t.Fatal(err)
 		}
 		t.Cleanup(func() { _ = headless.Engine.DisposeKernel(context.Background()) })
-		data, err := os.ReadFile(filepath.Join(*manager.GetSessionArtifactDir(), core.SemanticEdgesLedgerFilename))
-		if err != nil {
-			t.Fatal(err)
+		rows, _, err := core.ReadSemanticEdgeLedger(filepath.Join(*manager.GetSessionArtifactDir(), core.SemanticEdgesLedgerFilename))
+		if err != nil || len(rows) != 1 {
+			t.Fatalf("ledger rows = %d, error = %v", len(rows), err)
 		}
+		data := rows[0]
 		var got core.SemanticEdgeLedgerEvent
 		if err := json.Unmarshal(data, &got); err != nil {
 			t.Fatal(err)
