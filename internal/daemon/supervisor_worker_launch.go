@@ -17,6 +17,7 @@ import (
 
 	core "github.com/csmoke66/beehive/internal/core"
 	"github.com/csmoke66/beehive/internal/types"
+	"github.com/csmoke66/beehive/internal/workerdescriptors"
 	"github.com/google/uuid"
 )
 
@@ -355,38 +356,7 @@ func PersistWorkerProcessDescriptor(path string, descriptor WorkerProcessDescrip
 	if err != nil {
 		return fmt.Errorf("serialize worker descriptor: %w", err)
 	}
-	return writeWorkerDescriptorAtomic(path, content, durability == WorkerSpawnSynced)
-}
-
-func writeWorkerDescriptorAtomic(path string, content []byte, syncFile bool) error {
-	dir := filepath.Dir(path)
-	if err := os.MkdirAll(dir, 0700); err != nil {
-		return fmt.Errorf("create descriptor directory: %w", err)
-	}
-	file, err := os.CreateTemp(dir, filepath.Base(path)+".tmp-*")
-	if err != nil {
-		return fmt.Errorf("create descriptor temp: %w", err)
-	}
-	temp := file.Name()
-	_, writeErr := file.Write(content)
-	if writeErr == nil && syncFile {
-		writeErr = file.Sync()
-	}
-	closeErr := file.Close()
-	if writeErr != nil {
-		_ = os.Remove(temp)
-		return fmt.Errorf("write descriptor temp: %w", writeErr)
-	}
-	if closeErr != nil {
-		_ = os.Remove(temp)
-		return fmt.Errorf("close descriptor temp: %w", closeErr)
-	}
-	_ = os.Chmod(temp, 0600)
-	if err := os.Rename(temp, path); err != nil {
-		_ = os.Remove(temp)
-		return fmt.Errorf("persist %s: %w", path, err)
-	}
-	return nil
+	return workerdescriptors.Write(path, content)
 }
 
 type WorkerSpawnSnapshot struct {

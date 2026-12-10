@@ -8,7 +8,34 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/csmoke66/beehive/internal/db"
 )
+
+func ledgerTestPayloads(t *testing.T, ledger *RLMChildLedger) []string {
+	t.Helper()
+	d, err := db.OpenHome(ledger.agentDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	rows, err := d.Query(`SELECT payload FROM rlm_ledger_events WHERE ledger_key=? ORDER BY id`, filepath.Base(ledger.path))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer rows.Close()
+	var lines []string
+	for rows.Next() {
+		var line string
+		if err := rows.Scan(&line); err != nil {
+			t.Fatal(err)
+		}
+		lines = append(lines, line)
+	}
+	if err := rows.Err(); err != nil {
+		t.Fatal(err)
+	}
+	return lines
+}
 
 func TestAppendSpawnRecordBytes(t *testing.T) {
 	dir := t.TempDir()
@@ -20,16 +47,12 @@ func TestAppendSpawnRecordBytes(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	data, err := os.ReadFile(ledger.LedgerPath())
-	if err != nil {
-		t.Fatal(err)
-	}
-	lines := strings.Split(strings.TrimSuffix(string(data), "\n"), "\n")
-	if len(lines) != 3 {
-		t.Fatalf("got %d lines: %s", len(lines), data)
+	lines := ledgerTestPayloads(t, ledger)
+	if len(lines) != 2 {
+		t.Fatalf("got %d lines: %v", len(lines), lines)
 	}
 	for i := range 2 {
-		line := lines[i+1]
+		line := lines[i]
 		prefix := `{"v":1,"op":"spawn","at":"`
 		if !strings.HasPrefix(line, prefix) {
 			t.Fatalf("record order: %s", line)
@@ -70,22 +93,18 @@ func TestFactorySpawnAdmissionPersistsOrderedTag(t *testing.T) {
 	if err := s.recordRlmChildAdmission(context.Background(), DaemonCommand{Type: "create", Payload: payload}, summary); err != nil {
 		t.Fatal(err)
 	}
-	data, err := os.ReadFile(ledger.LedgerPath())
-	if err != nil {
-		t.Fatal(err)
-	}
-	lines := strings.Split(strings.TrimSuffix(string(data), "\n"), "\n")
-	if len(lines) != 2 {
-		t.Fatalf("records: %s", data)
+	lines := ledgerTestPayloads(t, ledger)
+	if len(lines) != 1 {
+		t.Fatalf("records: %v", lines)
 	}
 	prefix := `{"v":1,"op":"spawn","at":"`
-	if !strings.HasPrefix(lines[1], prefix) {
-		t.Fatalf("record order: %s", lines[1])
+	if !strings.HasPrefix(lines[0], prefix) {
+		t.Fatalf("record order: %s", lines[0])
 	}
-	parts := strings.SplitN(strings.TrimPrefix(lines[1], prefix), `",`, 2)
+	parts := strings.SplitN(strings.TrimPrefix(lines[0], prefix), `",`, 2)
 	want := fmt.Sprintf(`"childId":"sub-id","parent":%q,"child":%q,"depth":1,"name":"worker","factory":{"runId":"run","specId":"spec","stateId":"state"}}`, parent, child)
 	if len(parts) != 2 || parts[1] != want {
-		t.Fatalf("record = %s; want suffix %s", lines[1], want)
+		t.Fatalf("record = %s; want suffix %s", lines[0], want)
 	}
 	if err := ledger.AppendSpawn(RlmSpawnInput{ChildID: "other", Parent: parent, Child: alias, Depth: 1, Name: "other"}); err == nil {
 		t.Fatal("duplicate canonical child was accepted")

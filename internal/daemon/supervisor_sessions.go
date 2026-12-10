@@ -5,7 +5,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"fmt"
-	"os"
+	"github.com/csmoke66/beehive/internal/workerdescriptors"
 	"path/filepath"
 	"sort"
 	"strings"
@@ -467,7 +467,7 @@ func (s *Supervisor) HandleList(ctx context.Context, commandID, typeName string,
 						activeID = &parentID
 					}
 					edgeView := RLMChildLedgerEdge{ChildID: edge.ChildID, Parent: edge.Parent, Child: edge.Child, Depth: edge.Depth, Name: edge.Name}
-					row := PassiveChildSummary(PassiveRLMChild{Edge: edgeView, Info: sessionInfoMap(info), Metadata: RLMChildMetadataForEdge(edgeView, metadataCache), ParentActiveSessionID: activeID})
+					row := PassiveChildSummary(PassiveRLMChild{Edge: edgeView, Info: sessionInfoMap(info), Metadata: RLMChildMetadataForEdge(s.options.AgentDir, edgeView, metadataCache), ParentActiveSessionID: activeID})
 					summaries = append(summaries, row)
 					emitted[child] = struct{}{}
 				}
@@ -657,7 +657,7 @@ func (s *Supervisor) recordRlmChildAdmission(ctx context.Context, command Daemon
 	_ = json.Unmarshal(payload.RuntimeMetadata["prompt"], &display.Prompt)
 	_ = json.Unmarshal(payload.RuntimeMetadata["spawnCode"], &display.SpawnCode)
 	_ = json.Unmarshal(payload.RuntimeMetadata["model"], &display.Model)
-	if written, err := WriteRLMSubagentDisplay(display); err != nil {
+	if written, err := WriteRLMSubagentDisplay(s.options.AgentDir, display); err != nil {
 		return fmt.Errorf("persist RLM subagent display: %w", err)
 	} else if !written {
 		s.logLine("skipped RLM subagent display: deleted tombstone exists")
@@ -817,7 +817,7 @@ func (s *Supervisor) savedListScope(cwd, sessionDir, activeSessionID *string) (s
 		return "", nil, fmt.Errorf("%s", unknownActiveSession(*activeSessionID))
 	}
 	// The descriptor's durable create command is authoritative for session-addressed scope.
-	content, err := os.ReadFile(resident.DescriptorPath)
+	content, err := workerdescriptors.Read(resident.DescriptorPath)
 	if err != nil {
 		return "", nil, err
 	}
@@ -900,13 +900,13 @@ func (s *Supervisor) adoptDescriptorForSessionFile(ctx context.Context, target s
 		if file == "" || CanonicalSessionPath(file) != CanonicalSessionPath(target) || descriptor.StopRequestedAt != nil {
 			continue
 		}
-		info, err := os.Stat(path)
+		modified, err := workerdescriptors.Modified(path)
 		if err != nil {
-			return "", fmt.Errorf("stat worker descriptor %s: %w", path, err)
+			return "", err
 		}
-		if newest == nil || info.ModTime().After(newestModified) {
+		if newest == nil || modified.After(newestModified) {
 			newest = &persistedWorkerDescriptor{Path: path, Descriptor: descriptor}
-			newestModified = info.ModTime()
+			newestModified = modified
 		}
 	}
 	if newest != nil {

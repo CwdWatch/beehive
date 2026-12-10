@@ -13,6 +13,7 @@ import (
 
 	"github.com/csmoke66/beehive/internal/core"
 	"github.com/csmoke66/beehive/internal/types"
+	"github.com/csmoke66/beehive/internal/workerdescriptors"
 )
 
 const SupervisorConfigFileName = "supervisor-config"
@@ -122,7 +123,7 @@ func PersistWorker(path string, d WorkerDescriptor) error {
 	if err != nil {
 		return err
 	}
-	return WriteFileAtomic(path, data)
+	return workerdescriptors.Write(path, data)
 }
 
 func marshalWorkerDescriptorPretty(d WorkerProcessDescriptor) ([]byte, error) {
@@ -340,25 +341,15 @@ func LoadDescriptors(dir, socketPath string) ([]WorkerDescriptor, error) {
 // loadDescriptors scopes errors to a session when target is non-empty. A descriptor whose
 // damaged contents do not expose a session path is reported by the boot scan instead.
 func loadDescriptors(dir, socketPath, target string) ([]WorkerDescriptor, error) {
-	entries, err := os.ReadDir(dir)
+	home := filepath.Dir(filepath.Dir(dir))
+	entries, err := workerdescriptors.List(home, filepath.Base(dir))
 	if err != nil {
-		return nil, fmt.Errorf("read worker descriptor directory %s: %w", dir, err)
+		return nil, err
 	}
 	out := make([]WorkerDescriptor, 0)
 	var failures []error
 	for _, entry := range entries {
-		name := entry.Name()
-		if name == SupervisorConfigFileName || filepath.Ext(name) != ".json" {
-			continue
-		}
-		path := filepath.Join(dir, name)
-		data, err := os.ReadFile(path)
-		if err != nil {
-			if target == "" {
-				failures = append(failures, fmt.Errorf("read worker descriptor %s: %w", path, err))
-			}
-			continue
-		}
+		path, data := entry.Path, entry.Payload
 		if target != "" {
 			var identity struct {
 				SessionFile   string `json:"sessionFile"`
@@ -404,36 +395,15 @@ func BackfillOrphanJournalPath(dir string, d *WorkerDescriptor) {
 		d.OrphanProcessJournalPath = &p
 	}
 }
-func LoadSupervisorConfig(path, socketPath string) *PersistedSupervisorConfig {
-	data, err := os.ReadFile(path)
-	if err != nil {
-		return nil
-	}
-	var c PersistedSupervisorConfig
-	if json.Unmarshal(data, &c) != nil || c.Version != 1 || normalizeDescriptorPath(c.SocketPath) != normalizeDescriptorPath(socketPath) {
-		return nil
-	}
-	return &c
-}
-func PersistSupervisorConfig(path string, c PersistedSupervisorConfig) error {
-	data, err := json.MarshalIndent(c, "", "  ")
-	if err != nil {
-		return err
-	}
-	return WriteFileAtomicUnsynced(path, data)
-}
-func identityPendingPath(path string) string {
-	return strings.TrimSuffix(path, filepath.Ext(path)) + ".identity-pending"
-}
 func WriteIdentityPending(path, sessionID, sessionFile, movedAt string) error {
 	data, err := json.Marshal(map[string]string{"sessionId": sessionID, "sessionFile": sessionFile, "movedAt": movedAt})
 	if err != nil {
 		return err
 	}
-	return WriteFileAtomic(identityPendingPath(path), data)
+	return workerdescriptors.WritePending(path, data)
 }
 func ReadIdentityPending(path string) (string, string, string, bool) {
-	data, err := os.ReadFile(identityPendingPath(path))
+	data, err := workerdescriptors.ReadPending(path)
 	if err != nil {
 		return "", "", "", false
 	}
@@ -448,9 +418,5 @@ func ReadIdentityPending(path string) (string, string, string, bool) {
 	return v.SessionID, v.SessionFile, v.MovedAt, true
 }
 func ClearIdentityPending(path string) error {
-	err := os.Remove(identityPendingPath(path))
-	if errors.Is(err, os.ErrNotExist) {
-		return nil
-	}
-	return err
+	return workerdescriptors.ClearPending(path)
 }

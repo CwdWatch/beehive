@@ -267,7 +267,7 @@ func ledgerChildRecords(ledger *RLMChildLedger, parentFile string) ([]ChildRecor
 		if sessionDir == "." {
 			sessionDir = ""
 		}
-		display := ReadRLMSubagentDisplay(sessionDir)
+		display := ReadRLMSubagentDisplay(ledger.agentDir, sessionDir)
 		if display != nil && display.ChildID != edge.ChildID {
 			display = nil
 		}

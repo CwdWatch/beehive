@@ -199,7 +199,7 @@ func TestReseedFromLedgerRestoresLiveChildMetadata(t *testing.T) {
 		t.Fatal(err)
 	}
 	prompt := "run the child task"
-	if _, err := WriteRLMSubagentDisplay(RLMSubagentDisplayEntry{
+	if _, err := WriteRLMSubagentDisplay(agentDir, RLMSubagentDisplayEntry{
 		Type: "rlm_subagent", ChildID: "factory-child", SessionName: "display-name",
 		SessionDir: childDir, SessionFile: childFile, Prompt: &prompt,
 		Model:  json.RawMessage(`{"provider":"provider","modelId":"model"}`),

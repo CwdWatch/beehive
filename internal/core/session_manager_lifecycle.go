@@ -1,6 +1,7 @@
 package core
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -38,9 +39,6 @@ func OpenSession(cwd, sessionDir, sessionFile string) *SessionManager {
 }
 
 func ForkFrom(SourcePath, targetCWD, sessionDir string) (*SessionManager, error) {
-	if info, err := os.Stat(SourcePath); err == nil && !info.Mode().IsRegular() {
-		return nil, fmt.Errorf("Cannot fork: source session file is not a regular file: %s", SourcePath)
-	}
 	entries, err := loadEntriesFromFile(SourcePath, false)
 	if err != nil || len(entries) == 0 {
 		return nil, fmt.Errorf("Cannot fork: source session file is empty or invalid: %s", SourcePath)
@@ -72,19 +70,21 @@ func ForkFrom(SourcePath, targetCWD, sessionDir string) (*SessionManager, error)
 	}
 	return fork, nil
 }
-func loadEntriesFromFile(path string, repair bool) ([]types.FileEntry, error) {
-	if repair {
-		RepairSessionJSONLDamage(path)
-	}
-	data, err := os.ReadFile(path)
+func loadEntriesFromFile(path string, _ bool) ([]types.FileEntry, error) {
+	store, err := DefaultTranscripts()
 	if err != nil {
 		return nil, err
 	}
-	entries := parseSessionEntries(string(data))
-	if len(entries) > 0 && (entries[0].Type != "session" || entries[0].Unknown) {
-		return nil, nil
+	id := SessionIDFromRef(path)
+	header, err := store.Header(context.Background(), id)
+	if err != nil {
+		return nil, err
 	}
-	return entries, nil
+	lines, _, err := store.Lines(context.Background(), id, 0)
+	if err != nil {
+		return nil, err
+	}
+	return parseSessionEntries(header + "\n" + strings.Join(lines, "\n")), nil
 }
 func forkedBranchEntries(entries []types.FileEntry) []types.FileEntry {
 	droppedParent := make(map[string]*string)
@@ -173,64 +173,33 @@ func (m *SessionManager) SetSessionFile(path string, preloaded []types.FileEntry
 }
 func (m *SessionManager) setSessionFile(path string, preloaded []types.FileEntry) {
 	m.window = nil
-	candidate := path
+	candidate := SessionIDFromRef(path)
 	m.sessionFile = &candidate
-	if info, err := os.Stat(path); err == nil && info.Mode().IsRegular() {
-		var entries []types.FileEntry
-		if preloaded != nil {
-			entries = preloaded
-		} else {
-			loaded, _ := loadEntriesFromFile(path, m.persist)
-			entries = loaded
-		}
-		m.refreshHasAssistantEntry(entries)
-		if len(entries) == 0 {
-			if info.Size() > 0 {
-				_ = copyFile(path, path+".unreadable")
-			}
-			m.NewSession(NewSessionOptions{})
-			m.sessionFile = &candidate
-			m.rewriteFile()
-			m.flushed = true
-			return
-		}
-		headerID := ""
-		for _, entry := range entries {
-			if entry.Type == "session" {
-				headerID = entry.ID
-				break
-			}
-		}
-		if headerID == "" {
-			headerID = CreateSessionID()
-		}
-		m.sessionID = headerID
-		shouldRewrite := MigrateToCurrentVersion(entries)
-		if len(entries) > 0 && entries[0].Type == "session" {
-			var header types.SessionHeader
-			if json.Unmarshal(mustMarshalObject(entries[0].Fields), &header) == nil && header.ParentSession != nil && !ValidRLMDepth(header.RlmDepth) {
-				depth := ResolveSessionRLMDepth(SessionHeaderMetadata{RLMDepth: header.RlmDepth})
-				entries[0].Fields.Set("rlmDepth", mustMarshalObject(depth))
-				shouldRewrite = true
-			}
-		}
-		m.fileEntries = entries
-		if shouldRewrite {
-			m.rewriteFile()
-		}
-		m.buildIndex()
-		m.flushed = true
+	entries := preloaded
+	if entries == nil {
+		entries, _ = loadEntriesFromFile(candidate, false)
+	}
+	if len(entries) == 0 {
+		m.NewSession(NewSessionOptions{ID: &candidate})
 		return
 	}
-	m.NewSession(NewSessionOptions{})
-	m.sessionFile = &candidate
-}
-func copyFile(source, target string) error {
-	data, err := os.ReadFile(source)
-	if err != nil {
-		return err
+	m.refreshHasAssistantEntry(entries)
+	m.sessionID = candidate
+	shouldRewrite := MigrateToCurrentVersion(entries)
+	if entries[0].Type == "session" {
+		var header types.SessionHeader
+		if json.Unmarshal(mustMarshalObject(entries[0].Fields), &header) == nil && header.ParentSession != nil && !ValidRLMDepth(header.RlmDepth) {
+			depth := ResolveSessionRLMDepth(SessionHeaderMetadata{RLMDepth: header.RlmDepth})
+			entries[0].Fields.Set("rlmDepth", mustMarshalObject(depth))
+			shouldRewrite = true
+		}
 	}
-	return os.WriteFile(target, data, 0600)
+	m.fileEntries = entries
+	if shouldRewrite {
+		m.rewriteFile()
+	}
+	m.buildIndex()
+	m.flushed = true
 }
 func (m *SessionManager) NewSession(options NewSessionOptions) *string {
 	sessionID := CreateSessionID()
@@ -239,26 +208,7 @@ func (m *SessionManager) NewSession(options NewSessionOptions) *string {
 	}
 	var path *string
 	if m.persist {
-		if options.ID != nil {
-			candidate := GetSessionFilePath(m.sessionDir, sessionID)
-			if _, err := os.Stat(candidate); err == nil {
-				panic("Session file already exists for id " + sessionID + ": " + candidate)
-			}
-			path = &candidate
-		} else {
-			for attempts := 0; attempts < 100; attempts++ {
-				candidate := GetSessionFilePath(m.sessionDir, sessionID)
-				if _, err := os.Stat(candidate); os.IsNotExist(err) {
-					path = &candidate
-					break
-				}
-				sessionID = CreateSessionID()
-			}
-			if path == nil {
-				candidate := GetSessionFilePath(m.sessionDir, sessionID)
-				path = &candidate
-			}
-		}
+		path = &sessionID
 	}
 	timestamp := FormatISONow()
 	var git *GitContext
@@ -325,7 +275,7 @@ func (m *SessionManager) MaterializeSessionFile(sessionDir *string) string {
 	_ = os.MkdirAll(dir, 0700)
 	previous := m.getHeader()
 	id := CreateSessionID()
-	path := GetSessionFilePath(dir, id)
+	path := id
 	m.sessionDir = dir
 	m.sessionID = id
 	m.sessionFile = &path

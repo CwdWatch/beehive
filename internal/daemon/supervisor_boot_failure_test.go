@@ -3,6 +3,7 @@ package daemon
 import (
 	"context"
 	"encoding/json"
+	"github.com/csmoke66/beehive/internal/workerdescriptors"
 	"os"
 	"path/filepath"
 	"testing"
@@ -19,7 +20,7 @@ func TestBootAdoptionFailuresRejectClient(t *testing.T) {
 			}
 			path := filepath.Join(s.descriptorDir, "worker.json")
 			if scenario == "invalid descriptor" {
-				if err := os.WriteFile(path, []byte("{"), 0600); err != nil {
+				if err := workerdescriptors.Write(path, []byte("{")); err != nil {
 					t.Fatal(err)
 				}
 			} else {

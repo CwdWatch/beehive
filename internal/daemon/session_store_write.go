@@ -1,10 +1,12 @@
 package daemon
 
 import (
+	"context"
+
 	"encoding/json"
+	"errors"
 	"fmt"
-	"os"
-	"path/filepath"
+	"github.com/csmoke66/beehive/internal/core"
 	"sort"
 	"strings"
 
@@ -142,50 +144,27 @@ func (s *SessionFile) persistEntryOrdered(kind string, fields map[string]json.Ra
 		s.publishStoreAppend(e)
 		return id, nil
 	}
-	if err := os.MkdirAll(filepath.Dir(s.Path), 0700); err != nil {
-		return "", fmt.Errorf("create session directory: %w", err)
-	}
-	f, err := os.OpenFile(s.Path, os.O_RDWR|os.O_APPEND, 0600)
+	store, err := core.DefaultTranscripts()
 	if err != nil {
-		if !os.IsNotExist(err) {
-			return "", fmt.Errorf("append session: %w", err)
+		return "", err
+	}
+	if _, err := store.Header(context.Background(), core.SessionIDFromRef(s.Path)); err != nil {
+		if !errors.Is(err, core.ErrNoTranscript) {
+			return "", err
 		}
 		if _, windowed := s.windowView(); windowed {
-			return "", fmt.Errorf("window-backed session file is missing")
+			return "", fmt.Errorf("window-backed session is missing")
 		}
-		if err = s.Rewrite(); err != nil {
-			return "", err
-		}
-		f, err = os.OpenFile(s.Path, os.O_RDWR|os.O_APPEND, 0600)
-		if err != nil {
+		if err := s.Rewrite(); err != nil {
 			return "", err
 		}
 	}
-	if info, statErr := f.Stat(); statErr != nil {
-		err = statErr
-	} else if info.Size() > 0 {
-		var last [1]byte
-		if _, err = f.ReadAt(last[:], info.Size()-1); err == nil && last[0] != '\n' {
-			_, err = f.Write([]byte{'\n'})
-		}
-	}
-	b, marshalErr := marshalSessionLine(e)
-	if err == nil {
-		err = marshalErr
-	}
-	if err == nil {
-		b = append(b, '\n')
-		_, err = f.Write(b)
-	}
-	if err == nil {
-		err = f.Sync()
-	}
-	closeErr := f.Close()
+	line, err := marshalSessionLine(e)
 	if err != nil {
-		return "", fmt.Errorf("persist session entry: %w", err)
+		return "", err
 	}
-	if closeErr != nil {
-		return "", closeErr
+	if err := store.Append(context.Background(), core.SessionIDFromRef(s.Path), string(line)); err != nil {
+		return "", err
 	}
 	s.appendIndexedEntry(e)
 	s.LeafID = id
@@ -213,51 +192,30 @@ func (s *SessionFile) rewriteWithEntry(extra *SessionStoreEntry) error {
 	if s.Path == "" {
 		return nil
 	}
-	if err := os.MkdirAll(filepath.Dir(s.Path), 0700); err != nil {
-		return err
-	}
-	tmp := s.Path + ".tmp"
-	f, err := os.OpenFile(tmp, os.O_CREATE|os.O_TRUNC|os.O_WRONLY, 0600)
+	store, err := core.DefaultTranscripts()
 	if err != nil {
 		return err
 	}
-	h, err := SessionHeaderLine(s.Header)
-	if err == nil {
-		_, err = f.Write(append(h, '\n'))
+	header, err := SessionHeaderLine(s.Header)
+	if err != nil {
+		return err
 	}
-	for _, e := range s.Entries {
+	lines := make([]string, 0, len(s.Entries)+1)
+	for _, entry := range s.Entries {
+		line, err := marshalSessionLine(entry)
 		if err != nil {
-			break
+			return err
 		}
-		var b []byte
-		b, err = marshalSessionLine(e)
-		if err == nil {
-			_, err = f.Write(append(b, '\n'))
+		lines = append(lines, string(line))
+	}
+	if extra != nil {
+		line, err := marshalSessionLine(*extra)
+		if err != nil {
+			return err
 		}
+		lines = append(lines, string(line))
 	}
-	if err == nil && extra != nil {
-		var b []byte
-		b, err = marshalSessionLine(*extra)
-		if err == nil {
-			_, err = f.Write(append(b, '\n'))
-		}
-	}
-	if err == nil {
-		err = f.Sync()
-	}
-	ce := f.Close()
-	if err == nil {
-		err = ce
-	}
-	if err != nil {
-		_ = os.Remove(tmp)
-		return fmt.Errorf("write session: %w", err)
-	}
-	if err = os.Rename(tmp, s.Path); err != nil {
-		_ = os.Remove(tmp)
-		return fmt.Errorf("replace session: %w", err)
-	}
-	return nil
+	return store.Replace(context.Background(), core.SessionIDFromRef(s.Path), string(header), lines)
 }
 
 // PersistAppended durably writes entries added since start. The store must have
@@ -275,44 +233,20 @@ func (s *SessionFile) PersistAppended(start int) error {
 	if s.Path == "" {
 		return fmt.Errorf("session path is empty")
 	}
-	if err := os.MkdirAll(filepath.Dir(s.Path), 0700); err != nil {
-		return fmt.Errorf("create session directory: %w", err)
-	}
-	file, err := os.OpenFile(s.Path, os.O_RDWR|os.O_APPEND, 0600)
+	store, err := core.DefaultTranscripts()
 	if err != nil {
-		return fmt.Errorf("append session: %w", err)
+		return err
 	}
-	if info, statErr := file.Stat(); statErr != nil {
-		err = statErr
-	} else if info.Size() > 0 {
-		var last [1]byte
-		if _, err = file.ReadAt(last[:], info.Size()-1); err == nil && last[0] != '\n' {
-			_, err = file.Write([]byte{'\n'})
-		}
-	}
+	lines := make([]string, 0, len(s.Entries)-start)
 	for _, entry := range s.Entries[start:] {
+		line, err := marshalSessionLine(entry)
 		if err != nil {
-			break
+			return err
 		}
-		line, marshalErr := marshalSessionLine(entry)
-		if marshalErr != nil {
-			err = marshalErr
-			break
-		}
-		line = append(line, '\n')
-		if _, err = file.Write(line); err != nil {
-			break
-		}
+		lines = append(lines, string(line))
 	}
-	if err == nil {
-		err = file.Sync()
-	}
-	closeErr := file.Close()
-	if err != nil {
-		return fmt.Errorf("persist appended session entries: %w", err)
-	}
-	if closeErr != nil {
-		return fmt.Errorf("close session file: %w", closeErr)
+	if err := store.Append(context.Background(), core.SessionIDFromRef(s.Path), lines...); err != nil {
+		return err
 	}
 	if s.hasPending && start <= s.pendingStart {
 		s.hasPending = false

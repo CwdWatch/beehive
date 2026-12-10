@@ -1,15 +1,14 @@
 package core
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
 	"log/slog"
 	"os"
 	"path/filepath"
 	"strings"
-	"time"
 
 	"github.com/csmoke66/beehive/internal/types"
 )
@@ -45,29 +44,6 @@ func AtomicWrite(path string, data []byte) error {
 	return nil
 }
 
-// BackupSessionFile saves an existing transcript before a rewrite.
-func BackupSessionFile(path string) error {
-	source, err := os.Open(path)
-	if err != nil {
-		return err
-	}
-	defer source.Close()
-	info, err := source.Stat()
-	if err != nil {
-		return err
-	}
-	backup := fmt.Sprintf("%s.pre-rewrite-%d", path, time.Now().UnixMilli())
-	target, err := os.OpenFile(backup, os.O_WRONLY|os.O_CREATE|os.O_TRUNC, 0600)
-	if err != nil {
-		return err
-	}
-	_, err = io.Copy(target, source)
-	if err == nil {
-		err = target.Chmod(info.Mode().Perm())
-	}
-	return errors.Join(err, target.Close())
-}
-
 func (m *SessionManager) persistEntry(index int) error {
 	if !m.persist || m.sessionFile == nil {
 		return nil
@@ -78,40 +54,36 @@ func (m *SessionManager) persistEntry(index int) error {
 		m.flushed = false
 		return nil
 	}
-	_, statErr := os.Stat(*m.sessionFile)
-	fileExists := statErr == nil
-	if m.window == nil && (!m.flushed || !fileExists) {
+	if m.window == nil && !m.flushed {
 		if err := m.tryRewriteFile(); err != nil {
 			return err
 		}
 		m.flushed = true
 		return nil
 	}
-	line := append([]byte(serializeSessionEntry(entry)), '\n')
-	return AppendCached(*m.sessionFile, line, m.appendOwnership)
+	store, err := DefaultTranscripts()
+	if err != nil {
+		return err
+	}
+	return store.Append(context.Background(), m.sessionID, serializeSessionEntry(entry))
 }
 
 func (m *SessionManager) tryRewriteFile() error {
 	if m.window != nil {
 		return errors.New("hydrate full session history before rewriting")
 	}
-	if m.sessionFile == nil || !m.persist {
+	if m.sessionFile == nil || !m.persist || len(m.fileEntries) == 0 {
 		return nil
 	}
-	var b strings.Builder
-	for i, entry := range m.fileEntries {
-		if i > 0 {
-			b.WriteByte('\n')
-		}
-		b.WriteString(serializeSessionEntry(entry))
+	store, err := DefaultTranscripts()
+	if err != nil {
+		return err
 	}
-	b.WriteByte('\n')
-	if data, err := os.ReadFile(*m.sessionFile); err == nil && nonemptyLineCount(data) > len(m.fileEntries) {
-		if err = BackupSessionFile(*m.sessionFile); err != nil {
-			return err
-		}
+	lines := make([]string, 0, len(m.fileEntries)-1)
+	for _, entry := range m.fileEntries[1:] {
+		lines = append(lines, serializeSessionEntry(entry))
 	}
-	return AtomicWrite(*m.sessionFile, []byte(b.String()))
+	return store.Replace(context.Background(), m.sessionID, serializeSessionEntry(m.fileEntries[0]), lines)
 }
 
 func (m *SessionManager) rewriteFile() {
@@ -169,9 +141,7 @@ func (m *SessionManager) flushNow() error {
 		return nil
 	}
 	if m.flushed {
-		if _, err := os.Stat(*m.sessionFile); err == nil {
-			return nil
-		}
+		return nil
 	}
 	if err := m.tryRewriteFile(); err != nil {
 		return err

@@ -228,64 +228,7 @@ func restoreInboxMailbox(mailbox *core.Mailbox, engine *AgentSessionEngine, stor
 	if dir == nil {
 		return nil, nil, fmt.Errorf("missing inbox directory")
 	}
-	if !mailbox.LegacyImported("inbox-journal") {
-		legacy, err := core.ReadLegacySessionInbox(*dir)
-		if err != nil {
-			return nil, nil, err
-		}
-		var transcript []SessionStoreEntry
-		if len(legacy) > 0 {
-			full, err := OpenSessionFile(store.Path)
-			if err != nil {
-				return nil, nil, err
-			}
-			transcript = full.Entries
-		}
-		read := make(map[string]bool)
-		for _, row := range transcript {
-			var message struct {
-				Role string `json:"role"`
-			}
-			if row.Type != "message" || json.Unmarshal(row.Fields["message"], &message) != nil || message.Role != "toolResult" {
-				continue
-			}
-			var ids []string
-			if json.Unmarshal(row.Fields["inputIds"], &ids) == nil {
-				for _, id := range ids {
-					read[id] = true
-				}
-			}
-		}
-		for _, message := range legacy {
-			meta, _ := message.Meta.(map[string]any)
-			id := ""
-			if message.Class == core.InboxClassAgentMessage {
-				id, _ = meta["id"].(string)
-			}
-			if message.Class == core.InboxClassHeartbeat {
-				id, _ = meta["mailboxInputId"].(string)
-			}
-			if id == "" {
-				sum := sha256.Sum256([]byte(store.Path + ":" + message.ID))
-				id = fmt.Sprintf("legacy-inbox:%x", sum)
-			}
-			if read[id] || mailbox.Withdrawn(id) {
-				continue
-			}
-			notice := core.InboxNotice{Class: message.Class, Sender: message.Sender, Text: message.Text, Meta: message.Meta}
-			data, err := json.Marshal(mailboxInboxNotice{Notice: notice, WithoutWake: true, ArrivedAtMS: message.ArrivedAtMS})
-			if err != nil {
-				return nil, nil, err
-			}
-			input := core.Input{ID: id, Kind: "inbox", Lane: LaneSteering.String(), Message: data}
-			if err := mailbox.RestoreLegacyUnread(input); err != nil {
-				return nil, nil, err
-			}
-		}
-		if err := mailbox.MarkLegacyImported("inbox-journal"); err != nil {
-			return nil, nil, err
-		}
-	}
+
 	var inputs []core.Input
 	for _, input := range mailbox.Pending() {
 		if input.Kind == "inbox" {

@@ -9,10 +9,24 @@ import (
 	"testing"
 
 	"github.com/csmoke66/beehive/internal/types"
+	"github.com/csmoke66/beehive/internal/workerdescriptors"
 )
 
+func testDescriptorDir(t *testing.T) string {
+	t.Helper()
+	dir := filepath.Join(t.TempDir(), "daemon-workers", "socket")
+	if err := os.MkdirAll(dir, 0700); err != nil {
+		t.Fatal(err)
+	}
+	return dir
+}
+
+func testDescriptorPath(t *testing.T) string {
+	return filepath.Join(testDescriptorDir(t), "worker.json")
+}
+
 func TestDescriptorPersistReloadPreservesUnknownFieldsAndCommand(t *testing.T) {
-	dir := t.TempDir()
+	dir := filepath.Join(t.TempDir(), "daemon-workers", "socket")
 	workerID := "worker-a"
 	session := "/sessions/a.jsonl"
 	noSession := false
@@ -32,7 +46,7 @@ func TestDescriptorPersistReloadPreservesUnknownFieldsAndCommand(t *testing.T) {
 	if got.OrphanProcessJournalPath == nil || *got.OrphanProcessJournalPath != orphanJournalPath(dir, workerID) {
 		t.Fatalf("orphan path=%v", got.OrphanProcessJournalPath)
 	}
-	if _, err := os.Stat(path); err != nil {
+	if _, err := workerdescriptors.Read(path); err != nil {
 		t.Fatal(err)
 	}
 }
@@ -42,9 +56,9 @@ func TestDescriptorBootReloadFromRustFixture(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	dir := t.TempDir()
+	dir := testDescriptorDir(t)
 	path := filepath.Join(dir, "X.json")
-	if err := os.WriteFile(path, fixture, 0600); err != nil {
+	if err := workerdescriptors.Write(path, fixture); err != nil {
 		t.Fatal(err)
 	}
 	loaded, err := LoadDescriptors(dir, "X")
@@ -53,7 +67,7 @@ func TestDescriptorBootReloadFromRustFixture(t *testing.T) {
 	}
 	// The Rust serialization fixture uses PID zero; boot validation requires a nonzero PID.
 	fixture = bytes.Replace(fixture, []byte(`"pid": 0`), []byte(`"pid": 42`), 1)
-	if err := os.WriteFile(path, fixture, 0600); err != nil {
+	if err := workerdescriptors.Write(path, fixture); err != nil {
 		t.Fatal(err)
 	}
 	loaded, err = LoadDescriptors(dir, "X")
@@ -77,7 +91,7 @@ func TestDescriptorBootReloadFromRustFixture(t *testing.T) {
 }
 
 func TestDescriptorCreateCommandUsesDurableFieldOrder(t *testing.T) {
-	dir := t.TempDir()
+	dir := testDescriptorDir(t)
 	session := "/sessions/a.jsonl"
 	noSession := false
 	d := WorkerDescriptor{Version: 2, WorkerID: "worker", PID: 42, SocketPath: "/worker.sock", SupervisorSocketPath: "/daemon.sock", AuthenticationToken: "token", RootActiveSessionID: "root", Lifecycle: "ready", CreateCommand: WorkerCreateCommand{SessionPath: &session, NoSession: &noSession, Rest: map[string]json.RawMessage{"cwd": json.RawMessage(`"/work"`)}}}
@@ -85,7 +99,7 @@ func TestDescriptorCreateCommandUsesDurableFieldOrder(t *testing.T) {
 	if err := PersistWorker(path, d); err != nil {
 		t.Fatal(err)
 	}
-	data, err := os.ReadFile(path)
+	data, err := workerdescriptors.Read(path)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -109,10 +123,10 @@ func TestDescriptorCreateCommandUsesDurableFieldOrder(t *testing.T) {
 }
 
 func TestDescriptorReloadPreservesCreateCommandExtensionOrder(t *testing.T) {
-	dir := t.TempDir()
+	dir := testDescriptorDir(t)
 	path := filepath.Join(dir, "worker.json")
 	descriptor := `{"version":2,"workerId":"w","pid":9,"socketPath":"/w.sock","recoveryJournalPath":"/j","supervisorSocketPath":"/s","authenticationToken":"t","rootActiveSessionId":"a","createdAt":"c","updatedAt":"u","lifecycle":"ready","createCommand":{"z":1,"sessionPath":"/p","a":{"nested":true},"noSession":false,"m":3},"consecutiveFailures":0}`
-	if err := os.WriteFile(path, []byte(descriptor), 0600); err != nil {
+	if err := workerdescriptors.Write(path, []byte(descriptor)); err != nil {
 		t.Fatal(err)
 	}
 	loaded, err := LoadDescriptors(dir, "/s")
@@ -122,7 +136,7 @@ func TestDescriptorReloadPreservesCreateCommandExtensionOrder(t *testing.T) {
 	if err := PersistWorker(path, loaded[0]); err != nil {
 		t.Fatal(err)
 	}
-	data, err := os.ReadFile(path)
+	data, err := workerdescriptors.Read(path)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -142,10 +156,10 @@ func TestDescriptorReloadPreservesCreateCommandExtensionOrder(t *testing.T) {
 }
 
 func TestDescriptorOpaqueValuesMatchSerdeOnReopen(t *testing.T) {
-	dir := t.TempDir()
+	dir := testDescriptorDir(t)
 	path := filepath.Join(dir, "worker.json")
 	input := `{"version":2,"workerId":"w","pid":9,"socketPath":"/w","recoveryJournalPath":"/j","supervisorSocketPath":"/s","authenticationToken":"t","rootActiveSessionId":"a","createdAt":"c","updatedAt":"u","lifecycle":"ready","createCommand":{"extra":{"number":1e2,"text":"\u0061<&"}},"consecutiveFailures":0,"future":{"number":-0,"text":"\u0062<&"}}`
-	if err := os.WriteFile(path, []byte(input), 0600); err != nil {
+	if err := workerdescriptors.Write(path, []byte(input)); err != nil {
 		t.Fatal(err)
 	}
 	loaded, err := LoadDescriptors(dir, "/s")
@@ -155,7 +169,7 @@ func TestDescriptorOpaqueValuesMatchSerdeOnReopen(t *testing.T) {
 	if err := PersistWorker(path, loaded[0]); err != nil {
 		t.Fatal(err)
 	}
-	data, err := os.ReadFile(path)
+	data, err := workerdescriptors.Read(path)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -167,10 +181,10 @@ func TestDescriptorOpaqueValuesMatchSerdeOnReopen(t *testing.T) {
 }
 
 func TestDescriptorReopenRewritePreservesOpaqueFieldOrder(t *testing.T) {
-	dir := t.TempDir()
+	dir := testDescriptorDir(t)
 	path := filepath.Join(dir, "worker.json")
 	input := `{"version":2,"workerId":"w","pid":9,"socketPath":"/w.sock","recoveryJournalPath":"/j","orphanProcessJournalPath":"/o","supervisorSocketPath":"/s","authenticationToken":"t","rootActiveSessionId":"a","createdAt":"c","updatedAt":"u","lifecycle":"ready","createCommand":{"z":1,"sessionPath":"/p","a":{"nested":true},"noSession":false},"consecutiveFailures":0,"zFuture":1,"aFuture":{"z":1,"a":2}}`
-	if err := os.WriteFile(path, []byte(input), 0600); err != nil {
+	if err := workerdescriptors.Write(path, []byte(input)); err != nil {
 		t.Fatal(err)
 	}
 	loaded, err := LoadDescriptors(dir, "/s")
@@ -180,7 +194,7 @@ func TestDescriptorReopenRewritePreservesOpaqueFieldOrder(t *testing.T) {
 	if err := PersistWorker(path, loaded[0]); err != nil {
 		t.Fatal(err)
 	}
-	data, err := os.ReadFile(path)
+	data, err := workerdescriptors.Read(path)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -208,9 +222,9 @@ func TestDescriptorBootRejectsInvalidDurableFields(t *testing.T) {
 		{`"sessionPath":"/p"`, `"sessionPath":42`},
 	} {
 		t.Run(tc.old, func(t *testing.T) {
-			dir := t.TempDir()
+			dir := testDescriptorDir(t)
 			input := strings.Replace(base, tc.old, tc.replacement, 1)
-			if err := os.WriteFile(filepath.Join(dir, "w.json"), []byte(input), 0600); err != nil {
+			if err := workerdescriptors.Write(filepath.Join(dir, "w.json"), []byte(input)); err != nil {
 				t.Fatal(err)
 			}
 			loaded, err := LoadDescriptors(dir, "/s")
@@ -222,9 +236,9 @@ func TestDescriptorBootRejectsInvalidDurableFields(t *testing.T) {
 }
 
 func TestLoadDescriptorsRejectsUnknownLifecycle(t *testing.T) {
-	dir := t.TempDir()
+	dir := testDescriptorDir(t)
 	descriptor := `{"version":2,"workerId":"w","pid":9,"socketPath":"/w.sock","recoveryJournalPath":"/j","supervisorSocketPath":"/s","authenticationToken":"t","rootActiveSessionId":"a","createdAt":"c","updatedAt":"u","lifecycle":"future","createCommand":{},"consecutiveFailures":0}`
-	if err := os.WriteFile(filepath.Join(dir, "worker.json"), []byte(descriptor), 0600); err != nil {
+	if err := workerdescriptors.Write(filepath.Join(dir, "worker.json"), []byte(descriptor)); err != nil {
 		t.Fatal(err)
 	}
 	loaded, err := LoadDescriptors(dir, "/s")
@@ -246,38 +260,14 @@ func TestNormalizeDescriptorPathTrimsOnlyTrailingSlashes(t *testing.T) {
 }
 
 func TestReadIdentityPendingAllowsEmptyValues(t *testing.T) {
-	dir := t.TempDir()
+	dir := testDescriptorDir(t)
 	path := filepath.Join(dir, "worker.json")
-	if err := os.WriteFile(identityPendingPath(path), []byte(`{"sessionId":"","sessionFile":"","movedAt":""}`), 0600); err != nil {
+	if err := workerdescriptors.WritePending(path, []byte(`{"sessionId":"","sessionFile":"","movedAt":""}`)); err != nil {
 		t.Fatal(err)
 	}
 	id, file, movedAt, ok := ReadIdentityPending(path)
 	if !ok || id != "" || file != "" || movedAt != "" {
 		t.Fatalf("pending = (%q, %q, %q, %v)", id, file, movedAt, ok)
-	}
-}
-
-func TestDescriptorConfigAndAtomicWrite(t *testing.T) {
-	dir := t.TempDir()
-	path := filepath.Join(dir, "supervisor-config")
-	socket := filepath.Join(dir, "daemon.sock")
-	sessionDir := filepath.Join(dir, "sessions")
-	if err := PersistSupervisorConfig(path, PersistedSupervisorConfig{Version: 1, SocketPath: socket, DefaultSessionDir: &sessionDir}); err != nil {
-		t.Fatal(err)
-	}
-	got := LoadSupervisorConfig(path, socket)
-	if got == nil || got.DefaultSessionDir == nil || *got.DefaultSessionDir != sessionDir {
-		t.Fatalf("config=%#v", got)
-	}
-	if err := WriteFileAtomic(filepath.Join(dir, "replace.json"), []byte("one")); err != nil {
-		t.Fatal(err)
-	}
-	if err := WriteFileAtomicUnsynced(filepath.Join(dir, "replace.json"), []byte("two")); err != nil {
-		t.Fatal(err)
-	}
-	b, err := os.ReadFile(filepath.Join(dir, "replace.json"))
-	if err != nil || string(b) != "two" {
-		t.Fatalf("content=%q err=%v", b, err)
 	}
 }
 

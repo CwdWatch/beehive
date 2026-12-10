@@ -2,6 +2,7 @@ package daemon
 
 import (
 	"context"
+	"github.com/csmoke66/beehive/internal/workerdescriptors"
 	"os"
 	"path/filepath"
 	"testing"
@@ -29,7 +30,7 @@ func TestOwnedRetirementAfterRegistrationObservesStartID(t *testing.T) {
 	if GetProcessStartID(pid) == nil {
 		t.Skip("process start ID unavailable on this platform")
 	}
-	path := filepath.Join(dir, "worker.json")
+	path := filepath.Join(supervisor.descriptorDir, "worker.json")
 	descriptor := WorkerDescriptor{WorkerID: workerID, PID: uint64(pid), AuthenticationToken: token, WorkerInstanceID: &instanceValue}
 	worker := NewResidentWorker(workerID, descriptor, path)
 	supervisor.registry.Insert(worker)
@@ -48,7 +49,7 @@ func TestOwnedRetirementAfterRegistrationObservesStartID(t *testing.T) {
 	if !supervisor.retireWorkerAfterStopWithProof(t.Context(), worker, retireGracefulStop, func(context.Context, *ResidentWorker) bool { return true }) {
 		t.Fatal("retirement refused after matching registration and completed child")
 	}
-	if _, err := os.Stat(path); !os.IsNotExist(err) {
+	if _, err := workerdescriptors.Read(path); !os.IsNotExist(err) {
 		t.Fatalf("descriptor remains after retirement: %v", err)
 	}
 }

@@ -3,8 +3,8 @@ package daemon
 import (
 	"bytes"
 	"encoding/json"
+	"github.com/csmoke66/beehive/internal/workerdescriptors"
 	"os"
-	"path/filepath"
 	"regexp"
 	"testing"
 )
@@ -20,11 +20,11 @@ func TestLaunchDescriptorNormalizesOpaqueNumbers(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	path := filepath.Join(t.TempDir(), "worker.json")
+	path := testDescriptorPath(t)
 	if err := PersistWorkerProcessDescriptor(path, workerProcessDescriptor(resident.DescriptorSnapshot()), WorkerSpawnUnsynced); err != nil {
 		t.Fatal(err)
 	}
-	data, err := os.ReadFile(path)
+	data, err := workerdescriptors.Read(path)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -79,11 +79,11 @@ func TestWorkerDescriptorWritersUseRustPrettyJSON(t *testing.T) {
 		}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			path := filepath.Join(t.TempDir(), "worker.json")
+			path := testDescriptorPath(t)
 			if err := tc.write(path); err != nil {
 				t.Fatal(err)
 			}
-			data, err := os.ReadFile(path)
+			data, err := workerdescriptors.Read(path)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -115,11 +115,11 @@ func TestWorkerDescriptorWritersRejectOverflowHiddenByDuplicateKeys(t *testing.T
 				}},
 			} {
 				t.Run(tc.name, func(t *testing.T) {
-					path := filepath.Join(t.TempDir(), "worker.json")
+					path := testDescriptorPath(t)
 					if err := tc.write(path); err == nil {
 						t.Fatal("expected overflow error")
 					}
-					if _, err := os.Stat(path); !os.IsNotExist(err) {
+					if _, err := workerdescriptors.Read(path); !os.IsNotExist(err) {
 						t.Fatalf("descriptor should not be written: %v", err)
 					}
 				})

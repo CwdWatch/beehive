@@ -29,7 +29,7 @@ func TestHandleListHydratesPassiveChildMetadata(t *testing.T) {
 		t.Fatal(err)
 	}
 	code, node := "spawn code", "parent-node"
-	if _, err := WriteRLMSubagentDisplay(RLMSubagentDisplayEntry{Type: "rlm_subagent", ChildID: "sub-child", SessionName: "worker", SessionDir: filepath.Dir(child), SessionFile: child, Status: "running", SpawnCode: &code, RLMParentNodeID: &node}); err != nil {
+	if _, err := WriteRLMSubagentDisplay(root, RLMSubagentDisplayEntry{Type: "rlm_subagent", ChildID: "sub-child", SessionName: "worker", SessionDir: filepath.Dir(child), SessionFile: child, Status: "running", SpawnCode: &code, RLMParentNodeID: &node}); err != nil {
 		t.Fatal(err)
 	}
 	supervisor, err := NewSupervisor(SupervisorOptions{AgentDir: root, SocketPath: filepath.Join(root, "sock")})

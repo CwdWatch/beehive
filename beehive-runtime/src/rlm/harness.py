@@ -14,11 +14,7 @@ import contextlib
 import copy
 import json
 import math
-import os
 import re
-import stat
-import sys
-import time
 import unicodedata
 from collections.abc import Iterator
 from dataclasses import asdict, dataclass, field, fields
@@ -31,20 +27,13 @@ from .factory import require_factory_enabled, validate_factory_spec
 from .paths import agent_dir as _agent_dir
 from .paths import env_dir as _env_dir
 
-if sys.platform == "darwin":
-    import fcntl
-
 HarnessKind = Literal["prompt", "memory", "skill", "subagent", "factory"]
 HarnessScope = Literal["local", "group", "global"]
 
 _DEFAULT_FILE_NAME = "harness_state.json"
 _DEFAULT_HARNESS_DIR_NAME = "harness"
 _KINDS: tuple[HarnessKind, ...] = ("prompt", "memory", "skill", "subagent", "factory")
-_state_cache: dict[tuple[Path, HarnessScope], "HarnessState"] = {}
-_LOCK_STALE_AFTER = 10.0
-_LOCK_ATTEMPTS = 50
-_LOCK_RETRY_INTERVAL = 0.02
-_PROCESS_TOKEN = uuid4().hex
+_state_cache: dict[tuple[Path, Path, HarnessScope], "HarnessState"] = {}
 
 
 def _now() -> str:
@@ -435,26 +424,33 @@ class HarnessState:
     ):
         # in_memory mode never resolves or touches a path. It is the safe fallback when
         # path resolution itself fails, so constructing it cannot re-raise that error.
-        if in_memory:
-            self.file_path: Path | None = None
-        else:
-            self.file_path = (
-                Path(file_path).expanduser().resolve()
-                if file_path
-                else _state_file(scope=scope)
-            )
+        address = None if in_memory else (
+            Path(file_path).expanduser().resolve() if file_path else _state_file(scope=scope)
+        )
+        identity = str(address).partition("#") if address else ("", "", "")
+        if identity[1] and identity[0] == str(_agent_dir() / "beehive.db"):
+            scope = identity[2].partition(":")[0]
         self.scope: HarnessScope = scope
+        if identity[1] and identity[0] == str(_agent_dir() / "beehive.db"):
+            self._db_scope = identity[2]
+        elif address is None:
+            self._db_scope = ""
+        elif scope == "global":
+            self._db_scope = "global"
+        elif scope == "group":
+            self._db_scope = f"group:{address.parent.name}"
+        else:
+            directory = address.parent
+            session_dir = directory.parent if directory.name == _DEFAULT_HARNESS_DIR_NAME else directory
+            self._db_scope = f"local:{session_dir.name}"
+        self.file_path: Path | None = Path(f"{_agent_dir() / 'beehive.db'}#{self._db_scope}") if address else None
+        self._conn = None
         # When set, local mutations raise instead of vanishing into a volatile
         # store; reads and global_=True delegation keep working.
         self._local_write_error = local_write_error
         self.entries: dict[HarnessKind, dict[str, HarnessEntry]] = {kind: {} for kind in _KINDS}
         self.refinements: list[RefinementEvent] = []
         self._target_state_dir: Path | None = None
-        # mtime of the file as of the last load/save, used to detect out-of-process
-        # writes (e.g. the host `/refine` command) and avoid clobbering them.
-        self._loaded_mtime: int | None = None
-        self._unreadable_records = False
-        self._held_lock: tuple[Path, str] | None = None
         # The proxy's empty fallback must remain constructible for kernel API
         # introspection while disabled; every actual read/write still checks the gate.
         if not in_memory:
@@ -465,212 +461,52 @@ class HarnessState:
         if self._local_write_error is not None:
             raise RuntimeError(self._local_write_error)
 
-    def _disk_mtime(self) -> int | None:
-        if self.file_path is None:
-            return None
-        try:
-            return self.file_path.stat().st_mtime_ns
-        except OSError:
-            return None
-
     def _sync_from_disk(self) -> None:
-        """Reload if another process rewrote the state file since we last touched it.
-
-        The kernel keeps a long-lived ``HarnessState`` in memory while the host
-        ``/refine`` command rewrites the same file from a separate process. Without
-        this guard the next in-kernel ``save()`` would overwrite host edits with a
-        stale snapshot. We re-read whenever the on-disk mtime no longer matches the
-        value recorded at our last load/save.
-        """
         _require_refinements_enabled()
-        if self._disk_mtime() != self._loaded_mtime:
+        if self.file_path is not None:
             self.load()
 
-    @staticmethod
-    def _owner_dead(recorded: str) -> bool:
-        parts = recorded.strip().split(" ")
-        if len(parts) != 2 or not parts[1]:
-            return True
-        try:
-            pid = int(parts[0])
-        except ValueError:
-            return True
-        if pid <= 0:
-            return True
-        try:
-            os.kill(pid, 0)
-        except ProcessLookupError:
-            return True
-        except (PermissionError, OSError):
-            return False
-        return False
-
-    @staticmethod
-    def _owner_matches(lock_path: Path, owner: str) -> bool:
-        try:
-            return (lock_path / "owner").read_text(encoding="utf-8").strip() == owner
-        except OSError:
-            return False
-
-    def _acquire_lock_dir(self, lock_path: Path) -> str:
-        owner = f"{os.getpid()} {_PROCESS_TOKEN}.{uuid4().hex}"
-        owner_path = lock_path / "owner"
-        for _ in range(_LOCK_ATTEMPTS):
-            try:
-                os.mkdir(lock_path)
-                try:
-                    os.chmod(lock_path, 0o700)
-                    owner_path.write_text(f"{owner}\n", encoding="utf-8")
-                    os.chmod(owner_path, 0o600)
-                except OSError:
-                    lock_path.rmdir()
-                    raise
-                return owner
-            except FileExistsError:
-                try:
-                    stale = time.time() - lock_path.stat().st_mtime > _LOCK_STALE_AFTER
-                except FileNotFoundError:
-                    continue
-                if stale:
-                    try:
-                        recorded = owner_path.read_text(encoding="utf-8")
-                    except (OSError, UnicodeError):
-                        recorded = None
-                    if recorded is None or self._owner_dead(recorded):
-                        with contextlib.suppress(FileNotFoundError):
-                            owner_path.unlink()
-                        with contextlib.suppress(FileNotFoundError):
-                            lock_path.rmdir()
-                        continue
-                time.sleep(_LOCK_RETRY_INTERVAL)
-        raise RuntimeError(f"harness state lock not acquired: {lock_path}")
+    def _read(self, conn: Any) -> None:
+        entries: dict[HarnessKind, dict[str, HarnessEntry]] = {kind: {} for kind in _KINDS}
+        for kind, payload in conn.execute(
+            "SELECT kind, payload FROM harness_entries WHERE scope = ?", (self._db_scope,)
+        ):
+            if kind in entries:
+                data = json.loads(payload)
+                entries[kind][data["id"]] = HarnessEntry(**{k: v for k, v in data.items() if k in _ENTRY_FIELDS})
+        self.entries = entries
+        self.refinements = [
+            RefinementEvent(**{k: v for k, v in json.loads(payload).items() if k in _REFINEMENT_FIELDS})
+            for (payload,) in conn.execute(
+                "SELECT payload FROM harness_refinements WHERE scope = ? ORDER BY seq", (self._db_scope,)
+            )
+        ]
 
     @contextlib.contextmanager
     def _locked(self) -> Iterator[None]:
-        if self.file_path is not None:
-            target = Path(os.path.realpath(self.file_path))
-            target.parent.mkdir(parents=True, exist_ok=True)
-            lock_path = target.with_name(f"{target.name}.lock")
-            self._held_lock = (lock_path, self._acquire_lock_dir(lock_path))
-        try:
-            self._sync_from_disk()
-            if self._unreadable_records:
-                raise RuntimeError(f"harness state {self.file_path} contains unrecognized or unreadable records; refusing to overwrite it")
+        if self.file_path is None:
             yield
-        finally:
-            if self._held_lock is not None:
-                lock_path, owner = self._held_lock
-                if self._owner_matches(lock_path, owner):
-                    (lock_path / "owner").unlink()
-                    lock_path.rmdir()
-                self._held_lock = None
+            return
+        from . import db
+
+        with db.write() as conn:
+            self._conn = conn
+            try:
+                self._read(conn)
+                self._before_entries = {(kind, id): asdict(entry) for kind, records in self.entries.items() for id, entry in records.items()}
+                self._before_refinements = len(self.refinements)
+                yield
+            finally:
+                self._conn = None
 
     def load(self) -> "HarnessState":
         _require_refinements_enabled()
-        if self.file_path is None:
-            return self
-        if not self.file_path.exists():
-            self.entries = {kind: {} for kind in _KINDS}
-            self.refinements = []
-            self._loaded_mtime = None
-            self._unreadable_records = False
-            return self
-        mtime = self._disk_mtime()
-        try:
-            with self.file_path.open("r", encoding="utf-8") as f:
-                data = json.load(f)
-        except (OSError, ValueError) as exc:
-            raise RuntimeError(f"cannot read harness state {self.file_path}: {exc}") from exc
-        if not isinstance(data, dict):
-            raise RuntimeError(f"invalid harness state {self.file_path}: expected an object")
+        if self.file_path is not None:
+            from . import db
 
-        entries: dict[HarnessKind, dict[str, HarnessEntry]] = {kind: {} for kind in _KINDS}
-        raw_entries = data.get("entries", {})
-        self._unreadable_records = (
-            not isinstance(raw_entries, dict)
-            or any(key not in {"schema", "entries", "refinements"} for key in data)
-            or data.get("schema", 1) != 1
-        )
-        if isinstance(raw_entries, dict):
-            if any(kind not in _KINDS for kind in raw_entries):
-                self._unreadable_records = True
-            for kind in _KINDS:
-                raw_kind_entries = raw_entries.get(kind, {})
-                if not isinstance(raw_kind_entries, dict):
-                    self._unreadable_records = True
-                    continue
-                for entry_id, raw_entry in raw_kind_entries.items():
-                    if not isinstance(raw_entry, dict):
-                        self._unreadable_records = True
-                        continue
-                    if any(key not in _ENTRY_FIELDS for key in raw_entry):
-                        self._unreadable_records = True
-                    entry_data = {key: value for key, value in raw_entry.items() if key in _ENTRY_FIELDS}
-                    if (
-                        ("id" in entry_data and entry_data["id"] != str(entry_id))
-                        or ("kind" in entry_data and entry_data["kind"] != kind)
-                        or any(key in entry_data and not isinstance(entry_data[key], str) for key in ("path", "source"))
-                        or ("scope" in entry_data and entry_data["scope"] not in ("local", "group", "global"))
-                        or ("version" in entry_data and type(entry_data["version"]) is not int)
-                        or any(key in entry_data and not isinstance(entry_data[key], dict) for key in ("reference", "arguments", "metadata"))
-                    ):
-                        self._unreadable_records = True
-                    entry_data["id"] = str(entry_id)
-                    entry_data["kind"] = kind
-                    if not isinstance(entry_data.get("title"), str) or not isinstance(
-                        entry_data.get("content"), str
-                    ):
-                        self._unreadable_records = True
-                        continue
-                    if not isinstance(entry_data.get("path"), str):
-                        entry_data["path"] = "general"
-                    if entry_data.get("scope") not in ("local", "group", "global"):
-                        entry_data["scope"] = self.scope
-                    if not isinstance(entry_data.get("source"), str):
-                        entry_data["source"] = "agent"
-                    version = entry_data.get("version", 1)
-                    if isinstance(version, str):
-                        try:
-                            version = int(version)
-                        except ValueError:
-                            version = 1
-                    if not isinstance(version, int):
-                        version = 1
-                    entry_data["version"] = version
-                    if not isinstance(entry_data.get("reference"), dict):
-                        entry_data["reference"] = {}
-                    if not isinstance(entry_data.get("arguments"), dict):
-                        entry_data["arguments"] = {}
-                    if not isinstance(entry_data.get("metadata"), dict):
-                        entry_data["metadata"] = {}
-                    entries[kind][str(entry_id)] = HarnessEntry(**entry_data)
-        self.entries = entries
-
-        self.refinements = []
-        raw_refinements = data.get("refinements", [])
-        if not isinstance(raw_refinements, list):
-            self._unreadable_records = True
-        else:
-            for raw_event in raw_refinements:
-                if not isinstance(raw_event, dict):
-                    self._unreadable_records = True
-                    continue
-                if any(key not in _REFINEMENT_FIELDS for key in raw_event):
-                    self._unreadable_records = True
-                event_data = {key: value for key, value in raw_event.items() if key in _REFINEMENT_FIELDS}
-                if not isinstance(event_data.get("id"), str) or not isinstance(event_data.get("trigger"), str):
-                    self._unreadable_records = True
-                    continue
-                changes = event_data.get("changes")
-                if isinstance(changes, str):
-                    event_data["changes"] = [changes]
-                elif isinstance(changes, list):
-                    event_data["changes"] = [str(change) for change in changes]
-                else:
-                    self._unreadable_records = True
-                    continue
-                self.refinements.append(RefinementEvent(**event_data))
-        self._loaded_mtime = mtime
+            with contextlib.closing(db.connect()) as conn:
+                conn.execute("BEGIN")
+                self._read(conn)
         return self
 
     def _scope_target(
@@ -680,59 +516,31 @@ class HarnessState:
         if scope == "local":
             return None
         target = get_harness_state(state_dir=self._target_state_dir, global_=scope == "global", group_=scope == "group")
-        if self.file_path is not None and target.file_path == self.file_path and target.scope == self.scope:
+        if self.file_path is not None and target._db_scope == self._db_scope:
             return None
         return target
 
     def save(self) -> "HarnessState":
         _require_refinements_enabled()
         if self.file_path is None:
-            # in_memory fallback: nothing to persist.
             return self
-        if self._held_lock is None:
-            raise RuntimeError("harness state lock not acquired")
-        self.file_path.parent.mkdir(parents=True, exist_ok=True)
-        data = {
-            "schema": 1,
-            "entries": {
-                kind: {entry_id: asdict(entry) for entry_id, entry in records.items()}
-                for kind, records in self.entries.items()
-            },
-            "refinements": [asdict(event) for event in self.refinements],
-        }
-        # Atomic replace on the real file: aliases survive, readers never see a torn file.
-        target_path = Path(os.path.realpath(self.file_path))
-        temp_path = target_path.with_name(f"{target_path.name}.{os.getpid()}.{uuid4().hex}.tmp")
-        try:
-            existing_mode = stat.S_IMODE(os.stat(target_path).st_mode)
-        except FileNotFoundError:
-            existing_mode = None
-        mode = existing_mode if existing_mode is not None else 0o600
-        try:
-            # Create no looser than the destination; retain the umask for new files.
-            descriptor = os.open(temp_path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, mode)
-            with os.fdopen(descriptor, "w", encoding="utf-8") as f:
-                json.dump(data, f, indent=2, ensure_ascii=False)
-                f.flush()
-                if sys.platform == "darwin":
-                    fcntl.fcntl(descriptor, fcntl.F_FULLFSYNC)
-                else:
-                    os.fsync(descriptor)
-            if existing_mode is not None:
-                os.chmod(temp_path, existing_mode)
-            lock_path, owner = self._held_lock
-            if not self._owner_matches(lock_path, owner):
-                raise RuntimeError(f"harness state lock lost: {lock_path}")
-            os.replace(temp_path, target_path)
-            if os.name == "posix":
-                directory_fd = os.open(target_path.parent, os.O_RDONLY)
-                try:
-                    os.fsync(directory_fd)
-                finally:
-                    os.close(directory_fd)
-        finally:
-            temp_path.unlink(missing_ok=True)
-        self._loaded_mtime = self._disk_mtime()
+        if self._conn is None:
+            raise RuntimeError("harness state transaction not acquired")
+        current = {(kind, id): asdict(entry) for kind, records in self.entries.items() for id, entry in records.items()}
+        for kind, id in self._before_entries.keys() - current.keys():
+            self._conn.execute("DELETE FROM harness_entries WHERE scope = ? AND kind = ? AND id = ?", (self._db_scope, kind, id))
+        for (kind, id), payload in current.items():
+            if self._before_entries.get((kind, id)) != payload:
+                self._conn.execute(
+                    "INSERT INTO harness_entries(scope, kind, id, payload, updated_at) VALUES (?, ?, ?, ?, ?) "
+                    "ON CONFLICT(scope, kind, id) DO UPDATE SET payload = excluded.payload, updated_at = excluded.updated_at",
+                    (self._db_scope, kind, id, json.dumps(payload, ensure_ascii=False), payload["updated_at"]),
+                )
+        for event in self.refinements[self._before_refinements:]:
+            self._conn.execute(
+                "INSERT INTO harness_refinements(scope, seq, id, payload) VALUES (?, (SELECT COALESCE(MAX(seq), 0) + 1 FROM harness_refinements WHERE scope = ?), ?, ?)",
+                (self._db_scope, self._db_scope, event.id, json.dumps(asdict(event), ensure_ascii=False)),
+            )
         return self
 
     def upsert(
@@ -1511,7 +1319,7 @@ def get_harness_state(
     _require_refinements_enabled()
     scope = _resolve_scope(global_, group_, kwargs)
     file_path = _state_file(state_dir, scope=scope)
-    cache_key = (file_path, scope)
+    cache_key = (_agent_dir(), file_path, scope)
     state = _state_cache.get(cache_key)
     if state is None:
         state = HarnessState(file_path, scope=scope)

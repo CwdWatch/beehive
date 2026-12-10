@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"github.com/csmoke66/beehive/internal/workerdescriptors"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -45,7 +46,7 @@ func TestSpawnIdentityMatchesRegistration(t *testing.T) {
 	}
 	old := "old-instance"
 	const id, token = "worker", "secret"
-	resident := NewResidentWorker(id, WorkerDescriptor{WorkerID: id, RootActiveSessionID: id, SocketPath: "/worker.sock", AuthenticationToken: token, WorkerInstanceID: &old}, filepath.Join(dir, "worker.json"))
+	resident := NewResidentWorker(id, WorkerDescriptor{WorkerID: id, RootActiveSessionID: id, SocketPath: "/worker.sock", AuthenticationToken: token, WorkerInstanceID: &old}, filepath.Join(supervisor.descriptorDir, "worker.json"))
 	supervisor.registry.Insert(resident)
 	snapshot, err := supervisor.WorkerSpawnSnapshot(t.Context(), resident)
 	if err != nil {
@@ -60,7 +61,7 @@ func TestSpawnIdentityMatchesRegistration(t *testing.T) {
 	if err := supervisor.PublishSpawnedWorkerDescriptor(t.Context(), resident, snapshot.Descriptor, WorkerSpawnUnsynced, nil); err != nil {
 		t.Fatal(err)
 	}
-	raw, err := os.ReadFile(resident.DescriptorPath)
+	raw, err := workerdescriptors.Read(resident.DescriptorPath)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -91,7 +92,7 @@ func TestSpawnIdentityMatchesRegistration(t *testing.T) {
 }
 
 func TestRecordCreatedWorkerPersistsSessionPathForReplay(t *testing.T) {
-	dir := t.TempDir()
+	dir := testDescriptorDir(t)
 	descriptorPath := filepath.Join(dir, "worker.json")
 	sessionFile := filepath.Join(dir, "created.jsonl")
 	worker := NewResidentWorker("worker", WorkerDescriptor{}, descriptorPath)
@@ -103,7 +104,7 @@ func TestRecordCreatedWorkerPersistsSessionPathForReplay(t *testing.T) {
 	if err := ops.RecordCreatedWorker(t.Context(), worker, summary); err != nil {
 		t.Fatal(err)
 	}
-	raw, err := os.ReadFile(descriptorPath)
+	raw, err := workerdescriptors.Read(descriptorPath)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -133,7 +134,7 @@ func TestFreshWorkerDescriptorPreservesCreateFieldOrder(t *testing.T) {
 	if err := ops.RecordCreatedWorker(t.Context(), resident, json.RawMessage(`{}`)); err != nil {
 		t.Fatal(err)
 	}
-	raw, err := os.ReadFile(resident.DescriptorPath)
+	raw, err := workerdescriptors.Read(resident.DescriptorPath)
 	if err != nil {
 		t.Fatal(err)
 	}

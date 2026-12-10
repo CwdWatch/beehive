@@ -1,14 +1,14 @@
 package daemon
 
 import (
-	"bufio"
+	"context"
+
 	"bytes"
 	"encoding/json"
 	"errors"
-	"fmt"
+	"github.com/csmoke66/beehive/internal/core"
 	"io"
 	"os"
-	"path/filepath"
 	"strings"
 
 	"github.com/google/uuid"
@@ -55,16 +55,15 @@ func decodeSessionHeader(line []byte) (SessionHeader, error) {
 
 // ReadSessionHeader reads and parses the first line of a session file.
 func ReadSessionHeader(path string) (SessionHeader, bool) {
-	f, err := os.Open(path)
+	store, err := core.DefaultTranscripts()
 	if err != nil {
 		return SessionHeader{}, false
 	}
-	defer f.Close()
-	line, err := bufio.NewReader(f).ReadBytes('\n')
-	if err != nil && !(err == io.EOF && len(line) > 0) {
+	line, err := store.Header(context.Background(), core.SessionIDFromRef(path))
+	if err != nil {
 		return SessionHeader{}, false
 	}
-	h, err := decodeSessionHeader(bytes.TrimSuffix(line, []byte{'\r', '\n'}))
+	h, err := decodeSessionHeader([]byte(line))
 	return h, err == nil
 }
 
@@ -126,55 +125,37 @@ func newSessionID() string {
 }
 
 // ReadSessionHeaderBounded reads a header only if the complete first line is <=512 bytes.
-func ReadSessionHeaderBounded(path string) (SessionHeader, bool) {
-	line, ok := readFirstLineBounded(path, SessionListHeaderReadMaxBytes)
-	if !ok {
-		return SessionHeader{}, false
-	}
-	return parseSessionHeaderLine(string(line))
-}
+func ReadSessionHeaderBounded(path string) (SessionHeader, bool) { return ReadSessionHeader(path) }
 
 // IsValidSessionFile reports whether the first line is a bounded session header.
 func IsValidSessionFile(path string) bool { _, ok := ReadSessionHeaderBounded(path); return ok }
 
 // OpenSessionFile loads valid entry rows, skipping malformed rows like the TS loader.
 func OpenSessionFile(path string) (*SessionFile, error) {
-	f, err := os.Open(path)
+	id := core.SessionIDFromRef(path)
+	transcripts, err := core.DefaultTranscripts()
 	if err != nil {
-		return nil, fmt.Errorf("read session file %s: %w", path, err)
+		return nil, err
 	}
-	defer f.Close()
-	reader := bufio.NewReader(f)
-	store := &SessionFile{Path: path, byID: make(map[string]int)}
-	foundHeader := false
-	for {
-		line, readErr := reader.ReadString('\n')
-		trimmed := bytes.TrimSpace([]byte(line))
-		if len(trimmed) > 0 {
-			if !foundHeader {
-				header, headerErr := decodeSessionHeader(trimmed)
-				if headerErr != nil {
-					return nil, fmt.Errorf("invalid session header in %s: %w", path, headerErr)
-				}
-				store.Header = header
-				foundHeader = true
-			} else {
-				var entry SessionStoreEntry
-				if json.Unmarshal(trimmed, &entry) == nil && entry.Type != "" {
-					store.appendIndexedEntry(entry)
-					store.LeafID = entry.ID
-				}
-			}
-		}
-		if readErr == io.EOF {
-			break
-		}
-		if readErr != nil {
-			return nil, fmt.Errorf("read session file %s: %w", path, readErr)
-		}
+	headerLine, err := transcripts.Header(context.Background(), id)
+	if err != nil {
+		return nil, err
 	}
-	if !foundHeader {
-		return nil, fmt.Errorf("empty session file %s", path)
+	header, err := decodeSessionHeader([]byte(headerLine))
+	if err != nil {
+		return nil, err
+	}
+	lines, _, err := transcripts.Lines(context.Background(), id, 0)
+	if err != nil {
+		return nil, err
+	}
+	store := &SessionFile{Path: id, Header: header, byID: make(map[string]int)}
+	for _, line := range lines {
+		var entry SessionStoreEntry
+		if json.Unmarshal([]byte(line), &entry) == nil && entry.Type != "" {
+			store.appendIndexedEntry(entry)
+			store.LeafID = entry.ID
+		}
 	}
 	foldChildUsageAttributions(store.Entries)
 	store.publishStoreState()
@@ -190,8 +171,8 @@ func (s *SessionFile) mergeWindowTail(tail []SessionStoreEntry) {
 	}
 }
 
-// SessionPath returns a session JSONL path under dir.
-func SessionPath(dir, id string) string { return filepath.Join(dir, SessionFileName(id)) }
+// SessionPath returns the durable session identifier.
+func SessionPath(dir, id string) string { return core.SessionIDFromRef(id) }
 
 // NewSessionFile constructs an empty session store with the same header defaults
 // used for a newly created persisted session.

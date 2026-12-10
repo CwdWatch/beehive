@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/csmoke66/beehive/internal/workerdescriptors"
 	"net"
 	"os"
 	"os/exec"
@@ -207,7 +208,7 @@ type RLMChildTombstoneOperations interface {
 
 // TombstoneRLMChild records topology deletion before writing the display tombstone.
 // Existing prompt/model metadata is retained when it can be read from the child dir.
-func TombstoneRLMChild(ctx context.Context, ops RLMChildTombstoneOperations, resident *ResidentWorker, childID, reason string) error {
+func TombstoneRLMChild(ctx context.Context, ops RLMChildTombstoneOperations, resident *ResidentWorker, agentDir, childID, reason string) error {
 	sessionFile, sessionDir, descriptorChildID, err := ops.RLMChildIdentity(resident)
 	if err != nil {
 		return err
@@ -227,7 +228,7 @@ func TombstoneRLMChild(ctx context.Context, ops RLMChildTombstoneOperations, res
 	if err := ops.AppendRLMChildDeletion(ctx, childID, sessionFile, reason); err != nil {
 		return fmt.Errorf("tombstone RLM subagent %s: %w", childID, err)
 	}
-	entry := ReadRLMSubagentDisplay(sessionDir)
+	entry := ReadRLMSubagentDisplay(agentDir, sessionDir)
 	tombstone := RLMSubagentDisplayEntry{Type: "rlm_subagent", ChildID: childID, SessionDir: sessionDir, SessionFile: sessionFile, Status: "deleted"}
 	if entry != nil {
 		tombstone.SessionName = entry.SessionName
@@ -238,7 +239,7 @@ func TombstoneRLMChild(ctx context.Context, ops RLMChildTombstoneOperations, res
 		tombstone.Model = entry.Model
 		tombstone.CreatedAt = entry.CreatedAt
 	}
-	if _, err := WriteRLMSubagentDisplay(tombstone); err != nil {
+	if _, err := WriteRLMSubagentDisplay(agentDir, tombstone); err != nil {
 		ops.LogWorkerStop(fmt.Sprintf("failed to reconcile display entry for tombstoned RLM subagent %s: %v", childID, err))
 	}
 	return nil
@@ -793,7 +794,7 @@ func (s *Supervisor) retireWorkerAfterStopWithProof(ctx context.Context, w *Resi
 			_ = os.Remove(d.RecoveryJournalPath)
 		}
 	}
-	if err := os.Remove(w.DescriptorPath); err != nil && !os.IsNotExist(err) {
+	if err := workerdescriptors.Delete(w.DescriptorPath); err != nil && !os.IsNotExist(err) {
 		w.mu.Unlock()
 		s.logLine(fmt.Sprintf("failed to retire the descriptor of session worker %s: %v; descriptor kept", w.WorkerID, err))
 		return false
