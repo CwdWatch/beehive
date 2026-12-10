@@ -285,6 +285,7 @@ func (d *recordingAutonomousDriver) AfterTurn(_ context.Context, _ *core.Autonom
 
 func TestWorkerFauxPromptPersistsAssistantText(t *testing.T) {
 	dir := t.TempDir()
+	t.Setenv("BEEHIVE_CODING_AGENT_DIR", dir)
 	script := json.RawMessage(`{"engine":"faux","modelId":"daemon-engine-e2e","responses":[{"content":[{"type":"text","text":"hello from faux"}]}]}`)
 	config := WorkerConfig{AgentDir: dir, Script: script}
 	built, err := workerEngineFromConfig(config, nil)
@@ -332,10 +333,15 @@ func TestWorkerFauxPromptPersistsAssistantText(t *testing.T) {
 		t.Fatalf("prompt/assistant text missing from get_messages: %s", messageBytes)
 	}
 	sessionFile := worker.Snapshot().Store.Path
-	transcript, err := os.ReadFile(sessionFile)
+	transcripts, err := core.DefaultTranscripts()
 	if err != nil {
 		t.Fatal(err)
 	}
+	lines, _, err := transcripts.Lines(context.Background(), sessionFile, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	transcript := strings.Join(lines, "\n")
 	if !strings.Contains(string(transcript), "test prompt") || !strings.Contains(string(transcript), "hello from faux") {
 		t.Fatalf("prompt/assistant text missing from session file: %s", transcript)
 	}
@@ -421,10 +427,15 @@ func TestWorkerFauxToolResultGetMessagesHasOneCorrectWireMessage(t *testing.T) {
 		t.Fatalf("get_messages toolResult = %s, want %s; exact response: %s", gotBytes, want, messages)
 	}
 
-	transcript, err := os.ReadFile(worker.Snapshot().Store.Path)
+	transcripts, err := core.DefaultTranscripts()
 	if err != nil {
 		t.Fatal(err)
 	}
+	lines, _, err := transcripts.Lines(context.Background(), worker.Snapshot().Store.Path, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	transcript := strings.Join(lines, "\n")
 	fileToolResults := make([]map[string]any, 0, 1)
 	for _, line := range strings.Split(strings.TrimSpace(string(transcript)), "\n") {
 		var entry map[string]any
