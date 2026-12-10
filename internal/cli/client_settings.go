@@ -7,7 +7,6 @@ import (
 	"github.com/csmoke66/beehive/internal/core"
 	"github.com/csmoke66/beehive/internal/daemon"
 	"github.com/csmoke66/beehive/internal/types"
-	"os"
 	"path/filepath"
 	"sort"
 	"strings"
@@ -228,14 +227,6 @@ func canonicalJSON(raw []byte) []byte {
 	}
 	b, _ := json.Marshal(v)
 	return b
-}
-func sessionArtifactDirForLog(sessionFile string) (string, error) {
-	parent := filepath.Dir(sessionFile)
-	if parent == "." || parent == string(os.PathSeparator) {
-		return "", fmt.Errorf("Cannot locate the harness store for session %s", sessionFile)
-	}
-	base := strings.TrimSuffix(filepath.Base(sessionFile), filepath.Ext(sessionFile))
-	return filepath.Join(filepath.Dir(parent), "session-artifacts", base), nil
 }
 
 func (s *CliClientSettings) WebSearchProvider() string {
