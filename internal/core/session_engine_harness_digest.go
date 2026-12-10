@@ -252,7 +252,15 @@ func SessionArtifactDirForLog(log string) *string {
 	base := filepath.Base(log)
 	parent := filepath.Dir(log)
 	trimmed := strings.TrimRight(log, string(filepath.Separator))
-	if log == "" || base == "." || base == ".." || base == string(filepath.Separator) || !strings.ContainsRune(trimmed, filepath.Separator) || (parent != "." && filepath.Dir(parent) == parent) {
+	if log != "" && base != "." && base != ".." && !strings.ContainsRune(trimmed, filepath.Separator) {
+		home, ok := types.AgentDir()
+		if !ok {
+			return nil
+		}
+		path := filepath.Join(home, "session-artifacts", SessionIDFromRef(log))
+		return &path
+	}
+	if log == "" || base == "." || base == ".." || base == string(filepath.Separator) || (parent != "." && filepath.Dir(parent) == parent) {
 		return nil
 	}
 	ext := filepath.Ext(base)
