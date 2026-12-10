@@ -11,9 +11,6 @@ func NewAbortSignal() *AbortSignal {
 	ctx, cancel := context.WithCancel(context.Background())
 	return &AbortSignal{ctx, cancel}
 }
-func AbortSignalFromContext(ctx context.Context) *AbortSignal {
-	return &AbortSignal{ctx: ctx, cancel: func() {}}
-}
 func AbortedSignal() *AbortSignal { s := NewAbortSignal(); s.Abort(); return s }
 func (s *AbortSignal) Abort() {
 	if s != nil && s.cancel != nil {
@@ -27,7 +24,6 @@ func (s *AbortSignal) Cancelled() <-chan struct{} {
 	}
 	return s.ctx.Done()
 }
-func AbortSignalIsActive(s *AbortSignal) bool { return s == nil || !s.IsAborted() }
 func AnyAbortSignal(sources []*AbortSignal) *AbortSignal {
 	live := []*AbortSignal{}
 	for _, s := range sources {
