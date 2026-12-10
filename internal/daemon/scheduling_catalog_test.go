@@ -135,7 +135,14 @@ func TestPassiveCatalogSnapshotRefreshAndInvalidate(t *testing.T) {
 	}
 	header, _ := json.Marshal(map[string]any{"type": "session", "version": 3, "id": "passive", "timestamp": "2026-10-04T00:00:00Z", "cwd": "/c"})
 	state, _ := json.Marshal(map[string]any{"type": "session_state", "id": "passive", "timestamp": "2026-10-04T00:00:01Z", "state": map[string]any{"status": "active"}})
-	if err := os.WriteFile(session, append(append(header, '\n'), append(state, '\n')...), 0600); err != nil {
+	transcripts, err := core.TranscriptsForHome(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := transcripts.Create(context.Background(), "passive", string(header)); err != nil {
+		t.Fatal(err)
+	}
+	if err := transcripts.Append(context.Background(), "passive", string(state)); err != nil {
 		t.Fatal(err)
 	}
 	job := core.AgentCronJob{ID: "passive-job", SessionID: "partition", Status: core.JobStatusActive, SessionFile: session, Schedule: core.AgentCronSchedule{Kind: core.ScheduleKindOnce}}

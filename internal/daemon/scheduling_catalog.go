@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"os"
 	"sort"
 	"strings"
 	"sync"
@@ -397,10 +396,7 @@ func (p *PassiveCatalog) scan() []PassiveScheduledJob {
 		if file == "" {
 			continue
 		}
-		if _, err := os.Stat(file); err != nil {
-			continue
-		}
-		info, ok := ReadSessionInfo(file)
+		info, ok := rosterSessionInfo(p.AgentDir, file)
 		if !ok || info.State == nil || *info.State != "active" {
 			continue
 		}

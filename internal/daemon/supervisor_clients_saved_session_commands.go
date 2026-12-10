@@ -131,11 +131,7 @@ func (s *Supervisor) executeSavedSessionClientCommand(request clientCommandConte
 		if err := json.Unmarshal(request.command.Payload, &input); err != nil {
 			return fail(err), true
 		}
-		dir, err := sessionListDirectory(input.SessionDir, s.options.AgentDir)
-		if err != nil {
-			return fail(err), true
-		}
-		sessionIDs := searchSessionContent(dir, input.Query)
+		sessionIDs := searchSessionContent(s.options.AgentDir, input.Query)
 		if sessionIDs == nil {
 			sessionIDs = []string{}
 		}

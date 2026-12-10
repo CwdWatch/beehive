@@ -1,81 +1,53 @@
 package daemon
 
 import (
-	"bufio"
+	"context"
 	"encoding/json"
-	"os"
-	"path/filepath"
 	"strings"
+
+	"github.com/csmoke66/beehive/internal/core"
 )
 
 // searchSessionContent returns session ids with matching user or assistant text.
-func searchSessionContent(sessionDir, query string) []string {
+func searchSessionContent(home, query string) []string {
 	needle := strings.ToLower(strings.TrimSpace(query))
 	if needle == "" {
 		return nil
 	}
-	entries, err := os.ReadDir(sessionDir)
+	store, err := core.TranscriptsForHome(home)
+	if err != nil {
+		return nil
+	}
+	rows, err := store.List(context.Background(), nil)
 	if err != nil {
 		return nil
 	}
 	var hits []string
-	for _, e := range entries {
-		if e.IsDir() || filepath.Ext(e.Name()) != ".jsonl" {
+	for _, row := range rows {
+		if row.ParentID != nil {
 			continue
 		}
-		if id, ok := matchingSessionID(filepath.Join(sessionDir, e.Name()), needle); ok {
-			hits = append(hits, id)
+		lines, _, err := store.Lines(context.Background(), row.ID, 0)
+		if err != nil {
+			continue
+		}
+		for _, line := range lines {
+			var entry map[string]any
+			if json.Unmarshal([]byte(line), &entry) != nil || entry["type"] != "message" {
+				continue
+			}
+			msg, ok := entry["message"].(map[string]any)
+			if !ok {
+				continue
+			}
+			role, _ := msg["role"].(string)
+			if (role == "user" || role == "assistant") && strings.Contains(strings.ToLower(sessionMessageText(msg["content"])), needle) {
+				hits = append(hits, row.ID)
+				break
+			}
 		}
 	}
 	return hits
-}
-func matchingSessionID(path, needle string) (string, bool) {
-	f, err := os.Open(path)
-	if err != nil {
-		return "", false
-	}
-	defer f.Close()
-	reader := bufio.NewReader(f)
-	readNonempty := func() ([]byte, error) {
-		for {
-			line, e := reader.ReadBytes('\n')
-			if strings.TrimSpace(string(line)) != "" {
-				return line, nil
-			}
-			if e != nil {
-				return nil, e
-			}
-		}
-	}
-	headerLine, err := readNonempty()
-	if err != nil {
-		return "", false
-	}
-	var header map[string]any
-	if json.Unmarshal(headerLine, &header) != nil || header["type"] != "session" {
-		return "", false
-	}
-	id, _ := header["id"].(string)
-	if id == "" {
-		return "", false
-	}
-	for {
-		line, e := reader.ReadBytes('\n')
-		if strings.TrimSpace(string(line)) != "" {
-			var entry map[string]any
-			if json.Unmarshal(line, &entry) == nil && entry["type"] == "message" {
-				if msg, ok := entry["message"].(map[string]any); ok {
-					role, _ := msg["role"].(string)
-					if (role == "user" || role == "assistant") && strings.Contains(strings.ToLower(sessionMessageText(msg["content"])), needle) {
-						return id, true
-					}
-				}
-			}
-		}
-		if e != nil {
-			return "", false
-		}
-	}
 }
 
 func sessionMessageText(content any) string {

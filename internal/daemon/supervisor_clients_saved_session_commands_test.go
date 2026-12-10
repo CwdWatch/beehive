@@ -3,7 +3,6 @@ package daemon
 import (
 	"context"
 	"encoding/json"
-	"os"
 	"path/filepath"
 	"testing"
 )
@@ -39,11 +38,8 @@ func TestSavedDeleteMissingFileReturnsSuccessfulResponseWithFailureResult(t *tes
 
 func TestSearchSessionContentReturnsArrayForNoMatches(t *testing.T) {
 	dir := t.TempDir()
-	fixture := `{"type":"session","version":3,"id":"saved-id","timestamp":"2024-01-01T00:00:00.000Z","cwd":"/tmp"}` + "\n" + `{"type":"message","message":{"role":"user","content":"hello world"}}` + "\n"
-	if err := os.WriteFile(filepath.Join(dir, "session.jsonl"), []byte(fixture), 0600); err != nil {
-		t.Fatal(err)
-	}
-	s := &Supervisor{}
+	seedChildTranscript(t, dir, "saved-id", `{"type":"message","message":{"role":"user","content":"hello world"}}`)
+	s := &Supervisor{options: SupervisorOptions{AgentDir: dir}}
 	for _, tc := range []struct{ query, want string }{{"hello", `["saved-id"]`}, {"absent", `[]`}, {"", `[]`}} {
 		payload, err := json.Marshal(map[string]string{"sessionDir": dir, "query": tc.query})
 		if err != nil {

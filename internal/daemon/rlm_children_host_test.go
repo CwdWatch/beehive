@@ -74,10 +74,8 @@ func TestChildWireFields(t *testing.T) {
 func TestChildAnswerFallbackUsesOnlyTextBlocks(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "child.jsonl")
 	journal := `{"type":"message","message":{"role":"assistant","content":[{"type":"text","text":"first"},{"type":"text","text":null},42,{"type":"text","text":19},{"Type":"text","text":"wrong key"},{"type":"thinking","text":"secret"},{"type":"text","text":"second"}]}}` + "\n"
-	if err := os.WriteFile(path, []byte(journal), 0600); err != nil {
-		t.Fatal(err)
-	}
-	if got := LastAssistantTextFromFile(path); got != "first second" {
+	seedChildTranscript(t, filepath.Dir(path), "child", journal)
+	if got := testChildAnswer(filepath.Dir(path), path); got != "first second" {
 		t.Fatalf("fallback answer = %q, want %q", got, "first second")
 	}
 }
@@ -91,10 +89,8 @@ func TestChildAnswerFallbackIgnoresCaseVariantJSONKeys(t *testing.T) {
 	} {
 		path := filepath.Join(t.TempDir(), "child.jsonl")
 		const valid = `{"type":"message","message":{"role":"assistant","content":"valid"}}` + "\n"
-		if err := os.WriteFile(path, []byte(valid+row), 0600); err != nil {
-			t.Fatal(err)
-		}
-		if got := LastAssistantTextFromFile(path); got != "valid" {
+		seedChildTranscript(t, filepath.Dir(path), "child", valid+row)
+		if got := testChildAnswer(filepath.Dir(path), path); got != "valid" {
 			t.Errorf("fallback answer = %q after %s, want valid", got, row)
 		}
 	}
@@ -105,10 +101,8 @@ func TestChildAnswerFallbackContinuesPastLongJournalRow(t *testing.T) {
 	const before = `{"type":"message","message":{"role":"assistant","content":"old"}}` + "\n"
 	const after = `{"type":"message","message":{"role":"assistant","content":"new"}}`
 	journal := before + `{"type":"custom","data":"` + strings.Repeat("x", 16<<20) + `"}` + "\n" + after
-	if err := os.WriteFile(path, []byte(journal), 0600); err != nil {
-		t.Fatal(err)
-	}
-	if got := LastAssistantTextFromFile(path); got != "new" {
+	seedChildTranscript(t, filepath.Dir(path), "child", journal)
+	if got := testChildAnswer(filepath.Dir(path), path); got != "new" {
 		t.Fatalf("fallback answer = %q, want newest answer", got)
 	}
 }
@@ -125,9 +119,7 @@ func TestFailedChildCapsSavedAnswerLikeRust(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(path, append(data, '\n'), 0600); err != nil {
-		t.Fatal(err)
-	}
+	seedChildTranscript(t, filepath.Dir(path), "child", string(data))
 	children := NewSupervisorChildSessions(nil, dir, "parent", "")
 	children.Register(ChildRecord{ChildID: "child", SessionFile: &path, rlmChildRecordExtra: rlmChildRecordExtra{factory: true}})
 	if !children.settleFailed("child", "fixture failure") {
@@ -213,11 +205,9 @@ func TestSettleNoticeIncludesFullAnswer(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(path, append(data, '\n'), 0600); err != nil {
-		t.Fatal(err)
-	}
+	seedChildTranscript(t, filepath.Dir(path), "child", string(data))
 	preview := CompactRLMText(answer)
-	host := NewSupervisorChildSessions(NewSupervisorLink(listener.Addr().String()), "", "parent", "token")
+	host := NewSupervisorChildSessions(NewSupervisorLink(listener.Addr().String()), filepath.Dir(path), "parent", "token")
 	host.Register(ChildRecord{ChildID: "child", SessionFile: &path, AnswerPreview: &preview, State: ReseededRunState(RunVerdict{Kind: "done"})})
 	if !host.deliverSettleNotice(host.Find("child")) {
 		t.Fatal("notice failed")
@@ -532,5 +522,64 @@ func TestTextFreeChildTurnSendsNoNotice(t *testing.T) {
 	}
 	if _, _, ok := pendingChildTurnNotice(rows); ok {
 		t.Fatal("text-free turn produced a notice")
+	}
+}
+
+func TestChildTranscriptFallbackDatabase(t *testing.T) {
+	home := t.TempDir()
+	store, err := core.TranscriptsForHome(home)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx := context.Background()
+	if err := store.Create(ctx, "child", `{"type":"session","id":"child"}`); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.Append(ctx, "child", `{"type":"message","message":{"role":"assistant","content":"answer","stopReason":"error","errorMessage":"failed"}}`); err != nil {
+		t.Fatal(err)
+	}
+	if got := lastAssistantTextFromFile(home, "/absent/child.jsonl"); got == nil || *got != "answer" {
+		t.Fatalf("answer=%v", got)
+	}
+	if got := finalTurnErrorFromFile(home, "/absent/child.jsonl"); got == nil || *got != "Error: failed" {
+		t.Fatalf("error=%v", got)
+	}
+}
+
+func seedChildTranscript(t *testing.T, home, id, lines string) {
+	t.Helper()
+	store, err := core.TranscriptsForHome(home)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := store.Create(context.Background(), id, `{"type":"session","id":"`+id+`"}`); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.Append(context.Background(), id, strings.Split(strings.TrimSpace(lines), "\n")...); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func testChildAnswer(home, ref string) string {
+	answer := lastAssistantTextFromFile(home, ref)
+	if answer == nil {
+		return ""
+	}
+	return *answer
+}
+
+func TestWorkflowParentContextDatabase(t *testing.T) {
+	home := t.TempDir()
+	seedChildTranscript(t, home, "child", `{"type":"message","id":"m1","message":{"role":"user","content":"hello","timestamp":1}}`)
+	got, err := workflowParentContext(home, "/missing/child.jsonl", 1000)
+	if err != nil {
+		t.Fatal(err)
+	}
+	data, err := json.Marshal(got)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(data), "hello") {
+		t.Fatalf("context=%s", data)
 	}
 }

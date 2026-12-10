@@ -4,9 +4,9 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"os"
 	"path/filepath"
 	"reflect"
+	"strings"
 	"testing"
 
 	"github.com/csmoke66/beehive/internal/core"
@@ -15,11 +15,9 @@ import (
 
 func TestPassiveQuotaWakeCatalogState(t *testing.T) {
 	root := t.TempDir()
-	session := filepath.Join(root, "session.jsonl")
+	session := filepath.Join(root, "s.jsonl")
 	sessionData := `{"type":"session","version":3,"id":"s","timestamp":"2026-01-01T00:00:00Z","cwd":"/"}` + "\n" + `{"type":"session_state","id":"s","timestamp":"2026-01-01T00:00:01Z","state":{"status":"active"}}` + "\n"
-	if err := os.WriteFile(session, []byte(sessionData), 0600); err != nil {
-		t.Fatal(err)
-	}
+	seedScheduledTranscript(t, root, sessionData)
 	label, source, next := "quota-resume", "quota_resume", "2026-01-01T01:00:00.000Z"
 	job := core.AgentCronJob{ID: "wake", Status: core.JobStatusActive, Source: &source, Label: &label, ActiveSessionID: "a", SessionID: "s", SessionFile: session, Cwd: "/", Prompt: "resume marker", Schedule: core.AgentCronSchedule{Kind: core.ScheduleKindOnce, Expression: "at " + next}, CreatedAt: "2026-01-01T00:00:00.000Z", UpdatedAt: "2026-01-01T00:00:00.000Z", NextRunAt: &next}
 	completed := job
@@ -55,10 +53,8 @@ func TestPassiveQuotaWakeCatalogState(t *testing.T) {
 // also checks that passive display preserves the completed wake result.
 func TestPassiveQuotaWakePersistedResult(t *testing.T) {
 	root := t.TempDir()
-	session := filepath.Join(root, "session.jsonl")
-	if err := os.WriteFile(session, []byte(`{"type":"session","version":3,"id":"s","timestamp":"2026-01-01T00:00:00Z","cwd":"/"}`+"\n"+`{"type":"session_state","id":"s","timestamp":"2026-01-01T00:00:01Z","state":{"status":"active"}}`+"\n"), 0600); err != nil {
-		t.Fatal(err)
-	}
+	session := filepath.Join(root, "s.jsonl")
+	seedScheduledTranscript(t, root, `{"type":"session","version":3,"id":"s","timestamp":"2026-01-01T00:00:00Z","cwd":"/"}`+"\n"+`{"type":"session_state","id":"s","timestamp":"2026-01-01T00:00:01Z","state":{"status":"active"}}`)
 	fixture := fmt.Sprintf(`{"jobs":[{"id":"wake","status":"completed","source":"quota_resume","activeSessionId":"a","sessionId":"s","sessionFile":%q,"cwd":"/","label":"quota-resume","prompt":"resume marker","schedule":{"kind":"once","expression":"at 2026-01-01T01:00:00.000Z"},"createdAt":"2026-01-01T00:00:00.000Z","updatedAt":"2026-01-01T01:00:01.000Z","lastRunAt":"2026-01-01T01:00:00.000Z","lastError":"wake failed","runCount":1}],"dispatches":[]}`, session)
 	var expected struct {
 		Jobs []json.RawMessage `json:"jobs"`
@@ -101,5 +97,20 @@ func TestPassiveQuotaWakePersistedResult(t *testing.T) {
 	}
 	if after != string(expected.Jobs[0]) {
 		t.Fatal("passive listing changed the persisted job")
+	}
+}
+
+func seedScheduledTranscript(t *testing.T, home, data string) {
+	t.Helper()
+	store, err := core.TranscriptsForHome(home)
+	if err != nil {
+		t.Fatal(err)
+	}
+	lines := strings.Split(strings.TrimSpace(data), "\n")
+	if err := store.Create(context.Background(), "s", lines[0]); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.Append(context.Background(), "s", lines[1:]...); err != nil {
+		t.Fatal(err)
 	}
 }

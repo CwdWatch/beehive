@@ -281,7 +281,7 @@ func PrepareWorkflowAdmission(host *SupervisorChildSessions, name string, data a
 		if workflow.Context.MaxCharacters != nil {
 			maxCharacters = *workflow.Context.MaxCharacters
 		}
-		input.ParentContext, err = workflowParentContext(*identity.SessionFile, maxCharacters)
+		input.ParentContext, err = workflowParentContext(agentDir, *identity.SessionFile, maxCharacters)
 		if err != nil {
 			return WorkflowAdmission{}, err
 		}
@@ -474,11 +474,18 @@ func (s *SupervisorChildSessions) RunWorkflow(ctx context.Context, name string, 
 				if err != nil {
 					return nil, fmt.Errorf("wait for workflow worker and descendants: %w", err)
 				}
-				log, err := os.ReadFile(admission.SessionFile)
+				store, err := core.TranscriptsForHome(s.agentDir)
+				if err != nil {
+					return nil, fmt.Errorf("open workflow transcripts: %w", err)
+				}
+				if _, err := store.Header(runCtx, core.SessionIDFromRef(admission.SessionFile)); err != nil {
+					return nil, fmt.Errorf("read workflow session log: %w", err)
+				}
+				lines, _, err := store.Lines(runCtx, core.SessionIDFromRef(admission.SessionFile), 0)
 				if err != nil {
 					return nil, fmt.Errorf("read workflow session log: %w", err)
 				}
-				return ParseWorkflowSessionResult(log, admission.OutputFields)
+				return ParseWorkflowSessionResult([]byte(strings.Join(lines, "\n")), admission.OutputFields)
 			}()
 			cleanupErr := s.killChild(context.Background(), child.activeSessionID, ChildCloseKilled)
 			if cleanupErr != nil && runCtx.Err() != nil && !IsUnknownActiveSession(cleanupErr.Error()) {
@@ -517,21 +524,20 @@ func (s *SupervisorChildSessions) RunWorkflow(ctx context.Context, name string, 
 
 // workflowParentContext reads the calling session's active context and keeps the newest
 // messages that fit in maxCharacters of serialized JSON.
-func workflowParentContext(path string, maxCharacters int) (map[string]any, error) {
-	var context core.SessionContext
-	window, err := openSessionWindow(path)
+func workflowParentContext(home, path string, maxCharacters int) (map[string]any, error) {
+	store, err := core.TranscriptsForHome(home)
 	if err != nil {
-		return nil, fmt.Errorf("read parent session context %s: %w", path, err)
+		return nil, fmt.Errorf("open parent transcripts: %w", err)
 	}
-	if window != nil {
-		context = window.Context()
-	} else {
-		content, err := os.ReadFile(path)
-		if err != nil {
-			return nil, fmt.Errorf("read parent session %s: %w", path, err)
-		}
-		context = core.BuildSessionContext(core.ParseSessionEntries(string(content)), nil)
+	id := core.SessionIDFromRef(path)
+	if _, err := store.Header(context.Background(), id); err != nil {
+		return nil, fmt.Errorf("read parent session %s: %w", path, err)
 	}
+	lines, _, err := store.Lines(context.Background(), id, 0)
+	if err != nil {
+		return nil, fmt.Errorf("read parent session %s: %w", path, err)
+	}
+	context := core.BuildSessionContext(core.ParseSessionEntries(strings.Join(lines, "\n")), nil)
 	messages := []json.RawMessage{}
 	characters, truncated := 0, false
 	for i := len(context.Messages) - 1; i >= 0; i-- {
