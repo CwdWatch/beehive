@@ -229,36 +229,6 @@ func TestWorkflowResultDoesNotRewriteMemoryAfterSessionChange(t *testing.T) {
 	}
 }
 
-type workflowLockProbe struct {
-	*ScriptedEngine
-	worker *Worker
-	locked bool
-}
-
-func (e *workflowLockProbe) RebuildSessionContext(_ []types.FileEntry, _ core.GoalBranchReload) error {
-	if e.worker.Mu.TryLock() {
-		e.worker.unlockCore()
-	} else {
-		e.locked = true
-	}
-	return nil
-}
-
-func TestWorkflowRebuildDoesNotHoldWorkerLock(t *testing.T) {
-	worker := &Worker{Core: NewSessionCore("session")}
-	engine := &workflowLockProbe{ScriptedEngine: &ScriptedEngine{}, worker: worker}
-	worker.Engine = engine
-	worker.Core.Generation = "session"
-	worker.Core.Store = NewSessionFile(t.TempDir(), nil, 0)
-	registry := NewWorkflowRunRegistry()
-	id, _ := registry.Begin("session", "rewrite", json.RawMessage(`{}`))
-	task := workflowTask{w: worker, runs: registry, session: "session", runID: id, name: "rewrite", contextField: "summary"}
-	task.complete(map[string]any{"summary": "context"}, nil)
-	if engine.locked {
-		t.Fatal("branch rebuild held worker lock while acquiring goal lock")
-	}
-}
-
 type workflowFailingRebuilder struct{ *ScriptedEngine }
 
 func (e *workflowFailingRebuilder) RebuildSessionContext(_ []types.FileEntry, _ core.GoalBranchReload) error {
@@ -296,12 +266,12 @@ func TestWorkflowContextRebuildFailureDoesNotContinue(t *testing.T) {
 
 func TestWorkflowResultPersistenceFailureDoesNotContinue(t *testing.T) {
 	worker := NewWorker(WorkerConfig{ActiveSessionID: "session"}, nil)
-	worker.lockCore()
-	worker.Core.Generation = "session"
-	worker.Core.Store = NewSessionFile(t.TempDir(), nil, 0)
-	worker.Core.Store.Path = t.TempDir()
-	worker.Core.Compacting = true
-	worker.unlockCore()
+	worker.mutateCoreForTest(t, func(c *SessionCore) {
+		c.Generation = "session"
+		c.Store = NewSessionFile(t.TempDir(), nil, 0)
+		c.Store.Path = t.TempDir()
+		c.Compacting = true
+	})
 	registry := NewWorkflowRunRegistry()
 	id, _ := registry.Begin("session", "result", json.RawMessage(`{}`))
 	task := workflowTask{w: worker, runs: registry, session: "session", runID: id, name: "result", continueTurn: true, appliesState: true}
@@ -342,10 +312,10 @@ func TestWorkflowContinuationMailboxFailureAndRetry(t *testing.T) {
 			} else {
 				defer mailbox.Close()
 			}
-			worker.lockCore()
-			worker.Core.Generation = "session"
-			worker.Core.Store = NewSessionFile(dir, nil, 0)
-			worker.unlockCore()
+			worker.mutateCoreForTest(t, func(c *SessionCore) {
+				c.Generation = "session"
+				c.Store = NewSessionFile(dir, nil, 0)
+			})
 			worker.mailbox = mailbox
 			registry := NewWorkflowRunRegistry()
 			id, _ := registry.Begin("session", "result", json.RawMessage(`{}`))
@@ -415,10 +385,10 @@ func (e *workflowRebuildObserver) RebuildSessionContext(_ []types.FileEntry, _ c
 func TestWorkflowRebuildLeavesSessionLoopResponsive(t *testing.T) {
 	engine := &workflowRebuildObserver{ScriptedEngine: &ScriptedEngine{}, started: make(chan struct{}), release: make(chan struct{})}
 	worker := NewWorker(WorkerConfig{ActiveSessionID: "old"}, engine)
-	worker.lockCore()
-	worker.Core.Store = NewSessionFile(t.TempDir(), nil, 0)
-	worker.Core.Generation = "old"
-	worker.unlockCore()
+	worker.mutateCoreForTest(t, func(c *SessionCore) {
+		c.Store = NewSessionFile(t.TempDir(), nil, 0)
+		c.Generation = "old"
+	})
 	registry := NewWorkflowRunRegistry()
 	id, _ := registry.Begin("old", "rewrite", json.RawMessage(`{}`))
 	task := workflowTask{w: worker, runs: registry, session: "old", runID: id, name: "rewrite", contextField: "summary"}

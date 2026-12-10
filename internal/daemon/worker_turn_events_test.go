@@ -119,9 +119,9 @@ func TestOldTurnEventCannotConsumeReplacementMailbox(t *testing.T) {
 		t.Fatal(err)
 	}
 	worker.recoveryMu.Lock()
-	worker.lockCore()
-	worker.Core.Store, worker.Core.Generation = newStore, "new-generation"
-	worker.unlockCore()
+	worker.mutateCoreForTest(t, func(c *SessionCore) {
+		c.Store, c.Generation = newStore, "new-generation"
+	})
 	worker.mailbox = newMailbox
 	worker.recoveryMu.Unlock()
 	event, err := EngineEventValue("user_message", map[string]any{"message": message})
@@ -507,33 +507,6 @@ func TestPersistCompactionFallbackAndClockReset(t *testing.T) {
 	noStore.CompactionEpoch = &oldEpoch
 	if persistProjectedEvent(noStore, event, dir) != nil || noStore.CompactionEpoch != nil || noStore.CompactionActiveMS != 0 {
 		t.Fatalf("missing store did not clear compaction clock: %#v", noStore)
-	}
-}
-
-type turnDoneLockProbe struct {
-	SessionEngine
-	worker   *Worker
-	unlocked chan bool
-}
-
-func (e *turnDoneLockProbe) OnTurnDone() {
-	ok := e.worker.Mu.TryLock()
-	if ok {
-		e.worker.Mu.Unlock()
-	}
-	e.unlocked <- ok
-}
-
-func TestTurnDoneCallbackRunsOutsideWorkerCoreLock(t *testing.T) {
-	w := NewWorker(WorkerConfig{}, nil)
-	engine := &turnDoneLockProbe{worker: w, unlocked: make(chan bool, 1)}
-	w.Engine = engine
-	sink := newWorkerTurnEventSink(w, nil, LaneSteering)
-	if !sink.Emit(EngineEvent{Type: "done", Payload: json.RawMessage(`{}`)}) {
-		t.Fatal("done event rejected")
-	}
-	if !<-engine.unlocked {
-		t.Fatal("turn-done callback ran under worker core lock")
 	}
 }
 

@@ -12,13 +12,13 @@ import (
 	"github.com/csmoke66/beehive/internal/core"
 )
 
-func TestOutstandingBackgroundJobsDoesNotWaitForCoreLock(t *testing.T) {
+func TestOutstandingBackgroundJobsDoesNotWaitForBusySessionLoop(t *testing.T) {
 	worker := NewWorker(WorkerConfig{}, nil)
-	worker.lockCore()
-	worker.Core.setQueue(LaneSteering, []QueuedItem{{CustomMessage: mustJSON(map[string]any{"customType": core.ASYNC_BASH_COMPLETION_CUSTOM_TYPE})}})
-	worker.unlockCore()
+	worker.mutateCoreForTest(t, func(c *SessionCore) {
+		c.setQueue(LaneSteering, []QueuedItem{{CustomMessage: mustJSON(map[string]any{"customType": core.ASYNC_BASH_COMPLETION_CUSTOM_TYPE})}})
+	})
 	done := make(chan uint64, 1)
-	worker.Mu.Lock()
+	release := worker.holdSessionLoopForTest(t)
 	go func() { done <- worker.OutstandingBackgroundJobs() }()
 	var count uint64
 	var early bool
@@ -27,10 +27,10 @@ func TestOutstandingBackgroundJobsDoesNotWaitForCoreLock(t *testing.T) {
 		early = true
 	case <-time.After(2 * time.Second):
 	}
-	worker.Mu.Unlock()
+	release()
 	if !early {
 		<-done
-		t.Fatal("background job count waited for core lock")
+		t.Fatal("background job count waited for busy session loop")
 	}
 	if count != 1 {
 		t.Fatalf("background jobs = %d", count)
@@ -39,9 +39,9 @@ func TestOutstandingBackgroundJobsDoesNotWaitForCoreLock(t *testing.T) {
 
 func TestResumeQueuedInputWaitsForSessionLoop(t *testing.T) {
 	worker := NewWorker(WorkerConfig{}, nil)
-	worker.lockCore()
-	worker.Core.QueuedInputSuspended = true
-	worker.unlockCore()
+	worker.mutateCoreForTest(t, func(c *SessionCore) {
+		c.QueuedInputSuspended = true
+	})
 	ctx, cancel := context.WithCancel(context.Background())
 	loop := newSessionLoop(ctx, worker.Core)
 	worker.sessionMu.Lock()
@@ -73,7 +73,7 @@ func TestResumeQueuedInputWaitsForSessionLoop(t *testing.T) {
 	if early {
 		t.Fatal("queue resume bypassed the session loop")
 	}
-	if worker.coreSnapshot().QueuedInputSuspended {
+	if loop.Snapshot().QueuedInputSuspended {
 		t.Fatal("queue remains suspended")
 	}
 }
@@ -211,46 +211,46 @@ func TestAutomaticResumeCheckpointFailureCanBeRetried(t *testing.T) {
 	}
 }
 
-func TestWaitForSettledDoesNotWaitForWorkerLock(t *testing.T) {
+func TestWaitForSettledDoesNotWaitForBusySessionLoop(t *testing.T) {
 	w := NewWorker(WorkerConfig{ActiveSessionID: "session"}, nil)
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
-	w.lockCore()
+	release := w.holdSessionLoopForTest(t)
 	done := make(chan error, 1)
 	go func() { done <- w.WaitForSettled(ctx) }()
 	select {
 	case err := <-done:
-		w.unlockCore()
+		release()
 		if err != nil {
 			t.Fatal(err)
 		}
 	case <-time.After(2 * time.Second):
-		w.unlockCore()
+		release()
 		<-done
-		t.Fatal("WaitForSettled waited for worker lock")
+		t.Fatal("WaitForSettled waited for busy session loop")
 	}
 }
 
 func TestWaitForSettledObservesPublishedTransitions(t *testing.T) {
 	w := NewWorker(WorkerConfig{ActiveSessionID: "session"}, nil)
-	w.lockCore()
-	w.Core.Busy, w.Core.Compacting = true, true
-	w.unlockCore()
+	w.mutateCoreForTest(t, func(c *SessionCore) {
+		c.Busy, c.Compacting = true, true
+	})
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 	done := make(chan error, 1)
 	go func() { done <- w.WaitForSettled(ctx) }()
-	w.lockCore()
-	w.Core.Busy = false
-	w.unlockCore()
+	w.mutateCoreForTest(t, func(c *SessionCore) {
+		c.Busy = false
+	})
 	cancelled, stop := context.WithCancel(context.Background())
 	stop()
 	if err := w.WaitForSettled(cancelled); !errors.Is(err, context.Canceled) {
 		t.Fatalf("compacting session returned %v", err)
 	}
-	w.lockCore()
-	w.Core.Compacting = false
-	w.unlockCore()
+	w.mutateCoreForTest(t, func(c *SessionCore) {
+		c.Compacting = false
+	})
 	if err := <-done; err != nil {
 		t.Fatal(err)
 	}

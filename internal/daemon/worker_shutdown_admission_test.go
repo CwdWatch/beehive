@@ -29,7 +29,7 @@ func TestShutdownAfterPickupBeforeTurnCancellationInstallation(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 	var sink *WorkerTurnEventSink
-	loop := newGuardedSessionLoop(ctx, w.Core, func(fn func()) { w.lockCore(); defer w.unlockCore(); fn() })
+	loop := newSessionLoop(ctx, w.Core)
 	runner := &TurnRunner{Worker: w, loop: loop, Work: w.Work,
 		BeforeExecute: func(Lane, []QueuedItem) error {
 			close(picked)
@@ -59,9 +59,7 @@ func TestShutdownAfterPickupBeforeTurnCancellationInstallation(t *testing.T) {
 	case <-ctx.Done():
 		t.Fatal("turn not picked up")
 	}
-	w.lockCore()
-	changed := w.stateChanged
-	w.unlockCore()
+	changed := w.coreSnapshot().stateChanged
 	done := make(chan DaemonResponse, 1)
 	go func() { done <- w.HandleShutdown(ctx, nil) }()
 	select {

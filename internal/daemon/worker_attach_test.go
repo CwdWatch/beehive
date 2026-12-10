@@ -44,11 +44,11 @@ func TestHandleAttachFiltersRoutedClientCapabilities(t *testing.T) {
 func TestHandleAttachEmptyStoreMessagesAndReplay(t *testing.T) {
 	w := NewWorker(WorkerConfig{ActiveSessionID: "active"}, nil)
 	setCreatedForTest(w)
-	w.lockCore()
-	w.Core.Store = NewSessionFile("", nil, 0)
-	w.Core.Generation = "generation"
-	w.Core.LastEventSequence = 4
-	w.unlockCore()
+	w.mutateCoreForTest(t, func(c *SessionCore) {
+		c.Store = NewSessionFile("", nil, 0)
+		c.Generation = "generation"
+		c.LastEventSequence = 4
+	})
 	response := w.HandleAttach(json.RawMessage(`{"capabilities":[],"resumeCursor":{"generation":"generation","sequence":4}}`))
 	if !response.Success {
 		t.Fatalf("attach failed: %#v", response)
@@ -100,11 +100,11 @@ func TestHandleAttachBoundedWindowOmitsAbsentPromptTime(t *testing.T) {
 	store.publishStoreState()
 	w := NewWorker(WorkerConfig{ActiveSessionID: "active"}, nil)
 	setCreatedForTest(w)
-	w.lockCore()
-	w.Core.Store = store
-	w.Core.Generation = "generation"
-	w.Core.LastEventSequence = 4
-	w.unlockCore()
+	w.mutateCoreForTest(t, func(c *SessionCore) {
+		c.Store = store
+		c.Generation = "generation"
+		c.LastEventSequence = 4
+	})
 	response := w.HandleAttach(json.RawMessage(`{"capabilities":["windowed_snapshot","slim_attach"],"resumeCursor":{"generation":"generation","sequence":4}}`))
 	if !response.Success {
 		t.Fatalf("attach failed: %#v", response)
@@ -141,9 +141,9 @@ func TestHandleAttachEmptyRetainedWindowOmitsPromptTime(t *testing.T) {
 	store.SetWindowView(SessionWindowView{RetainedIDs: map[string]bool{}, LastUserPromptMS: &stamp})
 	w := NewWorker(WorkerConfig{ActiveSessionID: "active"}, nil)
 	setCreatedForTest(w)
-	w.lockCore()
-	w.Core.Store = store
-	w.unlockCore()
+	w.mutateCoreForTest(t, func(c *SessionCore) {
+		c.Store = store
+	})
 	response := w.HandleAttach(json.RawMessage(`{"capabilities":["windowed_snapshot"]}`))
 	if !response.Success {
 		t.Fatalf("attach failed: %#v", response)
@@ -184,9 +184,9 @@ func TestConnectionReleaseDropsAllItsAttaches(t *testing.T) {
 
 func TestAttachInputsCaptureSharesCoreAndLiveEngineValues(t *testing.T) {
 	w := NewWorker(WorkerConfig{ActiveSessionID: "active"}, nil)
-	w.lockCore()
-	w.Core.CWD = "/workspace"
-	w.unlockCore()
+	w.mutateCoreForTest(t, func(c *SessionCore) {
+		c.CWD = "/workspace"
+	})
 	if _, ok := w.userBash.Claim(); !ok {
 		t.Fatal("user bash claim failed")
 	}
@@ -251,9 +251,9 @@ func TestAttachSessionSummaryPathlessStore(t *testing.T) {
 	store := &SessionFile{Header: SessionHeader{ID: "session", Timestamp: "2023-01-02T03:04:05.000Z"}}
 	worker := NewWorker(WorkerConfig{ActiveSessionID: "active"}, nil)
 	store.publishStoreState()
-	worker.lockCore()
-	worker.Core.Store = store
-	worker.unlockCore()
+	worker.mutateCoreForTest(t, func(c *SessionCore) {
+		c.Store = store
+	})
 	captured, err := worker.attachInputsCapture(nil)
 	if err != nil {
 		t.Fatal(err)
@@ -293,9 +293,9 @@ func TestAttachSessionSummaryUsesStoreActivityAndFileUsage(t *testing.T) {
 	}
 	worker := NewWorker(WorkerConfig{ActiveSessionID: "active"}, nil)
 	store.publishStoreState()
-	worker.lockCore()
-	worker.Core.Store = store
-	worker.unlockCore()
+	worker.mutateCoreForTest(t, func(c *SessionCore) {
+		c.Store = store
+	})
 	captured, err := worker.attachInputsCapture(nil)
 	if err != nil {
 		t.Fatal(err)
@@ -335,10 +335,10 @@ func TestAttachSessionSummaryUsesStoreActivityAndFileUsage(t *testing.T) {
 	if usage, ok := data.Snapshot.Summary["usage"]; ok {
 		t.Fatalf("path-backed store with no file usage reported in-memory usage: %s", usage)
 	}
-	worker.lockCore()
-	store.Path = ""
-	store.publishStoreState()
-	worker.unlockCore()
+	worker.mutateCoreForTest(t, func(c *SessionCore) {
+		store.Path = ""
+		store.publishStoreState()
+	})
 	response = worker.HandleAttach(json.RawMessage(`{}`))
 	encoded, err = json.Marshal(response.Data)
 	if err != nil {
@@ -374,20 +374,20 @@ func TestAttachConnectionStateKeepsCapturedEngineGoal(t *testing.T) {
 	}
 }
 
-func TestAttachDoesNotWaitForWorkerLock(t *testing.T) {
+func TestAttachDoesNotWaitForBusySessionLoop(t *testing.T) {
 	w := NewWorker(WorkerConfig{ActiveSessionID: "active"}, nil)
 	store := NewSessionFile("/work", nil, 0)
 	store.AppendMessage(json.RawMessage(`{"role":"user","content":"committed"}`), "")
-	w.lockCore()
-	w.Core.Created, w.Core.Store = true, store
-	w.unlockCore()
-	w.lockCore()
+	w.mutateCoreForTest(t, func(c *SessionCore) {
+		c.Created, c.Store = true, store
+	})
+	release := w.holdSessionLoopForTest(t)
 	store.AppendMessage(json.RawMessage(`{"role":"user","content":"later"}`), "")
 	done := make(chan DaemonResponse, 1)
 	go func() { done <- w.HandleAttach(json.RawMessage(`{"clientId":"client"}`)) }()
 	select {
 	case response := <-done:
-		w.unlockCore()
+		release()
 		if !response.Success {
 			t.Fatal(response.Error)
 		}
@@ -418,9 +418,9 @@ func TestAttachDoesNotWaitForWorkerLock(t *testing.T) {
 			t.Fatalf("updated snapshot messages = %s", encoded)
 		}
 	case <-time.After(5 * time.Second):
-		w.unlockCore()
+		release()
 		<-done
-		t.Fatal("attach waited for worker lock")
+		t.Fatal("attach waited for busy session loop")
 	}
 }
 
@@ -431,9 +431,9 @@ func TestAttachWindowViewDoesNotAliasRetainedIDs(t *testing.T) {
 	ids := map[string]bool{first: true, second: true}
 	store.SetWindowView(SessionWindowView{LoadedEntries: 2, RetainedIDs: ids})
 	w := NewWorker(WorkerConfig{ActiveSessionID: "active"}, nil)
-	w.lockCore()
-	w.Core.Created, w.Core.Store = true, store
-	w.unlockCore()
+	w.mutateCoreForTest(t, func(c *SessionCore) {
+		c.Created, c.Store = true, store
+	})
 	delete(ids, first)
 	response := w.HandleAttach(json.RawMessage(`{"capabilities":["windowed_snapshot"]}`))
 	if !response.Success {

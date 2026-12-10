@@ -4,7 +4,6 @@ import (
 	"context"
 	"path/filepath"
 	"reflect"
-	"sync"
 	"testing"
 	"time"
 
@@ -37,7 +36,7 @@ func TestTurnRunnerRetriesFailedStartCheckpointWithoutDuplicatingInput(t *testin
 	work <- struct{}{}
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
-	loop := newGuardedSessionLoop(ctx, worker.Core, func(fn func()) { worker.lockCore(); defer worker.unlockCore(); fn() })
+	loop := newSessionLoop(ctx, worker.Core)
 	retryReady, retryProceed := make(chan struct{}), make(chan struct{})
 	attempts, executions := 0, 0
 	runner := TurnRunner{Worker: worker, loop: loop, Work: work, BeforeExecute: func(Lane, []QueuedItem) error {
@@ -316,18 +315,17 @@ func TestTurnRunnerParksBusyWhenQueuedInputIsSuspended(t *testing.T) {
 	state.Busy = true
 	state.QueuedInputSuspended = true
 	state.setQueue(LaneSteering, []QueuedItem{{Message: "queued"}})
-	mu := &sync.Mutex{}
 	work := make(chan struct{})
 	ctx, cancel := context.WithCancel(context.Background())
-	loop := newGuardedSessionLoop(ctx, state, func(fn func()) { mu.Lock(); defer mu.Unlock(); fn() })
+	loop := newSessionLoop(ctx, state)
 	runner := TurnRunner{loop: loop, Work: work}
 	finished := make(chan struct{})
 	go func() { runner.Run(ctx); close(finished) }()
 	work <- struct{}{}
 	work <- struct{}{} // The first wake has been processed.
-	mu.Lock()
-	busy, queued := state.Busy, len(state.steeringItems())
-	mu.Unlock()
+	var busy bool
+	var queued int
+	_ = loop.Do(ctx, func(c *SessionCore) error { busy, queued = c.Busy, len(c.steeringItems()); return nil })
 	cancel()
 	<-finished
 	if busy || queued != 1 {
@@ -339,16 +337,14 @@ func TestTurnRunnerWaitsForCompactionBeforePickup(t *testing.T) {
 	state := NewSessionCore("s")
 	state.Compacting = true
 	state.setQueue(LaneSteering, []QueuedItem{{Message: "queued"}})
-	mu := &sync.Mutex{}
 	work := make(chan struct{})
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	pickedDuringCompaction := make(chan bool, 1)
-	loop := newGuardedSessionLoop(ctx, state, func(fn func()) { mu.Lock(); defer mu.Unlock(); fn() })
+	loop := newSessionLoop(ctx, state)
 	runner := TurnRunner{loop: loop, Work: work, Execute: func(context.Context, Lane, []QueuedItem) TurnSettle {
-		mu.Lock()
-		compacting := state.Compacting
-		mu.Unlock()
+		var compacting bool
+		_ = loop.Do(ctx, func(c *SessionCore) error { compacting = c.Compacting; return nil })
 		pickedDuringCompaction <- compacting
 		return TurnSettle{Kind: TurnCompleted}
 	}}
@@ -356,9 +352,7 @@ func TestTurnRunnerWaitsForCompactionBeforePickup(t *testing.T) {
 	go func() { runner.Run(ctx); close(finished) }()
 	work <- struct{}{}
 	work <- struct{}{} // Receiving the second wake proves the first was processed.
-	mu.Lock()
-	state.Compacting = false
-	mu.Unlock()
+	_ = loop.Do(ctx, func(c *SessionCore) error { c.Compacting = false; return nil })
 	work <- struct{}{}
 	select {
 	case compacting := <-pickedDuringCompaction:

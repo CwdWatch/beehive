@@ -58,13 +58,12 @@ func TestCancelOneOfTwoParkedPlainJobFires(t *testing.T) {
 	}
 	start(firstCtx, first)
 	start(deadline, second)
-	w.lockCore()
-	if len(w.Core.followUpItems()) != 2 {
-		w.unlockCore()
+	var items []QueuedItem
+	w.mutateCoreForTest(t, func(c *SessionCore) { items = append(items, c.followUpItems()...) })
+	if len(items) != 2 {
 		t.Fatal("expected two parked fires")
 	}
-	firstItem, secondItem := w.Core.followUpItems()[0], w.Core.followUpItems()[1]
-	w.unlockCore()
+	firstItem, secondItem := items[0], items[1]
 	if firstItem.AdmissionID == nil || secondItem.AdmissionID == nil || *firstItem.AdmissionID == *secondItem.AdmissionID {
 		t.Fatal("fires must have distinct admission IDs")
 	}
@@ -77,9 +76,8 @@ func TestCancelOneOfTwoParkedPlainJobFires(t *testing.T) {
 	case <-deadline.Done():
 		t.Fatal("cancelled fire did not return")
 	}
-	w.lockCore()
-	remaining := append([]QueuedItem(nil), w.Core.followUpItems()...)
-	w.unlockCore()
+	var remaining []QueuedItem
+	w.mutateCoreForTest(t, func(c *SessionCore) { remaining = append(remaining, c.followUpItems()...) })
 	if len(remaining) != 1 || remaining[0].AdmissionID == nil || *remaining[0].AdmissionID != *secondItem.AdmissionID {
 		t.Fatalf("remaining queue = %+v, want second fire", remaining)
 	}
