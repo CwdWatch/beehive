@@ -216,7 +216,7 @@ func (i *Inner) resolveExecution(execution *activeExecution, clearActive bool) {
 			}
 			doneFields, _ = json.Marshal(fields)
 		}
-		execResult := ExecuteResult{Status: status, Stdout: stdout, Stderr: stderr, Result: resultText, Diffs: nonEmptySlice(buffers.diffs), Attachments: nonEmptySlice(buffers.attachments), SentAgentMessages: nonEmptySlice(buffers.sentAgentMessages), BashCommands: buffers.bashCommands, TranscriptReads: nonEmptySlice(buffers.transcriptReads), ReleaseToolOutputs: release, ContextNote: contextNote, BackgroundOutput: nonEmptyString(background), EndedTurn: buffers.endedTurn, Error: buffers.error, DurationMS: uint64Ptr(uint64(time.Since(execution.started).Milliseconds())), TimedOutAfterMS: timedOut}
+		execResult := ExecuteResult{Status: status, Stdout: stdout, Stderr: stderr, Result: resultText, Diffs: nonEmptySlice(buffers.diffs), Attachments: nonEmptySlice(buffers.attachments), SentAgentMessages: nonEmptySlice(buffers.sentAgentMessages), BashCommands: buffers.bashCommands, TranscriptReads: nonEmptySlice(buffers.transcriptReads), ReleaseToolOutputs: release, ContextNote: contextNote, BackgroundOutput: nonEmptyPointer(background), EndedTurn: buffers.endedTurn, Error: buffers.error, DurationMS: uint64Ptr(uint64(time.Since(execution.started).Milliseconds())), TimedOutAfterMS: timedOut}
 		buffers.diffs = nil
 		buffers.attachments = nil
 		buffers.sentAgentMessages = nil
@@ -252,12 +252,6 @@ func nonEmptySlice[T any](v []T) []T {
 		return nil
 	}
 	return v
-}
-func nonEmptyString(v string) *string {
-	if v == "" {
-		return nil
-	}
-	return &v
 }
 func uint64Ptr(v uint64) *uint64 { return &v }
 func (i *Inner) registerLateSentAgentMessageHandler(requestID string, callback LateSentAgentMessageCallback) {
