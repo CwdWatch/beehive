@@ -24,23 +24,6 @@ func (e AssistantMessageEventExt) TerminalMessage() *types.AssistantMessage {
 	}
 	return eventMessage(e.Event, k)
 }
-func (e AssistantMessageEventExt) Partial() *types.AssistantMessage {
-	k := "partial"
-	if e.Event.Type == "done" {
-		k = "message"
-	}
-	if e.Event.Type == "error" {
-		k = "error"
-	}
-	return eventMessage(e.Event, k)
-}
-func (e AssistantMessageEventExt) ContentIndex() *uint64 {
-	var v struct {
-		ContentIndex *uint64 `json:"contentIndex"`
-	}
-	_ = json.Unmarshal(e.Event.Raw, &v)
-	return v.ContentIndex
-}
 func (e AssistantMessageEventExt) Delta() *string {
 	if e.Event.Type != "text_delta" && e.Event.Type != "thinking_delta" && e.Event.Type != "toolcall_delta" {
 		return nil
