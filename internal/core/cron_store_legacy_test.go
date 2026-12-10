@@ -4,7 +4,6 @@ import (
 	"bytes"
 	"encoding/json"
 	"os"
-	"path/filepath"
 )
 
 func ReadJobsState(path string) CronJobsState {
@@ -48,8 +47,5 @@ func WriteJobsState(path string, state CronJobsState) error {
 		}
 		serialized.WriteByte(encoded[i])
 	}
-	if err := AtomicWrite(path, serialized.Bytes()); err != nil {
-		return err
-	}
-	return SyncDirectory(filepath.Dir(path))
+	return os.WriteFile(path, serialized.Bytes(), 0600)
 }

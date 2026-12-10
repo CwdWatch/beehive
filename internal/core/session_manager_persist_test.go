@@ -2,31 +2,10 @@ package core
 
 import (
 	"encoding/json"
-	"fmt"
-	"os"
-	"path/filepath"
 	"testing"
 
 	"github.com/csmoke66/beehive/internal/types"
 )
-
-func TestAtomicWriteTruncatesStaleTempFile(t *testing.T) {
-	path := filepath.Join(t.TempDir(), "session.jsonl")
-	temp := fmt.Sprintf("%s.tmp%d", path, os.Getpid())
-	if err := os.WriteFile(temp, []byte("old incomplete bytes"), 0600); err != nil {
-		t.Fatal(err)
-	}
-	if err := AtomicWrite(path, []byte("complete")); err != nil {
-		t.Fatal(err)
-	}
-	data, err := os.ReadFile(path)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if string(data) != "complete" {
-		t.Fatalf("content=%q", data)
-	}
-}
 
 func TestBuildIndexRetainsExplicitEmptyLabel(t *testing.T) {
 	manager := &SessionManager{fileEntries: []types.FileEntry{{
