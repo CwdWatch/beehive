@@ -159,3 +159,21 @@ func (j *WorkerRecoveryJournal) RecordQueueSnapshot(activeSessionID string, stee
 	}
 	return err
 }
+
+func TestDeleteWorkerRecoveryJournalForgetsRecords(t *testing.T) {
+	home := t.TempDir()
+	path := filepath.Join(home, "daemon-workers", "worker.recovery.jsonl")
+	j, err := OpenWorkerRecoveryJournal(home, path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = j.RecordQueueState("a", "s", nil, true, "queued", false); err != nil {
+		t.Fatal(err)
+	}
+	if err = DeleteWorkerRecoveryJournal(home, path); err != nil {
+		t.Fatal(err)
+	}
+	if rows, err := ReadLatestWorkerRecords(home, path); err != nil || len(rows) != 0 {
+		t.Fatalf("records after delete = %+v, %v", rows, err)
+	}
+}

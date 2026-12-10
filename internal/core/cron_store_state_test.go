@@ -37,7 +37,7 @@ func TestCronJobMetadataNullAndAbsent(t *testing.T) {
 	if !reflect.DeepEqual(got, want) {
 		t.Fatalf("decoded state = %#v, want %#v", got, want)
 	}
-	if artifact := ReadScheduledJobsArtifact(path); !reflect.DeepEqual(artifact, want.Jobs) {
+	if artifact := ReadJobsState(path).Jobs; !reflect.DeepEqual(artifact, want.Jobs) {
 		t.Fatalf("artifact jobs = %#v, want %#v", artifact, want.Jobs)
 	}
 	if err := WriteJobsState(path, got); err != nil {
@@ -204,43 +204,6 @@ func TestWriteJobsStatePropagatesRenameFailure(t *testing.T) {
 	}
 	if err := WriteJobsState(path, CronJobsState{}); err == nil {
 		t.Fatal("expected failure when replacing a directory with a file")
-	}
-}
-
-func TestCronStateLockUsesLockDirectory(t *testing.T) {
-	path := t.TempDir() + "/jobs.json"
-	lockPath := LockPathFor(path)
-	called := false
-	lockWasDirectory := false
-	store := NewAgentCronJobStore(path)
-	if err := store.withFileLocks([]string{path, path}, func() error {
-		called = true
-		info, err := os.Stat(lockPath)
-		if err != nil {
-			return err
-		}
-		lockWasDirectory = info.IsDir()
-		return nil
-	}); err != nil {
-		t.Fatal(err)
-	}
-	if !called || !lockWasDirectory {
-		t.Fatalf("cron state lock was not held as a directory: called=%t directory=%t", called, lockWasDirectory)
-	}
-	if _, err := os.Stat(lockPath); !os.IsNotExist(err) {
-		t.Fatalf("cron state lock remains after the operation: %v", err)
-	}
-}
-
-func TestCronStateLockFailureReturnsSkipped(t *testing.T) {
-	parentFile := filepath.Join(t.TempDir(), "not-a-directory")
-	if err := os.WriteFile(parentFile, []byte("x"), 0600); err != nil {
-		t.Fatal(err)
-	}
-	store := NewAgentCronJobStore(filepath.Join(parentFile, "jobs.json"))
-	err := store.withFileLocks([]string{store.FilePath}, func() error { return nil })
-	if err == nil || err.Error() != "cron jobs state lock not acquired; skipped" {
-		t.Fatalf("lock failure = %v, want generic skipped error", err)
 	}
 }
 

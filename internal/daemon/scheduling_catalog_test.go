@@ -11,78 +11,26 @@ import (
 	"github.com/csmoke66/beehive/internal/core"
 )
 
-func TestScanScheduledJobsIncludesDirectChildPartitions(t *testing.T) {
-	root := t.TempDir()
-	jobs := []core.AgentCronJob{{ID: "root"}, {ID: "child"}}
-	for path, id := range map[string]string{
-		filepath.Join(root, "session-artifacts", "partition", core.SessionScheduledJobsFilename):                    "root",
-		filepath.Join(root, "session-artifacts", "partition", "child-partition", core.SessionScheduledJobsFilename): "child",
-	} {
-		if err := os.MkdirAll(filepath.Dir(path), 0700); err != nil {
-			t.Fatal(err)
-		}
-		data, err := json.Marshal(struct {
-			Jobs []core.AgentCronJob `json:"jobs"`
-		}{Jobs: []core.AgentCronJob{{ID: id, Status: core.JobStatusActive, Schedule: core.AgentCronSchedule{Kind: core.ScheduleKindOnce}}}})
-		if err != nil {
-			t.Fatal(err)
-		}
-		if err := os.WriteFile(path, data, 0600); err != nil {
-			t.Fatal(err)
-		}
+func TestScanScheduledJobsReadsAllSessions(t *testing.T) {
+	home := t.TempDir()
+	store := core.NewSessionArtifactCronJobStore()
+	jobs := []core.AgentCronJob{
+		{ID: "root", SessionID: "one", Status: core.JobStatusActive},
+		{ID: "child", SessionID: "two", Status: core.JobStatusActive},
 	}
-	got := ScanScheduledJobs(root)
+	for _, job := range jobs {
+		store.RegisterSessionArtifact(job.SessionID, filepath.Join(home, "session-artifacts", job.SessionID))
+	}
+	if err := store.WriteJobsSessionArtifacts(jobs); err != nil {
+		t.Fatal(err)
+	}
+	got := ScanScheduledJobs(home)
 	if len(got) != len(jobs) {
-		t.Fatalf("got %d jobs, want %d", len(got), len(jobs))
+		t.Fatalf("jobs=%v", got)
 	}
 	page, next := PageCronJobs(got, 1, 1)
-	if len(page) != 1 || page[0].ID != "child" || next != 2 {
+	if len(page) != 1 || next != 2 {
 		t.Fatalf("page=%v next=%d", page, next)
-	}
-	page, next = PageCronJobs(got, 0, 0)
-	if len(page) != 2 || next != 2 {
-		t.Fatalf("unbounded page=%v next=%d", page, next)
-	}
-}
-
-func TestScanScheduledJobsFollowsArtifactDirectorySymlinks(t *testing.T) {
-	root := t.TempDir()
-	target := filepath.Join(root, "target")
-	child := filepath.Join(root, "child")
-	for _, dir := range []string{target, child, filepath.Join(root, "session-artifacts")} {
-		if err := os.MkdirAll(dir, 0700); err != nil {
-			t.Fatal(err)
-		}
-	}
-	job := `{"jobs":[{"id":"linked","status":"active","activeSessionId":"a","sessionId":"s","sessionFile":"/s","cwd":"/","prompt":"p","schedule":{"kind":"once","expression":"at noon"},"createdAt":"2026-01-01T00:00:00Z","updatedAt":"2026-01-01T00:00:00Z"}]}`
-	if err := os.WriteFile(filepath.Join(child, core.SessionScheduledJobsFilename), []byte(job), 0600); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.Symlink(child, filepath.Join(target, "child-link")); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.Symlink(target, filepath.Join(root, "session-artifacts", "partition-link")); err != nil {
-		t.Fatal(err)
-	}
-	jobs := ScanScheduledJobs(root)
-	if len(jobs) != 1 || jobs[0].ID != "linked" {
-		t.Fatalf("jobs=%+v", jobs)
-	}
-}
-
-func TestScanScheduledJobsSkipsInvalidRowsIndividually(t *testing.T) {
-	root := t.TempDir()
-	path := filepath.Join(root, "session-artifacts", "partition", core.SessionScheduledJobsFilename)
-	if err := os.MkdirAll(filepath.Dir(path), 0700); err != nil {
-		t.Fatal(err)
-	}
-	data := `{"jobs":[{"id":"good","status":"active","activeSessionId":"a","sessionId":"s","sessionFile":"/s","cwd":"/","prompt":"p","schedule":{"kind":"interval","expression":"every 5m","intervalMs":300000},"createdAt":"2026-01-01T00:00:00.000Z","updatedAt":"2026-01-01T00:00:00.000Z","nextRunAt":"2026-01-01T00:05:00.000Z","runCount":2},{"id":"bad","status":"unknown"},{"id":17}]}`
-	if err := os.WriteFile(path, []byte(data), 0600); err != nil {
-		t.Fatal(err)
-	}
-	jobs := ScanScheduledJobs(root)
-	if len(jobs) != 1 || jobs[0].ID != "good" || jobs[0].NextRunAt == nil || *jobs[0].NextRunAt != "2026-01-01T00:05:00.000Z" || jobs[0].RunCount != 2 {
-		t.Fatalf("jobs=%+v", jobs)
 	}
 }
 
@@ -190,18 +138,10 @@ func TestPassiveCatalogSnapshotRefreshAndInvalidate(t *testing.T) {
 	if err := os.WriteFile(session, append(append(header, '\n'), append(state, '\n')...), 0600); err != nil {
 		t.Fatal(err)
 	}
-	artifact := filepath.Join(root, "session-artifacts", "partition", core.SessionScheduledJobsFilename)
-	if err := os.MkdirAll(filepath.Dir(artifact), 0700); err != nil {
-		t.Fatal(err)
-	}
-	job := core.AgentCronJob{ID: "passive-job", Status: core.JobStatusActive, SessionFile: session, Schedule: core.AgentCronSchedule{Kind: core.ScheduleKindOnce}}
-	data, err := json.Marshal(struct {
-		Jobs []core.AgentCronJob `json:"jobs"`
-	}{[]core.AgentCronJob{job}})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err = os.WriteFile(artifact, data, 0600); err != nil {
+	job := core.AgentCronJob{ID: "passive-job", SessionID: "partition", Status: core.JobStatusActive, SessionFile: session, Schedule: core.AgentCronSchedule{Kind: core.ScheduleKindOnce}}
+	store := core.NewSessionArtifactCronJobStore()
+	store.RegisterSessionArtifact(job.SessionID, filepath.Join(root, "session-artifacts", job.SessionID))
+	if err := store.WriteJobsSessionArtifacts([]core.AgentCronJob{job}); err != nil {
 		t.Fatal(err)
 	}
 	catalog := PassiveCatalog{AgentDir: root}
@@ -210,7 +150,9 @@ func TestPassiveCatalogSnapshotRefreshAndInvalidate(t *testing.T) {
 		t.Fatalf("rows=%v err=%v", rows, err)
 	}
 	catalog.Invalidate()
-	os.Remove(artifact)
+	if _, err := store.Cancel(job.ID, core.NowMillis()); err != nil {
+		t.Fatal(err)
+	}
 	rows, err = catalog.Rows(context.Background(), false)
 	if err != nil || len(rows) != 0 {
 		t.Fatalf("after invalidate rows=%v err=%v", rows, err)

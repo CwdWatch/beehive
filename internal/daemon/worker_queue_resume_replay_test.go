@@ -6,7 +6,6 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
-
 )
 
 func TestFailedAutomaticResumeSurvivesWorkerRestart(t *testing.T) {

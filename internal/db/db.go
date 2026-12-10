@@ -181,6 +181,11 @@ func (d *DB) ImportLegacyAreas(ctx context.Context, home string) ([]string, erro
 		}
 		areas = append(areas, imp.Area)
 	}
+	// A large import leaves a WAL as big as the data; fold it into the
+	// database now instead of on the first checkpoint during live use.
+	if _, err := d.ExecContext(ctx, `PRAGMA wal_checkpoint(TRUNCATE)`); err != nil {
+		return areas, fmt.Errorf("checkpoint after import: %w", err)
+	}
 	return areas, nil
 }
 

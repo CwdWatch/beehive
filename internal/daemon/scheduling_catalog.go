@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"fmt"
 	"os"
-	"path/filepath"
 	"sort"
 	"strings"
 	"sync"
@@ -14,47 +13,17 @@ import (
 	"github.com/csmoke66/beehive/internal/core"
 )
 
-// ScanScheduledJobs returns jobs from every session-artifact partition. Each
-// partition may contain its own jobs file and one level of child partitions.
-// Unreadable or malformed artifacts are ignored, matching the passive catalog's
-// best-effort scan behavior.
+// ScanScheduledJobs returns jobs from all persisted session partitions.
 func ScanScheduledJobs(agentDir string) []core.AgentCronJob {
-	entries, err := os.ReadDir(filepath.Join(agentDir, "session-artifacts"))
+	store, err := core.NewAllSessionCronJobStore(agentDir)
 	if err != nil {
 		return nil
 	}
-	jobs := make([]core.AgentCronJob, 0)
-	for _, partition := range entries {
-		for _, path := range ScheduledJobFiles(filepath.Join(agentDir, "session-artifacts", partition.Name())) {
-			jobs = append(jobs, readScheduledJobsArtifact(path)...)
-		}
+	jobs, err := store.List()
+	if err != nil {
+		return nil
 	}
 	return jobs
-}
-
-// ScheduledJobFiles lists a partition's jobs file and jobs files in its direct
-// children. Deeper traversal is deliberately excluded: artifact partitioning
-// stores per-session and per-child directories at this depth.
-func ScheduledJobFiles(partition string) []string {
-	paths := []string{filepath.Join(partition, core.SessionScheduledJobsFilename)}
-	children, err := os.ReadDir(partition)
-	if err == nil {
-		for _, child := range children {
-			paths = append(paths, filepath.Join(partition, child.Name(), core.SessionScheduledJobsFilename))
-		}
-	}
-	out := paths[:0]
-	for _, path := range paths {
-		info, err := os.Stat(path)
-		if err == nil && info.Mode().IsRegular() {
-			out = append(out, path)
-		}
-	}
-	return out
-}
-
-func readScheduledJobsArtifact(path string) []core.AgentCronJob {
-	return core.ReadJobsState(path).Jobs
 }
 
 // SortCronJobs orders jobs by next run time, with jobs lacking a next run last.

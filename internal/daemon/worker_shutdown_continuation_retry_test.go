@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"path/filepath"
 	"testing"
-
 )
 
 func TestShutdownRetryPersistsInterruptedTurn(t *testing.T) {

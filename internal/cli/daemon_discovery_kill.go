@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/csmoke66/beehive/internal/core"
+	"github.com/csmoke66/beehive/internal/daemon"
 	"github.com/csmoke66/beehive/internal/types"
 	"github.com/csmoke66/beehive/internal/workerdescriptors"
 )
@@ -115,7 +116,9 @@ func forceStopTrackedWorkers(supervisorSocketPath, agentDir string) []string {
 		}
 		_ = removeSocketFile(w.WorkerSocketPath)
 		_ = workerdescriptors.Delete(w.DescriptorPath)
-		_ = os.Remove(w.RecoveryJournalPath)
+		if err := daemon.DeleteWorkerRecoveryJournal(agentDir, w.RecoveryJournalPath); err != nil {
+			failures = append(failures, fmt.Sprintf("could not delete the recovery journal of worker (pid %d): %v", w.PID, err))
+		}
 	}
 	return failures
 }
