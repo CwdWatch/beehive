@@ -202,3 +202,14 @@ func TestPublishedOwnUsageTracksReplacements(t *testing.T) {
 	}
 	check()
 }
+
+func TestPublishedSnapshotSeesAppendedWarningMarker(t *testing.T) {
+	store := NewSessionFile("/work", nil, 0)
+	store.AppendEntry("custom", map[string]json.RawMessage{
+		"customType": json.RawMessage(`"anthropic_subscription_warning_shown"`),
+		"data":       json.RawMessage(`{"shown":true}`),
+	}, "")
+	if !store.publishedSnapshot().AnthropicWarning {
+		t.Fatal("appended warning marker missing from snapshot")
+	}
+}

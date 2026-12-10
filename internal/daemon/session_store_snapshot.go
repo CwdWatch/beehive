@@ -100,6 +100,9 @@ func (s *SessionFile) publishStoreAppend(e SessionStoreEntry) {
 	s.usageScan.foldStoreEntry(e.Type, e.ID, e.Fields)
 	snap := *old
 	snap.OwnUsage = SessionUsageSummaryFrom(s.usageScan.totals().Own)
+	if WarningShownRow(e) {
+		snap.AnthropicWarning = true
+	}
 	if e.Type == "child_usage_attributed" {
 		snap.contextTokens, snap.contextHasCompaction, snap.contextPostUsagePositive = 0, false, false
 		for _, entry := range s.Branch() {
