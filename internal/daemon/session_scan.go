@@ -1,16 +1,14 @@
 package daemon
 
 import (
-	"encoding/json"
+	"context"
+
 	"fmt"
-	"os"
-	"path/filepath"
-	"sort"
+	"github.com/csmoke66/beehive/internal/core"
 	"strconv"
 	"strings"
 	"sync"
 	"time"
-	"unicode/utf8"
 
 	"github.com/google/uuid"
 )
@@ -33,50 +31,12 @@ var rosterSnapshots = struct {
 	entries map[string]rosterSnapshot
 }{entries: make(map[string]rosterSnapshot)}
 
-type headerGate uint8
-
-const (
-	headerUnjudged headerGate = iota
-	headerValid
-	headerNotSession
-)
-
-func boundedRosterHeader(file *os.File) headerGate {
-	line, ok := readFirstLineBoundedFrom(file, SessionListHeaderReadMaxBytes)
-	if !ok {
-		return headerUnjudged
-	}
-	if !utf8.Valid(line) {
-		return headerNotSession
-	}
-	text := strings.TrimSpace(string(line))
-	if text == "" {
-		return headerUnjudged
-	}
-	var value any
-	if json.Unmarshal([]byte(text), &value) != nil {
-		return headerUnjudged
-	}
-	if _, ok := parseSessionHeaderLine(text); ok {
-		return headerValid
-	}
-	return headerNotSession
-}
-
-func rosterSessionInfo(path string) (SessionInfo, bool) {
-	file, err := os.Open(path)
+func rosterSessionInfo(home, ref string) (SessionInfo, bool) {
+	store, err := core.TranscriptsForHome(home)
 	if err != nil {
 		return SessionInfo{}, false
 	}
-	defer file.Close()
-	if boundedRosterHeader(file) == headerNotSession {
-		return SessionInfo{}, false
-	}
-	info, behind := readSessionInfoHandle(file, path)
-	if behind {
-		persistInfoSidecar(path)
-	}
-	return info, behind || info.Path != ""
+	return readTranscriptInfo(store, ref)
 }
 
 func snapshotSessionFiles(dir string, cursor *string) (string, []string, int) {
@@ -100,40 +60,19 @@ func snapshotSessionFiles(dir string, cursor *string) (string, []string, int) {
 			}
 		}
 	}
-	entries, err := os.ReadDir(dir)
-	type fileKey struct {
-		path     string
-		modified time.Time
+	store, err := core.TranscriptsForHome(dir)
+	if err != nil {
+		return uuid.NewString(), nil, 0
 	}
-	keys := make([]fileKey, 0)
-	if err == nil {
-		for _, entry := range entries {
-			path := filepath.Join(dir, entry.Name())
-			if entry.Name() != ".jsonl" && filepath.Ext(path) == ".jsonl" {
-				if info, err := os.Stat(path); err == nil {
-					modified := info.ModTime()
-					if modified.Before(time.Unix(0, 0)) {
-						modified = time.Unix(0, 0)
-					}
-					keys = append(keys, fileKey{path, modified})
-				}
-			}
-		}
+	rows, err := store.List(context.Background(), nil)
+	if err != nil {
+		return uuid.NewString(), nil, 0
 	}
-	sort.Slice(keys, func(i, j int) bool {
-		if keys[i].modified.Equal(keys[j].modified) {
-			left, right := filepath.Base(keys[i].path), filepath.Base(keys[j].path)
-			leftLossy, rightLossy := string([]rune(left)), string([]rune(right))
-			if leftLossy == rightLossy {
-				return keys[i].path < keys[j].path
-			}
-			return leftLossy < rightLossy
+	files := make([]string, 0, len(rows))
+	for _, row := range rows {
+		if row.ParentID == nil {
+			files = append(files, row.ID)
 		}
-		return keys[i].modified.After(keys[j].modified)
-	})
-	files := make([]string, len(keys))
-	for i, key := range keys {
-		files[i] = key.path
 	}
 	return uuid.NewString(), files, 0
 }
@@ -156,7 +95,7 @@ func listSessionsWith(dir string, cursor *string, limit *int, onRow func(index, 
 	walked := 0
 	for index, path := range remainingFiles[:walk] {
 		walked = index + 1
-		info, ok := rosterSessionInfo(path)
+		info, ok := rosterSessionInfo(dir, path)
 		if !ok {
 			continue
 		}

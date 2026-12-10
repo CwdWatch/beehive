@@ -1,17 +1,12 @@
 package daemon
 
 import (
-	"bufio"
 	"bytes"
 	"encoding/json"
-	"io"
 	"os"
 	"path/filepath"
-	"reflect"
 	"strings"
-	"sync"
 	"time"
-	"unicode/utf8"
 
 	"github.com/csmoke66/beehive/internal/core"
 )
@@ -69,70 +64,18 @@ func cloneSessionInfo(info SessionInfo) SessionInfo {
 	return info
 }
 
-// ReadSessionInfo reads a session's listing metadata, reusing a certified in-process prefix.
-func ReadSessionInfo(path string) (SessionInfo, bool) {
-	f, err := os.Open(path)
+// ReadSessionInfo reads listing metadata from the transcript database.
+func ReadSessionInfo(ref string) (SessionInfo, bool) {
+	transcripts, err := core.DefaultTranscripts()
 	if err != nil {
 		return SessionInfo{}, false
 	}
-	defer f.Close()
-	info, behind := readSessionInfoHandle(f, path)
-	if info.Path != "" && behind {
-		PersistInfoSidecar(path)
-	}
-	return info, info.Path != ""
+	return readTranscriptInfo(transcripts, ref)
 }
 
-type sessionInfoGeneration struct {
-	file       os.FileInfo
-	changeTime int64
-}
-
-func generationOf(f *os.File) (sessionInfoGeneration, bool) {
-	info, err := f.Stat()
-	return sessionInfoGenerationFromInfo(info), err == nil
-}
-func sessionInfoGenerationFromInfo(info os.FileInfo) sessionInfoGeneration {
-	return sessionInfoGeneration{file: info, changeTime: sessionFileChangeTime(info)}
-}
-func (g sessionInfoGeneration) same(other sessionInfoGeneration) bool {
-	return g.file != nil && other.file != nil && os.SameFile(g.file, other.file) && g.file.Size() == other.file.Size() && g.file.ModTime().Equal(other.file.ModTime()) && g.changeTime == other.changeTime
-}
-func sessionFileChangeTime(info os.FileInfo) int64 {
-	if info == nil {
-		return 0
-	}
-	value := reflect.ValueOf(info.Sys())
-	for value.IsValid() && value.Kind() == reflect.Pointer {
-		if value.IsNil() {
-			return 0
-		}
-		value = value.Elem()
-	}
-	if !value.IsValid() || value.Kind() != reflect.Struct {
-		return 0
-	}
-	for _, name := range []string{"Ctim", "Ctimespec"} {
-		field := value.FieldByName(name)
-		if !field.IsValid() || field.Kind() != reflect.Struct {
-			continue
-		}
-		sec := field.FieldByName("Sec")
-		if !sec.IsValid() {
-			sec = field.FieldByName("Tv_sec")
-		}
-		nsec := field.FieldByName("Nsec")
-		if !nsec.IsValid() {
-			nsec = field.FieldByName("Tv_nsec")
-		}
-		if sec.IsValid() && nsec.IsValid() && sec.CanInt() && nsec.CanInt() {
-			return sec.Int()*1_000_000_000 + nsec.Int()
-		}
-	}
-	return 0
-}
-func (g sessionInfoGeneration) sameFile(other sessionInfoGeneration) bool {
-	return g.file != nil && other.file != nil && os.SameFile(g.file, other.file)
+func readTranscriptInfo(transcripts *core.Transcripts, ref string) (SessionInfo, bool) {
+	info, err := PrecomputeInfo(transcripts, core.SessionIDFromRef(ref))
+	return info, err == nil
 }
 
 type sessionInfoAccumulator struct {
@@ -144,294 +87,7 @@ type sessionInfoAccumulator struct {
 	attributed    Usage
 	billed        Usage
 }
-type cachedSessionInfo struct {
-	generation sessionInfoGeneration
-	offset     int64
-	tail       []byte
-	acc        sessionInfoAccumulator
-	info       *SessionInfo
-}
 
-var sessionInfoCache = struct {
-	sync.Mutex
-	states       map[string]*cachedSessionInfo
-	order        []string
-	usageEntries int
-}{states: make(map[string]*cachedSessionInfo)}
-
-const maxSessionInfoCacheStates = 4096
-const maxSessionInfoUsageEntries = 400000
-const sessionInfoTailBytes = 16
-
-func (a sessionInfoAccumulator) clone() sessionInfoAccumulator {
-	out := a
-	out.usageRows = append([]sessionUsageRow(nil), a.usageRows...)
-	out.usageIndex = make(map[string]int, len(a.usageIndex))
-	for k, v := range a.usageIndex {
-		out.usageIndex[k] = v
-	}
-	out.attributedIDs = make(map[string]struct{}, len(a.attributedIDs))
-	for k := range a.attributedIDs {
-		out.attributedIDs[k] = struct{}{}
-	}
-	return out
-}
-func (c *cachedSessionInfo) cloneForResume() *cachedSessionInfo {
-	return &cachedSessionInfo{generation: c.generation, offset: c.offset, tail: append([]byte(nil), c.tail...), acc: c.acc.clone()}
-}
-func (c *cachedSessionInfo) retained() int { return len(c.acc.usageRows) + len(c.acc.attributedIDs) }
-func touchSessionInfo(path string) {
-	for i, p := range sessionInfoCache.order {
-		if p == path {
-			sessionInfoCache.order = append(sessionInfoCache.order[:i], sessionInfoCache.order[i+1:]...)
-			break
-		}
-	}
-	sessionInfoCache.order = append(sessionInfoCache.order, path)
-}
-
-func dropSessionInfoLocked(path string) {
-	if cached := sessionInfoCache.states[path]; cached != nil {
-		sessionInfoCache.usageEntries -= cached.retained()
-		delete(sessionInfoCache.states, path)
-	}
-	for i, p := range sessionInfoCache.order {
-		if p == path {
-			sessionInfoCache.order = append(sessionInfoCache.order[:i], sessionInfoCache.order[i+1:]...)
-			break
-		}
-	}
-}
-func storeSessionInfo(path string, c *cachedSessionInfo) {
-	sessionInfoCache.Lock()
-	defer sessionInfoCache.Unlock()
-	if old := sessionInfoCache.states[path]; old != nil {
-		sessionInfoCache.usageEntries -= old.retained()
-	}
-	sessionInfoCache.states[path] = c
-	sessionInfoCache.usageEntries += c.retained()
-	touchSessionInfo(path)
-	for len(sessionInfoCache.order) > maxSessionInfoCacheStates || sessionInfoCache.usageEntries > maxSessionInfoUsageEntries {
-		old := sessionInfoCache.order[0]
-		sessionInfoCache.order = sessionInfoCache.order[1:]
-		if value := sessionInfoCache.states[old]; value != nil {
-			sessionInfoCache.usageEntries -= value.retained()
-			delete(sessionInfoCache.states, old)
-		}
-	}
-}
-func getCachedSessionInfo(path string, generation sessionInfoGeneration) (SessionInfo, bool) {
-	sessionInfoCache.Lock()
-	defer sessionInfoCache.Unlock()
-	cached := sessionInfoCache.states[path]
-	if cached == nil || cached.info == nil || !cached.generation.same(generation) || cached.offset != generation.file.Size() {
-		return SessionInfo{}, false
-	}
-	touchSessionInfo(path)
-	return cloneSessionInfo(*cached.info), true
-}
-
-func cachedSessionInfoFor(path string, generation sessionInfoGeneration, f *os.File) *cachedSessionInfo {
-	sessionInfoCache.Lock()
-	defer sessionInfoCache.Unlock()
-	c := sessionInfoCache.states[path]
-	if c == nil {
-		return nil
-	}
-	if c.generation.same(generation) {
-		touchSessionInfo(path)
-		return c.cloneForResume()
-	}
-	if !c.generation.sameFile(generation) || generation.file.Size() <= c.generation.file.Size() {
-		dropSessionInfoLocked(path)
-		return nil
-	}
-	if c.offset > 0 {
-		start := c.offset - int64(len(c.tail))
-		if start < 0 {
-			start = 0
-		}
-		if _, err := f.Seek(start, io.SeekStart); err != nil {
-			dropSessionInfoLocked(path)
-			return nil
-		}
-		actual := make([]byte, len(c.tail))
-		if _, err := io.ReadFull(f, actual); err != nil || !bytes.Equal(actual, c.tail) {
-			dropSessionInfoLocked(path)
-			return nil
-		}
-	}
-	return c.cloneForResume()
-}
-func fileDeviceInode(info os.FileInfo) (uint64, uint64, bool) {
-	if info == nil {
-		return 0, 0, false
-	}
-	value := reflect.ValueOf(info.Sys())
-	for value.IsValid() && value.Kind() == reflect.Pointer {
-		if value.IsNil() {
-			return 0, 0, false
-		}
-		value = value.Elem()
-	}
-	if !value.IsValid() || value.Kind() != reflect.Struct {
-		return 0, 0, false
-	}
-	number := func(name string) (uint64, bool) {
-		field := value.FieldByName(name)
-		if !field.IsValid() {
-			return 0, false
-		}
-		if field.CanUint() {
-			return field.Uint(), true
-		}
-		if field.CanInt() && field.Int() >= 0 {
-			return uint64(field.Int()), true
-		}
-		return 0, false
-	}
-	dev, okDev := number("Dev")
-	ino, okIno := number("Ino")
-	return dev, ino, okDev && okIno
-}
-
-// loadGrowingInfoSidecar resumes a persisted fold only when the same file grew and its consumed tail matches.
-func loadGrowingInfoSidecar(path string, generation sessionInfoGeneration, file *os.File) bool {
-	data, err := os.ReadFile(sessionInfoSidecarPath(path))
-	if err != nil {
-		return false
-	}
-	var sidecar sessionInfoSidecar
-	if json.Unmarshal(data, &sidecar) != nil || sidecar.Version != sessionInfoSidecarVersion {
-		return false
-	}
-	old := sidecar.State.Generation
-	currentSize := generation.file.Size()
-	state := sidecar.State
-	if currentSize <= old.Size || state.Offset < 0 || state.Offset > old.Size || state.Offset > currentSize || len(state.Tail) > sessionInfoTailBytes || len(state.Tail) != min(int(state.Offset), sessionInfoTailBytes) {
-		return false
-	}
-	current, ok := sidecarGeneration(generation)
-	if !ok || old.Device != current.Device || old.Inode != current.Inode {
-		return false
-	}
-	if len(state.Tail) > 0 {
-		actual := make([]byte, len(state.Tail))
-		if _, err = file.ReadAt(actual, state.Offset-int64(len(actual))); err != nil || !bytes.Equal(actual, state.Tail) {
-			return false
-		}
-	}
-	cached := &cachedSessionInfo{generation: generation, offset: state.Offset, tail: append([]byte(nil), state.Tail...), acc: sessionInfoAccumulatorFromWire(state.Accumulator)}
-	info := finishSessionInfo(cached.acc)
-	cached.info = &info
-	storeSessionInfo(path, cached)
-	return true
-}
-
-func readSessionInfoHandle(f *os.File, path string) (SessionInfo, bool) {
-	generation, ok := generationOf(f)
-	if !ok {
-		return SessionInfo{}, false
-	}
-	if info, ok := getCachedSessionInfo(path, generation); ok {
-		return info, false
-	}
-	state := cachedSessionInfoFor(path, generation, f)
-	sidecarBehind := false
-	if state == nil {
-		loaded := LoadInfoSidecar(path)
-		if !loaded {
-			loaded = loadGrowingInfoSidecar(path, generation, f)
-		}
-		if loaded {
-			if info, ok := getCachedSessionInfo(path, generation); ok {
-				return info, false
-			}
-			state = cachedSessionInfoFor(path, generation, f)
-		}
-		sidecarBehind = true
-	}
-	if state == nil {
-		state = &cachedSessionInfo{generation: generation, tail: []byte{}, acc: sessionInfoAccumulator{info: SessionInfo{Path: path}, usageIndex: make(map[string]int), attributedIDs: make(map[string]struct{})}}
-	}
-	if _, err := f.Seek(state.offset, io.SeekStart); err != nil {
-		return SessionInfo{}, false
-	}
-	reader := bufio.NewReaderSize(io.LimitReader(f, generation.file.Size()-state.offset), 64*1024)
-	var torn []byte
-	for {
-		line, err := reader.ReadBytes('\n')
-		if err != nil && err != io.EOF {
-			return SessionInfo{}, false
-		}
-		if len(line) == 0 && err == io.EOF {
-			break
-		}
-		if !utf8.Valid(line) {
-			return SessionInfo{}, false
-		}
-		complete := len(line) > 0 && line[len(line)-1] == '\n'
-		raw := line
-		if complete {
-			raw = raw[:len(raw)-1]
-			if len(raw) > 0 && raw[len(raw)-1] == '\r' {
-				raw = raw[:len(raw)-1]
-			}
-		}
-		if !complete && err == io.EOF {
-			torn = append([]byte(nil), raw...)
-			break
-		}
-		if !foldSessionInfoLine(&state.acc, raw) {
-			return SessionInfo{}, false
-		}
-		state.offset += int64(len(line))
-		state.tail = append(state.tail, line...)
-		if len(state.tail) > sessionInfoTailBytes {
-			state.tail = append([]byte(nil), state.tail[len(state.tail)-sessionInfoTailBytes:]...)
-		}
-	}
-	snapshot := state.acc
-	if len(torn) > 0 {
-		snapshot = state.acc.clone()
-		if !foldSessionInfoLine(&snapshot, torn) {
-			return SessionInfo{}, false
-		}
-	}
-	result := finishSessionInfo(snapshot)
-	if result.ID == "" {
-		return SessionInfo{}, false
-	}
-	if snapshot.lastActivity == 0 {
-		if created, ok := ISOToUnixMS(result.Created); ok {
-			result.Modified = ISOFromUnixMS(created)
-		} else {
-			result.Modified = ""
-			if stat, err := f.Stat(); err == nil && !stat.ModTime().Before(time.Unix(0, 0)) {
-				result.Modified = stat.ModTime().UTC().Format("2006-01-02T15:04:05.000Z")
-			}
-		}
-	}
-	// Only cache a certified full-prefix state; an open message clock is the signal that this fold is complete.
-	if _, ok := state.acc.infoHeaderValid(); ok && state.acc.lastActivity > 0 {
-		after, good := generationOf(f)
-		if good && generation.same(after) {
-			if disk, err := os.Stat(path); err == nil && generation.same(sessionInfoGenerationFromInfo(disk)) {
-				state.generation = generation
-				copyResult := result
-				state.info = &copyResult
-				storeSessionInfo(path, state)
-			}
-		}
-	}
-	return result, sidecarBehind
-}
-func (a sessionInfoAccumulator) infoHeaderValid() (SessionHeader, bool) {
-	if a.info.ID == "" {
-		return SessionHeader{}, false
-	}
-	return SessionHeader{ID: a.info.ID}, true
-}
 func finishSessionInfo(a sessionInfoAccumulator) SessionInfo {
 	if a.info.ID == "" {
 		return SessionInfo{}

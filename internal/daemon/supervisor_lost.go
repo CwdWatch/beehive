@@ -89,7 +89,6 @@ type SupervisorOrphanWorker interface {
 	UserBashRunning() bool
 	DisposeKernel(context.Context) error
 	RecordShutdownRecovery() error
-	WriteRecoverySidecars()
 	CloseListenerThenCleanupSocket(context.Context) error
 	ExitProcess(int)
 	LogOrphanExit(string)
@@ -155,7 +154,6 @@ func exitOrphanedWorker(ctx context.Context, worker SupervisorOrphanWorker, abse
 	worker.LogOrphanExit("supervisor " + worker.SupervisorSocketPath() + " unreachable for " + strconv.FormatUint(elapsed, 10) + "s; exiting orphaned worker")
 	_ = worker.DisposeKernel(ctx)
 	_ = worker.RecordShutdownRecovery()
-	worker.WriteRecoverySidecars()
 	_ = worker.CloseListenerThenCleanupSocket(ctx)
 	worker.ExitProcess(0)
 }

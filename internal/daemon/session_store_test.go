@@ -5,10 +5,8 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
-	"reflect"
 	"strings"
 	"testing"
-	"time"
 
 	"github.com/csmoke66/beehive/internal/core"
 	"github.com/csmoke66/beehive/internal/types"
@@ -356,55 +354,6 @@ func TestReadSessionInfoIncludesBilledSummaryAndModelUsageRows(t *testing.T) {
 	}
 }
 
-func TestReadSessionInfoResumesAppendedCompleteLinesAndDoesNotCacheTornTail(t *testing.T) {
-	path := filepath.Join(t.TempDir(), "resume.jsonl")
-	header := `{"type":"session","id":"resume","timestamp":"2026-01-01T00:00:00.000Z","cwd":"/work"}` + "\n"
-	first := `{"type":"message","id":"m1","timestamp":"t","message":{"role":"user","timestamp":1767225600000,"content":"first"}}` + "\n"
-	if err := os.WriteFile(path, []byte(header+first), 0600); err != nil {
-		t.Fatal(err)
-	}
-	info, ok := ReadSessionInfo(path)
-	if !ok || info.MessageCount != 1 {
-		t.Fatalf("initial info %#v %v", info, ok)
-	}
-	oldOffset := sessionInfoCache.states[path].offset
-	torn := `{"type":"message","id":"m2","timestamp":"t","message":{"role":"user","timestamp":1767225601000,"content":"second"}}`
-	f, err := os.OpenFile(path, os.O_APPEND|os.O_WRONLY, 0600)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, err = f.WriteString(torn); err != nil {
-		t.Fatal(err)
-	}
-	if err = f.Close(); err != nil {
-		t.Fatal(err)
-	}
-	info, ok = ReadSessionInfo(path)
-	if !ok || info.MessageCount != 2 || info.FirstMessage != "first" {
-		t.Fatalf("torn info %#v %v", info, ok)
-	}
-	if got := sessionInfoCache.states[path].offset; got != oldOffset {
-		t.Fatalf("torn tail advanced durable cursor: %d -> %d", oldOffset, got)
-	}
-	f, err = os.OpenFile(path, os.O_APPEND|os.O_WRONLY, 0600)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, err = f.WriteString("\n"); err != nil {
-		t.Fatal(err)
-	}
-	if err = f.Close(); err != nil {
-		t.Fatal(err)
-	}
-	info, ok = ReadSessionInfo(path)
-	if !ok || info.MessageCount != 2 {
-		t.Fatalf("completed info %#v %v", info, ok)
-	}
-	if sessionInfoCache.states[path].offset <= oldOffset {
-		t.Fatal("appended complete line was not folded into cache")
-	}
-}
-
 func TestReadSessionInfoInvalidatesSameSizeRewrite(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "rewrite.jsonl")
 	header := `{"type":"session","id":"rewrite","timestamp":"2026-01-01T00:00:00.000Z","cwd":"/work"}` + "\n"
@@ -462,138 +411,6 @@ func TestReadSessionInfoRejectsMissingHeaderAndIncompleteModelChange(t *testing.
 		if _, ok := ReadSessionInfo(path); ok {
 			t.Fatalf("accepted invalid info transcript: %s", data)
 		}
-	}
-}
-
-func TestInfoSidecarResumesAppendedSessionAcrossCacheRestart(t *testing.T) {
-	path := filepath.Join(t.TempDir(), "sidecar-append.jsonl")
-	header := `{"type":"session","id":"append","timestamp":"2026-01-01T00:00:00.000Z","cwd":"/work"}` + "\n"
-	first := `{"type":"message","id":"m1","timestamp":"t","message":{"role":"user","timestamp":1767225600000,"content":"first"}}` + "\n"
-	if err := os.WriteFile(path, []byte(header+first), 0600); err != nil {
-		t.Fatal(err)
-	}
-	info, ok := ReadSessionInfo(path)
-	if !ok || info.MessageCount != 1 {
-		t.Fatalf("initial info %#v %v", info, ok)
-	}
-	oldOffset := sessionInfoCache.states[path].offset
-	stat, err := os.Stat(path)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, _, ok := fileDeviceInode(stat); !ok {
-		t.Skip("filesystem does not expose file identity")
-	}
-	sessionInfoCache.Lock()
-	dropSessionInfoLocked(path)
-	sessionInfoCache.Unlock()
-	second := `{"type":"message","id":"m2","parentId":"m1","timestamp":"t","message":{"role":"assistant","timestamp":1767225601000,"content":"second"}}` + "\n"
-	f, err := os.OpenFile(path, os.O_APPEND|os.O_WRONLY, 0600)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, err = f.WriteString(second); err != nil {
-		t.Fatal(err)
-	}
-	if err = f.Close(); err != nil {
-		t.Fatal(err)
-	}
-	f, err = os.Open(path)
-	if err != nil {
-		t.Fatal(err)
-	}
-	info, behind := readSessionInfoHandle(f, path)
-	f.Close()
-	if info.MessageCount != 2 || info.Modified != "2026-01-01T00:00:01.000Z" || !behind {
-		t.Fatalf("resumed info %#v behind=%v", info, behind)
-	}
-	if sessionInfoCache.states[path].offset <= oldOffset {
-		t.Fatal("append was not folded from persisted offset")
-	}
-}
-
-func TestInfoSidecarMissingUsageCostFallsBackToFullScan(t *testing.T) {
-	path := filepath.Join(t.TempDir(), "missing-cost.jsonl")
-	data := `{"type":"session","id":"session","timestamp":"2026-01-01T00:00:00.000Z","cwd":"/work"}` + "\n" +
-		`{"type":"message","id":"m1","timestamp":"t","message":{"role":"assistant","timestamp":1767225600000,"usage":{"input":7,"cost":{"total":2}}}}` + "\n"
-	if err := os.WriteFile(path, []byte(data), 0600); err != nil {
-		t.Fatal(err)
-	}
-	cold, ok := ReadSessionInfo(path)
-	if !ok || cold.Usage == nil || cold.Usage.Cost != 2 {
-		t.Fatalf("cold info = %#v, ok=%v", cold, ok)
-	}
-	sidecarPath := sessionInfoSidecarPath(path)
-	raw, err := os.ReadFile(sidecarPath)
-	if err != nil {
-		t.Fatal(err)
-	}
-	var sidecar map[string]json.RawMessage
-	var state, acc, row, usage map[string]json.RawMessage
-	var rows []json.RawMessage
-	if json.Unmarshal(raw, &sidecar) != nil || json.Unmarshal(sidecar["state"], &state) != nil ||
-		json.Unmarshal(state["acc"], &acc) != nil || json.Unmarshal(acc["usageRows"], &rows) != nil ||
-		json.Unmarshal(rows[0], &row) != nil || json.Unmarshal(row["usage"], &usage) != nil {
-		t.Fatal("invalid sidecar")
-	}
-	delete(usage, "cost")
-	row["usage"], _ = json.Marshal(usage)
-	rows[0], _ = json.Marshal(row)
-	acc["usageRows"], _ = json.Marshal(rows)
-	state["acc"], _ = json.Marshal(acc)
-	sidecar["state"], _ = json.Marshal(state)
-	raw, err = json.Marshal(sidecar)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(sidecarPath, raw, 0600); err != nil {
-		t.Fatal(err)
-	}
-	sessionInfoCache.Lock()
-	dropSessionInfoLocked(path)
-	sessionInfoCache.Unlock()
-	if LoadInfoSidecar(path) {
-		t.Fatal("sidecar with missing usage cost was accepted")
-	}
-	got, ok := ReadSessionInfo(path)
-	if !ok || got.Usage == nil || !reflect.DeepEqual(got.Usage, cold.Usage) {
-		t.Fatalf("fallback info = %#v, want %#v", got, cold)
-	}
-}
-
-func TestInfoSidecarRestoresCertifiedAccumulator(t *testing.T) {
-	path := filepath.Join(t.TempDir(), "sidecar.jsonl")
-	data := `{"type":"session","id":"sidecar","timestamp":"2026-01-01T00:00:00.000Z","cwd":"/work"}` + "\n" +
-		`{"type":"message","id":"m1","timestamp":"t","message":{"role":"user","timestamp":1767225600000,"content":"persisted"}}` + "\n"
-	if err := os.WriteFile(path, []byte(data), 0600); err != nil {
-		t.Fatal(err)
-	}
-	// Let the first scan update access time without changing content or mtime.
-	if err := os.Chtimes(path, time.Unix(1, 0), time.Now()); err != nil {
-		t.Fatal(err)
-	}
-	info, ok := ReadSessionInfo(path)
-	if !ok || info.FirstMessage != "persisted" {
-		t.Fatalf("initial info %#v %v", info, ok)
-	}
-	if _, err := os.Stat(sessionInfoSidecarPath(path)); err != nil {
-		t.Fatalf("sidecar was not persisted: %v", err)
-	}
-	sessionInfoCache.Lock()
-	dropSessionInfoLocked(path)
-	sessionInfoCache.Unlock()
-	if !LoadInfoSidecar(path) {
-		t.Fatal("valid sidecar was not restored")
-	}
-	restored, ok := ReadSessionInfo(path)
-	if !ok || restored.FirstMessage != "persisted" {
-		t.Fatalf("restored info %#v %v", restored, ok)
-	}
-	sessionInfoCache.Lock()
-	dropSessionInfoLocked(path)
-	sessionInfoCache.Unlock()
-	if err := os.Remove(sessionInfoSidecarPath(path)); err != nil {
-		t.Fatal(err)
 	}
 }
 

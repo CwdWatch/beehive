@@ -1,0 +1,132 @@
+package daemon
+
+import (
+	"context"
+	"database/sql"
+	"encoding/json"
+	"errors"
+
+	"github.com/csmoke66/beehive/internal/core"
+	"github.com/csmoke66/beehive/internal/db"
+)
+
+type infoUsageRow struct {
+	ID    string `json:"id"`
+	Usage Usage  `json:"usage"`
+}
+type infoSnapshot struct {
+	Info               SessionInfo         `json:"info"`
+	LastActivity       uint64              `json:"lastActivity"`
+	UsageRows          []infoUsageRow      `json:"usageRows"`
+	UsageIndex         map[string]int      `json:"usageIndex"`
+	AttributedIDs      map[string]struct{} `json:"attributedIds"`
+	Attributed, Billed Usage
+}
+
+func snapshotInfo(a sessionInfoAccumulator) infoSnapshot {
+	rows := make([]infoUsageRow, len(a.usageRows))
+	for i, row := range a.usageRows {
+		rows[i] = infoUsageRow{row.id, row.usage}
+	}
+	return infoSnapshot{Info: a.info, LastActivity: a.lastActivity, UsageRows: rows, UsageIndex: a.usageIndex, AttributedIDs: a.attributedIDs, Attributed: a.attributed, Billed: a.billed}
+}
+func (s infoSnapshot) accumulator() sessionInfoAccumulator {
+	rows := make([]sessionUsageRow, len(s.UsageRows))
+	for i, row := range s.UsageRows {
+		rows[i] = sessionUsageRow{id: row.ID, usage: row.Usage}
+	}
+	return sessionInfoAccumulator{info: s.Info, lastActivity: s.LastActivity, usageRows: rows, usageIndex: s.UsageIndex, attributedIDs: s.AttributedIDs, attributed: s.Attributed, billed: s.Billed}
+}
+
+// PrecomputeInfo returns the current folded roster metadata, updating its database cache.
+func PrecomputeInfo(t *core.Transcripts, ref string) (SessionInfo, error) {
+	ctx := context.Background()
+	id := core.SessionIDFromRef(ref)
+	d := t.Database()
+	var cached string
+	var through, latest int64
+	err := d.QueryRowContext(ctx, `SELECT c.info, c.through_seq, COALESCE((SELECT MAX(seq) FROM session_entries WHERE session_id=s.id),0) FROM sessions s JOIN session_info_stats c ON c.session_id=s.id WHERE s.id=?`, id).Scan(&cached, &through, &latest)
+	if err == nil && through == latest {
+		var snap infoSnapshot
+		if err := json.Unmarshal([]byte(cached), &snap); err != nil {
+			return SessionInfo{}, err
+		}
+		return finishSessionInfo(snap.accumulator()), nil
+	}
+	if err != nil && !errors.Is(err, sql.ErrNoRows) {
+		return SessionInfo{}, err
+	}
+	var result SessionInfo
+	err = d.Tx(ctx, func(tx *sql.Tx) error {
+		var header string
+		if err := tx.QueryRowContext(ctx, `SELECT header FROM sessions WHERE id=?`, id).Scan(&header); err != nil {
+			return err
+		}
+		var raw string
+		var seq int64
+		err := tx.QueryRowContext(ctx, `SELECT info, through_seq FROM session_info_stats WHERE session_id=?`, id).Scan(&raw, &seq)
+		var acc sessionInfoAccumulator
+		if errors.Is(err, sql.ErrNoRows) {
+			acc = sessionInfoAccumulator{info: SessionInfo{Path: id}, usageIndex: map[string]int{}, attributedIDs: map[string]struct{}{}}
+			if !foldSessionInfoLine(&acc, []byte(header)) {
+				return errors.New("invalid session header")
+			}
+		} else if err != nil {
+			return err
+		} else {
+			var snap infoSnapshot
+			if err := json.Unmarshal([]byte(raw), &snap); err != nil {
+				return err
+			}
+			acc = snap.accumulator()
+		}
+		rows, err := tx.QueryContext(ctx, `SELECT seq,line FROM session_entries WHERE session_id=? AND seq>? ORDER BY seq`, id, seq)
+		if err != nil {
+			return err
+		}
+		for rows.Next() {
+			var line string
+			if err := rows.Scan(&seq, &line); err != nil {
+				rows.Close()
+				return err
+			}
+			if !foldSessionInfoLine(&acc, []byte(line)) {
+				rows.Close()
+				return errors.New("invalid session entry")
+			}
+		}
+		if err := rows.Err(); err != nil {
+			rows.Close()
+			return err
+		}
+		if err := rows.Close(); err != nil {
+			return err
+		}
+		payload, err := json.Marshal(snapshotInfo(acc))
+		if err != nil {
+			return err
+		}
+		if _, err := tx.ExecContext(ctx, `INSERT INTO session_info_stats(session_id,through_seq,info) VALUES(?,?,?) ON CONFLICT(session_id) DO UPDATE SET through_seq=excluded.through_seq,info=excluded.info`, id, seq, string(payload)); err != nil {
+			return err
+		}
+		result = finishSessionInfo(acc)
+		return nil
+	})
+	return result, err
+}
+
+func init() {
+	db.RegisterImporter(db.Importer{Area: "sessions_info", Run: func(ctx context.Context, home string, d *db.DB) error {
+		t := core.OpenTranscripts(d)
+		rows, err := t.List(ctx, nil)
+		if err != nil {
+			return err
+		}
+		for _, row := range rows {
+			if _, err := PrecomputeInfo(t, row.ID); err != nil {
+				return err
+			}
+		}
+		return nil
+	}})
+}

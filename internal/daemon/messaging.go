@@ -225,18 +225,6 @@ func (s *Supervisor) wakeSavedTarget(ctx context.Context, resolveErr error, sele
 	if value, ok := sourceSummary["cwd"].(string); source != nil && ok && value != "" {
 		cwd = value
 	}
-	sessionsDir, err := SessionsDir(s.options.AgentDir)
-	if err != nil {
-		return WakeOutcome{Kind: WakeOutcomeFailed, Message: err.Error()}
-	}
-	if source != nil {
-		if dir := source.DescriptorSnapshot().SessionDir; dir != "" {
-			sessionsDir, err = ExpandTilde(dir)
-			if err != nil {
-				return WakeOutcome{Kind: WakeOutcomeFailed, Message: err.Error()}
-			}
-		}
-	}
 	archiveDir := filepath.Join(s.options.AgentDir, "sessions-archive")
 	type result struct {
 		info *SessionInfo
@@ -244,7 +232,7 @@ func (s *Supervisor) wakeSavedTarget(ctx context.Context, resolveErr error, sele
 	}
 	lookup := make(chan result, 1)
 	go func() {
-		info, lookupErr := resolveSavedSession(sessionsDir, archiveDir, selector, cwd)
+		info, lookupErr := resolveSavedSession(s.options.AgentDir, archiveDir, selector, cwd)
 		lookup <- result{info: info, err: lookupErr}
 	}()
 	var info *SessionInfo

@@ -315,7 +315,7 @@ func ScanSavedSessions(dir string, cursor *string, limit *int, scopeCWD *string,
 
 // ScanSavedSessionsForAgent adds the live persistent-shell ledger to saved catalog rows.
 func ScanSavedSessionsForAgent(dir, agentDir string, cursor *string, limit *int, scopeCWD *string, commandID string, activeSessionID *string, emit func(map[string]any) bool) (SavedSessionListResult, error) {
-	return scanSavedSessions(dir, cursor, limit, scopeCWD, commandID, activeSessionID, LivePersistentShellRowsBySession(agentDir), core.FactoryEnabled(agentDir), emit)
+	return scanSavedSessions(agentDir, cursor, limit, scopeCWD, commandID, activeSessionID, LivePersistentShellRowsBySession(agentDir), core.FactoryEnabled(agentDir), emit)
 }
 
 func scanSavedSessions(dir string, cursor *string, limit *int, scopeCWD *string, commandID string, activeSessionID *string, persistentShells map[string][]any, factoryEnabled bool, emit func(map[string]any) bool) (SavedSessionListResult, error) {
@@ -368,7 +368,7 @@ func scanSavedSessions(dir string, cursor *string, limit *int, scopeCWD *string,
 
 // HandleList answers the live-worker list or merges the saved catalog with live residents.
 func (s *Supervisor) HandleList(ctx context.Context, commandID, typeName string, all *bool, cwd, sessionDir *string) DaemonResponse {
-	dir, err := sessionListDirectory(sessionDir, s.options.AgentDir)
+	_, err := sessionListDirectory(sessionDir, s.options.AgentDir)
 	if err != nil {
 		return sessionListFailure(commandID, typeName, err.Error())
 	}
@@ -376,7 +376,7 @@ func (s *Supervisor) HandleList(ctx context.Context, commandID, typeName string,
 	if all == nil || !*all {
 		summaries = s.workerSummaries(ctx, s.registry.List())
 	} else {
-		infos := listSessions(dir)
+		infos := listSessions(s.options.AgentDir)
 		if cwd != nil {
 			filtered := infos[:0]
 			for _, info := range infos {
