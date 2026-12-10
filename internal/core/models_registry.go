@@ -2,6 +2,7 @@ package core
 
 import (
 	"fmt"
+	"maps"
 	"os"
 	"strings"
 	"sync"
@@ -94,13 +95,7 @@ func cloneProviderRequestConfig(config ProviderRequestConfig) ProviderRequestCon
 		value := *config.APIKey
 		config.APIKey = &value
 	}
-	if config.Headers != nil {
-		headers := make(map[string]string, len(config.Headers))
-		for key, value := range config.Headers {
-			headers[key] = value
-		}
-		config.Headers = headers
-	}
+	config.Headers = maps.Clone(config.Headers)
 	if config.AuthHeader != nil {
 		value := *config.AuthHeader
 		config.AuthHeader = &value

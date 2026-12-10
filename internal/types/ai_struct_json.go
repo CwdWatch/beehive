@@ -35,17 +35,21 @@ func requireAIObject(raw []byte, name string, required ...string) error {
 	return nil
 }
 
-func (v *ProviderResponse) UnmarshalJSON(raw []byte) error {
-	if err := requireAIObject(raw, "provider response", "status", "headers"); err != nil {
+func decodeRequiredAIObject[T any](raw []byte, out *T, name string, required ...string) error {
+	if err := requireAIObject(raw, name, required...); err != nil {
 		return err
 	}
-	type alias ProviderResponse
-	var value alias
+	var value T
 	if err := json.Unmarshal(raw, &value); err != nil {
 		return err
 	}
-	*v = ProviderResponse(value)
+	*out = value
 	return nil
+}
+
+func (v *ProviderResponse) UnmarshalJSON(raw []byte) error {
+	type alias ProviderResponse
+	return decodeRequiredAIObject(raw, (*alias)(v), "provider response", "status", "headers")
 }
 func (v ProviderResponse) MarshalJSON() ([]byte, error) {
 	headers := v.Headers
@@ -59,28 +63,12 @@ func (v ProviderResponse) MarshalJSON() ([]byte, error) {
 }
 
 func (v *ThinkingBudgets) UnmarshalJSON(raw []byte) error {
-	if err := requireAIObject(raw, "thinking budgets"); err != nil {
-		return err
-	}
 	type alias ThinkingBudgets
-	var value alias
-	if err := json.Unmarshal(raw, &value); err != nil {
-		return err
-	}
-	*v = ThinkingBudgets(value)
-	return nil
+	return decodeRequiredAIObject(raw, (*alias)(v), "thinking budgets")
 }
 func (v *TextSignatureV1) UnmarshalJSON(raw []byte) error {
-	if err := requireAIObject(raw, "text signature", "v", "id"); err != nil {
-		return err
-	}
 	type alias TextSignatureV1
-	var value alias
-	if err := json.Unmarshal(raw, &value); err != nil {
-		return err
-	}
-	*v = TextSignatureV1(value)
-	return nil
+	return decodeRequiredAIObject(raw, (*alias)(v), "text signature", "v", "id")
 }
 func (v *UsageCost) UnmarshalJSON(raw []byte) error {
 	if err := requireAIObject(raw, "usage cost", "input", "output", "cacheRead", "cacheWrite", "total"); err != nil {
@@ -103,28 +91,12 @@ func (v *UsageCost) UnmarshalJSON(raw []byte) error {
 	return nil
 }
 func (v *Usage) UnmarshalJSON(raw []byte) error {
-	if err := requireAIObject(raw, "usage", "input", "output", "cacheRead", "cacheWrite", "totalTokens", "cost"); err != nil {
-		return err
-	}
 	type alias Usage
-	var value alias
-	if err := json.Unmarshal(raw, &value); err != nil {
-		return err
-	}
-	*v = Usage(value)
-	return nil
+	return decodeRequiredAIObject(raw, (*alias)(v), "usage", "input", "output", "cacheRead", "cacheWrite", "totalTokens", "cost")
 }
 func (v *RemoteCompactionReplay) UnmarshalJSON(raw []byte) error {
-	if err := requireAIObject(raw, "remote compaction replay", "remote"); err != nil {
-		return err
-	}
 	type alias RemoteCompactionReplay
-	var value alias
-	if err := json.Unmarshal(raw, &value); err != nil {
-		return err
-	}
-	*v = RemoteCompactionReplay(value)
-	return nil
+	return decodeRequiredAIObject(raw, (*alias)(v), "remote compaction replay", "remote")
 }
 func (v *AssistantMessageDiagnostic) UnmarshalJSON(raw []byte) error {
 	if err := requireAIObject(raw, "assistant diagnostic", "type", "timestamp"); err != nil {
@@ -186,16 +158,8 @@ func (v DiagnosticErrorInfo) MarshalJSON() ([]byte, error) {
 	}{{"name", v.Name}, {"message", v.Message}, {"stack", v.Stack}, {"code", v.Code}}, v.Rest)
 }
 func (v *ModelCost) UnmarshalJSON(raw []byte) error {
-	if err := requireAIObject(raw, "model cost", "input", "output", "cacheRead", "cacheWrite"); err != nil {
-		return err
-	}
 	type alias ModelCost
-	var value alias
-	if err := json.Unmarshal(raw, &value); err != nil {
-		return err
-	}
-	*v = ModelCost(value)
-	return nil
+	return decodeRequiredAIObject(raw, (*alias)(v), "model cost", "input", "output", "cacheRead", "cacheWrite")
 }
 func (v *Tool) UnmarshalJSON(raw []byte) error {
 	if err := requireAIObject(raw, "tool", "name", "description"); err != nil {
@@ -213,28 +177,12 @@ func (v *Tool) UnmarshalJSON(raw []byte) error {
 	return nil
 }
 func (v *Context) UnmarshalJSON(raw []byte) error {
-	if err := requireAIObject(raw, "context", "messages"); err != nil {
-		return err
-	}
 	type alias Context
-	var value alias
-	if err := json.Unmarshal(raw, &value); err != nil {
-		return err
-	}
-	*v = Context(value)
-	return nil
+	return decodeRequiredAIObject(raw, (*alias)(v), "context", "messages")
 }
 func (v *Model) UnmarshalJSON(raw []byte) error {
-	if err := requireAIObject(raw, "model", "id", "name", "api", "provider", "baseUrl", "reasoning", "input", "cost", "contextWindow", "maxTokens"); err != nil {
-		return err
-	}
 	type alias Model
-	var value alias
-	if err := json.Unmarshal(raw, &value); err != nil {
-		return err
-	}
-	*v = Model(value)
-	return nil
+	return decodeRequiredAIObject(raw, (*alias)(v), "model", "id", "name", "api", "provider", "baseUrl", "reasoning", "input", "cost", "contextWindow", "maxTokens")
 }
 
 func (v *UserMessage) UnmarshalJSON(raw []byte) error {

@@ -109,12 +109,7 @@ func (h *SessionHeader) UnmarshalJSON(b []byte) error {
 		return fmt.Errorf("invalid session id %q", h.ID)
 	}
 	known := map[string]bool{"version": true, "id": true, "timestamp": true, "cwd": true, "parentSession": true, "rlmDepth": true, "git": true}
-	h.Rest = NewOrderedObject()
-	for _, k := range o.Keys {
-		if !known[k] {
-			h.Rest.Set(k, o.Values[k])
-		}
-	}
+	h.Rest = unknownOrderedFields(o, known)
 	return nil
 }
 func (e EntryBase) MarshalJSON() ([]byte, error) {
@@ -168,12 +163,7 @@ func (e *EntryBase) UnmarshalJSON(b []byte) error {
 		return err
 	}
 	known := map[string]bool{"id": true, "parentId": true, "timestamp": true, "type": true}
-	e.Rest = NewOrderedObject()
-	for _, k := range o.Keys {
-		if !known[k] {
-			e.Rest.Set(k, o.Values[k])
-		}
-	}
+	e.Rest = unknownOrderedFields(o, known)
 	return nil
 }
 func (e CustomEntry) MarshalJSON() ([]byte, error) {
@@ -202,11 +192,6 @@ func (e *CustomEntry) UnmarshalJSON(b []byte) error {
 	if string(e.Data) == "null" {
 		e.Data = nil
 	}
-	e.Rest = NewOrderedObject()
-	for _, k := range o.Keys {
-		if k != "customType" && k != "data" {
-			e.Rest.Set(k, o.Values[k])
-		}
-	}
+	e.Rest = unknownOrderedFields(o, map[string]bool{"customType": true, "data": true})
 	return nil
 }

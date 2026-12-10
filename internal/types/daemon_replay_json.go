@@ -22,20 +22,9 @@ func (v *DaemonReplayInfo) UnmarshalJSON(raw []byte) error {
 	if err := validateDaemonTaggedFieldTypes(raw, "replay", "info", schema); err != nil {
 		return err
 	}
-	for key := range fields {
-		switch key {
-		case "status", "toSequence", "fromSequence", "fromCursor", "toCursor", "reason":
-		default:
-			delete(fields, key)
-		}
-	}
-	filtered, err := json.Marshal(fields)
-	if err != nil {
-		return err
-	}
 	type alias DaemonReplayInfo
 	var decoded alias
-	if err := json.Unmarshal(filtered, &decoded); err != nil {
+	if _, err := decodeExactFlattened(raw, &decoded, "status", "toSequence", "fromSequence", "fromCursor", "toCursor", "reason"); err != nil {
 		return err
 	}
 	switch decoded.Status {
@@ -55,20 +44,9 @@ func (v *DaemonResumeCursor) UnmarshalJSON(raw []byte) error {
 	if fields == nil {
 		return fmt.Errorf("expected resume cursor object")
 	}
-	for key := range fields {
-		switch key {
-		case "activeSessionId", "generation", "sequence", "eventSequence":
-		default:
-			delete(fields, key)
-		}
-	}
-	filtered, err := json.Marshal(fields)
-	if err != nil {
-		return err
-	}
 	type alias DaemonResumeCursor
 	var decoded alias
-	if err := json.Unmarshal(filtered, &decoded); err != nil {
+	if _, err := decodeExactFlattened(raw, &decoded, "activeSessionId", "generation", "sequence", "eventSequence"); err != nil {
 		return err
 	}
 	*v = DaemonResumeCursor(decoded)
@@ -92,20 +70,9 @@ func (v *DaemonEventCursor) UnmarshalJSON(raw []byte) error {
 	if err := validateDaemonTaggedFieldTypes(raw, "event", "cursor", schema); err != nil {
 		return err
 	}
-	for key := range fields {
-		switch key {
-		case "generation", "sequence":
-		default:
-			delete(fields, key)
-		}
-	}
-	filtered, err := json.Marshal(fields)
-	if err != nil {
-		return err
-	}
 	type alias DaemonEventCursor
 	var decoded alias
-	if err := json.Unmarshal(filtered, &decoded); err != nil {
+	if _, err := decodeExactFlattened(raw, &decoded, "generation", "sequence"); err != nil {
 		return err
 	}
 	*v = DaemonEventCursor(decoded)

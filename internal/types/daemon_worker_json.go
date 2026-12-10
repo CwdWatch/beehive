@@ -23,8 +23,8 @@ func decodeFlattened(raw []byte, dst any, known ...string) (map[string]json.RawM
 	return obj, nil
 }
 
-// Worker records use exact serde field names; encoding/json otherwise matches names case-insensitively.
-func decodeWorkerFlattened(raw []byte, dst any, known ...string) (map[string]json.RawMessage, error) {
+// Decode exact field names; encoding/json otherwise matches names case-insensitively.
+func decodeExactFlattened(raw []byte, dst any, known ...string) (map[string]json.RawMessage, error) {
 	var obj map[string]json.RawMessage
 	if err := json.Unmarshal(raw, &obj); err != nil {
 		return nil, err
@@ -114,7 +114,7 @@ func (v DaemonWorkerPeerGrant) MarshalJSON() ([]byte, error) {
 func (v *DurableDaemonCreateCommand) UnmarshalJSON(raw []byte) error {
 	type alias DurableDaemonCreateCommand
 	var decoded alias
-	rest, err := decodeWorkerFlattened(raw, &decoded, "sessionPath", "noSession")
+	rest, err := decodeExactFlattened(raw, &decoded, "sessionPath", "noSession")
 	if err != nil {
 		return err
 	}
@@ -131,7 +131,7 @@ func (v *DaemonWorkerDescriptor) UnmarshalJSON(raw []byte) error {
 	type alias DaemonWorkerDescriptor
 	var decoded alias
 	known := []string{"version", "workerId", "pid", "processStartId", "socketPath", "recoveryJournalPath", "orphanProcessJournalPath", "supervisorSocketPath", "authenticationToken", "workerInstanceId", "rootActiveSessionId", "ownerClientId", "rootSessionId", "sessionFile", "sessionDir", "createdAt", "updatedAt", "lifecycle", "createCommand", "consecutiveFailures", "stopRequestedAt", "archiveOnStop", "lastFailureAt", "lastError"}
-	rest, err := decodeWorkerFlattened(raw, &decoded, known...)
+	rest, err := decodeExactFlattened(raw, &decoded, known...)
 	if err != nil {
 		return err
 	}
