@@ -23,6 +23,7 @@ func TestWorkerPromptSegmentEditUpdatesLiveAndPersistedPrompt(t *testing.T) {
 	loop := agent.NewAgent(agent.AgentOptions{InitialState: agent.AgentInitialState{SystemPrompt: &base}})
 	built := &core.SessionEngine{Session: &core.AgentSession{Agent: loop, PromptSegments: segments}}
 	engine := &AgentSessionEngine{coreState: CoreSessionState{state: coreBuilt, handles: BuiltHandlesOf(built)}}
+	engine.publishCoreStateLocked()
 	worker := NewWorker(WorkerConfig{ActiveSessionID: "active"}, engine)
 	setCreatedForTest(worker)
 

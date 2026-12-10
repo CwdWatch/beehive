@@ -189,6 +189,7 @@ func TestNavigateTreeAnnouncesReloadedGoal(t *testing.T) {
 		GoalDriver: driver,
 	}
 	engine := &AgentSessionEngine{session: live, coreState: CoreSessionState{state: coreBuilt, handles: &BuiltHandles{PublishedGoal: &previous}}}
+	engine.publishCoreStateLocked()
 	worker := NewWorker(WorkerConfig{ActiveSessionID: "session"}, engine)
 	store := NewSessionFile(dir, nil, 0)
 	const stamp = "2026-01-01T00:00:00.000Z"

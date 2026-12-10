@@ -94,39 +94,33 @@ const (
 	coreClosed
 )
 
-func (e *AgentSessionEngine) publishGoalDriverLocked() {
-	var driver *core.GoalDriver
-	if e.coreState.state == coreBuilt && !e.coreState.building && e.coreState.handles != nil {
-		driver = e.coreState.handles.Goal.Driver
-	}
-	e.goalDriver.Store(driver)
+func (e *AgentSessionEngine) publishCoreStateLocked() {
+	snapshot := e.coreState
+	e.publishedCoreState.Store(&snapshot)
 }
 
 // LiveHandles returns the callback handles only while the session is open.
 func (e *AgentSessionEngine) LiveHandles() *BuiltHandles {
-	e.stateMu.Lock()
-	defer e.stateMu.Unlock()
-	if e.coreState.state != coreBuilt || e.coreState.building {
+	state := e.publishedCoreState.Load()
+	if state == nil || state.state != coreBuilt || state.building {
 		return nil
 	}
-	return e.coreState.handles
+	return state.handles
 }
 
 // BuiltHandles returns retained handles while a closed session awaits retirement.
 func (e *AgentSessionEngine) BuiltHandles() *BuiltHandles {
-	e.stateMu.Lock()
-	defer e.stateMu.Unlock()
-	if e.coreState.state == coreUnbuilt {
+	state := e.publishedCoreState.Load()
+	if state == nil || state.state == coreUnbuilt {
 		return nil
 	}
-	return e.coreState.handles
+	return state.handles
 }
 
 // SessionIsClosed reports the durable closed state.
 func (e *AgentSessionEngine) SessionIsClosed() bool {
-	e.stateMu.Lock()
-	defer e.stateMu.Unlock()
-	return e.coreState.state == coreClosed
+	state := e.publishedCoreState.Load()
+	return state != nil && state.state == coreClosed
 }
 
 // AdoptHandles installs a core-session snapshot without reopening a closed session.
@@ -145,7 +139,7 @@ func (e *AgentSessionEngine) AdoptHandles(value any) {
 	if open {
 		e.coreState.state = coreBuilt
 	}
-	e.publishGoalDriverLocked()
+	e.publishCoreStateLocked()
 	e.stateMu.Unlock()
 	if open && handles != nil {
 		e.InstallAutonomousContinuationHook(handles.TurnAgent)
@@ -161,7 +155,7 @@ func (e *AgentSessionEngine) RetireHandles() {
 	if e.coreState.state != coreClosed {
 		e.coreState.state = coreUnbuilt
 	}
-	e.publishGoalDriverLocked()
+	e.publishCoreStateLocked()
 }
 
 // MarkSessionClosed prevents continuation work and keeps handles for abort and summary paths.
@@ -169,7 +163,7 @@ func (e *AgentSessionEngine) MarkSessionClosed() {
 	e.stateMu.Lock()
 	defer e.stateMu.Unlock()
 	e.coreState.state = coreClosed
-	e.publishGoalDriverLocked()
+	e.publishCoreStateLocked()
 }
 
 // ClearSessionClosed reopens retained handles, or returns to unbuilt when none remain.
@@ -183,5 +177,5 @@ func (e *AgentSessionEngine) ClearSessionClosed() {
 			e.coreState.state = coreUnbuilt
 		}
 	}
-	e.publishGoalDriverLocked()
+	e.publishCoreStateLocked()
 }

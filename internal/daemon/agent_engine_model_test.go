@@ -23,6 +23,7 @@ func TestDaemonSwitchThinkingLevelUpdatesLiveAgent(t *testing.T) {
 		modelRegistry:  core.NewModelRegistry([]types.Model{model}, nil),
 		coreState:      CoreSessionState{state: coreBuilt, handles: &BuiltHandles{TurnAgent: loop}},
 	}
+	engine.publishCoreStateLocked()
 	if !engine.SwitchThinkingLevel("low") || loop.State().ThinkingLevel != agent.ThinkingLevel("low") {
 		t.Fatalf("live thinking level = %q, want low", loop.State().ThinkingLevel)
 	}
@@ -72,6 +73,7 @@ func TestDaemonSwitchModelRefreshesLiveAgentAndBoundary(t *testing.T) {
 		modelRegistry:  core.NewModelRegistry([]types.Model{model}, nil),
 		coreState:      CoreSessionState{state: coreBuilt, handles: BuiltHandlesOf(built)},
 	}
+	engine.publishCoreStateLocked()
 	engine.modelSelection.CacheEffectiveThinking("high") // Computed for the previous model.
 	if !engine.SwitchModel(EngineModelSelection{Provider: &model.Provider, Model: &model.ID}) {
 		t.Fatal("daemon rejected the replacement model")

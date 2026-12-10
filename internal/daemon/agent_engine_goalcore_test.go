@@ -66,11 +66,12 @@ func TestGoalAdmissionFailureRollsBackMint(t *testing.T) {
 		t.Fatal(err)
 	}
 	WireAgentEngine(engine, worker.workerEngineWiring(engine))
-	if minted, err := engine.admitGoalContinuation(context.Background(), core.ContinuationTriggerTurnEnd, engine.refreshGoalContinuationWork()); err == nil || minted {
-		t.Fatalf("failed admission: minted=%v, error=%v", minted, err)
+	minted, admissionErr := engine.admitGoalContinuation(context.Background(), core.ContinuationTriggerTurnEnd, engine.refreshGoalContinuationWork())
+	if admissionErr == nil || minted {
+		t.Fatalf("failed admission: minted=%v, error=%v", minted, admissionErr)
 	}
 	if state := session.GoalState(); state.ContinuationsUsed != 0 || session.GoalDriver.PendingContinuation() {
-		t.Fatalf("failed admission spent goal budget: %+v", state)
+		t.Fatalf("failed admission spent goal budget: %+v (admission error: %v)", state, admissionErr)
 	}
 	if saved := core.LatestPersistedGoalState(core.OpenSession(dir, dir, manager.SessionFile())); saved.ContinuationsUsed != 0 {
 		t.Fatalf("rollback not persisted: %+v", saved)
