@@ -455,6 +455,13 @@ func (w *Worker) HandleCreate(ctx context.Context, payload json.RawMessage) Daem
 			return responseFailure(nil, command, err.Error(), nil)
 		}
 	}
+	mailbox, steering, followUp, err := openInputMailbox(store, steering, followUp)
+	if err != nil {
+		return responseFailure(nil, command, "Could not open input mailbox: "+err.Error(), nil)
+	}
+	w.recoveryMu.Lock()
+	w.mailbox = mailbox
+	w.recoveryMu.Unlock()
 	w.lockCore()
 	w.Core.CWD, w.Core.Store, w.Core.Created = request.CWD, store, true
 	w.Core.Steering, w.Core.FollowUp, w.Core.QueuedInputSuspended = steering, followUp, suspended

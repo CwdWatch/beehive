@@ -102,6 +102,7 @@ type QueuedItem struct {
 	AgentMessage        *string
 	QueueKey            *string
 	AdmissionID         *string
+	InputID             string
 	QueueVisible        bool
 	Policy              TurnPolicy
 	ForcedBatch         bool
@@ -299,7 +300,7 @@ func queueLaneRecords(items []QueuedItem) []WorkerQueueItemRecord {
 			}
 		}
 		records = append(records, WorkerQueueItemRecord{
-			Message: item.Message, Priority: mustMarshalPriority(item.Priority),
+			InputID: item.InputID, Message: item.Message, Priority: mustMarshalPriority(item.Priority),
 			Preview: cloneString(item.Preview), CustomMessage: cloneRaw(item.CustomMessage),
 			QueueKey: cloneString(item.QueueKey), QueueVisible: item.QueueVisible,
 			Policy: item.Policy.JournalValue(), ForcedBatch: item.ForcedBatch, Images: images, SkipPromptTemplates: item.SkipPromptTemplates,
@@ -362,7 +363,7 @@ func queueItemFromRecord(record WorkerQueueItemRecord) QueuedItem {
 			images = append(images, image)
 		}
 	}
-	return QueuedItem{Message: record.Message, Priority: priority, Preview: cloneString(record.Preview), CustomMessage: cloneRaw(record.CustomMessage), AgentMessage: agentMessage, QueueKey: cloneString(record.QueueKey), QueueVisible: record.QueueVisible, Policy: policy, ForcedBatch: record.ForcedBatch, Images: images, SkipPromptTemplates: record.SkipPromptTemplates}
+	return QueuedItem{InputID: record.InputID, Message: record.Message, Priority: priority, Preview: cloneString(record.Preview), CustomMessage: cloneRaw(record.CustomMessage), AgentMessage: agentMessage, QueueKey: cloneString(record.QueueKey), QueueVisible: record.QueueVisible, Policy: policy, ForcedBatch: record.ForcedBatch, Images: images, SkipPromptTemplates: record.SkipPromptTemplates}
 }
 
 // RestoreQueueSnapshot returns parked lanes and their suspension bit for one session.

@@ -39,15 +39,32 @@ func (w *Worker) TeardownForReplacement(ctx context.Context) error {
 	if w == nil || w.Core == nil {
 		return errors.New("worker is unavailable")
 	}
-	if engine, ok := w.Engine.(interface{ MarkSessionClosed() }); ok {
-		engine.MarkSessionClosed()
-	}
+	w.recoveryMu.Lock()
 	w.lockCore()
+	if w.mailbox != nil {
+		var ids []string
+		for _, lane := range [][]QueuedItem{w.Core.Steering, w.Core.FollowUp} {
+			for _, item := range lane {
+				if item.InputID != "" {
+					ids = append(ids, item.InputID)
+				}
+			}
+		}
+		if err := w.mailbox.WithdrawMany(ids); err != nil {
+			w.unlockCore()
+			w.recoveryMu.Unlock()
+			return err
+		}
+	}
 	w.Core.Steering, w.Core.FollowUp = nil, nil
 	w.Core.AbortRequested, w.Core.TurnCancelled = true, true
 	close(w.stateChanged)
 	w.stateChanged = make(chan struct{})
 	w.unlockCore()
+	w.recoveryMu.Unlock()
+	if engine, ok := w.Engine.(interface{ MarkSessionClosed() }); ok {
+		engine.MarkSessionClosed()
+	}
 	if engine, ok := w.Engine.(interface{ UnbindScheduledJobs() }); ok {
 		engine.UnbindScheduledJobs()
 	}

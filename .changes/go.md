@@ -30,3 +30,4 @@
 - Fixed sessions on ChatGPT (Codex) models hanging forever when a reused WebSocket connection had already failed; the request now fails and is retried on a new connection.
 - Queue edits, restored actions, and scheduled runs now fail without changing the queue when their saved state cannot be written, instead of continuing with unsaved changes.
 - Fixed saved worker records and other daemon files occasionally being written as corrupt JSON when two saves of the same file overlapped.
+- Prompts, steering, and follow-ups are saved before acknowledgement and recover without replaying inputs already recorded in the transcript after a worker restart. Input pause leases now hold the turn runner as intended.

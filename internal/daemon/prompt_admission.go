@@ -4,8 +4,6 @@ import (
 	"fmt"
 	"strings"
 	"sync"
-
-	"github.com/google/uuid"
 )
 
 type AdmissionStatus uint8
@@ -49,7 +47,7 @@ func (t *PromptAdmissionTable) Register(session, id string) error {
 	if _, ok := t.admissions[key]; ok {
 		return fmt.Errorf("Prompt admission id is already in use: %s", id)
 	}
-	t.admissions[key] = PromptAdmission{WorkerAdmissionID: "supervisor-admission:" + uuid.NewString(), Status: AdmissionWaiting}
+	t.admissions[key] = PromptAdmission{WorkerAdmissionID: "supervisor-admission:" + id, Status: AdmissionWaiting}
 	return nil
 }
 func (t *PromptAdmissionTable) CancelAllWaiting() {
@@ -177,6 +175,13 @@ func (a *WorkerAdmissions) clear(id string) {
 	a.mu.Lock()
 	delete(a.admissions, id)
 	a.mu.Unlock()
+}
+
+func (a *WorkerAdmissions) status(id string) (AdmissionStatus, bool) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	status, ok := a.admissions[id]
+	return status, ok
 }
 
 func (a *WorkerAdmissions) cancel(id string) (AdmissionStatus, bool) {

@@ -2,7 +2,10 @@ package daemon
 
 import (
 	"encoding/json"
+	"fmt"
 	"strconv"
+
+	"github.com/csmoke66/beehive/internal/core"
 )
 
 // queueWireLane parses the lane spelling used by mutate_queued_message.
@@ -105,6 +108,74 @@ func (w *Worker) mutateQueueLane(lane Lane, index int, expected string, mutation
 		busy := w.Core.Busy || len(steering) != 0 || len(followUp) != 0
 		if err := journal.RecordQueueCheckpoint(w.Core.ActiveSessionID, sessionID, sessionFile, busy, "queue_mutated", queueLaneRecords(steering), queueLaneRecords(followUp), false); err != nil {
 			return "", false, err
+		}
+	}
+	if kind == "move" && w.mailbox != nil {
+		items := steering
+		if lane == LaneFollowUp {
+			items = followUp
+		}
+		var laneIDs []string
+		for _, item := range items {
+			if item.InputID != "" {
+				laneIDs = append(laneIDs, item.InputID)
+			}
+		}
+		queued := make(map[string]bool, len(laneIDs))
+		for _, id := range laneIDs {
+			queued[id] = true
+		}
+		pending := w.mailbox.Pending()
+		ids := make([]string, 0, len(pending))
+		next := 0
+		for _, input := range pending {
+			if queued[input.ID] && next < len(laneIDs) {
+				ids = append(ids, laneIDs[next])
+				next++
+			} else {
+				ids = append(ids, input.ID)
+			}
+		}
+		if next != len(laneIDs) {
+			return "", false, fmt.Errorf("mailbox queue order is inconsistent")
+		}
+		if err := w.mailbox.Reorder(ids); err != nil {
+			return "", false, err
+		}
+	}
+	if kind == "replace" && w.mailbox != nil {
+		original := w.Core.Steering
+		if lane == LaneFollowUp {
+			original = w.Core.FollowUp
+		}
+		id := original[index].InputID
+		if id != "" {
+			for laneIndex, items := range [][]QueuedItem{steering, followUp} {
+				for _, item := range items {
+					if item.InputID != id {
+						continue
+					}
+					data, err := json.Marshal(queueLaneRecords([]QueuedItem{item})[0])
+					if err != nil {
+						return "", false, err
+					}
+					updated := core.Input{ID: id, Kind: "queue", Lane: Lane(laneIndex).String(), Message: data}
+					if err := w.mailbox.Update(updated); err != nil {
+						return "", false, err
+					}
+				}
+			}
+		}
+	}
+	if kind == "delete" && w.mailbox != nil {
+		original := w.Core.Steering
+		if lane == LaneFollowUp {
+			original = w.Core.FollowUp
+		}
+		if id := original[index].InputID; id != "" {
+			if err := w.mailbox.Withdraw(id); err != nil {
+				return "", false, err
+			}
 		}
 	}
 	w.Core.Steering, w.Core.FollowUp = steering, followUp

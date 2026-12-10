@@ -277,7 +277,15 @@ func (w *Worker) StartWorkflow(payload json.RawMessage) DaemonResponse {
 		return responseSuccess(nil, command, receipt)
 	}
 	if request.Interrupt {
-		w.requestAbort(false)
+		if err := w.requestAbort(false); err != nil {
+			runs.Fail(runID, err.Error())
+			if appliesState && !queued {
+				w.lockCore()
+				w.Core.Compacting = false
+				w.unlockCore()
+			}
+			return responseFailure(nil, command, err.Error(), nil)
+		}
 	}
 	task := workflowTask{w: w, host: host, runs: runs, session: session, runID: runID, name: request.Name, input: request.Input, queuedForIdle: queued, appliesState: appliesState, continueTurn: request.ContinueTurn, contextField: contextField, memoryApply: memoryApply}
 	go task.run()
