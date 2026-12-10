@@ -256,6 +256,57 @@ func TestKernelAndGoalAdmissionDoNotWaitForWorkerLock(t *testing.T) {
 	}
 }
 
+func TestDrainedInboxNoticeRejectsReplacedEngine(t *testing.T) {
+	oldInbox := core.NewMemorySessionInbox()
+	oldEngine := &AgentSessionEngine{inbox: oldInbox}
+	newEngine := &AgentSessionEngine{inbox: core.NewMemorySessionInbox()}
+	worker := NewWorker(WorkerConfig{ActiveSessionID: "session"}, newEngine)
+	worker.Core.setQueue(LaneSteering, []QueuedItem{{Message: "arrival", QueueKey: inboxStringPtr(InboxArrivalQueueKey)}})
+	if worker.WithdrawDrainedInboxNotice(oldEngine, oldInbox) {
+		t.Fatal("old engine withdrew replacement inbox row")
+	}
+	if len(worker.Core.steeringItems()) != 1 {
+		t.Fatal("replacement queue was changed")
+	}
+}
+
+func TestDrainedInboxNoticeDoesNotWaitForWorkerLock(t *testing.T) {
+	inbox := core.NewMemorySessionInbox()
+	engine := &AgentSessionEngine{inbox: inbox}
+	worker := NewWorker(WorkerConfig{ActiveSessionID: "session"}, engine)
+	worker.Core.setQueue(LaneSteering, []QueuedItem{{Message: "arrival", QueueKey: inboxStringPtr(InboxArrivalQueueKey)}})
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	defer cancel()
+	loopCtx, stopLoop := context.WithCancel(context.Background())
+	loop := newSessionLoop(loopCtx, worker.Core)
+	worker.sessionMu.Lock()
+	worker.sessionLoop, worker.sessionRefs = loop, 1
+	worker.sessionMu.Unlock()
+	defer func() { stopLoop(); <-loop.stopped }()
+	worker.Mu.Lock()
+	locked := true
+	defer func() {
+		if locked {
+			worker.Mu.Unlock()
+		}
+	}()
+	result := make(chan bool, 1)
+	go func() { result <- worker.WithdrawDrainedInboxNotice(engine, inbox) }()
+	select {
+	case changed := <-result:
+		if !changed {
+			t.Fatal("inbox row was not withdrawn")
+		}
+	case <-ctx.Done():
+		t.Fatal("inbox withdrawal waited for worker lock")
+	}
+	if loop.Snapshot().SteeringCount != 0 {
+		t.Fatal("drained inbox row remains queued")
+	}
+	worker.Mu.Unlock()
+	locked = false
+}
+
 func TestAutonomousFollowUpDoesNotWaitForWorkerLock(t *testing.T) {
 	worker := NewWorker(WorkerConfig{ActiveSessionID: "session"}, nil)
 	mailbox, err := core.OpenMailbox(filepath.Join(t.TempDir(), "mailbox"))
