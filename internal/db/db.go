@@ -14,6 +14,7 @@ import (
 	"sort"
 	"strings"
 	"sync"
+	"syscall"
 
 	_ "modernc.org/sqlite"
 )
@@ -153,16 +154,34 @@ func RegisterImporter(imp Importer) {
 // ImportLegacy runs every registered importer in area order. The daemon
 // calls it once at startup before serving sessions.
 func (d *DB) ImportLegacy(ctx context.Context, home string) error {
+	_, err := d.ImportLegacyAreas(ctx, home)
+	return err
+}
+
+// ImportLegacyAreas imports legacy state and returns the areas completed, in order.
+// A process-wide file lock serializes importers, including their file moves.
+func (d *DB) ImportLegacyAreas(ctx context.Context, home string) ([]string, error) {
+	lock, err := os.OpenFile(filepath.Join(home, FileName+".import.lock"), os.O_CREATE|os.O_RDWR, 0o600)
+	if err != nil {
+		return nil, fmt.Errorf("open import lock: %w", err)
+	}
+	defer lock.Close()
+	if err := syscall.Flock(int(lock.Fd()), syscall.LOCK_EX); err != nil {
+		return nil, fmt.Errorf("acquire import lock: %w", err)
+	}
+	defer syscall.Flock(int(lock.Fd()), syscall.LOCK_UN)
 	registryMu.Lock()
 	steps := append([]Importer(nil), importers...)
 	registryMu.Unlock()
 	sort.SliceStable(steps, func(i, j int) bool { return steps[i].Area < steps[j].Area })
+	var areas []string
 	for _, imp := range steps {
 		if err := imp.Run(ctx, home, d); err != nil {
-			return fmt.Errorf("import %s: %w", imp.Area, err)
+			return areas, fmt.Errorf("import %s: %w", imp.Area, err)
 		}
+		areas = append(areas, imp.Area)
 	}
-	return nil
+	return areas, nil
 }
 
 // LegacyDir is where an area's imported legacy files are kept.

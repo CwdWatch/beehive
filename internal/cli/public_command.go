@@ -439,6 +439,8 @@ func handlePublicCommand(args []string) PublicCommandResult {
 		return handledWithExit(RunWebCommand(rest))
 	case "factory":
 		return handledWithExit(RunFactoryCommand(rest))
+	case "db":
+		return handledWithExit(runDBCommand(rest))
 	case "config":
 		if len(rest) > 0 {
 			return fail(fmt.Sprintf("Usage: %s config", AppName), nil)

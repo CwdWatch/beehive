@@ -45,6 +45,8 @@ var CommandSpecs = []CommandSpec{
 	{Path: []string{"model", "list"}, Usage: "model list [search]", Summary: "List available models"},
 	{Path: []string{"session"}, Usage: "session export <file> [output]", Summary: "Manage saved sessions"},
 	{Path: []string{"session", "export"}, Usage: "session export <file> [output]", Summary: "Export a saved session to HTML"},
+	{Path: []string{"db"}, Usage: "db import", Summary: "Manage persistent state"},
+	{Path: []string{"db", "import"}, Usage: "db import", Summary: "Import legacy state into the database with the daemon stopped"},
 	{Path: []string{"config"}, Usage: "config", Summary: "Configure package resources"},
 	{Path: []string{"factory"}, Usage: "factory <list|import|export>", Summary: "Share and run factory machines from the machine library", Description: "Machines are MACHINE.md templates (frontmatter plus a fenced machine-spec block) resolved from the bundled library shipped inside the runtime, then from the personal library under the agent dir. Run one with `await rlm.factory.run(\"<name>\")` from a session."},
 	{Path: []string{"factory", "list"}, Usage: "factory list [--json]", Summary: "List the machine library", Description: "Lists the bundled machines and the personal machines with their descriptions; files that fail the parser skip with a warning.", Options: []string{"--json  Print JSON"}},
