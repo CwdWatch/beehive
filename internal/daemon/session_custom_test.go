@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"path/filepath"
+	"reflect"
 	"testing"
 	"time"
 
@@ -80,6 +81,33 @@ func TestRestoreSessionActionsValidatesBeforeReturningQueueItems(t *testing.T) {
 	if actions, err := restoreSessionActions(bad); err == nil || actions != nil {
 		t.Fatalf("reserved queue key should reject entire restore: actions=%#v err=%v", actions, err)
 	}
+}
+
+func TestRefinementOriginDoesNotWaitForWorkerLock(t *testing.T) {
+	worker := NewWorker(WorkerConfig{ActiveSessionID: "session"}, nil)
+	worker.Core.Store = NewSessionFile(t.TempDir(), nil, 0)
+	worker.Core.Generation = "generation"
+	setCreatedForTest(worker)
+	want := &RefinementOrigin{SessionID: worker.Core.Store.SessionID(), Generation: "generation"}
+	worker.Mu.Lock()
+	locked := true
+	defer func() {
+		if locked {
+			worker.Mu.Unlock()
+		}
+	}()
+	result := make(chan *RefinementOrigin, 1)
+	go func() { result <- worker.refinementOrigin() }()
+	select {
+	case got := <-result:
+		if !reflect.DeepEqual(got, want) {
+			t.Fatalf("origin=%+v want=%+v", got, want)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("refinement origin waited for worker lock")
+	}
+	worker.Mu.Unlock()
+	locked = false
 }
 
 func TestRestoreAdmissionsDoNotWaitForWorkerLock(t *testing.T) {
@@ -250,10 +278,13 @@ func TestAppendCustomMessageDispatchPersistsAndBroadcasts(t *testing.T) {
 }
 
 func TestRefinementCompletionIsGenerationScoped(t *testing.T) {
-	store := &SessionFile{Header: SessionHeader{ID: "s1"}, byID: map[string]int{}}
+	store := NewSessionFile(t.TempDir(), nil, 0)
+	store.Header.ID = "s1"
+	store.publishStoreState()
 	worker := NewWorker(WorkerConfig{ActiveSessionID: "active"}, nil)
 	worker.Core.Store = store
 	worker.Core.Generation = "g1"
+	setCreatedForTest(worker)
 	origin := worker.refinementOrigin()
 	if origin == nil || *origin != (RefinementOrigin{SessionID: "s1", Generation: "g1"}) {
 		t.Fatalf("refinement origin = %#v", origin)
