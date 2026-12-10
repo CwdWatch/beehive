@@ -9,6 +9,49 @@ import (
 	"github.com/csmoke66/beehive/internal/core"
 )
 
+func TestScheduledFireRefusesFailedCheckpoint(t *testing.T) {
+	dir := t.TempDir()
+	session := filepath.Join(dir, "session.jsonl")
+	store := writeWorkerSavedSession(t, session, "test")
+	f, err := os.OpenFile(session, os.O_APPEND|os.O_WRONLY, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.WriteString(`{"type":"session_state","id":"state1","timestamp":"2026-01-01T00:00:00Z","state":{"status":"active"}}` + "\n"); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.Close(); err != nil {
+		t.Fatal(err)
+	}
+	w := NewWorker(WorkerConfig{ActiveSessionID: "active", RecoveryJournalPath: filepath.Join(dir, "recovery")}, nil)
+	setCreatedForTest(w)
+	w.Core.Store = store
+	journal, err := w.recoveryJournalLocked()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer w.closeRecoveryJournal()
+	journal.path = dir
+	source := "heartbeat"
+	key := "heartbeat:job"
+	done := make(chan TurnSettle, 1)
+	w.Core.Steering = []QueuedItem{{Message: "existing", QueueKey: &key, Done: done}}
+	ctx := scheduledDeadlineContext{done: make(chan struct{})}
+	close(ctx.done)
+	_, err = w.QueueScheduledFire(ctx, core.AgentCronJob{ID: "job", Source: &source, Status: core.JobStatusActive, SessionID: store.Header.ID, SessionFile: session, Prompt: "check"})
+	if err == nil {
+		t.Fatal("fire accepted despite checkpoint failure")
+	}
+	if len(w.Core.Steering) != 1 || w.Core.Steering[0].Message != "existing" {
+		t.Fatalf("queue changed: %+v", w.Core.Steering)
+	}
+	select {
+	case <-done:
+		t.Fatal("existing fire settled")
+	default:
+	}
+}
+
 func TestDirectHeartbeatWithdrawalAfterQueueRecovery(t *testing.T) {
 	dir := t.TempDir()
 	session := filepath.Join(dir, "session.jsonl")

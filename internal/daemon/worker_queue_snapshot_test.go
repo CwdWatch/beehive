@@ -39,6 +39,52 @@ func TestQueueAdmissionsRefuseFailedCheckpoint(t *testing.T) {
 	}
 }
 
+func TestQueueMutationRefusesFailedCheckpoint(t *testing.T) {
+	dir := t.TempDir()
+	w := NewWorker(WorkerConfig{ActiveSessionID: "active", RecoveryJournalPath: filepath.Join(dir, "recovery")}, nil)
+	setCreatedForTest(w)
+	journal, err := w.recoveryJournalLocked()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer w.closeRecoveryJournal()
+	journal.path = dir
+	done := make(chan TurnSettle, 1)
+	w.Core.Steering = []QueuedItem{{Message: "preserve", Done: done}}
+	response := w.HandleMutateQueuedMessage(map[string]any{"lane": "steering", "index": json.Number("0"), "expectedText": "preserve", "mutation": map[string]any{"type": "delete"}})
+	if response["success"] != false {
+		t.Fatalf("mutation accepted: %+v", response)
+	}
+	if len(w.Core.Steering) != 1 || w.Core.Steering[0].Message != "preserve" {
+		t.Fatalf("queue changed: %+v", w.Core.Steering)
+	}
+	select {
+	case <-done:
+		t.Fatal("waiter settled despite failed mutation")
+	default:
+	}
+}
+
+func TestRestoreActionsRefusesFailedCheckpoint(t *testing.T) {
+	dir := t.TempDir()
+	w := NewWorker(WorkerConfig{ActiveSessionID: "active", RecoveryJournalPath: filepath.Join(dir, "recovery")}, nil)
+	setCreatedForTest(w)
+	journal, err := w.recoveryJournalLocked()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer w.closeRecoveryJournal()
+	journal.path = dir
+	w.Core.Steering = []QueuedItem{{Message: "existing"}}
+	response := w.HandleRestoreActions(map[string]any{"snapshot": map[string]any{"formatVersion": 1, "actions": []any{map[string]any{"id": "action", "payload": map[string]any{"text": "restored"}}}}})
+	if response["success"] != false {
+		t.Fatalf("restore accepted: %+v", response)
+	}
+	if len(w.Core.Steering) != 1 || w.Core.Steering[0].Message != "existing" || len(w.Core.FollowUp) != 0 {
+		t.Fatalf("queue changed: %+v, %+v", w.Core.Steering, w.Core.FollowUp)
+	}
+}
+
 func TestPromptRefusesFailedQueueCheckpoint(t *testing.T) {
 	dir := t.TempDir()
 	w := NewWorker(WorkerConfig{ActiveSessionID: "active", RecoveryJournalPath: filepath.Join(dir, "recovery")}, nil)
