@@ -818,9 +818,7 @@ func (e *AgentSessionEngine) RestoreSessionModelWithContext(path string, preRead
 	e.restoredModelMu.Lock()
 	e.restoredModel = &decision
 	e.restoredModelMu.Unlock()
-	e.modelSelection.mu.Lock()
-	e.modelSelection.effectiveThinking = nil
-	e.modelSelection.mu.Unlock()
+	e.modelSelection.InvalidateEffectiveThinking()
 	_ = e.EffectiveThinkingLevel()
 }
 
