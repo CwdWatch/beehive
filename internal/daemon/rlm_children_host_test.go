@@ -485,7 +485,7 @@ func TestChildFollowUpWithoutReplySendsAnswer(t *testing.T) {
 	defer tick.Stop()
 	for {
 		var pending bool
-		worker.mutateCoreForTest(t, func(c *SessionCore) { _, _, pending = pendingChildTurnNotice(c.Store.Branch()) })
+		worker.mutateCoreForTest(t, func(c *SessionCore) { _, _, pending = pendingChildTurnNotice(c.Store.Branch(), false) })
 		if !pending {
 			break
 		}
@@ -502,24 +502,24 @@ func TestRecoverChildTurnNoticeOnlyOnce(t *testing.T) {
 		{Type: "message", ID: "user", Fields: map[string]json.RawMessage{"message": json.RawMessage(`{"role":"user","content":"follow up"}`)}},
 		{Type: "message", ID: "answer", Fields: map[string]json.RawMessage{"message": json.RawMessage(`{"role":"assistant","stopReason":"stop","content":[{"type":"text","text":"the answer"}]}`)}},
 	}
-	id, answer, ok := pendingChildTurnNotice(rows)
+	id, answer, ok := pendingChildTurnNotice(rows, true)
 	if !ok || id != "answer" || answer != "the answer" {
 		t.Fatalf("pending notice = %q %q %v", id, answer, ok)
 	}
 	rows = append(rows, SessionStoreEntry{Type: "custom", Fields: map[string]json.RawMessage{"customType": json.RawMessage(`"rlm_turn_end_notice"`), "data": json.RawMessage(`{"turnId":"answer"}`)}})
-	if _, _, ok := pendingChildTurnNotice(rows); ok {
+	if _, _, ok := pendingChildTurnNotice(rows, true); ok {
 		t.Fatal("already sent notice was recovered again")
 	}
 }
 
-// Children end text-free turns while they wait for background work; each one used to send the
-// parent an empty "finished its turn" notice.
-func TestTextFreeChildTurnSendsNoNotice(t *testing.T) {
+// Recovery cannot tell whether a text-free turn was waiting on background work, so after a
+// restart it does not re-send one.
+func TestRecoveredTextFreeChildTurnSendsNoNotice(t *testing.T) {
 	rows := []SessionStoreEntry{
 		{Type: "message", ID: "user", Fields: map[string]json.RawMessage{"message": json.RawMessage(`{"role":"user","content":"follow up"}`)}},
 		{Type: "message", ID: "answer", Fields: map[string]json.RawMessage{"message": json.RawMessage(`{"role":"assistant","stopReason":"stop","content":[{"type":"text","text":"  "}]}`)}},
 	}
-	if _, _, ok := pendingChildTurnNotice(rows); ok {
+	if _, _, ok := pendingChildTurnNotice(rows, true); ok {
 		t.Fatal("text-free turn produced a notice")
 	}
 }

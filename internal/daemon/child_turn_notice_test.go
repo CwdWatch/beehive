@@ -13,14 +13,14 @@ import (
 	"time"
 )
 
-// A child that ends its turn while its own background commands still run is pausing, not
-// done: it is woken again when they finish, so its parent must not be woken for it.
-func TestChildTurnEndWithRunningBackgroundWorkDoesNotNotifyParent(t *testing.T) {
+// fakeChildNoticeSupervisor acknowledges every link request and counts them.
+func fakeChildNoticeSupervisor(t *testing.T) (string, *atomic.Int32) {
+	t.Helper()
 	listener, err := net.Listen("unix", filepath.Join(t.TempDir(), "supervisor.sock"))
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer listener.Close()
+	t.Cleanup(func() { listener.Close() })
 	var notices atomic.Int32
 	go func() {
 		for {
@@ -47,19 +47,53 @@ func TestChildTurnEndWithRunningBackgroundWorkDoesNotNotifyParent(t *testing.T) 
 			}()
 		}
 	}()
+	return listener.Addr().String(), &notices
+}
+
+func waitChildTurnNoticeSent(t *testing.T, worker *Worker) {
+	t.Helper()
+	deadline := time.NewTimer(5 * time.Second)
+	defer deadline.Stop()
+	tick := time.NewTicker(time.Millisecond)
+	defer tick.Stop()
+	for {
+		var pending bool
+		worker.mutateCoreForTest(t, func(c *SessionCore) { _, _, pending = pendingChildTurnNotice(c.Store.Branch(), false) })
+		if !pending {
+			return
+		}
+		select {
+		case <-tick.C:
+		case <-deadline.C:
+			t.Fatal("turn-end notice was not delivered")
+		}
+	}
+}
+
+func newNoticeChild(t *testing.T, address string, running *atomic.Int32) *Worker {
+	t.Helper()
 	path := filepath.Join(t.TempDir(), "child.jsonl")
 	if err := os.WriteFile(path, nil, 0600); err != nil {
 		t.Fatal(err)
 	}
-	engine := &AgentSessionEngine{link: NewSupervisorLink(listener.Addr().String())}
-	var running atomic.Int32
-	running.Store(1)
+	engine := &AgentSessionEngine{link: NewSupervisorLink(address)}
 	engine.AdoptHandles(&BuiltHandles{BackgroundBashProbe: func() int { return int(running.Load()) }})
 	worker := NewWorker(WorkerConfig{ActiveSessionID: "child-active"}, engine)
 	child, parent := "sub-child", "parent-durable"
 	worker.Core.RLMChildID, worker.Core.ParentSessionID = &child, &parent
 	worker.Core.Store = &SessionFile{Path: path}
+	return worker
+}
+
+// A child that ends its turn while its own background commands still run is pausing, not
+// done: it is woken again when they finish, so its parent must not be woken for it.
+func TestChildTurnEndWithRunningBackgroundWorkDoesNotNotifyParent(t *testing.T) {
+	address, notices := fakeChildNoticeSupervisor(t)
+	var running atomic.Int32
+	running.Store(1)
+	worker := newNoticeChild(t, address, &running)
 	worker.Core.Store.AppendMessage(json.RawMessage(`{"role":"assistant","stopReason":"stop","content":[{"type":"text","text":"Waiting for the build."}]}`), "")
+	engine := worker.Engine.(*AgentSessionEngine)
 	engine.beginChildTurn()
 	worker.reportChildTurnEnd(context.Background(), nil, TurnSettle{Kind: TurnCompleted})
 
@@ -67,22 +101,24 @@ func TestChildTurnEndWithRunningBackgroundWorkDoesNotNotifyParent(t *testing.T) 
 	running.Store(0)
 	engine.beginChildTurn()
 	worker.reportChildTurnEnd(context.Background(), nil, TurnSettle{Kind: TurnCompleted})
-	deadline := time.NewTimer(5 * time.Second)
-	defer deadline.Stop()
-	tick := time.NewTicker(time.Millisecond)
-	defer tick.Stop()
-	for {
-		var pending bool
-		worker.mutateCoreForTest(t, func(c *SessionCore) { _, _, pending = pendingChildTurnNotice(c.Store.Branch()) })
-		if !pending {
-			break
-		}
-		select {
-		case <-tick.C:
-		case <-deadline.C:
-			t.Fatal("turn-end notice was not delivered after background work finished")
-		}
+	waitChildTurnNoticeSent(t, worker)
+	if got := notices.Load(); got != 1 {
+		t.Fatalf("parent received %d turn-end notices, want 1", got)
 	}
+}
+
+// A child that calls rlm.end_turn() after its last background job already finished has
+// nothing left that will wake it; the parent must hear about it even though no text was written.
+func TestChildEndTurnWithNothingRunningNotifiesParent(t *testing.T) {
+	address, notices := fakeChildNoticeSupervisor(t)
+	var running atomic.Int32
+	worker := newNoticeChild(t, address, &running)
+	worker.Core.Store.AppendMessage(json.RawMessage(`{"role":"assistant","stopReason":"toolUse","content":[{"type":"toolCall","id":"c1","name":"python_repl","arguments":{"code":"await rlm.end_turn()"}}]}`), "")
+	worker.Core.Store.AppendMessage(json.RawMessage(`{"role":"toolResult","toolCallId":"c1","toolName":"python_repl","content":[{"type":"text","text":"turn ended"}]}`), "")
+	engine := worker.Engine.(*AgentSessionEngine)
+	engine.beginChildTurn()
+	worker.reportChildTurnEnd(context.Background(), nil, TurnSettle{Kind: TurnCompleted})
+	waitChildTurnNoticeSent(t, worker)
 	if got := notices.Load(); got != 1 {
 		t.Fatalf("parent received %d turn-end notices, want 1", got)
 	}

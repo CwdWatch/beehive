@@ -81,7 +81,7 @@ func (w *Worker) queueChildTurnNotice(ctx context.Context, recovery bool) {
 			return nil
 		}
 		store, from, generation = session.Store, session.ActiveSessionID, session.Generation
-		turnID, answer, pending = pendingChildTurnNotice(store.Branch())
+		turnID, answer, pending = pendingChildTurnNotice(store.Branch(), recovery)
 		noticeID = "child-turn:" + store.Header.ID + ":" + turnID
 		if turnID == "" {
 			noticeID = fmt.Sprintf("%s:%x", noticeID, sha256.Sum256([]byte(answer)))
@@ -92,7 +92,7 @@ func (w *Worker) queueChildTurnNotice(ctx context.Context, recovery bool) {
 	if err != nil || store == nil {
 		return
 	}
-	if !pending && (recovery || strings.TrimSpace(answer) == "") {
+	if !pending {
 		return
 	}
 	go func() {
@@ -138,7 +138,10 @@ func (w *Worker) queueChildTurnNotice(ctx context.Context, recovery bool) {
 }
 
 // pendingChildTurnNotice reconstructs the latest unanswered completed turn from the active branch.
-func pendingChildTurnNotice(rows []SessionStoreEntry) (string, string, bool) {
+// A live turn end may finish with rlm.end_turn() and no text; the caller has already checked that
+// the child has no background work left. Recovery cannot check that, so it keeps the old rule of a
+// final text answer, which also avoids re-sending stale text-free turns after a restart.
+func pendingChildTurnNotice(rows []SessionStoreEntry, recovery bool) (string, string, bool) {
 	answerIndex := -1
 	answer := ""
 	for i := len(rows) - 1; i >= 0; i-- {
@@ -159,27 +162,20 @@ func pendingChildTurnNotice(rows []SessionStoreEntry) (string, string, bool) {
 		if message.Role == "user" {
 			return "", "", false
 		}
-		if message.Role != "assistant" || message.StopReason != "stop" {
+		if message.Role != "assistant" {
 			continue
 		}
-		var text string
-		if json.Unmarshal(message.Content, &text) != nil {
-			var blocks []struct {
-				Type string `json:"type"`
-				Text string `json:"text"`
+		if message.StopReason != "stop" && (recovery || message.StopReason != "toolUse") {
+			if recovery {
+				continue
 			}
-			if json.Unmarshal(message.Content, &blocks) == nil {
-				for _, block := range blocks {
-					if block.Type == "text" {
-						text += block.Text
-					}
-				}
-			}
-		}
-		if text == "" {
 			return "", "", false
 		}
-		answerIndex, answer = i, text
+		answer = assistantText(message.Content)
+		if recovery && strings.TrimSpace(answer) == "" {
+			return "", "", false
+		}
+		answerIndex = i
 		break
 	}
 	if answerIndex < 0 {
@@ -216,9 +212,25 @@ func pendingChildTurnNotice(rows []SessionStoreEntry) (string, string, bool) {
 			return "", "", false
 		}
 	}
-	// A turn that ends without text is the child pausing for background work it will be woken
-	// for; notifying the parent about it only floods the parent's inbox.
-	return id, answer, id != "" && strings.TrimSpace(answer) != ""
+	return id, answer, id != ""
+}
+
+func assistantText(content json.RawMessage) string {
+	var text string
+	if json.Unmarshal(content, &text) == nil {
+		return text
+	}
+	var blocks []struct {
+		Type string `json:"type"`
+		Text string `json:"text"`
+	}
+	_ = json.Unmarshal(content, &blocks)
+	for _, block := range blocks {
+		if block.Type == "text" {
+			text += block.Text
+		}
+	}
+	return text
 }
 
 func messageHasParentReceipt(value any) bool {

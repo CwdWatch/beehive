@@ -2626,7 +2626,7 @@ print("PYGOAL" + "SUCCESS")
 		if err != nil {
 			t.Fatal(err)
 		}
-		turnID, _, pending := pendingChildTurnNotice(childStore.Branch())
+		turnID, _, pending := pendingChildTurnNotice(childStore.Branch(), false)
 		if !pending {
 			t.Fatal("sender marker was already persisted")
 		}
