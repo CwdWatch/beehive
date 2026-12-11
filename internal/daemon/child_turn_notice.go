@@ -52,6 +52,11 @@ func (w *Worker) reportChildTurnEnd(ctx context.Context, batch []QueuedItem, set
 	if !ok || engine.link == nil || !engine.childTurnNeedsNotice() || spawnTaskBatch(batch) || settle.Kind != TurnCompleted {
 		return
 	}
+	// The child is pausing for its own background commands and is woken again when they
+	// finish; waking the parent now only floods it.
+	if w.OutstandingBackgroundJobs() > 0 {
+		return
+	}
 	w.queueChildTurnNotice(ctx, false)
 }
 
