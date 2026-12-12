@@ -47,9 +47,10 @@ func spawnTaskBatch(batch []QueuedItem) bool {
 	return false
 }
 
-func (w *Worker) reportChildTurnEnd(ctx context.Context, batch []QueuedItem, settle TurnSettle) {
+func (w *Worker) reportChildTurnEnd(ctx context.Context, batch []QueuedItem, settle TurnSettle, moreQueued bool) {
 	engine, ok := w.Engine.(*AgentSessionEngine)
-	if !ok || engine.link == nil || !engine.childTurnNeedsNotice() || spawnTaskBatch(batch) || settle.Kind != TurnCompleted {
+	// More queued input means the child starts its next turn immediately.
+	if !ok || engine.link == nil || !engine.childTurnNeedsNotice() || spawnTaskBatch(batch) || settle.Kind != TurnCompleted || moreQueued {
 		return
 	}
 	// The child is pausing for its own background commands and is woken again when they
@@ -175,6 +176,11 @@ func pendingChildTurnNotice(rows []SessionStoreEntry, recovery bool) (string, st
 		if recovery && strings.TrimSpace(answer) == "" {
 			return "", "", false
 		}
+		// A turn that ends at a tool call is a stop only when the child called rlm.end_turn();
+		// otherwise new input cut the turn and the child keeps working.
+		if message.StopReason == "toolUse" && !endedTurnAfter(rows[i+1:]) {
+			return "", "", false
+		}
 		answerIndex = i
 		break
 	}
@@ -213,6 +219,22 @@ func pendingChildTurnNotice(rows []SessionStoreEntry, recovery bool) (string, st
 		}
 	}
 	return id, answer, id != ""
+}
+
+func endedTurnAfter(rows []SessionStoreEntry) bool {
+	for _, row := range rows {
+		var message struct {
+			Role    string          `json:"role"`
+			Content json.RawMessage `json:"content"`
+		}
+		if row.Type == "message" && json.Unmarshal(row.Fields["message"], &message) == nil && message.Role == "toolResult" {
+			text := assistantText(message.Content)
+			if strings.Contains(text, "'endedTurn': True") || strings.Contains(text, "turn ended") {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 func assistantText(content json.RawMessage) string {

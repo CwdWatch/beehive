@@ -279,7 +279,7 @@ func (w *Worker) Start(ctx context.Context) error {
 		if err := w.checkpointQueueRecovery(QueueCheckpoint{Operation: "turn_end"}); err != nil {
 			return err
 		}
-		w.reportChildTurnEnd(runCtx, batch, settle)
+		w.reportChildTurnEnd(runCtx, batch, settle, moreQueued)
 		w.signalStateChanged()
 		return nil
 	}, Execute: func(ctx context.Context, lane Lane, batch []QueuedItem) TurnSettle {

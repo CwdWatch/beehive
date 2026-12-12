@@ -95,12 +95,12 @@ func TestChildTurnEndWithRunningBackgroundWorkDoesNotNotifyParent(t *testing.T) 
 	worker.Core.Store.AppendMessage(json.RawMessage(`{"role":"assistant","stopReason":"stop","content":[{"type":"text","text":"Waiting for the build."}]}`), "")
 	engine := worker.Engine.(*AgentSessionEngine)
 	engine.beginChildTurn()
-	worker.reportChildTurnEnd(context.Background(), nil, TurnSettle{Kind: TurnCompleted})
+	worker.reportChildTurnEnd(context.Background(), nil, TurnSettle{Kind: TurnCompleted}, false)
 
 	// Once the background work is gone, the same turn end does reach the parent, exactly once.
 	running.Store(0)
 	engine.beginChildTurn()
-	worker.reportChildTurnEnd(context.Background(), nil, TurnSettle{Kind: TurnCompleted})
+	worker.reportChildTurnEnd(context.Background(), nil, TurnSettle{Kind: TurnCompleted}, false)
 	waitChildTurnNoticeSent(t, worker)
 	if got := notices.Load(); got != 1 {
 		t.Fatalf("parent received %d turn-end notices, want 1", got)
@@ -117,9 +117,30 @@ func TestChildEndTurnWithNothingRunningNotifiesParent(t *testing.T) {
 	worker.Core.Store.AppendMessage(json.RawMessage(`{"role":"toolResult","toolCallId":"c1","toolName":"python_repl","content":[{"type":"text","text":"turn ended"}]}`), "")
 	engine := worker.Engine.(*AgentSessionEngine)
 	engine.beginChildTurn()
-	worker.reportChildTurnEnd(context.Background(), nil, TurnSettle{Kind: TurnCompleted})
+	worker.reportChildTurnEnd(context.Background(), nil, TurnSettle{Kind: TurnCompleted}, false)
 	waitChildTurnNoticeSent(t, worker)
 	if got := notices.Load(); got != 1 {
 		t.Fatalf("parent received %d turn-end notices, want 1", got)
+	}
+}
+
+// A turn that is cut at a tool call because new input arrived (a bash-done notice, a parent
+// message) is not a stop: the child continues immediately. Neither case may wake the parent.
+func TestChildTurnCutMidWorkDoesNotNotifyParent(t *testing.T) {
+	address, notices := fakeChildNoticeSupervisor(t)
+	var running atomic.Int32
+	worker := newNoticeChild(t, address, &running)
+	worker.Core.Store.AppendMessage(json.RawMessage(`{"role":"assistant","stopReason":"toolUse","content":[{"type":"toolCall","id":"c1","name":"python_repl","arguments":{"code":"print(h.output())"}}]}`), "")
+	worker.Core.Store.AppendMessage(json.RawMessage(`{"role":"toolResult","toolCallId":"c1","toolName":"python_repl","content":[{"type":"text","text":"rc=0"}]}`), "")
+	engine := worker.Engine.(*AgentSessionEngine)
+	engine.beginChildTurn()
+	worker.reportChildTurnEnd(context.Background(), nil, TurnSettle{Kind: TurnCompleted}, false)
+
+	worker.Core.Store.AppendMessage(json.RawMessage(`{"role":"assistant","stopReason":"stop","content":[{"type":"text","text":"Checking the log."}]}`), "")
+	engine.beginChildTurn()
+	worker.reportChildTurnEnd(context.Background(), nil, TurnSettle{Kind: TurnCompleted}, true)
+	time.Sleep(200 * time.Millisecond)
+	if got := notices.Load(); got != 0 {
+		t.Fatalf("parent received %d turn-end notices for a child that was still working", got)
 	}
 }

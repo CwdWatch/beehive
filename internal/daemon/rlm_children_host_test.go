@@ -465,7 +465,7 @@ func TestChildFollowUpWithoutReplySendsAnswer(t *testing.T) {
 	worker.Core.Store = &SessionFile{Path: path}
 	worker.Core.Store.AppendMessage(json.RawMessage(`{"role":"assistant","stopReason":"stop","content":[{"type":"text","text":"follow-up answer"}]}`), "")
 	engine.beginChildTurn()
-	worker.reportChildTurnEnd(context.Background(), []QueuedItem{{Message: "follow-up"}}, TurnSettle{Kind: TurnCompleted})
+	worker.reportChildTurnEnd(context.Background(), []QueuedItem{{Message: "follow-up"}}, TurnSettle{Kind: TurnCompleted}, false)
 	select {
 	case command := <-commands:
 		var payload map[string]any
