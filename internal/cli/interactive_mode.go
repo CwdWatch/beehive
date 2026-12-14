@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"cmp"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -135,7 +136,11 @@ func interactivePrompt(options *RunOptions) map[string]any {
 	images := make([]map[string]string, 0, len(options.InitialImages))
 	for _, raw := range options.InitialImages {
 		if image, ok := raw.(ImageContent); ok {
-			images = append(images, map[string]string{"type": "image", "data": image.Data, "mimeType": image.MimeType})
+			entry := map[string]string{"type": cmp.Or(image.Type, "image"), "data": image.Data, "mimeType": image.MimeType}
+			if image.Name != "" {
+				entry["name"] = image.Name
+			}
+			images = append(images, entry)
 		}
 	}
 	return map[string]any{"type": "prompt", "message": *options.InitialMessage, "images": images}

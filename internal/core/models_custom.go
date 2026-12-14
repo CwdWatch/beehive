@@ -109,6 +109,10 @@ func modelInputsFromConfig(values []string) []types.ModelInput {
 			inputs[i] = types.ModelInputImage
 		case "video":
 			inputs[i] = types.ModelInputVideo
+		case "audio":
+			inputs[i] = types.ModelInputAudio
+		case "file":
+			inputs[i] = types.ModelInputFile
 		default:
 			inputs[i] = types.ModelInputText
 		}

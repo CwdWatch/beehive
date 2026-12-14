@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"syscall"
 	"testing"
@@ -81,5 +82,37 @@ func TestProcessFileArgumentsLossyUTF8MatchesRust(t *testing.T) {
 	want := fmt.Sprintf("<file name=\"%s\">\nA��B�C�\n</file>\n", path)
 	if got.Text != want {
 		t.Fatalf("file text = %q, want %q", got.Text, want)
+	}
+}
+
+func TestProcessFileArgumentsSendsPDFAndAudioAsAttachments(t *testing.T) {
+	cwd := t.TempDir()
+	files := map[string][]byte{
+		"doc.dat":  []byte("%PDF-1.4\n1 0 obj"),
+		"tone.dat": []byte("RIFF\x24\x00\x00\x00WAVEfmt "),
+		"song.dat": []byte("ID3\x04\x00\x00\x00\x00\x00\x00"),
+	}
+	var args []string
+	for _, name := range []string{"doc.dat", "tone.dat", "song.dat"} {
+		path := filepath.Join(cwd, name)
+		if err := os.WriteFile(path, files[name], 0o600); err != nil {
+			t.Fatal(err)
+		}
+		args = append(args, path)
+	}
+	got, err := ProcessFileArguments(args, cwd, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []ImageContent{
+		{Type: "file", Data: base64.StdEncoding.EncodeToString(files["doc.dat"]), MimeType: "application/pdf", Name: "doc.dat"},
+		{Type: "audio", Data: base64.StdEncoding.EncodeToString(files["tone.dat"]), MimeType: "audio/wav"},
+		{Type: "audio", Data: base64.StdEncoding.EncodeToString(files["song.dat"]), MimeType: "audio/mpeg"},
+	}
+	if !reflect.DeepEqual(got.Images, want) {
+		t.Fatalf("unexpected attachments: %#v", got.Images)
+	}
+	if strings.Contains(got.Text, "%PDF") || !strings.Contains(got.Text, fmt.Sprintf("<file name=\"%s\"></file>\n", args[0])) {
+		t.Fatalf("attachment bytes must not be inlined as text: %q", got.Text)
 	}
 }

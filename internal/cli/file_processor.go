@@ -1,10 +1,12 @@
 package cli
 
 import (
+	"bytes"
 	"encoding/base64"
 	"errors"
 	"fmt"
 	"os"
+	"path/filepath"
 	"strings"
 	"syscall"
 
@@ -13,9 +15,15 @@ import (
 
 const DefaultMaxBytes = 4500000
 
+// MaxAttachmentBytes bounds one PDF or audio attachment.
+const MaxAttachmentBytes = 32 << 20
+
+// ImageContent is a prompt attachment; Type is empty for images, otherwise "audio" or "file".
 type ImageContent struct {
+	Type     string `json:"type,omitempty"`
 	Data     string `json:"data"`
 	MimeType string `json:"mimeType"`
+	Name     string `json:"name,omitempty"`
 }
 type ProcessedFiles struct {
 	Text   string
@@ -38,6 +46,19 @@ func sniffImage(b []byte) string {
 		return "image/webp"
 	}
 	return ""
+}
+
+// sniffAttachment recognizes the non-image formats sent as attachments instead of inlined text.
+func sniffAttachment(b []byte) (kind, mime string) {
+	switch {
+	case bytes.HasPrefix(b, []byte("%PDF-")):
+		return "file", "application/pdf"
+	case len(b) >= 12 && string(b[:4]) == "RIFF" && string(b[8:12]) == "WAVE":
+		return "audio", "audio/wav"
+	case bytes.HasPrefix(b, []byte("ID3")), len(b) >= 2 && b[0] == 0xff && b[1]&0xe0 == 0xe0 && b[1]&0x06 != 0:
+		return "audio", "audio/mpeg"
+	}
+	return "", ""
 }
 func ProcessFileArguments(args []string, cwd string, autoResize bool) (ProcessedFiles, error) {
 	var p ProcessedFiles
@@ -67,7 +88,18 @@ func ProcessFileArguments(args []string, cwd string, autoResize bool) (Processed
 				p.Text += fmt.Sprintf("<file name=\"%s\">[Image omitted: could not be resized below the inline image size limit.]</file>\n", path)
 				continue
 			}
-			p.Images = append(p.Images, ImageContent{imageData, mime})
+			p.Images = append(p.Images, ImageContent{Data: imageData, MimeType: mime})
+			p.Text += fmt.Sprintf("<file name=\"%s\"></file>\n", path)
+		} else if kind, mime := sniffAttachment(b); kind != "" {
+			if len(b) > MaxAttachmentBytes {
+				p.Text += fmt.Sprintf("<file name=\"%s\">[Attachment omitted: larger than %d MB.]</file>\n", path, MaxAttachmentBytes>>20)
+				continue
+			}
+			attachment := ImageContent{Type: kind, Data: base64.StdEncoding.EncodeToString(b), MimeType: mime}
+			if kind == "file" {
+				attachment.Name = filepath.Base(path)
+			}
+			p.Images = append(p.Images, attachment)
 			p.Text += fmt.Sprintf("<file name=\"%s\"></file>\n", path)
 		} else {
 			p.Text += fmt.Sprintf("<file name=\"%s\">\n%s\n</file>\n", path, rustLossyUTF8(b))

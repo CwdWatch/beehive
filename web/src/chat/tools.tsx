@@ -20,9 +20,16 @@ const resultText = (r: ResultView | null) => (r ? textOfContent(r.content) : "")
 
 export function Images({ blocks }: { blocks: Block[] }) {
   const images = blocks.filter((b) => b.type === "image");
-  if (!images.length) return null;
+  const documents = blocks.filter((b) => b.type === "file" || b.type === "audio");
+  if (!images.length && !documents.length) return null;
   return (
     <div className="mt-2 flex flex-wrap gap-2">
+      {documents.map((doc, i) => (
+        <div key={`doc${i}`} className="rounded-lg border border-line px-3 py-2 text-xs text-dim" title={doc.mimeType}>
+          {doc.type === "audio" ? "audio" : "file"}
+          {doc.name ? <span className="ml-1 text-fg">{doc.name}</span> : null}
+        </div>
+      ))}
       {images.map((image, i) =>
         image.data ? (
           <a key={i} href={`data:${image.mimeType};base64,${image.data}`} target="_blank" rel="noreferrer">

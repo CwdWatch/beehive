@@ -1,6 +1,7 @@
 import { create } from "zustand";
 import { wire, WireError, type Frame } from "../wire";
 import { hrefFor } from "../app/router";
+import { wireAttachments, type Attachment } from "./attachments";
 import { recordSessionAlias, resolveSessionId, setSessionRecoverer } from "../wire/sessionIds";
 import type { CatalogModel } from "./modelPicker";
 import { createSession } from "../panels/sessionActions";
@@ -365,15 +366,9 @@ export async function closeSidePane(): Promise<void> {
 
 // ---------- user actions ----------
 
-export interface ImageAttachment {
-  data: string;
-  mimeType: string;
-  name?: string;
-}
-
 export type SendMode = "steer" | "followUp";
 
-export async function sendPrompt(message: string, mode: SendMode, images: ImageAttachment[] = []): Promise<boolean> {
+export async function sendPrompt(message: string, mode: SendMode, images: Attachment[] = []): Promise<boolean> {
   try {
     await wire.call({
       type: "prompt",
@@ -381,7 +376,7 @@ export async function sendPrompt(message: string, mode: SendMode, images: ImageA
       message,
       streamingBehavior: mode,
       queueIfBusy: true,
-      ...(images.length ? { images: images.map((i) => ({ type: "image", data: i.data, mimeType: i.mimeType })) } : {}),
+      ...(images.length ? { images: wireAttachments(images) } : {}),
     });
     return true;
   } catch (error) {

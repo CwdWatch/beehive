@@ -19,7 +19,8 @@
 			},
 			"input": [
 				"text",
-				"image"
+				"image",
+				"file"
 			],
 			"cost": {
 				"input": 10,
@@ -48,7 +49,8 @@
 			},
 			"input": [
 				"text",
-				"image"
+				"image",
+				"file"
 			],
 			"cost": {
 				"input": 10,
@@ -77,7 +79,8 @@
 			},
 			"input": [
 				"text",
-				"image"
+				"image",
+				"file"
 			],
 			"cost": {
 				"input": 8,
@@ -97,7 +100,8 @@
 			"reasoning": true,
 			"input": [
 				"text",
-				"image"
+				"image",
+				"file"
 			],
 			"cost": {
 				"input": 1,
@@ -117,7 +121,8 @@
 			"reasoning": true,
 			"input": [
 				"text",
-				"image"
+				"image",
+				"file"
 			],
 			"cost": {
 				"input": 1,
@@ -145,7 +150,8 @@
 			},
 			"input": [
 				"text",
-				"image"
+				"image",
+				"file"
 			],
 			"cost": {
 				"input": 0.1,
@@ -165,7 +171,8 @@
 			"reasoning": true,
 			"input": [
 				"text",
-				"image"
+				"image",
+				"file"
 			],
 			"cost": {
 				"input": 10,
@@ -194,7 +201,8 @@
 			"reasoning": true,
 			"input": [
 				"text",
-				"image"
+				"image",
+				"file"
 			],
 			"cost": {
 				"input": 10,
@@ -223,7 +231,8 @@
 			"reasoning": true,
 			"input": [
 				"text",
-				"image"
+				"image",
+				"file"
 			],
 			"cost": {
 				"input": 8,
@@ -252,7 +261,8 @@
 			"reasoning": true,
 			"input": [
 				"text",
-				"image"
+				"image",
+				"file"
 			],
 			"cost": {
 				"input": 5,
@@ -280,7 +290,8 @@
 			"reasoning": true,
 			"input": [
 				"text",
-				"image"
+				"image",
+				"file"
 			],
 			"cost": {
 				"input": 5,
@@ -316,7 +327,8 @@
 			},
 			"input": [
 				"text",
-				"image"
+				"image",
+				"file"
 			],
 			"cost": {
 				"input": 5,
@@ -344,7 +356,8 @@
 			},
 			"input": [
 				"text",
-				"image"
+				"image",
+				"file"
 			],
 			"cost": {
 				"input": 5,
@@ -372,7 +385,8 @@
 			},
 			"input": [
 				"text",
-				"image"
+				"image",
+				"file"
 			],
 			"cost": {
 				"input": 5,
@@ -400,7 +414,8 @@
 			},
 			"input": [
 				"text",
-				"image"
+				"image",
+				"file"
 			],
 			"cost": {
 				"input": 5,
@@ -429,7 +444,8 @@
 			},
 			"input": [
 				"text",
-				"image"
+				"image",
+				"file"
 			],
 			"cost": {
 				"input": 4,
@@ -449,7 +465,8 @@
 			"reasoning": true,
 			"input": [
 				"text",
-				"image"
+				"image",
+				"file"
 			],
 			"cost": {
 				"input": 3,
@@ -469,7 +486,8 @@
 			"reasoning": true,
 			"input": [
 				"text",
-				"image"
+				"image",
+				"file"
 			],
 			"cost": {
 				"input": 3,
@@ -497,7 +515,8 @@
 			},
 			"input": [
 				"text",
-				"image"
+				"image",
+				"file"
 			],
 			"cost": {
 				"input": 3,
@@ -525,7 +544,8 @@
 			},
 			"input": [
 				"text",
-				"image"
+				"image",
+				"file"
 			],
 			"cost": {
 				"input": 2,
@@ -553,7 +573,8 @@
 			},
 			"input": [
 				"text",
-				"image"
+				"image",
+				"file"
 			],
 			"cost": {
 				"input": 2,
@@ -657,7 +678,8 @@
 			"reasoning": false,
 			"input": [
 				"text",
-				"image"
+				"image",
+				"file"
 			],
 			"cost": {
 				"input": 10,
@@ -677,7 +699,8 @@
 			"reasoning": false,
 			"input": [
 				"text",
-				"image"
+				"image",
+				"file"
 			],
 			"cost": {
 				"input": 2,
@@ -697,7 +720,8 @@
 			"reasoning": false,
 			"input": [
 				"text",
-				"image"
+				"image",
+				"file"
 			],
 			"cost": {
 				"input": 0.4,
@@ -717,7 +741,8 @@
 			"reasoning": false,
 			"input": [
 				"text",
-				"image"
+				"image",
+				"file"
 			],
 			"cost": {
 				"input": 0.1,
@@ -737,7 +762,8 @@
 			"reasoning": false,
 			"input": [
 				"text",
-				"image"
+				"image",
+				"file"
 			],
 			"cost": {
 				"input": 2.5,
@@ -757,7 +783,8 @@
 			"reasoning": false,
 			"input": [
 				"text",
-				"image"
+				"image",
+				"file"
 			],
 			"cost": {
 				"input": 5,
@@ -777,7 +804,8 @@
 			"reasoning": false,
 			"input": [
 				"text",
-				"image"
+				"image",
+				"file"
 			],
 			"cost": {
 				"input": 2.5,
@@ -797,7 +825,8 @@
 			"reasoning": false,
 			"input": [
 				"text",
-				"image"
+				"image",
+				"file"
 			],
 			"cost": {
 				"input": 2.5,
@@ -817,7 +846,8 @@
 			"reasoning": false,
 			"input": [
 				"text",
-				"image"
+				"image",
+				"file"
 			],
 			"cost": {
 				"input": 0.15,
@@ -846,7 +876,8 @@
 			},
 			"input": [
 				"text",
-				"image"
+				"image",
+				"file"
 			],
 			"cost": {
 				"input": 1.25,
@@ -869,7 +900,8 @@
 			},
 			"input": [
 				"text",
-				"image"
+				"image",
+				"file"
 			],
 			"cost": {
 				"input": 1.25,
@@ -898,7 +930,8 @@
 			},
 			"input": [
 				"text",
-				"image"
+				"image",
+				"file"
 			],
 			"cost": {
 				"input": 0.25,
@@ -927,7 +960,8 @@
 			},
 			"input": [
 				"text",
-				"image"
+				"image",
+				"file"
 			],
 			"cost": {
 				"input": 0.05,
@@ -956,7 +990,8 @@
 			},
 			"input": [
 				"text",
-				"image"
+				"image",
+				"file"
 			],
 			"cost": {
 				"input": 15,
@@ -985,7 +1020,8 @@
 			},
 			"input": [
 				"text",
-				"image"
+				"image",
+				"file"
 			],
 			"cost": {
 				"input": 1.25,
@@ -1008,7 +1044,8 @@
 			},
 			"input": [
 				"text",
-				"image"
+				"image",
+				"file"
 			],
 			"cost": {
 				"input": 1.25,
@@ -1031,7 +1068,8 @@
 			},
 			"input": [
 				"text",
-				"image"
+				"image",
+				"file"
 			],
 			"cost": {
 				"input": 1.25,
@@ -1060,7 +1098,8 @@
 			},
 			"input": [
 				"text",
-				"image"
+				"image",
+				"file"
 			],
 			"cost": {
 				"input": 1.75,
@@ -1089,7 +1128,8 @@
 			},
 			"input": [
 				"text",
-				"image"
+				"image",
+				"file"
 			],
 			"cost": {
 				"input": 1.75,
@@ -1118,7 +1158,8 @@
 			},
 			"input": [
 				"text",
-				"image"
+				"image",
+				"file"
 			],
 			"cost": {
 				"input": 21,
@@ -1142,7 +1183,8 @@
 			},
 			"input": [
 				"text",
-				"image"
+				"image",
+				"file"
 			],
 			"cost": {
 				"input": 1.75,
@@ -1171,7 +1213,8 @@
 			},
 			"input": [
 				"text",
-				"image"
+				"image",
+				"file"
 			],
 			"cost": {
 				"input": 1.75,
@@ -1200,7 +1243,8 @@
 			},
 			"input": [
 				"text",
-				"image"
+				"image",
+				"file"
 			],
 			"cost": {
 				"input": 1.75,
@@ -1229,7 +1273,8 @@
 			},
 			"input": [
 				"text",
-				"image"
+				"image",
+				"file"
 			],
 			"cost": {
 				"input": 2.5,
@@ -1258,7 +1303,8 @@
 			},
 			"input": [
 				"text",
-				"image"
+				"image",
+				"file"
 			],
 			"cost": {
 				"input": 0.75,
@@ -1287,7 +1333,8 @@
 			},
 			"input": [
 				"text",
-				"image"
+				"image",
+				"file"
 			],
 			"cost": {
 				"input": 0.2,
@@ -1316,7 +1363,8 @@
 			},
 			"input": [
 				"text",
-				"image"
+				"image",
+				"file"
 			],
 			"cost": {
 				"input": 30,
@@ -1345,7 +1393,8 @@
 			},
 			"input": [
 				"text",
-				"image"
+				"image",
+				"file"
 			],
 			"cost": {
 				"input": 5,
@@ -1374,7 +1423,8 @@
 			},
 			"input": [
 				"text",
-				"image"
+				"image",
+				"file"
 			],
 			"cost": {
 				"input": 30,
@@ -1403,7 +1453,8 @@
 			},
 			"input": [
 				"text",
-				"image"
+				"image",
+				"file"
 			],
 			"cost": {
 				"input": 4,
@@ -1432,7 +1483,8 @@
 			},
 			"input": [
 				"text",
-				"image"
+				"image",
+				"file"
 			],
 			"cost": {
 				"input": 0.2,
@@ -1461,7 +1513,8 @@
 			},
 			"input": [
 				"text",
-				"image"
+				"image",
+				"file"
 			],
 			"cost": {
 				"input": 4,
@@ -1490,7 +1543,8 @@
 			},
 			"input": [
 				"text",
-				"image"
+				"image",
+				"file"
 			],
 			"cost": {
 				"input": 2,
@@ -1519,7 +1573,8 @@
 			},
 			"input": [
 				"text",
-				"image"
+				"image",
+				"file"
 			],
 			"cost": {
 				"input": 10,
@@ -1548,7 +1603,8 @@
 			},
 			"input": [
 				"text",
-				"image"
+				"image",
+				"file"
 			],
 			"cost": {
 				"input": 0.1,
@@ -1577,7 +1633,8 @@
 			},
 			"input": [
 				"text",
-				"image"
+				"image",
+				"file"
 			],
 			"cost": {
 				"input": 2,
@@ -1606,7 +1663,8 @@
 			},
 			"input": [
 				"text",
-				"image"
+				"image",
+				"file"
 			],
 			"cost": {
 				"input": 2,
@@ -1631,7 +1689,8 @@
 			},
 			"input": [
 				"text",
-				"image"
+				"image",
+				"file"
 			],
 			"cost": {
 				"input": 1,
@@ -1656,7 +1715,8 @@
 			},
 			"input": [
 				"text",
-				"image"
+				"image",
+				"file"
 			],
 			"cost": {
 				"input": 8,
@@ -1681,7 +1741,9 @@
 			},
 			"input": [
 				"text",
-				"image"
+				"image",
+				"file",
+				"audio"
 			],
 			"cost": {
 				"input": 8,
@@ -1706,7 +1768,8 @@
 			},
 			"input": [
 				"text",
-				"image"
+				"image",
+				"file"
 			],
 			"cost": {
 				"input": 2,
@@ -1726,7 +1789,8 @@
 			"reasoning": true,
 			"input": [
 				"text",
-				"image"
+				"image",
+				"file"
 			],
 			"cost": {
 				"input": 4,
@@ -1755,7 +1819,8 @@
 			"reasoning": true,
 			"input": [
 				"text",
-				"image"
+				"image",
+				"file"
 			],
 			"cost": {
 				"input": 15,
@@ -1784,7 +1849,8 @@
 			"reasoning": true,
 			"input": [
 				"text",
-				"image"
+				"image",
+				"file"
 			],
 			"cost": {
 				"input": 150,
@@ -1813,7 +1879,8 @@
 			"reasoning": true,
 			"input": [
 				"text",
-				"image"
+				"image",
+				"file"
 			],
 			"cost": {
 				"input": 2,
@@ -1870,7 +1937,8 @@
 			"reasoning": true,
 			"input": [
 				"text",
-				"image"
+				"image",
+				"file"
 			],
 			"cost": {
 				"input": 20,
@@ -1899,7 +1967,8 @@
 			"reasoning": true,
 			"input": [
 				"text",
-				"image"
+				"image",
+				"file"
 			],
 			"cost": {
 				"input": 1.1,
@@ -2376,7 +2445,8 @@
 			},
 			"input": [
 				"text",
-				"image"
+				"image",
+				"file"
 			],
 			"cost": {
 				"input": 10,
@@ -2407,7 +2477,8 @@
 			},
 			"input": [
 				"text",
-				"image"
+				"image",
+				"file"
 			],
 			"cost": {
 				"input": 1,
@@ -2436,7 +2507,8 @@
 			},
 			"input": [
 				"text",
-				"image"
+				"image",
+				"file"
 			],
 			"cost": {
 				"input": 4,
@@ -2465,7 +2537,8 @@
 			},
 			"input": [
 				"text",
-				"image"
+				"image",
+				"file"
 			],
 			"cost": {
 				"input": 2,
@@ -2496,7 +2569,8 @@
 				"max": null
 			},
 			"input": [
-				"text"
+				"text",
+				"file"
 			],
 			"cost": {
 				"input": 0.012,
@@ -2525,7 +2599,8 @@
 			},
 			"input": [
 				"text",
-				"image"
+				"image",
+				"file"
 			],
 			"cost": {
 				"input": 0.75,
@@ -2554,7 +2629,8 @@
 			},
 			"input": [
 				"text",
-				"image"
+				"image",
+				"file"
 			],
 			"cost": {
 				"input": 2,
@@ -2582,7 +2658,8 @@
 			},
 			"input": [
 				"text",
-				"image"
+				"image",
+				"file"
 			],
 			"cost": {
 				"input": 0.39999999999999997,
@@ -2610,7 +2687,8 @@
 			},
 			"input": [
 				"text",
-				"image"
+				"image",
+				"file"
 			],
 			"cost": {
 				"input": 2,
@@ -2638,7 +2716,8 @@
 			},
 			"input": [
 				"text",
-				"image"
+				"image",
+				"file"
 			],
 			"cost": {
 				"input": 0.75,
@@ -2667,7 +2746,8 @@
 			},
 			"input": [
 				"text",
-				"image"
+				"image",
+				"file"
 			],
 			"cost": {
 				"input": 2,
@@ -2696,7 +2776,8 @@
 			},
 			"input": [
 				"text",
-				"image"
+				"image",
+				"file"
 			],
 			"cost": {
 				"input": 0.02,
@@ -2724,7 +2805,8 @@
 				"max": "max"
 			},
 			"input": [
-				"text"
+				"text",
+				"file"
 			],
 			"cost": {
 				"input": 0.15,
@@ -2755,7 +2837,8 @@
 				"max": null
 			},
 			"input": [
-				"text"
+				"text",
+				"file"
 			],
 			"cost": {
 				"input": 0.7999999999999999,
@@ -2786,7 +2869,8 @@
 				"max": null
 			},
 			"input": [
-				"text"
+				"text",
+				"file"
 			],
 			"cost": {
 				"input": 3,
@@ -2817,7 +2901,8 @@
 				"max": null
 			},
 			"input": [
-				"text"
+				"text",
+				"file"
 			],
 			"cost": {
 				"input": 0.7,
@@ -2848,7 +2933,8 @@
 			},
 			"input": [
 				"text",
-				"image"
+				"image",
+				"file"
 			],
 			"cost": {
 				"input": 0.3,
@@ -2868,7 +2954,8 @@
 			"reasoning": false,
 			"input": [
 				"text",
-				"image"
+				"image",
+				"file"
 			],
 			"cost": {
 				"input": 0.06,
@@ -2887,7 +2974,8 @@
 			"baseUrl": "https://openrouter.ai/api/v1",
 			"reasoning": false,
 			"input": [
-				"text"
+				"text",
+				"file"
 			],
 			"cost": {
 				"input": 0.035,
@@ -2907,7 +2995,8 @@
 			"reasoning": false,
 			"input": [
 				"text",
-				"image"
+				"image",
+				"file"
 			],
 			"cost": {
 				"input": 2.5,
@@ -2927,7 +3016,8 @@
 			"reasoning": false,
 			"input": [
 				"text",
-				"image"
+				"image",
+				"file"
 			],
 			"cost": {
 				"input": 0.7999999999999999,
@@ -2947,7 +3037,8 @@
 			"reasoning": false,
 			"input": [
 				"text",
-				"image"
+				"image",
+				"file"
 			],
 			"cost": {
 				"input": 0.25,
@@ -2976,7 +3067,8 @@
 			},
 			"input": [
 				"text",
-				"image"
+				"image",
+				"file"
 			],
 			"cost": {
 				"input": 10,
@@ -3005,7 +3097,8 @@
 			},
 			"input": [
 				"text",
-				"image"
+				"image",
+				"file"
 			],
 			"cost": {
 				"input": 10,
@@ -3036,7 +3129,8 @@
 			},
 			"input": [
 				"text",
-				"image"
+				"image",
+				"file"
 			],
 			"cost": {
 				"input": 1,
@@ -3067,7 +3161,8 @@
 			},
 			"input": [
 				"text",
-				"image"
+				"image",
+				"file"
 			],
 			"cost": {
 				"input": 15,
@@ -3098,7 +3193,8 @@
 			},
 			"input": [
 				"text",
-				"image"
+				"image",
+				"file"
 			],
 			"cost": {
 				"input": 15,
@@ -3129,7 +3225,8 @@
 			},
 			"input": [
 				"text",
-				"image"
+				"image",
+				"file"
 			],
 			"cost": {
 				"input": 5,
@@ -3157,7 +3254,8 @@
 			},
 			"input": [
 				"text",
-				"image"
+				"image",
+				"file"
 			],
 			"cost": {
 				"input": 5,
@@ -3185,7 +3283,8 @@
 			},
 			"input": [
 				"text",
-				"image"
+				"image",
+				"file"
 			],
 			"cost": {
 				"input": 5,
@@ -3213,7 +3312,8 @@
 			},
 			"input": [
 				"text",
-				"image"
+				"image",
+				"file"
 			],
 			"cost": {
 				"input": 5,
@@ -3241,7 +3341,8 @@
 			},
 			"input": [
 				"text",
-				"image"
+				"image",
+				"file"
 			],
 			"cost": {
 				"input": 5,
@@ -3270,7 +3371,8 @@
 			},
 			"input": [
 				"text",
-				"image"
+				"image",
+				"file"
 			],
 			"cost": {
 				"input": 4,
@@ -3301,7 +3403,8 @@
 			},
 			"input": [
 				"text",
-				"image"
+				"image",
+				"file"
 			],
 			"cost": {
 				"input": 3,
@@ -3332,7 +3435,8 @@
 			},
 			"input": [
 				"text",
-				"image"
+				"image",
+				"file"
 			],
 			"cost": {
 				"input": 3,
@@ -3360,7 +3464,8 @@
 			},
 			"input": [
 				"text",
-				"image"
+				"image",
+				"file"
 			],
 			"cost": {
 				"input": 3,
@@ -3388,7 +3493,8 @@
 			},
 			"input": [
 				"text",
-				"image"
+				"image",
+				"file"
 			],
 			"cost": {
 				"input": 2,
@@ -3419,7 +3525,8 @@
 				"max": null
 			},
 			"input": [
-				"text"
+				"text",
+				"file"
 			],
 			"cost": {
 				"input": 0.25,
@@ -3439,7 +3546,8 @@
 			"reasoning": true,
 			"input": [
 				"text",
-				"image"
+				"image",
+				"file"
 			],
 			"cost": {
 				"input": 0,
@@ -3470,7 +3578,8 @@
 			},
 			"input": [
 				"text",
-				"image"
+				"image",
+				"file"
 			],
 			"cost": {
 				"input": 0.25,
@@ -3501,7 +3610,8 @@
 			},
 			"input": [
 				"text",
-				"image"
+				"image",
+				"file"
 			],
 			"cost": {
 				"input": 0.075,
@@ -3532,7 +3642,8 @@
 			},
 			"input": [
 				"text",
-				"image"
+				"image",
+				"file"
 			],
 			"cost": {
 				"input": 0.5,
@@ -3560,7 +3671,8 @@
 			},
 			"input": [
 				"text",
-				"image"
+				"image",
+				"file"
 			],
 			"cost": {
 				"input": 0.5,
@@ -3588,7 +3700,8 @@
 			},
 			"input": [
 				"text",
-				"image"
+				"image",
+				"file"
 			],
 			"cost": {
 				"input": 0.25,
@@ -3616,7 +3729,8 @@
 			},
 			"input": [
 				"text",
-				"image"
+				"image",
+				"file"
 			],
 			"cost": {
 				"input": 0.09999999999999999,
@@ -3635,7 +3749,8 @@
 			"baseUrl": "https://openrouter.ai/api/v1",
 			"reasoning": false,
 			"input": [
-				"text"
+				"text",
+				"file"
 			],
 			"cost": {
 				"input": 0.15,
@@ -3654,7 +3769,8 @@
 			"baseUrl": "https://openrouter.ai/api/v1",
 			"reasoning": false,
 			"input": [
-				"text"
+				"text",
+				"file"
 			],
 			"cost": {
 				"input": 2.5,
@@ -3684,7 +3800,8 @@
 				"max": null
 			},
 			"input": [
-				"text"
+				"text",
+				"file"
 			],
 			"cost": {
 				"input": 0,
@@ -3703,7 +3820,8 @@
 			"baseUrl": "https://openrouter.ai/api/v1",
 			"reasoning": false,
 			"input": [
-				"text"
+				"text",
+				"file"
 			],
 			"cost": {
 				"input": 0.2574,
@@ -3722,7 +3840,8 @@
 			"baseUrl": "https://openrouter.ai/api/v1",
 			"reasoning": false,
 			"input": [
-				"text"
+				"text",
+				"file"
 			],
 			"cost": {
 				"input": 0.29,
@@ -3752,7 +3871,8 @@
 				"max": null
 			},
 			"input": [
-				"text"
+				"text",
+				"file"
 			],
 			"cost": {
 				"input": 0.25,
@@ -3783,7 +3903,8 @@
 				"max": null
 			},
 			"input": [
-				"text"
+				"text",
+				"file"
 			],
 			"cost": {
 				"input": 0.7,
@@ -3814,7 +3935,8 @@
 				"max": null
 			},
 			"input": [
-				"text"
+				"text",
+				"file"
 			],
 			"cost": {
 				"input": 0.5,
@@ -3844,7 +3966,8 @@
 				"max": null
 			},
 			"input": [
-				"text"
+				"text",
+				"file"
 			],
 			"cost": {
 				"input": 0.3,
@@ -3874,7 +3997,8 @@
 				"max": null
 			},
 			"input": [
-				"text"
+				"text",
+				"file"
 			],
 			"cost": {
 				"input": 0.28,
@@ -3904,7 +4028,8 @@
 				"max": null
 			},
 			"input": [
-				"text"
+				"text",
+				"file"
 			],
 			"cost": {
 				"input": 0.27,
@@ -3935,7 +4060,8 @@
 				"max": null
 			},
 			"input": [
-				"text"
+				"text",
+				"file"
 			],
 			"cost": {
 				"input": 0.0763,
@@ -3966,7 +4092,8 @@
 				"max": null
 			},
 			"input": [
-				"text"
+				"text",
+				"file"
 			],
 			"cost": {
 				"input": 0.018,
@@ -3998,7 +4125,8 @@
 			},
 			"input": [
 				"text",
-				"image"
+				"image",
+				"file"
 			],
 			"cost": {
 				"input": 0.21559999999999999,
@@ -4029,7 +4157,8 @@
 				"max": null
 			},
 			"input": [
-				"text"
+				"text",
+				"file"
 			],
 			"cost": {
 				"input": 0.924462,
@@ -4060,7 +4189,8 @@
 				"max": null
 			},
 			"input": [
-				"text"
+				"text",
+				"file"
 			],
 			"cost": {
 				"input": 0.39490000000000003,
@@ -4092,7 +4222,8 @@
 			},
 			"input": [
 				"text",
-				"image"
+				"image",
+				"file"
 			],
 			"cost": {
 				"input": 0.3,
@@ -4123,7 +4254,8 @@
 			},
 			"input": [
 				"text",
-				"image"
+				"image",
+				"file"
 			],
 			"cost": {
 				"input": 0,
@@ -4154,7 +4286,8 @@
 			},
 			"input": [
 				"text",
-				"image"
+				"image",
+				"file"
 			],
 			"cost": {
 				"input": 0.3,
@@ -4185,7 +4318,8 @@
 			},
 			"input": [
 				"text",
-				"image"
+				"image",
+				"file"
 			],
 			"cost": {
 				"input": 0.09999999999999999,
@@ -4217,7 +4351,8 @@
 			},
 			"input": [
 				"text",
-				"image"
+				"image",
+				"file"
 			],
 			"cost": {
 				"input": 1.25,
@@ -4249,7 +4384,8 @@
 			},
 			"input": [
 				"text",
-				"image"
+				"image",
+				"file"
 			],
 			"cost": {
 				"input": 1.25,
@@ -4281,7 +4417,8 @@
 			},
 			"input": [
 				"text",
-				"image"
+				"image",
+				"file"
 			],
 			"cost": {
 				"input": 1.25,
@@ -4309,7 +4446,8 @@
 			},
 			"input": [
 				"text",
-				"image"
+				"image",
+				"file"
 			],
 			"cost": {
 				"input": 0.5,
@@ -4341,7 +4479,8 @@
 			},
 			"input": [
 				"text",
-				"image"
+				"image",
+				"file"
 			],
 			"cost": {
 				"input": 2,
@@ -4369,7 +4508,8 @@
 			},
 			"input": [
 				"text",
-				"image"
+				"image",
+				"file"
 			],
 			"cost": {
 				"input": 0.25,
@@ -4397,7 +4537,8 @@
 			},
 			"input": [
 				"text",
-				"image"
+				"image",
+				"file"
 			],
 			"cost": {
 				"input": 0.25,
@@ -4426,7 +4567,8 @@
 			},
 			"input": [
 				"text",
-				"image"
+				"image",
+				"file"
 			],
 			"cost": {
 				"input": 2,
@@ -4455,7 +4597,8 @@
 			},
 			"input": [
 				"text",
-				"image"
+				"image",
+				"file"
 			],
 			"cost": {
 				"input": 2,
@@ -4484,7 +4627,8 @@
 			},
 			"input": [
 				"text",
-				"image"
+				"image",
+				"file"
 			],
 			"cost": {
 				"input": 1.5,
@@ -4513,7 +4657,8 @@
 			},
 			"input": [
 				"text",
-				"image"
+				"image",
+				"file"
 			],
 			"cost": {
 				"input": 0.3,
@@ -4542,7 +4687,8 @@
 			},
 			"input": [
 				"text",
-				"image"
+				"image",
+				"file"
 			],
 			"cost": {
 				"input": 0.75,
@@ -4571,7 +4717,8 @@
 			},
 			"input": [
 				"text",
-				"image"
+				"image",
+				"file"
 			],
 			"cost": {
 				"input": 0.75,
@@ -4600,7 +4747,8 @@
 			},
 			"input": [
 				"text",
-				"image"
+				"image",
+				"file"
 			],
 			"cost": {
 				"input": 0.75,
@@ -4620,7 +4768,8 @@
 			"reasoning": false,
 			"input": [
 				"text",
-				"image"
+				"image",
+				"file"
 			],
 			"cost": {
 				"input": 0.049999999999999996,
@@ -4640,7 +4789,8 @@
 			"reasoning": false,
 			"input": [
 				"text",
-				"image"
+				"image",
+				"file"
 			],
 			"cost": {
 				"input": 0.08,
@@ -4671,7 +4821,8 @@
 			},
 			"input": [
 				"text",
-				"image"
+				"image",
+				"file"
 			],
 			"cost": {
 				"input": 0.09,
@@ -4702,7 +4853,8 @@
 			},
 			"input": [
 				"text",
-				"image"
+				"image",
+				"file"
 			],
 			"cost": {
 				"input": 0,
@@ -4733,7 +4885,8 @@
 			},
 			"input": [
 				"text",
-				"image"
+				"image",
+				"file"
 			],
 			"cost": {
 				"input": 0.09,
@@ -4764,7 +4917,8 @@
 			},
 			"input": [
 				"text",
-				"image"
+				"image",
+				"file"
 			],
 			"cost": {
 				"input": 0,
@@ -4791,7 +4945,8 @@
 				"max": null
 			},
 			"input": [
-				"text"
+				"text",
+				"file"
 			],
 			"cost": {
 				"input": 0.06,
@@ -4818,7 +4973,8 @@
 				"max": null
 			},
 			"input": [
-				"text"
+				"text",
+				"file"
 			],
 			"cost": {
 				"input": 0.25,
@@ -4845,7 +5001,8 @@
 				"max": null
 			},
 			"input": [
-				"text"
+				"text",
+				"file"
 			],
 			"cost": {
 				"input": 0.04,
@@ -4872,7 +5029,8 @@
 				"max": null
 			},
 			"input": [
-				"text"
+				"text",
+				"file"
 			],
 			"cost": {
 				"input": 0.04,
@@ -4902,7 +5060,8 @@
 				"max": null
 			},
 			"input": [
-				"text"
+				"text",
+				"file"
 			],
 			"cost": {
 				"input": 0.020999999999999998,
@@ -4932,7 +5091,8 @@
 				"max": null
 			},
 			"input": [
-				"text"
+				"text",
+				"file"
 			],
 			"cost": {
 				"input": 0.06,
@@ -4962,7 +5122,8 @@
 				"max": null
 			},
 			"input": [
-				"text"
+				"text",
+				"file"
 			],
 			"cost": {
 				"input": 0,
@@ -4992,7 +5153,8 @@
 				"max": null
 			},
 			"input": [
-				"text"
+				"text",
+				"file"
 			],
 			"cost": {
 				"input": 0,
@@ -5011,7 +5173,8 @@
 			"baseUrl": "https://openrouter.ai/api/v1",
 			"reasoning": false,
 			"input": [
-				"text"
+				"text",
+				"file"
 			],
 			"cost": {
 				"input": 0.3,
@@ -5030,7 +5193,8 @@
 			"baseUrl": "https://openrouter.ai/api/v1",
 			"reasoning": false,
 			"input": [
-				"text"
+				"text",
+				"file"
 			],
 			"cost": {
 				"input": 0.74,
@@ -5061,7 +5225,8 @@
 				"max": null
 			},
 			"input": [
-				"text"
+				"text",
+				"file"
 			],
 			"cost": {
 				"input": 0,
@@ -5091,7 +5256,8 @@
 				"max": null
 			},
 			"input": [
-				"text"
+				"text",
+				"file"
 			],
 			"cost": {
 				"input": 0.3,
@@ -5110,7 +5276,8 @@
 			"baseUrl": "https://openrouter.ai/api/v1",
 			"reasoning": false,
 			"input": [
-				"text"
+				"text",
+				"file"
 			],
 			"cost": {
 				"input": 0.39999999999999997,
@@ -5129,7 +5296,8 @@
 			"baseUrl": "https://openrouter.ai/api/v1",
 			"reasoning": false,
 			"input": [
-				"text"
+				"text",
+				"file"
 			],
 			"cost": {
 				"input": 0.049999999999999996,
@@ -5148,7 +5316,8 @@
 			"baseUrl": "https://openrouter.ai/api/v1",
 			"reasoning": false,
 			"input": [
-				"text"
+				"text",
+				"file"
 			],
 			"cost": {
 				"input": 0.09999999999999999,
@@ -5168,7 +5337,8 @@
 			"reasoning": false,
 			"input": [
 				"text",
-				"image"
+				"image",
+				"file"
 			],
 			"cost": {
 				"input": 0.1875,
@@ -5188,7 +5358,8 @@
 			"reasoning": false,
 			"input": [
 				"text",
-				"image"
+				"image",
+				"file"
 			],
 			"cost": {
 				"input": 0.09999999999999999,
@@ -5217,7 +5388,8 @@
 			},
 			"input": [
 				"text",
-				"image"
+				"image",
+				"file"
 			],
 			"cost": {
 				"input": 0.3,
@@ -5246,7 +5418,8 @@
 			},
 			"input": [
 				"text",
-				"image"
+				"image",
+				"file"
 			],
 			"cost": {
 				"input": 1.25,
@@ -5275,7 +5448,8 @@
 			},
 			"input": [
 				"text",
-				"image"
+				"image",
+				"file"
 			],
 			"cost": {
 				"input": 1.25,
@@ -5304,7 +5478,8 @@
 			},
 			"input": [
 				"text",
-				"image"
+				"image",
+				"file"
 			],
 			"cost": {
 				"input": 0.09999999999999999,
@@ -5333,7 +5508,8 @@
 			},
 			"input": [
 				"text",
-				"image"
+				"image",
+				"file"
 			],
 			"cost": {
 				"input": 1.25,
@@ -5362,7 +5538,8 @@
 			},
 			"input": [
 				"text",
-				"image"
+				"image",
+				"file"
 			],
 			"cost": {
 				"input": 0.09999999999999999,
@@ -5392,7 +5569,8 @@
 				"max": null
 			},
 			"input": [
-				"text"
+				"text",
+				"file"
 			],
 			"cost": {
 				"input": 0.39999999999999997,
@@ -5423,7 +5601,8 @@
 				"max": null
 			},
 			"input": [
-				"text"
+				"text",
+				"file"
 			],
 			"cost": {
 				"input": 0.3,
@@ -5454,7 +5633,8 @@
 				"max": null
 			},
 			"input": [
-				"text"
+				"text",
+				"file"
 			],
 			"cost": {
 				"input": 0.3,
@@ -5485,7 +5665,8 @@
 				"max": null
 			},
 			"input": [
-				"text"
+				"text",
+				"file"
 			],
 			"cost": {
 				"input": 0.27,
@@ -5516,7 +5697,8 @@
 				"max": null
 			},
 			"input": [
-				"text"
+				"text",
+				"file"
 			],
 			"cost": {
 				"input": 0.21,
@@ -5547,7 +5729,8 @@
 				"max": null
 			},
 			"input": [
-				"text"
+				"text",
+				"file"
 			],
 			"cost": {
 				"input": 0,
@@ -5578,7 +5761,8 @@
 			},
 			"input": [
 				"text",
-				"image"
+				"image",
+				"file"
 			],
 			"cost": {
 				"input": 0.3,
@@ -5609,7 +5793,8 @@
 			},
 			"input": [
 				"text",
-				"image"
+				"image",
+				"file"
 			],
 			"cost": {
 				"input": 0,
@@ -5628,7 +5813,8 @@
 			"baseUrl": "https://openrouter.ai/api/v1",
 			"reasoning": false,
 			"input": [
-				"text"
+				"text",
+				"file"
 			],
 			"cost": {
 				"input": 0.3,
@@ -5647,7 +5833,8 @@
 			"baseUrl": "https://openrouter.ai/api/v1",
 			"reasoning": false,
 			"input": [
-				"text"
+				"text",
+				"file"
 			],
 			"cost": {
 				"input": 0.39999999999999997,
@@ -5667,7 +5854,8 @@
 			"reasoning": false,
 			"input": [
 				"text",
-				"image"
+				"image",
+				"file"
 			],
 			"cost": {
 				"input": 0.19999999999999998,
@@ -5687,7 +5875,8 @@
 			"reasoning": false,
 			"input": [
 				"text",
-				"image"
+				"image",
+				"file"
 			],
 			"cost": {
 				"input": 0.09999999999999999,
@@ -5707,7 +5896,8 @@
 			"reasoning": false,
 			"input": [
 				"text",
-				"image"
+				"image",
+				"file"
 			],
 			"cost": {
 				"input": 0.15,
@@ -5726,7 +5916,8 @@
 			"baseUrl": "https://openrouter.ai/api/v1",
 			"reasoning": false,
 			"input": [
-				"text"
+				"text",
+				"file"
 			],
 			"cost": {
 				"input": 2,
@@ -5745,7 +5936,8 @@
 			"baseUrl": "https://openrouter.ai/api/v1",
 			"reasoning": false,
 			"input": [
-				"text"
+				"text",
+				"file"
 			],
 			"cost": {
 				"input": 2,
@@ -5765,7 +5957,8 @@
 			"reasoning": false,
 			"input": [
 				"text",
-				"image"
+				"image",
+				"file"
 			],
 			"cost": {
 				"input": 0.5,
@@ -5785,7 +5978,8 @@
 			"reasoning": false,
 			"input": [
 				"text",
-				"image"
+				"image",
+				"file"
 			],
 			"cost": {
 				"input": 0.39999999999999997,
@@ -5813,7 +6007,8 @@
 			},
 			"input": [
 				"text",
-				"image"
+				"image",
+				"file"
 			],
 			"cost": {
 				"input": 1.5,
@@ -5833,7 +6028,8 @@
 			"reasoning": false,
 			"input": [
 				"text",
-				"image"
+				"image",
+				"file"
 			],
 			"cost": {
 				"input": 0.39999999999999997,
@@ -5852,7 +6048,8 @@
 			"baseUrl": "https://openrouter.ai/api/v1",
 			"reasoning": false,
 			"input": [
-				"text"
+				"text",
+				"file"
 			],
 			"cost": {
 				"input": 0.019000000000000003,
@@ -5871,7 +6068,8 @@
 			"baseUrl": "https://openrouter.ai/api/v1",
 			"reasoning": false,
 			"input": [
-				"text"
+				"text",
+				"file"
 			],
 			"cost": {
 				"input": 0.19999999999999998,
@@ -5899,7 +6097,8 @@
 			},
 			"input": [
 				"text",
-				"image"
+				"image",
+				"file"
 			],
 			"cost": {
 				"input": 0.15,
@@ -5919,7 +6118,8 @@
 			"reasoning": false,
 			"input": [
 				"text",
-				"image"
+				"image",
+				"file"
 			],
 			"cost": {
 				"input": 0.09375,
@@ -5938,7 +6138,8 @@
 			"baseUrl": "https://openrouter.ai/api/v1",
 			"reasoning": false,
 			"input": [
-				"text"
+				"text",
+				"file"
 			],
 			"cost": {
 				"input": 2,
@@ -5957,7 +6158,8 @@
 			"baseUrl": "https://openrouter.ai/api/v1",
 			"reasoning": false,
 			"input": [
-				"text"
+				"text",
+				"file"
 			],
 			"cost": {
 				"input": 0.09999999999999999,
@@ -5976,7 +6178,8 @@
 			"baseUrl": "https://openrouter.ai/api/v1",
 			"reasoning": false,
 			"input": [
-				"text"
+				"text",
+				"file"
 			],
 			"cost": {
 				"input": 0.5700000000000001,
@@ -5995,7 +6198,8 @@
 			"baseUrl": "https://openrouter.ai/api/v1",
 			"reasoning": false,
 			"input": [
-				"text"
+				"text",
+				"file"
 			],
 			"cost": {
 				"input": 0.6,
@@ -6026,7 +6230,8 @@
 				"max": null
 			},
 			"input": [
-				"text"
+				"text",
+				"file"
 			],
 			"cost": {
 				"input": 0.6,
@@ -6057,7 +6262,8 @@
 			},
 			"input": [
 				"text",
-				"image"
+				"image",
+				"file"
 			],
 			"cost": {
 				"input": 0.41,
@@ -6088,7 +6294,8 @@
 			},
 			"input": [
 				"text",
-				"image"
+				"image",
+				"file"
 			],
 			"cost": {
 				"input": 0.65,
@@ -6120,7 +6327,8 @@
 			},
 			"input": [
 				"text",
-				"image"
+				"image",
+				"file"
 			],
 			"cost": {
 				"input": 0.6562,
@@ -6148,7 +6356,8 @@
 			},
 			"input": [
 				"text",
-				"image"
+				"image",
+				"file"
 			],
 			"cost": {
 				"input": 3,
@@ -6179,7 +6388,8 @@
 			},
 			"input": [
 				"text",
-				"image"
+				"image",
+				"file"
 			],
 			"cost": {
 				"input": 0.024999999999999998,
@@ -6210,7 +6420,8 @@
 			},
 			"input": [
 				"text",
-				"image"
+				"image",
+				"file"
 			],
 			"cost": {
 				"input": 0.25,
@@ -6238,7 +6449,8 @@
 			},
 			"input": [
 				"text",
-				"image"
+				"image",
+				"file"
 			],
 			"cost": {
 				"input": 0,
@@ -6266,7 +6478,8 @@
 			},
 			"input": [
 				"text",
-				"image"
+				"image",
+				"file"
 			],
 			"cost": {
 				"input": 0,
@@ -6296,7 +6509,8 @@
 				"max": null
 			},
 			"input": [
-				"text"
+				"text",
+				"file"
 			],
 			"cost": {
 				"input": 0.049999999999999996,
@@ -6327,7 +6541,8 @@
 			},
 			"input": [
 				"text",
-				"image"
+				"image",
+				"file"
 			],
 			"cost": {
 				"input": 0,
@@ -6354,7 +6569,8 @@
 				"max": null
 			},
 			"input": [
-				"text"
+				"text",
+				"file"
 			],
 			"cost": {
 				"input": 0.08,
@@ -6381,7 +6597,8 @@
 				"max": null
 			},
 			"input": [
-				"text"
+				"text",
+				"file"
 			],
 			"cost": {
 				"input": 0,
@@ -6408,7 +6625,8 @@
 				"max": null
 			},
 			"input": [
-				"text"
+				"text",
+				"file"
 			],
 			"cost": {
 				"input": 0.6,
@@ -6435,7 +6653,8 @@
 				"max": null
 			},
 			"input": [
-				"text"
+				"text",
+				"file"
 			],
 			"cost": {
 				"input": 0,
@@ -6465,7 +6684,8 @@
 				"max": null
 			},
 			"input": [
-				"text"
+				"text",
+				"file"
 			],
 			"cost": {
 				"input": 0.06,
@@ -6495,7 +6715,8 @@
 				"max": null
 			},
 			"input": [
-				"text"
+				"text",
+				"file"
 			],
 			"cost": {
 				"input": 0,
@@ -6514,7 +6735,8 @@
 			"baseUrl": "https://openrouter.ai/api/v1",
 			"reasoning": false,
 			"input": [
-				"text"
+				"text",
+				"file"
 			],
 			"cost": {
 				"input": 0.5,
@@ -6533,7 +6755,8 @@
 			"baseUrl": "https://openrouter.ai/api/v1",
 			"reasoning": false,
 			"input": [
-				"text"
+				"text",
+				"file"
 			],
 			"cost": {
 				"input": 1,
@@ -6552,7 +6775,8 @@
 			"baseUrl": "https://openrouter.ai/api/v1",
 			"reasoning": false,
 			"input": [
-				"text"
+				"text",
+				"file"
 			],
 			"cost": {
 				"input": 3,
@@ -6571,7 +6795,8 @@
 			"baseUrl": "https://openrouter.ai/api/v1",
 			"reasoning": false,
 			"input": [
-				"text"
+				"text",
+				"file"
 			],
 			"cost": {
 				"input": 30,
@@ -6591,7 +6816,8 @@
 			"reasoning": false,
 			"input": [
 				"text",
-				"image"
+				"image",
+				"file"
 			],
 			"cost": {
 				"input": 10,
@@ -6610,7 +6836,8 @@
 			"baseUrl": "https://openrouter.ai/api/v1",
 			"reasoning": false,
 			"input": [
-				"text"
+				"text",
+				"file"
 			],
 			"cost": {
 				"input": 10,
@@ -6630,7 +6857,8 @@
 			"reasoning": false,
 			"input": [
 				"text",
-				"image"
+				"image",
+				"file"
 			],
 			"cost": {
 				"input": 2,
@@ -6650,7 +6878,8 @@
 			"reasoning": false,
 			"input": [
 				"text",
-				"image"
+				"image",
+				"file"
 			],
 			"cost": {
 				"input": 0.39999999999999997,
@@ -6670,7 +6899,8 @@
 			"reasoning": false,
 			"input": [
 				"text",
-				"image"
+				"image",
+				"file"
 			],
 			"cost": {
 				"input": 0.09999999999999999,
@@ -6690,7 +6920,8 @@
 			"reasoning": false,
 			"input": [
 				"text",
-				"image"
+				"image",
+				"file"
 			],
 			"cost": {
 				"input": 2.5,
@@ -6710,7 +6941,8 @@
 			"reasoning": false,
 			"input": [
 				"text",
-				"image"
+				"image",
+				"file"
 			],
 			"cost": {
 				"input": 5,
@@ -6730,7 +6962,8 @@
 			"reasoning": false,
 			"input": [
 				"text",
-				"image"
+				"image",
+				"file"
 			],
 			"cost": {
 				"input": 2.5,
@@ -6750,7 +6983,8 @@
 			"reasoning": false,
 			"input": [
 				"text",
-				"image"
+				"image",
+				"file"
 			],
 			"cost": {
 				"input": 2.5,
@@ -6770,7 +7004,8 @@
 			"reasoning": false,
 			"input": [
 				"text",
-				"image"
+				"image",
+				"file"
 			],
 			"cost": {
 				"input": 0.15,
@@ -6790,7 +7025,8 @@
 			"reasoning": false,
 			"input": [
 				"text",
-				"image"
+				"image",
+				"file"
 			],
 			"cost": {
 				"input": 0.15,
@@ -6819,7 +7055,8 @@
 			},
 			"input": [
 				"text",
-				"image"
+				"image",
+				"file"
 			],
 			"cost": {
 				"input": 1.25,
@@ -6848,7 +7085,8 @@
 			},
 			"input": [
 				"text",
-				"image"
+				"image",
+				"file"
 			],
 			"cost": {
 				"input": 0.25,
@@ -6877,7 +7115,8 @@
 			},
 			"input": [
 				"text",
-				"image"
+				"image",
+				"file"
 			],
 			"cost": {
 				"input": 0.049999999999999996,
@@ -6906,7 +7145,8 @@
 			},
 			"input": [
 				"text",
-				"image"
+				"image",
+				"file"
 			],
 			"cost": {
 				"input": 15,
@@ -6934,7 +7174,8 @@
 			},
 			"input": [
 				"text",
-				"image"
+				"image",
+				"file"
 			],
 			"cost": {
 				"input": 1.25,
@@ -6963,7 +7204,8 @@
 			},
 			"input": [
 				"text",
-				"image"
+				"image",
+				"file"
 			],
 			"cost": {
 				"input": 1.25,
@@ -6992,7 +7234,8 @@
 			},
 			"input": [
 				"text",
-				"image"
+				"image",
+				"file"
 			],
 			"cost": {
 				"input": 1.25,
@@ -7020,7 +7263,8 @@
 			},
 			"input": [
 				"text",
-				"image"
+				"image",
+				"file"
 			],
 			"cost": {
 				"input": 0.25,
@@ -7048,7 +7292,8 @@
 			},
 			"input": [
 				"text",
-				"image"
+				"image",
+				"file"
 			],
 			"cost": {
 				"input": 1.75,
@@ -7071,7 +7316,8 @@
 			},
 			"input": [
 				"text",
-				"image"
+				"image",
+				"file"
 			],
 			"cost": {
 				"input": 1.75,
@@ -7100,7 +7346,8 @@
 			},
 			"input": [
 				"text",
-				"image"
+				"image",
+				"file"
 			],
 			"cost": {
 				"input": 1.75,
@@ -7129,7 +7376,8 @@
 			},
 			"input": [
 				"text",
-				"image"
+				"image",
+				"file"
 			],
 			"cost": {
 				"input": 21,
@@ -7157,7 +7405,8 @@
 			},
 			"input": [
 				"text",
-				"image"
+				"image",
+				"file"
 			],
 			"cost": {
 				"input": 1.75,
@@ -7185,7 +7434,8 @@
 			},
 			"input": [
 				"text",
-				"image"
+				"image",
+				"file"
 			],
 			"cost": {
 				"input": 2.5,
@@ -7213,7 +7463,8 @@
 			},
 			"input": [
 				"text",
-				"image"
+				"image",
+				"file"
 			],
 			"cost": {
 				"input": 0.75,
@@ -7241,7 +7492,8 @@
 			},
 			"input": [
 				"text",
-				"image"
+				"image",
+				"file"
 			],
 			"cost": {
 				"input": 0.19999999999999998,
@@ -7270,7 +7522,8 @@
 			},
 			"input": [
 				"text",
-				"image"
+				"image",
+				"file"
 			],
 			"cost": {
 				"input": 30,
@@ -7298,7 +7551,8 @@
 			},
 			"input": [
 				"text",
-				"image"
+				"image",
+				"file"
 			],
 			"cost": {
 				"input": 5,
@@ -7327,7 +7581,8 @@
 			},
 			"input": [
 				"text",
-				"image"
+				"image",
+				"file"
 			],
 			"cost": {
 				"input": 30,
@@ -7355,7 +7610,8 @@
 			},
 			"input": [
 				"text",
-				"image"
+				"image",
+				"file"
 			],
 			"cost": {
 				"input": 0.19999999999999998,
@@ -7383,7 +7639,8 @@
 			},
 			"input": [
 				"text",
-				"image"
+				"image",
+				"file"
 			],
 			"cost": {
 				"input": 0.19999999999999998,
@@ -7411,7 +7668,8 @@
 			},
 			"input": [
 				"text",
-				"image"
+				"image",
+				"file"
 			],
 			"cost": {
 				"input": 2,
@@ -7439,7 +7697,8 @@
 			},
 			"input": [
 				"text",
-				"image"
+				"image",
+				"file"
 			],
 			"cost": {
 				"input": 4,
@@ -7467,7 +7726,8 @@
 			},
 			"input": [
 				"text",
-				"image"
+				"image",
+				"file"
 			],
 			"cost": {
 				"input": 2,
@@ -7495,7 +7755,8 @@
 			},
 			"input": [
 				"text",
-				"image"
+				"image",
+				"file"
 			],
 			"cost": {
 				"input": 2,
@@ -7524,7 +7785,8 @@
 			},
 			"input": [
 				"text",
-				"image"
+				"image",
+				"file"
 			],
 			"cost": {
 				"input": 10,
@@ -7553,7 +7815,8 @@
 			},
 			"input": [
 				"text",
-				"image"
+				"image",
+				"file"
 			],
 			"cost": {
 				"input": 10,
@@ -7581,7 +7844,8 @@
 			},
 			"input": [
 				"text",
-				"image"
+				"image",
+				"file"
 			],
 			"cost": {
 				"input": 0.09999999999999999,
@@ -7609,7 +7873,8 @@
 			},
 			"input": [
 				"text",
-				"image"
+				"image",
+				"file"
 			],
 			"cost": {
 				"input": 0.09999999999999999,
@@ -7637,7 +7902,8 @@
 			},
 			"input": [
 				"text",
-				"image"
+				"image",
+				"file"
 			],
 			"cost": {
 				"input": 2,
@@ -7665,7 +7931,8 @@
 			},
 			"input": [
 				"text",
-				"image"
+				"image",
+				"file"
 			],
 			"cost": {
 				"input": 2,
@@ -7694,7 +7961,8 @@
 			},
 			"input": [
 				"text",
-				"image"
+				"image",
+				"file"
 			],
 			"cost": {
 				"input": 2,
@@ -7723,7 +7991,8 @@
 			},
 			"input": [
 				"text",
-				"image"
+				"image",
+				"file"
 			],
 			"cost": {
 				"input": 2,
@@ -7742,7 +8011,8 @@
 			"baseUrl": "https://openrouter.ai/api/v1",
 			"reasoning": false,
 			"input": [
-				"text"
+				"text",
+				"file"
 			],
 			"cost": {
 				"input": 2.5,
@@ -7761,7 +8031,8 @@
 			"baseUrl": "https://openrouter.ai/api/v1",
 			"reasoning": false,
 			"input": [
-				"text"
+				"text",
+				"file"
 			],
 			"cost": {
 				"input": 0.6,
@@ -7781,7 +8052,8 @@
 			"reasoning": false,
 			"input": [
 				"text",
-				"image"
+				"image",
+				"file"
 			],
 			"cost": {
 				"input": 5,
@@ -7809,7 +8081,8 @@
 				"max": null
 			},
 			"input": [
-				"text"
+				"text",
+				"file"
 			],
 			"cost": {
 				"input": 0.037,
@@ -7837,7 +8110,8 @@
 				"max": null
 			},
 			"input": [
-				"text"
+				"text",
+				"file"
 			],
 			"cost": {
 				"input": 0.018,
@@ -7868,7 +8142,8 @@
 				"max": null
 			},
 			"input": [
-				"text"
+				"text",
+				"file"
 			],
 			"cost": {
 				"input": 0.075,
@@ -7899,7 +8174,8 @@
 			},
 			"input": [
 				"text",
-				"image"
+				"image",
+				"file"
 			],
 			"cost": {
 				"input": 15,
@@ -7930,7 +8206,8 @@
 			},
 			"input": [
 				"text",
-				"image"
+				"image",
+				"file"
 			],
 			"cost": {
 				"input": 2,
@@ -7960,7 +8237,8 @@
 				"max": null
 			},
 			"input": [
-				"text"
+				"text",
+				"file"
 			],
 			"cost": {
 				"input": 1.1,
@@ -7988,7 +8266,8 @@
 				"max": null
 			},
 			"input": [
-				"text"
+				"text",
+				"file"
 			],
 			"cost": {
 				"input": 1.1,
@@ -8019,7 +8298,8 @@
 			},
 			"input": [
 				"text",
-				"image"
+				"image",
+				"file"
 			],
 			"cost": {
 				"input": 20,
@@ -8050,7 +8330,8 @@
 			},
 			"input": [
 				"text",
-				"image"
+				"image",
+				"file"
 			],
 			"cost": {
 				"input": 1.1,
@@ -8079,7 +8360,8 @@
 			},
 			"input": [
 				"text",
-				"image"
+				"image",
+				"file"
 			],
 			"cost": {
 				"input": 1.1,
@@ -8099,7 +8381,8 @@
 			"reasoning": true,
 			"input": [
 				"text",
-				"image"
+				"image",
+				"file"
 			],
 			"cost": {
 				"input": 0,
@@ -8119,7 +8402,8 @@
 			"reasoning": true,
 			"input": [
 				"text",
-				"image"
+				"image",
+				"file"
 			],
 			"cost": {
 				"input": 0,
@@ -8139,7 +8423,8 @@
 			"reasoning": true,
 			"input": [
 				"text",
-				"image"
+				"image",
+				"file"
 			],
 			"cost": {
 				"input": 0,
@@ -8169,7 +8454,8 @@
 				"max": null
 			},
 			"input": [
-				"text"
+				"text",
+				"file"
 			],
 			"cost": {
 				"input": 0.09,
@@ -8199,7 +8485,8 @@
 				"max": null
 			},
 			"input": [
-				"text"
+				"text",
+				"file"
 			],
 			"cost": {
 				"input": 0,
@@ -8229,7 +8516,8 @@
 				"max": null
 			},
 			"input": [
-				"text"
+				"text",
+				"file"
 			],
 			"cost": {
 				"input": 0.06,
@@ -8259,7 +8547,8 @@
 				"max": null
 			},
 			"input": [
-				"text"
+				"text",
+				"file"
 			],
 			"cost": {
 				"input": 0,
@@ -8278,7 +8567,8 @@
 			"baseUrl": "https://openrouter.ai/api/v1",
 			"reasoning": false,
 			"input": [
-				"text"
+				"text",
+				"file"
 			],
 			"cost": {
 				"input": 0.36,
@@ -8297,7 +8587,8 @@
 			"baseUrl": "https://openrouter.ai/api/v1",
 			"reasoning": false,
 			"input": [
-				"text"
+				"text",
+				"file"
 			],
 			"cost": {
 				"input": 0.09999999999999999,
@@ -8316,7 +8607,8 @@
 			"baseUrl": "https://openrouter.ai/api/v1",
 			"reasoning": false,
 			"input": [
-				"text"
+				"text",
+				"file"
 			],
 			"cost": {
 				"input": 0.26,
@@ -8335,7 +8627,8 @@
 			"baseUrl": "https://openrouter.ai/api/v1",
 			"reasoning": false,
 			"input": [
-				"text"
+				"text",
+				"file"
 			],
 			"cost": {
 				"input": 0.26,
@@ -8365,7 +8658,8 @@
 				"max": null
 			},
 			"input": [
-				"text"
+				"text",
+				"file"
 			],
 			"cost": {
 				"input": 0.12,
@@ -8395,7 +8689,8 @@
 				"max": null
 			},
 			"input": [
-				"text"
+				"text",
+				"file"
 			],
 			"cost": {
 				"input": 0.45499999999999996,
@@ -8414,7 +8709,8 @@
 			"baseUrl": "https://openrouter.ai/api/v1",
 			"reasoning": false,
 			"input": [
-				"text"
+				"text",
+				"file"
 			],
 			"cost": {
 				"input": 0.0875,
@@ -8445,7 +8741,8 @@
 				"max": null
 			},
 			"input": [
-				"text"
+				"text",
+				"file"
 			],
 			"cost": {
 				"input": 0.22999999999999998,
@@ -8475,7 +8772,8 @@
 				"max": null
 			},
 			"input": [
-				"text"
+				"text",
+				"file"
 			],
 			"cost": {
 				"input": 0.12,
@@ -8494,7 +8792,8 @@
 			"baseUrl": "https://openrouter.ai/api/v1",
 			"reasoning": false,
 			"input": [
-				"text"
+				"text",
+				"file"
 			],
 			"cost": {
 				"input": 0.04815,
@@ -8525,7 +8824,8 @@
 				"max": null
 			},
 			"input": [
-				"text"
+				"text",
+				"file"
 			],
 			"cost": {
 				"input": 0.19999999999999998,
@@ -8555,7 +8855,8 @@
 				"max": null
 			},
 			"input": [
-				"text"
+				"text",
+				"file"
 			],
 			"cost": {
 				"input": 0.08,
@@ -8585,7 +8886,8 @@
 				"max": null
 			},
 			"input": [
-				"text"
+				"text",
+				"file"
 			],
 			"cost": {
 				"input": 0.117,
@@ -8604,7 +8906,8 @@
 			"baseUrl": "https://openrouter.ai/api/v1",
 			"reasoning": false,
 			"input": [
-				"text"
+				"text",
+				"file"
 			],
 			"cost": {
 				"input": 0.3,
@@ -8623,7 +8926,8 @@
 			"baseUrl": "https://openrouter.ai/api/v1",
 			"reasoning": false,
 			"input": [
-				"text"
+				"text",
+				"file"
 			],
 			"cost": {
 				"input": 0.07,
@@ -8642,7 +8946,8 @@
 			"baseUrl": "https://openrouter.ai/api/v1",
 			"reasoning": false,
 			"input": [
-				"text"
+				"text",
+				"file"
 			],
 			"cost": {
 				"input": 0.195,
@@ -8661,7 +8966,8 @@
 			"baseUrl": "https://openrouter.ai/api/v1",
 			"reasoning": false,
 			"input": [
-				"text"
+				"text",
+				"file"
 			],
 			"cost": {
 				"input": 0.12,
@@ -8680,7 +8986,8 @@
 			"baseUrl": "https://openrouter.ai/api/v1",
 			"reasoning": false,
 			"input": [
-				"text"
+				"text",
+				"file"
 			],
 			"cost": {
 				"input": 0.65,
@@ -8699,7 +9006,8 @@
 			"baseUrl": "https://openrouter.ai/api/v1",
 			"reasoning": false,
 			"input": [
-				"text"
+				"text",
+				"file"
 			],
 			"cost": {
 				"input": 0.78,
@@ -8729,7 +9037,8 @@
 				"max": null
 			},
 			"input": [
-				"text"
+				"text",
+				"file"
 			],
 			"cost": {
 				"input": 0.78,
@@ -8748,7 +9057,8 @@
 			"baseUrl": "https://openrouter.ai/api/v1",
 			"reasoning": false,
 			"input": [
-				"text"
+				"text",
+				"file"
 			],
 			"cost": {
 				"input": 0.09999999999999999,
@@ -8779,7 +9089,8 @@
 				"max": null
 			},
 			"input": [
-				"text"
+				"text",
+				"file"
 			],
 			"cost": {
 				"input": 0.15,
@@ -8799,7 +9110,8 @@
 			"reasoning": false,
 			"input": [
 				"text",
-				"image"
+				"image",
+				"file"
 			],
 			"cost": {
 				"input": 0.21,
@@ -8831,7 +9143,8 @@
 			},
 			"input": [
 				"text",
-				"image"
+				"image",
+				"file"
 			],
 			"cost": {
 				"input": 0.39999999999999997,
@@ -8851,7 +9164,8 @@
 			"reasoning": false,
 			"input": [
 				"text",
-				"image"
+				"image",
+				"file"
 			],
 			"cost": {
 				"input": 0.15,
@@ -8883,7 +9197,8 @@
 			},
 			"input": [
 				"text",
-				"image"
+				"image",
+				"file"
 			],
 			"cost": {
 				"input": 0.19999999999999998,
@@ -8903,7 +9218,8 @@
 			"reasoning": false,
 			"input": [
 				"text",
-				"image"
+				"image",
+				"file"
 			],
 			"cost": {
 				"input": 0.10400000000000001,
@@ -8923,7 +9239,8 @@
 			"reasoning": false,
 			"input": [
 				"text",
-				"image"
+				"image",
+				"file"
 			],
 			"cost": {
 				"input": 0.117,
@@ -8955,7 +9272,8 @@
 			},
 			"input": [
 				"text",
-				"image"
+				"image",
+				"file"
 			],
 			"cost": {
 				"input": 0.18,
@@ -8986,7 +9304,8 @@
 			},
 			"input": [
 				"text",
-				"image"
+				"image",
+				"file"
 			],
 			"cost": {
 				"input": 0.26,
@@ -9017,7 +9336,8 @@
 			},
 			"input": [
 				"text",
-				"image"
+				"image",
+				"file"
 			],
 			"cost": {
 				"input": 0.195,
@@ -9048,7 +9368,8 @@
 			},
 			"input": [
 				"text",
-				"image"
+				"image",
+				"file"
 			],
 			"cost": {
 				"input": 0.1625,
@@ -9079,7 +9400,8 @@
 			},
 			"input": [
 				"text",
-				"image"
+				"image",
+				"file"
 			],
 			"cost": {
 				"input": 0.55,
@@ -9110,7 +9432,8 @@
 			},
 			"input": [
 				"text",
-				"image"
+				"image",
+				"file"
 			],
 			"cost": {
 				"input": 0.09999999999999999,
@@ -9141,7 +9464,8 @@
 			},
 			"input": [
 				"text",
-				"image"
+				"image",
+				"file"
 			],
 			"cost": {
 				"input": 0.065,
@@ -9172,7 +9496,8 @@
 			},
 			"input": [
 				"text",
-				"image"
+				"image",
+				"file"
 			],
 			"cost": {
 				"input": 0.26,
@@ -9203,7 +9528,8 @@
 			},
 			"input": [
 				"text",
-				"image"
+				"image",
+				"file"
 			],
 			"cost": {
 				"input": 0.3,
@@ -9234,7 +9560,8 @@
 			},
 			"input": [
 				"text",
-				"image"
+				"image",
+				"file"
 			],
 			"cost": {
 				"input": 0.32,
@@ -9265,7 +9592,8 @@
 			},
 			"input": [
 				"text",
-				"image"
+				"image",
+				"file"
 			],
 			"cost": {
 				"input": 0.15,
@@ -9296,7 +9624,8 @@
 			},
 			"input": [
 				"text",
-				"image"
+				"image",
+				"file"
 			],
 			"cost": {
 				"input": 0.1875,
@@ -9326,7 +9655,8 @@
 				"max": null
 			},
 			"input": [
-				"text"
+				"text",
+				"file"
 			],
 			"cost": {
 				"input": 1.0270000000000001,
@@ -9357,7 +9687,8 @@
 			},
 			"input": [
 				"text",
-				"image"
+				"image",
+				"file"
 			],
 			"cost": {
 				"input": 0.325,
@@ -9388,7 +9719,8 @@
 			},
 			"input": [
 				"text",
-				"image"
+				"image",
+				"file"
 			],
 			"cost": {
 				"input": 0.03,
@@ -9418,7 +9750,8 @@
 				"max": null
 			},
 			"input": [
-				"text"
+				"text",
+				"file"
 			],
 			"cost": {
 				"input": 1.475,
@@ -9449,7 +9782,8 @@
 			},
 			"input": [
 				"text",
-				"image"
+				"image",
+				"file"
 			],
 			"cost": {
 				"input": 0.32,
@@ -9477,7 +9811,8 @@
 				"max": null
 			},
 			"input": [
-				"text"
+				"text",
+				"file"
 			],
 			"cost": {
 				"input": 2,
@@ -9505,7 +9840,8 @@
 			},
 			"input": [
 				"text",
-				"image"
+				"image",
+				"file"
 			],
 			"cost": {
 				"input": 0.024900000000000002,
@@ -9536,7 +9872,8 @@
 			},
 			"input": [
 				"text",
-				"image"
+				"image",
+				"file"
 			],
 			"cost": {
 				"input": 0.15,
@@ -9565,7 +9902,8 @@
 			},
 			"input": [
 				"text",
-				"image"
+				"image",
+				"file"
 			],
 			"cost": {
 				"input": 2,
@@ -9585,7 +9923,8 @@
 			"reasoning": false,
 			"input": [
 				"text",
-				"image"
+				"image",
+				"file"
 			],
 			"cost": {
 				"input": 0.09999999999999999,
@@ -9604,7 +9943,8 @@
 			"baseUrl": "https://openrouter.ai/api/v1",
 			"reasoning": false,
 			"input": [
-				"text"
+				"text",
+				"file"
 			],
 			"cost": {
 				"input": 1,
@@ -9633,7 +9973,8 @@
 			},
 			"input": [
 				"text",
-				"image"
+				"image",
+				"file"
 			],
 			"cost": {
 				"input": 5,
@@ -9661,7 +10002,8 @@
 			},
 			"input": [
 				"text",
-				"image"
+				"image",
+				"file"
 			],
 			"cost": {
 				"input": 0.95,
@@ -9680,7 +10022,8 @@
 			"baseUrl": "https://openrouter.ai/api/v1",
 			"reasoning": false,
 			"input": [
-				"text"
+				"text",
+				"file"
 			],
 			"cost": {
 				"input": 0.85,
@@ -9711,7 +10054,8 @@
 				"max": null
 			},
 			"input": [
-				"text"
+				"text",
+				"file"
 			],
 			"cost": {
 				"input": 0.09999999999999999,
@@ -9740,7 +10084,8 @@
 			},
 			"input": [
 				"text",
-				"image"
+				"image",
+				"file"
 			],
 			"cost": {
 				"input": 0.19999999999999998,
@@ -9767,7 +10112,8 @@
 				"max": null
 			},
 			"input": [
-				"text"
+				"text",
+				"file"
 			],
 			"cost": {
 				"input": 0.13199999999999998,
@@ -9794,7 +10140,8 @@
 				"max": null
 			},
 			"input": [
-				"text"
+				"text",
+				"file"
 			],
 			"cost": {
 				"input": 0.18,
@@ -9821,7 +10168,8 @@
 				"max": null
 			},
 			"input": [
-				"text"
+				"text",
+				"file"
 			],
 			"cost": {
 				"input": 0.834,
@@ -9840,7 +10188,8 @@
 			"baseUrl": "https://openrouter.ai/api/v1",
 			"reasoning": false,
 			"input": [
-				"text"
+				"text",
+				"file"
 			],
 			"cost": {
 				"input": 0.39999999999999997,
@@ -9868,7 +10217,8 @@
 			},
 			"input": [
 				"text",
-				"image"
+				"image",
+				"file"
 			],
 			"cost": {
 				"input": 1,
@@ -9896,7 +10246,8 @@
 			},
 			"input": [
 				"text",
-				"image"
+				"image",
+				"file"
 			],
 			"cost": {
 				"input": 0.44999999999999996,
@@ -9924,7 +10275,8 @@
 			},
 			"input": [
 				"text",
-				"image"
+				"image",
+				"file"
 			],
 			"cost": {
 				"input": 0,
@@ -9952,7 +10304,8 @@
 			},
 			"input": [
 				"text",
-				"image"
+				"image",
+				"file"
 			],
 			"cost": {
 				"input": 0,
@@ -9979,7 +10332,8 @@
 				"max": null
 			},
 			"input": [
-				"text"
+				"text",
+				"file"
 			],
 			"cost": {
 				"input": 0.15,
@@ -10006,7 +10360,8 @@
 				"max": "max"
 			},
 			"input": [
-				"text"
+				"text",
+				"file"
 			],
 			"cost": {
 				"input": 0.09,
@@ -10037,7 +10392,8 @@
 			},
 			"input": [
 				"text",
-				"image"
+				"image",
+				"file"
 			],
 			"cost": {
 				"input": 1.25,
@@ -10065,7 +10421,8 @@
 			},
 			"input": [
 				"text",
-				"image"
+				"image",
+				"file"
 			],
 			"cost": {
 				"input": 1.25,
@@ -10094,7 +10451,8 @@
 			},
 			"input": [
 				"text",
-				"image"
+				"image",
+				"file"
 			],
 			"cost": {
 				"input": 2,
@@ -10123,7 +10481,8 @@
 			},
 			"input": [
 				"text",
-				"image"
+				"image",
+				"file"
 			],
 			"cost": {
 				"input": 2,
@@ -10152,7 +10511,8 @@
 			},
 			"input": [
 				"text",
-				"image"
+				"image",
+				"file"
 			],
 			"cost": {
 				"input": 2,
@@ -10184,7 +10544,8 @@
 			},
 			"input": [
 				"text",
-				"image"
+				"image",
+				"file"
 			],
 			"cost": {
 				"input": 1,
@@ -10215,7 +10576,8 @@
 			},
 			"input": [
 				"text",
-				"image"
+				"image",
+				"file"
 			],
 			"cost": {
 				"input": 0.14,
@@ -10245,7 +10607,8 @@
 				"max": null
 			},
 			"input": [
-				"text"
+				"text",
+				"file"
 			],
 			"cost": {
 				"input": 0.435,
@@ -10275,7 +10638,8 @@
 				"max": null
 			},
 			"input": [
-				"text"
+				"text",
+				"file"
 			],
 			"cost": {
 				"input": 0.6,
@@ -10305,7 +10669,8 @@
 				"max": null
 			},
 			"input": [
-				"text"
+				"text",
+				"file"
 			],
 			"cost": {
 				"input": 0.13,
@@ -10336,7 +10701,8 @@
 			},
 			"input": [
 				"text",
-				"image"
+				"image",
+				"file"
 			],
 			"cost": {
 				"input": 0.6,
@@ -10366,7 +10732,8 @@
 				"max": null
 			},
 			"input": [
-				"text"
+				"text",
+				"file"
 			],
 			"cost": {
 				"input": 0.43,
@@ -10397,7 +10764,8 @@
 			},
 			"input": [
 				"text",
-				"image"
+				"image",
+				"file"
 			],
 			"cost": {
 				"input": 0.3,
@@ -10427,7 +10795,8 @@
 				"max": null
 			},
 			"input": [
-				"text"
+				"text",
+				"file"
 			],
 			"cost": {
 				"input": 0.6,
@@ -10457,7 +10826,8 @@
 				"max": null
 			},
 			"input": [
-				"text"
+				"text",
+				"file"
 			],
 			"cost": {
 				"input": 0.060500000000000005,
@@ -10487,7 +10857,8 @@
 				"max": null
 			},
 			"input": [
-				"text"
+				"text",
+				"file"
 			],
 			"cost": {
 				"input": 0.6,
@@ -10517,7 +10888,8 @@
 				"max": null
 			},
 			"input": [
-				"text"
+				"text",
+				"file"
 			],
 			"cost": {
 				"input": 1.2,
@@ -10547,7 +10919,8 @@
 				"max": null
 			},
 			"input": [
-				"text"
+				"text",
+				"file"
 			],
 			"cost": {
 				"input": 0.9646,
@@ -10574,7 +10947,8 @@
 				"max": null
 			},
 			"input": [
-				"text"
+				"text",
+				"file"
 			],
 			"cost": {
 				"input": 0.2807,
@@ -10601,7 +10975,8 @@
 				"max": null
 			},
 			"input": [
-				"text"
+				"text",
+				"file"
 			],
 			"cost": {
 				"input": 0,
@@ -10629,7 +11004,8 @@
 				"max": "max"
 			},
 			"input": [
-				"text"
+				"text",
+				"file"
 			],
 			"cost": {
 				"input": 1.4,
@@ -10658,7 +11034,8 @@
 			},
 			"input": [
 				"text",
-				"image"
+				"image",
+				"file"
 			],
 			"cost": {
 				"input": 0.15,
@@ -10689,7 +11066,8 @@
 			},
 			"input": [
 				"text",
-				"image"
+				"image",
+				"file"
 			],
 			"cost": {
 				"input": 1.2,

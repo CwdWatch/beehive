@@ -1,7 +1,8 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { rest } from "../panels/api";
 import { BUILTIN_COMMANDS, filterCommands, parseBang, pathTokenAt, skillSourceTag, spellPathToken, type SlashCommand } from "./model";
-import { abort, abortBash, runBash, sendPrompt, toast, useChat, type ImageAttachment, type SendMode } from "./store";
+import { abort, abortBash, runBash, sendPrompt, toast, useChat, type SendMode } from "./store";
+import { MAX_ATTACHMENT_BYTES, attachmentKind, attachmentLabel, attachmentMimeType, type Attachment } from "./attachments";
 import { runSlash } from "./slash";
 import { loadKeybindings, matches } from "../app/keybindings";
 
@@ -21,13 +22,14 @@ const pushHistory = (text: string) => {
   localStorage.setItem(HISTORY_KEY, JSON.stringify(history.slice(-100)));
 };
 
-const readImage = (file: File): Promise<ImageAttachment> =>
+const readAttachment = (file: File): Promise<Attachment> =>
   new Promise((resolve, reject) => {
     const reader = new FileReader();
     reader.onerror = () => reject(reader.error);
     reader.onload = () => {
       const url = String(reader.result);
-      resolve({ data: url.slice(url.indexOf(",") + 1), mimeType: file.type || "image/png", name: file.name });
+      const mimeType = attachmentMimeType(file);
+      resolve({ kind: attachmentKind(mimeType), data: url.slice(url.indexOf(",") + 1), mimeType, name: file.name });
     };
     reader.readAsDataURL(file);
   });
@@ -47,7 +49,7 @@ export function Composer() {
   const commands = useChat((s) => s.commands);
   const insert = useChat((s) => s.composerInsert);
   const [text, setText] = useState("");
-  const [images, setImages] = useState<ImageAttachment[]>([]);
+  const [images, setImages] = useState<Attachment[]>([]);
   const [caret, setCaret] = useState(0);
   const [suggestions, setSuggestions] = useState<Suggestion[]>([]);
   const [selected, setSelected] = useState(0);
@@ -140,13 +142,15 @@ export function Composer() {
   };
 
   const addFiles = async (files: FileList | File[]) => {
-    const picked = [...files].filter((f) => f.type.startsWith("image/"));
+    const all = [...files];
+    const picked = all.filter((f) => f.size <= MAX_ATTACHMENT_BYTES);
+    if (picked.length < all.length) toast("Attachments larger than 32 MB were skipped", "error");
     if (!picked.length) return;
     try {
-      const loaded = await Promise.all(picked.map(readImage));
+      const loaded = await Promise.all(picked.map(readAttachment));
       setImages((prev) => [...prev, ...loaded]);
     } catch {
-      toast("Could not read the image", "error");
+      toast("Could not read the attachment", "error");
     }
   };
 
@@ -264,16 +268,23 @@ export function Composer() {
             <div className="flex flex-wrap gap-2 px-3 pt-3">
               {images.map((image, i) => (
                 <div key={i} className="group relative">
-                  <img src={`data:${image.mimeType};base64,${image.data}`} alt={image.name ?? "attachment"} className="h-16 w-16 rounded-lg border border-line object-cover" />
-                  <button type="button" aria-label="Remove image" className="absolute -right-1.5 -top-1.5 grid h-5 w-5 place-items-center rounded-full bg-error text-[11px] text-white" onClick={() => setImages(images.filter((_, j) => j !== i))}>×</button>
+                  {image.kind === "image" ? (
+                    <img src={`data:${image.mimeType};base64,${image.data}`} alt={image.name ?? "attachment"} className="h-16 w-16 rounded-lg border border-line object-cover" />
+                  ) : (
+                    <div className="flex h-16 w-28 flex-col justify-center gap-0.5 rounded-lg border border-line px-2 text-[11px]" title={attachmentLabel(image)}>
+                      <span className="text-dim">{image.kind === "audio" ? "audio" : image.mimeType === "application/pdf" ? "PDF" : "file"}</span>
+                      <span className="truncate">{attachmentLabel(image)}</span>
+                    </div>
+                  )}
+                  <button type="button" aria-label="Remove attachment" className="absolute -right-1.5 -top-1.5 grid h-5 w-5 place-items-center rounded-full bg-error text-[11px] text-white" onClick={() => setImages(images.filter((_, j) => j !== i))}>×</button>
                 </div>
               ))}
             </div>
           ) : null}
           <div className="flex items-end gap-1 p-1">
             {bash ? <span className="mb-1.5 ml-1 font-mono text-success" title={bash.excludeFromContext ? "Output excluded from context" : "Output joins the context"}>{bash.excludeFromContext ? "!!" : "!"}</span> : null}
-            <input ref={fileInput} type="file" accept="image/*" multiple hidden onChange={(e) => { if (e.target.files) void addFiles(e.target.files); e.target.value = ""; }} />
-            <button type="button" className="bh-btn !border-transparent !bg-transparent px-2" aria-label="Attach image" title="Attach image" onClick={() => fileInput.current?.click()}>📎</button>
+            <input ref={fileInput} type="file" multiple hidden onChange={(e) => { if (e.target.files) void addFiles(e.target.files); e.target.value = ""; }} />
+            <button type="button" className="bh-btn !border-transparent !bg-transparent px-2" aria-label="Attach file" title="Attach an image, PDF, audio or other file" onClick={() => fileInput.current?.click()}>📎</button>
             <textarea
               ref={area}
               value={text}
@@ -286,7 +297,7 @@ export function Composer() {
               onSelect={(e) => setCaret(e.currentTarget.selectionStart)}
               onKeyDown={onKeyDown}
               onPaste={(e) => {
-                const files = [...e.clipboardData.files].filter((f) => f.type.startsWith("image/"));
+                const files = [...e.clipboardData.files];
                 if (files.length) { e.preventDefault(); void addFiles(files); }
               }}
             />

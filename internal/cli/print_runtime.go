@@ -959,7 +959,7 @@ func runPromptsAndEmit(ctx context.Context, engine *core.SessionEngine, model ty
 			if !ok {
 				return 1, fmt.Errorf("invalid initial image attachment")
 			}
-			images = append(images, core.ImageContent{Data: image.Data, MimeType: image.MimeType})
+			images = append(images, core.ImageContent{Type: image.Type, Data: image.Data, MimeType: image.MimeType, Name: image.Name})
 		}
 		prompts = append(prompts, struct {
 			text   string
