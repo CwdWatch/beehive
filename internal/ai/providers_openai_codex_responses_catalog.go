@@ -57,8 +57,10 @@ func ParseCodexModels(body []byte) ([]CatalogModel, error) {
 	}
 	return out, nil
 }
-func applyDaybreak(body map[string]any) {
-	body["access_programs"] = map[string]string{"cyber": "daybreak_blue"}
+func ApplyDaybreak(body map[string]any, enabled bool) {
+	if enabled {
+		body["access_programs"] = map[string]string{"cyber": "daybreak_blue"}
+	}
 }
 
 const CodexModelsURL = "https://chatgpt.com/backend-api/codex/models?client_version=0.170.0"
