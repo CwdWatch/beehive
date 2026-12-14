@@ -277,8 +277,8 @@ func validUserContent(raw json.RawMessage) bool {
 			if !jsonStringValue(b["data"], &data) || !jsonStringValue(b["mimeType"], &mime) {
 				return false
 			}
-		case "video":
-			continue // malformed video blocks fall back to raw content
+		case "video", "audio", "file":
+			continue // malformed media blocks fall back to raw content
 		default:
 			continue // unknown block kinds are preserved verbatim
 		}

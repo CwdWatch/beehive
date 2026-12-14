@@ -73,6 +73,9 @@ type ImageContent struct {
 type VideoContent = ImageContent
 
 const VideoEstimatedTokens uint64 = 32768
+
+// DocumentEstimatedTokens is the flat token estimate for one audio or file attachment.
+const DocumentEstimatedTokens uint64 = 4096
 const PythonToolName = "python_repl"
 
 func IsPythonToolName(n string) bool { return n == "python_repl" || n == "python" || n == "ipython" }
@@ -89,6 +92,7 @@ type UserContentBlock struct {
 	Text     string          `json:"text,omitempty"`
 	Data     string          `json:"data,omitempty"`
 	MimeType string          `json:"mimeType,omitempty"`
+	Name     string          `json:"name,omitempty"`
 	Raw      json.RawMessage `json:"-"`
 }
 type AssistantContentBlock struct {
@@ -121,7 +125,7 @@ func (b UserContentBlock) TextValue() (string, bool) {
 	switch b.Type {
 	case "text":
 		return b.Text, true
-	case "image", "video":
+	case "image", "video", "audio", "file":
 		return "", false
 	}
 	var raw map[string]json.RawMessage
@@ -140,7 +144,7 @@ func (b UserContentBlock) ImageValue() (string, string, bool) {
 	switch b.Type {
 	case "image":
 		return b.Data, b.MimeType, true
-	case "text", "video":
+	case "text", "video", "audio", "file":
 		return "", "", false
 	}
 	var raw map[string]json.RawMessage
@@ -311,6 +315,8 @@ const (
 	ModelInputText  ModelInput = "text"
 	ModelInputImage ModelInput = "image"
 	ModelInputVideo ModelInput = "video"
+	ModelInputAudio ModelInput = "audio"
+	ModelInputFile  ModelInput = "file"
 )
 
 type Model struct {

@@ -15,7 +15,10 @@ func TestAIEnumWireValues(t *testing.T) {
 		t.Fatalf("encoded=%s err=%v", encoded, err)
 	}
 	var input ModelInput
-	if err = json.Unmarshal([]byte(`"audio"`), &input); err == nil {
+	if err = json.Unmarshal([]byte(`"audio"`), &input); err != nil || input != ModelInputAudio {
+		t.Fatalf("audio input rejected: %q %v", input, err)
+	}
+	if err = json.Unmarshal([]byte(`"smell"`), &input); err == nil {
 		t.Fatal("accepted unknown model input")
 	}
 	var provider KnownProvider

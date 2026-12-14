@@ -30,6 +30,7 @@ type UserBlockPayload struct {
 	Text     string
 	Data     string
 	MimeType string
+	Name     string
 	Opaque   string
 }
 
@@ -107,6 +108,22 @@ func SupportsVideoInput(m *types.Model) bool {
 	}
 	return false
 }
+func SupportsAudioInput(m *types.Model) bool {
+	for _, v := range m.Input {
+		if v == types.ModelInputAudio {
+			return true
+		}
+	}
+	return false
+}
+func SupportsFileInput(m *types.Model) bool {
+	for _, v := range m.Input {
+		if v == types.ModelInputFile {
+			return true
+		}
+	}
+	return false
+}
 func DoneReason(reason types.StopReason) types.DoneStopReason {
 	switch reason {
 	case types.StopReasonStop:
@@ -131,7 +148,7 @@ func UserBlockPayloadFor(block types.UserContentBlock) UserBlockPayload {
 	if block.Type == "text" {
 		return UserBlockPayload{Kind: "text", Text: block.Text}
 	}
-	if block.Type != "image" && block.Type != "video" {
+	if block.Type != "image" && block.Type != "video" && block.Type != "audio" && block.Type != "file" {
 		var fields map[string]json.RawMessage
 		if json.Unmarshal(block.Raw, &fields) == nil {
 			var text *string
@@ -143,8 +160,9 @@ func UserBlockPayloadFor(block types.UserContentBlock) UserBlockPayload {
 	if data, mimeType, ok := block.ImageValue(); ok {
 		return UserBlockPayload{Kind: "image", Data: data, MimeType: mimeType}
 	}
-	if block.Type == "video" {
-		return UserBlockPayload{Kind: "video", Data: block.Data, MimeType: block.MimeType}
+	switch block.Type {
+	case "video", "audio", "file":
+		return UserBlockPayload{Kind: block.Type, Data: block.Data, MimeType: block.MimeType, Name: block.Name}
 	}
 	raw, err := json.Marshal(block)
 	if err != nil {

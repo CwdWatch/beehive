@@ -7,7 +7,7 @@ import (
 )
 
 func (b UserContentBlock) MarshalJSON() ([]byte, error) {
-	if b.Type != "text" && b.Type != "image" && b.Type != "video" {
+	if b.Type != "text" && b.Type != "image" && b.Type != "video" && b.Type != "audio" && b.Type != "file" {
 		if len(b.Raw) > 0 {
 			return b.Raw, nil
 		}
@@ -32,6 +32,10 @@ func (b UserContentBlock) MarshalJSON() ([]byte, error) {
 		mime, _ := json.Marshal(b.MimeType)
 		object.Set("data", data)
 		object.Set("mimeType", mime)
+		if b.Type == "file" && b.Name != "" {
+			name, _ := json.Marshal(b.Name)
+			object.Set("name", name)
+		}
 	}
 	for _, key := range source.Keys {
 		if key == "type" || (b.Type == "text" && key == "textSignature") {
@@ -79,11 +83,14 @@ func (b *UserContentBlock) UnmarshalJSON(raw []byte) error {
 		}
 		b.Data = data
 		b.MimeType = mime
-	case "video":
+	case "video", "audio", "file":
 		var data, mime string
 		if jsonStringValue(m["data"], &data) && jsonStringValue(m["mimeType"], &mime) {
 			b.Data = data
 			b.MimeType = mime
+			if b.Type == "file" {
+				_ = jsonStringValue(m["name"], &b.Name)
+			}
 		} else {
 			b.Type = ""
 		}

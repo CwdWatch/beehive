@@ -222,6 +222,8 @@ func estimateUserContentChars(raw json.RawMessage) uint64 {
 			chars += 4800
 		case "video":
 			chars += 32768 * 4
+		case "audio", "file":
+			chars += types.DocumentEstimatedTokens * 4
 		}
 	}
 	return chars

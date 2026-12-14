@@ -9,6 +9,10 @@ const nonVisionUserImagePlaceholder = "(image omitted: model does not support im
 const nonVisionToolImagePlaceholder = "(tool image omitted: model does not support images)"
 const nonVideoUserVideoPlaceholder = "(video omitted: model does not support video)"
 const nonVideoToolVideoPlaceholder = "(tool video omitted: model does not support video)"
+const nonAudioUserPlaceholder = "(audio omitted: model does not support audio)"
+const nonAudioToolPlaceholder = "(tool audio omitted: tool results cannot carry audio)"
+const nonFileUserPlaceholder = "(file omitted: model does not support documents)"
+const nonFileToolPlaceholder = "(tool file omitted: tool results cannot carry documents)"
 
 type ToolCallIDNormalizer func(string, *types.Model, *types.AssistantMessage) *string
 
@@ -17,36 +21,34 @@ func transformMessagesWithNormalizer(messages []types.Message, model *types.Mode
 		return append([]types.Message(nil), messages...)
 	}
 	aware := append([]types.Message(nil), messages...)
-	if !SupportsImageInput(model) || !SupportsVideoInput(model) {
+	type mediaKind struct {
+		kind, userText, toolText string
+		supported                bool
+	}
+	kinds := []mediaKind{
+		{"image", nonVisionUserImagePlaceholder, nonVisionToolImagePlaceholder, SupportsImageInput(model)},
+		{"video", nonVideoUserVideoPlaceholder, nonVideoToolVideoPlaceholder, SupportsVideoInput(model)},
+		{"audio", nonAudioUserPlaceholder, nonAudioToolPlaceholder, SupportsAudioInput(model)},
+		{"file", nonFileUserPlaceholder, nonFileToolPlaceholder, SupportsFileInput(model)},
+	}
+	for _, k := range kinds {
+		toolAlways := k.kind == "audio" || k.kind == "file"
+		if k.supported && !toolAlways {
+			continue
+		}
 		for i := range aware {
 			if aware[i].User != nil {
 				user := *aware[i].User
 				aware[i].User = &user
+				if !k.supported && user.Content.Blocks != nil {
+					user.Content.Blocks = replaceUserMedia(user.Content.Blocks, k.kind, k.userText)
+				}
 			} else if aware[i].ToolResult != nil {
 				result := *aware[i].ToolResult
 				aware[i].ToolResult = &result
-			}
-		}
-	}
-	if !SupportsImageInput(model) {
-		for i := range aware {
-			if u := aware[i].User; u != nil {
-				if u.Content.Blocks != nil {
-					u.Content.Blocks = replaceUserMedia(u.Content.Blocks, "image", nonVisionUserImagePlaceholder)
+				if !k.supported || toolAlways {
+					result.Content = replaceUserMedia(result.Content, k.kind, k.toolText)
 				}
-			} else if tr := aware[i].ToolResult; tr != nil {
-				tr.Content = replaceUserMedia(tr.Content, "image", nonVisionToolImagePlaceholder)
-			}
-		}
-	}
-	if !SupportsVideoInput(model) {
-		for i := range aware {
-			if u := aware[i].User; u != nil {
-				if u.Content.Blocks != nil {
-					u.Content.Blocks = replaceUserMedia(u.Content.Blocks, "video", nonVideoUserVideoPlaceholder)
-				}
-			} else if tr := aware[i].ToolResult; tr != nil {
-				tr.Content = replaceUserMedia(tr.Content, "video", nonVideoToolVideoPlaceholder)
 			}
 		}
 	}

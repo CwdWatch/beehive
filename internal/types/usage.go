@@ -71,6 +71,8 @@ func EstimateTokens(v json.RawMessage) uint64 {
 				chars += 4800
 			case "video":
 				chars += int(VideoEstimatedTokens * 4)
+			case "audio", "file":
+				chars += int(DocumentEstimatedTokens * 4)
 			}
 		}
 	}

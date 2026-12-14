@@ -178,6 +178,8 @@ func ConvertResponsesMessagesForModel(model Model, input Context, allowedToolCal
 						content = append(content, map[string]any{"type": "input_image", "detail": "auto", "image_url": fmt.Sprintf("data:%s;base64,%s", mime, data)})
 					} else if b.Type == "video" {
 						content = append(content, map[string]any{"type": "input_text", "text": UnsupportedVideoPlaceholder})
+					} else if b.Type == "file" || b.Type == "audio" {
+						content = append(content, responsesAttachmentPart(UserBlockPayloadFor(b)))
 					} else if len(b.Raw) > 0 {
 						content = append(content, map[string]any{"type": "input_text", "text": SanitizeSurrogates(opaqueUserContentText(b.Raw))})
 					}

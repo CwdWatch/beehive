@@ -199,11 +199,11 @@ func validateCatalogEntry(entry catalogEntry) error {
 	if noControlCharsNonempty(entry.ID, 1024) != nil || noControlCharsNonempty(entry.Name, 1024) != nil || bounded(entry.API, 1, 128) != nil || bounded(entry.Provider, 1, 128) != nil || bounded(entry.BaseURL, 0, 2048) != nil {
 		return invalidCatalogEntry()
 	}
-	if len(entry.Input) < 1 || len(entry.Input) > 2 {
+	if len(entry.Input) < 1 || len(entry.Input) > 5 {
 		return invalidCatalogEntry()
 	}
 	for _, input := range entry.Input {
-		if input != types.ModelInputText && input != types.ModelInputImage && input != types.ModelInputVideo {
+		if input != types.ModelInputText && input != types.ModelInputImage && input != types.ModelInputVideo && input != types.ModelInputAudio && input != types.ModelInputFile {
 			return invalidCatalogEntry()
 		}
 	}

@@ -34,6 +34,10 @@ func convertAnthropicBlocksArray(content []UserContentBlock) []any {
 			blocks = append(blocks, map[string]any{"type": "image", "source": map[string]any{"type": "base64", "media_type": payload.MimeType, "data": payload.Data}})
 		case "video":
 			blocks = append(blocks, map[string]any{"type": "text", "text": "(video omitted: this provider does not support video input)"})
+		case "audio":
+			blocks = append(blocks, map[string]any{"type": "text", "text": nonAudioUserPlaceholder})
+		case "file":
+			blocks = append(blocks, anthropicDocumentBlock(payload))
 		default:
 			blocks = append(blocks, map[string]any{"type": "text", "text": SanitizeSurrogates(payload.Opaque)})
 		}
@@ -248,7 +252,7 @@ func ConvertMessages(context *Context, model *Model, isOAuth bool, cache *CacheC
 				if len(content) > 0 {
 					if block, ok := content[len(content)-1].(map[string]any); ok {
 						switch block["type"] {
-						case "text", "image", "tool_result":
+						case "text", "image", "document", "tool_result":
 							block["cache_control"] = cache
 						}
 					}

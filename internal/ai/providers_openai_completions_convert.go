@@ -103,6 +103,10 @@ func ConvertOpenAICompletionMessages(model *Model, context *Context, compat Open
 						blocks = append(blocks, map[string]any{"type": "video_url", "video_url": map[string]any{"url": "data:" + b.MimeType + ";base64," + b.Data}})
 						continue
 					}
+					if b.Type == "file" || b.Type == "audio" {
+						blocks = append(blocks, completionsAttachmentPart(UserBlockPayloadFor(b)))
+						continue
+					}
 					if len(b.Raw) > 0 {
 						blocks = append(blocks, map[string]any{"type": "text", "text": SanitizeSurrogates(opaqueUserContentText(b.Raw))})
 					}

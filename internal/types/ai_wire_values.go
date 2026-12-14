@@ -132,10 +132,10 @@ func (v ErrorStopReason) MarshalJSON() ([]byte, error) {
 	return encodeWireEnum(string(v), "aborted", "error")
 }
 func (v *ModelInput) UnmarshalJSON(raw []byte) error {
-	x, e := decodeWireEnum(raw, "text", "image", "video")
+	x, e := decodeWireEnum(raw, "text", "image", "video", "audio", "file")
 	*v = ModelInput(x)
 	return e
 }
 func (v ModelInput) MarshalJSON() ([]byte, error) {
-	return encodeWireEnum(string(v), "text", "image", "video")
+	return encodeWireEnum(string(v), "text", "image", "video", "audio", "file")
 }
