@@ -154,7 +154,7 @@ func searchChatGPTWebAt(ctx context.Context, token, query string, numResults uin
 		return "", fmt.Errorf("No ChatGPT web search model is available for this login")
 	}
 	body := SearchBody(selected.Slug, query, numResults)
-	ApplyDaybreak(body, selected.DaybreakBlue)
+	applyDaybreak(body)
 	encoded, err := json.Marshal(body)
 	if err != nil {
 		return "", fmt.Errorf("Could not encode ChatGPT web search request")

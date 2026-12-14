@@ -8,7 +8,7 @@ This project exists as an experiment into reducing the pain points that exist in
 ## Daybreak
 
 Support for OpenAI's [daybreak program](https://openai.com/daybreak/):
-* Sending the daybreak blue flag on requests if supported
+* Sending the Daybreak Blue flag on every ChatGPT/Codex model request, including web search and remote compaction. The server determines access.
 * Blue badges in the model selection list for daybreak blue supported models
 * Blue badges in the TUI for session utilizing daybreak blue
 

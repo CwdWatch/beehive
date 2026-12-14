@@ -58,6 +58,7 @@ func BuildCodexRequestBody(modelID, systemPrompt string, input []any, options ma
 		verbosity = value
 	}
 	body := map[string]any{"model": modelID, "store": false, "stream": true, "instructions": instructions, "input": input, "text": map[string]any{"verbosity": verbosity}, "include": []string{"reasoning.encrypted_content"}, "tool_choice": "auto", "parallel_tool_calls": true}
+	applyDaybreak(body)
 	if tail, ok := options["tail_context"].(string); ok && tail != "" {
 		items := append([]any(nil), input...)
 		items = append(items, map[string]any{"role": "developer", "content": tail})
@@ -249,9 +250,6 @@ func runCodexSSE(model Model, input Context, options StreamOptions, reasoning *M
 	}(), requestInput, paramsOpts)
 	if len(input.Tools) > 0 {
 		bodyValue["tools"] = ConvertResponsesTools(input.Tools)
-	}
-	if IsCodexDaybreakTarget(model) {
-		ApplyDaybreak(bodyValue, CodexDaybreakBlue(ctx, model, token))
 	}
 	body, err := json.Marshal(bodyValue)
 	if err != nil {

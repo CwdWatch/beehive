@@ -13,10 +13,12 @@ func TestParseCodexModelsAndDaybreak(t *testing.T) {
 	if len(models) != 2 || !models[0].Searchable || !models[0].DaybreakBlue || models[1].Searchable {
 		t.Fatalf("unexpected catalog %#v", models)
 	}
-	body := map[string]any{"model": "one"}
-	ApplyDaybreak(body, models[0].DaybreakBlue)
-	if _, ok := body["access_programs"]; !ok {
-		t.Fatal("missing daybreak access program")
+}
+
+func TestCodexDaybreakWithoutCatalogEntry(t *testing.T) {
+	body := BuildCodexRequestBody("uncatalogued", "", nil, nil)
+	if !reflect.DeepEqual(body["access_programs"], map[string]string{"cyber": "daybreak_blue"}) {
+		t.Fatalf("access programs = %#v", body["access_programs"])
 	}
 }
 

@@ -25,7 +25,7 @@ func TestSearchChatGPTWebSelectsPreferredModelAndAppliesDaybreak(t *testing.T) {
 		expires:  time.Now().Add(time.Minute),
 		models: []CatalogModel{
 			{Slug: "gpt-5", Searchable: true, Priority: 1},
-			{Slug: "gpt-6-luna", Searchable: true, Priority: 9, DaybreakBlue: true},
+			{Slug: "gpt-6-luna", Searchable: true, Priority: 9},
 		},
 	}
 	codexCatalog.Unlock()
