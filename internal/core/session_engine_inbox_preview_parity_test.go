@@ -18,3 +18,17 @@ func TestInboxSafeFieldRustPreviewParity(t *testing.T) {
 		t.Fatalf("exact limit = %q, want %q", got, want)
 	}
 }
+
+func TestMediumPreviewSaysWhenCutOff(t *testing.T) {
+	sender := "PM"
+	medium := map[string]any{"priority": "medium"}
+	long := InboxMessage{Class: InboxClassAgentMessage, Sender: &sender, Text: strings.Repeat("x", 300), Meta: medium}
+	short := InboxMessage{Class: InboxClassAgentMessage, Sender: &sender, Text: "short", Meta: medium}
+	got := AppendInboxPriorityDetails("", []InboxMessage{long, short})
+	if want := "…" + inboxTruncatedHint + "\n • PM: short"; !strings.HasSuffix(got, want) {
+		t.Fatalf("details = %q, want suffix %q", got, want)
+	}
+	if strings.Count(got, inboxTruncatedHint) != 1 {
+		t.Fatalf("hint must follow only the cut-off preview: %q", got)
+	}
+}

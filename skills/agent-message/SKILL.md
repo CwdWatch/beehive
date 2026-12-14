@@ -22,7 +22,7 @@ if child is not None:
         "Please inspect the latest result.",
         receiver_role="child",
         receiver_name=child.session_name,
-        priority="medium",
+        priority="high",
     )
     # Keep the child until this follow-up finishes so its result remains observable.
 ```
@@ -37,7 +37,10 @@ if child is not None:
   text message to one family member. `priority` is `"low"`, `"default"`,
   `"medium"`, or `"high"`; it is preserved in the receiver's inbox metadata.
   Low priority is silent, default uses the normal bounded notice, medium includes
-  a bounded preview, and high forces the full message into the wake notice.
+  a 200-character preview, and high forces the full message into the wake notice.
+  Use `high` for instructions, answers, and anything the receiver must act on;
+  use `medium` only when a preview is enough. A preview that is cut off ends with
+  `… (cut off: rlm.inbox.read() for the full text)`; read the inbox before acting.
   `await agent_message.reply(message, priority="default")` is the parent-reply
   convenience form and accepts the same priorities.
   Sending to an inactive or idle completed subagent normally wakes it and starts

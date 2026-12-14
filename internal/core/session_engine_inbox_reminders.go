@@ -33,13 +33,16 @@ func inboxDetail(m InboxMessage, preview bool) string {
 	if m.Sender != nil {
 		sender = *m.Sender
 	}
-	return "\n • " + inboxSafeField(sender, 64) + ": " + inboxSafeField(m.Text, func() int {
-		if preview {
-			return 200
+	text := inboxSafeField(m.Text, -1)
+	if preview {
+		if cut := inboxSafeField(m.Text, 200); cut != text {
+			text = cut + inboxTruncatedHint
 		}
-		return -1
-	}())
+	}
+	return "\n • " + inboxSafeField(sender, 64) + ": " + text
 }
+
+const inboxTruncatedHint = " (cut off: rlm.inbox.read() for the full text)"
 func inboxSafeField(s string, limit int) string {
 	var b strings.Builder
 	i := 0
