@@ -1668,6 +1668,31 @@
 			"maxTokens": 128000
 		},
 		{
+			"id": "gpt-6.3-astra",
+			"name": "GPT-6.3 Astra",
+			"api": "openai-responses",
+			"provider": "openai",
+			"baseUrl": "https://api.openai.com/v1",
+			"reasoning": true,
+			"thinkingLevelMap": {
+				"off": null,
+				"minimal": null,
+				"max": "max"
+			},
+			"input": [
+				"text",
+				"image"
+			],
+			"cost": {
+				"input": 8,
+				"output": 40,
+				"cacheRead": 0.4,
+				"cacheWrite": 10
+			},
+			"contextWindow": 272000,
+			"maxTokens": 128000
+		},
+		{
 			"id": "gpt-6.2-sol",
 			"name": "GPT-6.2 Sol",
 			"api": "openai-responses",
@@ -2224,6 +2249,32 @@
 				"output": 50,
 				"cacheRead": 1,
 				"cacheWrite": 12.5
+			},
+			"contextWindow": 272000,
+			"maxTokens": 128000
+		},
+		{
+			"id": "gpt-6.3-astra",
+			"name": "GPT-6.3 Astra",
+			"api": "openai-codex-responses",
+			"provider": "openai-codex",
+			"baseUrl": "https://chatgpt.com/backend-api",
+			"reasoning": true,
+			"thinkingLevelMap": {
+				"minimal": null,
+				"xhigh": "xhigh",
+				"max": "max",
+				"off": null
+			},
+			"input": [
+				"text",
+				"image"
+			],
+			"cost": {
+				"input": 8,
+				"output": 40,
+				"cacheRead": 0.4,
+				"cacheWrite": 10
 			},
 			"contextWindow": 272000,
 			"maxTokens": 128000
