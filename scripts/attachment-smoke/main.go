@@ -129,6 +129,9 @@ func main() {
 		{"audio", "Describe the attached audio clip in one sentence (is it speech, music or a tone, and roughly what pitch?).", types.UserContentBlock{Type: "audio", Data: toneWAV(), MimeType: "audio/wav"},
 			func(r string) bool {
 				l := strings.ToLower(r)
+				if strings.Contains(l, "can't") || strings.Contains(l, "can’t") || strings.Contains(l, "cannot") || strings.Contains(l, "no audio") {
+					return false
+				}
 				return strings.Contains(l, "tone") || strings.Contains(l, "beep") || strings.Contains(l, "sine") || strings.Contains(l, "440")
 			}},
 	}

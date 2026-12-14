@@ -2260,7 +2260,8 @@
 			},
 			"input": [
 				"text",
-				"image"
+				"image",
+				"file"
 			],
 			"cost": {
 				"input": 5,
@@ -2337,7 +2338,9 @@
 			},
 			"input": [
 				"text",
-				"image"
+				"image",
+				"file",
+				"audio"
 			],
 			"cost": {
 				"input": 8,
@@ -2362,7 +2365,8 @@
 			},
 			"input": [
 				"text",
-				"image"
+				"image",
+				"file"
 			],
 			"cost": {
 				"input": 2,

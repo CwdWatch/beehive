@@ -80,7 +80,8 @@ func TestResponsesAttachments(t *testing.T) {
 	want := []any{
 		map[string]any{"type": "input_text", "text": "look"},
 		map[string]any{"type": "input_file", "filename": "a.pdf", "file_data": "data:application/pdf;base64,UERG"},
-		map[string]any{"type": "input_audio", "input_audio": map[string]any{"data": "UklGRg==", "format": "wav"}},
+		// The Responses backend rejects input_audio.data with "Missing required parameter: audio_url".
+		map[string]any{"type": "input_audio", "audio_url": "data:audio/wav;base64,UklGRg=="},
 		map[string]any{"type": "input_text", "text": "File n.txt:\nhello notes"},
 		map[string]any{"type": "input_text", "text": "(file omitted: z.zip (application/zip) cannot be sent to this provider)"},
 		map[string]any{"type": "input_text", "text": "(audio omitted: audio/ogg is not wav or mp3)"},

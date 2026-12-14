@@ -74,11 +74,10 @@ func responsesAttachmentPart(p UserBlockPayload) map[string]any {
 		return map[string]any{"type": "input_text", "text": SanitizeSurrogates(s)}
 	}
 	if p.Kind == "audio" {
-		format, ok := audioFormat(p.MimeType)
-		if !ok {
+		if _, ok := audioFormat(p.MimeType); !ok {
 			return text(unsupportedAudioText(p))
 		}
-		return map[string]any{"type": "input_audio", "input_audio": map[string]any{"data": p.Data, "format": format}}
+		return map[string]any{"type": "input_audio", "audio_url": fileDataURL(p)}
 	}
 	if isPDFMime(p.MimeType) {
 		return map[string]any{"type": "input_file", "filename": attachmentName(p), "file_data": fileDataURL(p)}
