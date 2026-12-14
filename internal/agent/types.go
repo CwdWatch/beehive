@@ -67,10 +67,31 @@ type ThinkingContent struct {
 	ThinkingSignature *string `json:"thinkingSignature,omitempty"`
 	Redacted          *bool   `json:"redacted,omitempty"`
 }
+
+// ImageContent is a prompt attachment. Type is "image" (or empty), "audio" or "file".
 type ImageContent struct {
+	Type     string `json:"type,omitempty"`
 	Data     string `json:"data"`
 	MimeType string `json:"mimeType"`
+	Name     string `json:"name,omitempty"`
 }
+
+// IsImage reports whether the attachment is an image (the default kind).
+func (c ImageContent) IsImage() bool { return c.Type == "" || c.Type == "image" }
+
+// Block returns the user-message content part for the attachment.
+func (c ImageContent) Block() map[string]any {
+	kind := c.Type
+	if kind == "" {
+		kind = "image"
+	}
+	part := map[string]any{"type": kind, "data": c.Data, "mimeType": c.MimeType}
+	if kind == "file" && c.Name != "" {
+		part["name"] = c.Name
+	}
+	return part
+}
+
 type VideoContent struct {
 	Data     string `json:"data"`
 	MimeType string `json:"mimeType"`

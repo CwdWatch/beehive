@@ -239,7 +239,7 @@ func (e *AgentSessionEngine) runPromptInner(ctx context.Context, admission TurnA
 		carriesImages := CustomMessageCarriesImages(custom)
 		var promptTokens uint64
 		if custom == nil {
-			carriesImages = len(request.Images) > 0 || slices.ContainsFunc(request.Batch, func(row PromptBatchRow) bool { return len(row.Images) > 0 })
+			carriesImages = rawCarriesImage(request.Images) || slices.ContainsFunc(request.Batch, func(row PromptBatchRow) bool { return rawCarriesImage(row.Images) })
 			promptTokens = uint64(len(request.Message)) / 4
 		}
 		if model.Provider == PluginProvider {

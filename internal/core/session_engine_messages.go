@@ -44,7 +44,7 @@ func UserPromptMessage(text string, images []ImageContent) AgentMessage {
 	parts := make([]any, 0, len(images)+1)
 	parts = append(parts, map[string]any{"type": "text", "text": text})
 	for _, image := range images {
-		parts = append(parts, map[string]any{"type": "image", "data": image.Data, "mimeType": image.MimeType})
+		parts = append(parts, image.Block())
 	}
 	content, _ := json.Marshal(parts)
 	timestamp := time.Now().UnixMilli()

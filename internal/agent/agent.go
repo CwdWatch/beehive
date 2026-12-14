@@ -693,7 +693,7 @@ func NormalizePromptInput(input AgentPromptInput) []AgentMessage {
 	if len(input.Images) > 0 {
 		parts := []any{map[string]any{"type": "text", "text": *input.Text}}
 		for _, image := range input.Images {
-			parts = append(parts, map[string]any{"type": "image", "data": image.Data, "mimeType": image.MimeType})
+			parts = append(parts, image.Block())
 		}
 		user.Content = parts
 	}

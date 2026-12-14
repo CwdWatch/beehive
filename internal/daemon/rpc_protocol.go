@@ -77,7 +77,7 @@ func RPCParseLine(line string) RPCParsedLine {
 	return RPCParsedLine{Command: &RPCCommand{ID: id, HasID: has, Command: cmd, Payload: payload}}
 }
 
-// RPCCommandImages mirrors the RPC prompt parser: incomplete or non-image entries are ignored.
+// RPCCommandImages mirrors the RPC prompt parser: incomplete entries and unknown attachment types are ignored.
 func RPCCommandImages(payload map[string]any) []agent.ImageContent {
 	items, ok := payload["images"].([]any)
 	if !ok {
@@ -89,13 +89,21 @@ func RPCCommandImages(payload map[string]any) []agent.ImageContent {
 		if !ok {
 			continue
 		}
-		if kind, ok := image["type"].(string); !ok || kind != "image" {
+		kind, ok := image["type"].(string)
+		if !ok || (kind != "image" && kind != "audio" && kind != "file") {
 			continue
 		}
 		data, dataOK := image["data"].(string)
 		mimeType, mimeOK := image["mimeType"].(string)
 		if dataOK && mimeOK {
-			images = append(images, agent.ImageContent{Data: data, MimeType: mimeType})
+			attachment := agent.ImageContent{Data: data, MimeType: mimeType}
+			if kind != "image" {
+				attachment.Type = kind
+			}
+			if name, ok := image["name"].(string); ok && kind == "file" {
+				attachment.Name = name
+			}
+			images = append(images, attachment)
 		}
 	}
 	return images

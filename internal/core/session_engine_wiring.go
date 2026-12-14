@@ -3,6 +3,7 @@ package core
 import (
 	"context"
 	"fmt"
+	"slices"
 
 	"github.com/csmoke66/beehive/internal/agent"
 	"github.com/csmoke66/beehive/internal/types"
@@ -23,9 +24,9 @@ func (s *AgentSession) ApplyImageModelRouting(images []agent.ImageContent, batch
 		router.SwapTarget(nil)
 		s.Agent.SetModelOverride(nil)
 	}
-	hasImages := len(images) > 0
+	hasImages := slices.ContainsFunc(images, agent.ImageContent.IsImage)
 	for _, row := range batch {
-		if len(row.Images) > 0 {
+		if slices.ContainsFunc(row.Images, agent.ImageContent.IsImage) {
 			hasImages = true
 			break
 		}

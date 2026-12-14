@@ -1,6 +1,7 @@
 package core
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -274,7 +275,7 @@ func executeGoal(engine *SessionEngine, command SessionSlashCommand, images []ag
 			blocks := make([]types.UserContentBlock, 0, len(images)+1)
 			blocks = append(blocks, types.UserContentBlock{Type: "text", Text: message.Content.Text})
 			for _, image := range images {
-				blocks = append(blocks, types.UserContentBlock{Type: "image", Data: image.Data, MimeType: image.MimeType})
+				blocks = append(blocks, types.UserContentBlock{Type: cmp.Or(image.Type, "image"), Data: image.Data, MimeType: image.MimeType, Name: image.Name})
 			}
 			message.Content = types.UserContent{Blocks: blocks}
 		}

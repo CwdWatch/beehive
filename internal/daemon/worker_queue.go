@@ -89,9 +89,12 @@ func (p *QueuePriority) UnmarshalJSON(data []byte) error {
 	return nil
 }
 
+// PromptImage is a prompt attachment; Type is empty for images, otherwise "audio" or "file".
 type PromptImage struct {
+	Type     string `json:"type,omitempty"`
 	Data     string `json:"data"`
 	MIMEType string `json:"mimeType"`
+	Name     string `json:"name,omitempty"`
 }
 
 type QueuedItem struct {
@@ -208,6 +211,7 @@ func parsePromptImages(payload json.RawMessage) []PromptImage {
 			Type     string  `json:"type"`
 			Data     *string `json:"data"`
 			MIMEType *string `json:"mimeType"`
+			Name     string  `json:"name"`
 		} `json:"images"`
 	}
 	if json.Unmarshal(payload, &input) != nil {
@@ -215,8 +219,16 @@ func parsePromptImages(payload json.RawMessage) []PromptImage {
 	}
 	images := make([]PromptImage, 0, len(input.Images))
 	for _, image := range input.Images {
-		if image.Type == "image" && image.Data != nil && image.MIMEType != nil {
+		if image.Data == nil || image.MIMEType == nil {
+			continue
+		}
+		switch image.Type {
+		case "image":
 			images = append(images, PromptImage{Data: *image.Data, MIMEType: *image.MIMEType})
+		case "audio":
+			images = append(images, PromptImage{Type: "audio", Data: *image.Data, MIMEType: *image.MIMEType})
+		case "file":
+			images = append(images, PromptImage{Type: "file", Data: *image.Data, MIMEType: *image.MIMEType, Name: image.Name})
 		}
 	}
 	return images

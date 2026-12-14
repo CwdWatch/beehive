@@ -352,7 +352,9 @@ func parseSnapshotLane(raw json.RawMessage) []WorkerQueueItemRecord {
 			if !imagesValid {
 				break
 			}
-			item.Images[i], _ = json.Marshal(PromptImage{Data: data, MIMEType: mimeType})
+			var attachment PromptImage
+			_ = json.Unmarshal(image, &attachment)
+			item.Images[i], _ = json.Marshal(PromptImage{Type: attachment.Type, Data: data, MIMEType: mimeType, Name: attachment.Name})
 		}
 		if !imagesValid {
 			continue

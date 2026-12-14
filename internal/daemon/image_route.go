@@ -1,11 +1,13 @@
 package daemon
 
 import (
+	"encoding/json"
 	"errors"
 	"fmt"
 	"strings"
 	"sync"
 
+	"github.com/csmoke66/beehive/internal/agent"
 	"github.com/csmoke66/beehive/internal/ai"
 	"github.com/csmoke66/beehive/internal/core"
 	"github.com/csmoke66/beehive/internal/types"
@@ -340,4 +342,15 @@ func (s *ImageRouteState) Armed() *ImageRoute {
 	}
 	copy := *s.route
 	return &copy
+}
+
+// rawCarriesImage reports whether any queued attachment is an image; audio and file attachments never trigger image-model routing.
+func rawCarriesImage(raws []json.RawMessage) bool {
+	for _, raw := range raws {
+		var image agent.ImageContent
+		if json.Unmarshal(raw, &image) != nil || image.IsImage() {
+			return true
+		}
+	}
+	return false
 }
