@@ -56,19 +56,37 @@ func PrecomputeInfo(t *core.Transcripts, ref string) (SessionInfo, error) {
 	if err != nil && !errors.Is(err, sql.ErrNoRows) {
 		return SessionInfo{}, err
 	}
-	var result SessionInfo
-	err = d.Tx(ctx, func(tx *sql.Tx) error { return foldInfoTx(ctx, tx, id, &result) })
-	return result, err
+	// Read a consistent snapshot without BEGIN IMMEDIATE: decoding a long
+	// transcript must not hold the writer needed for prompt admission.
+	tx, err := d.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
+	if err != nil {
+		return SessionInfo{}, err
+	}
+	defer tx.Rollback()
+	var fold rosterFold
+	if err := fold.read(ctx, tx, id); err != nil {
+		return SessionInfo{}, err
+	}
+	if err := tx.Commit(); err != nil {
+		return SessionInfo{}, err
+	}
+	return fold.info, fold.save(ctx, d, id)
 }
 
-func foldInfoTx(ctx context.Context, tx *sql.Tx, id string, result *SessionInfo) error {
+type rosterFold struct {
+	info             SessionInfo
+	payload, summary string
+	seq, replacement int64
+}
+
+func (f *rosterFold) read(ctx context.Context, tx *sql.Tx, id string) error {
 	var header string
-	if err := tx.QueryRowContext(ctx, `SELECT header FROM sessions WHERE id=?`, id).Scan(&header); err != nil {
+	if err := tx.QueryRowContext(ctx, `SELECT header, replacement FROM sessions WHERE id=?`, id).Scan(&header, &f.replacement); err != nil {
 		return err
 	}
 	var raw string
 	var seq int64
-	err := tx.QueryRowContext(ctx, `SELECT info, through_seq FROM session_info_stats WHERE session_id=?`, id).Scan(&raw, &seq)
+	err := tx.QueryRowContext(ctx, `SELECT info, through_seq FROM session_info_stats WHERE session_id=? AND through_seq <= COALESCE((SELECT MAX(seq) FROM session_entries WHERE session_id=?),0)`, id, id).Scan(&raw, &seq)
 	var acc sessionInfoAccumulator
 	if errors.Is(err, sql.ErrNoRows) {
 		acc = sessionInfoAccumulator{info: SessionInfo{Path: id}, usageIndex: map[string]int{}, attributedIDs: map[string]struct{}{}}
@@ -118,11 +136,22 @@ func foldInfoTx(ctx context.Context, tx *sql.Tx, id string, result *SessionInfo)
 	if err != nil {
 		return err
 	}
-	if _, err := tx.ExecContext(ctx, `INSERT INTO session_info_stats(session_id,through_seq,info,summary) VALUES(?,?,?,?) ON CONFLICT(session_id) DO UPDATE SET through_seq=excluded.through_seq,info=excluded.info,summary=excluded.summary`, id, seq, string(payload), string(summary)); err != nil {
-		return err
-	}
-	*result = info
+	f.info, f.seq = info, seq
+	f.payload, f.summary = string(payload), string(summary)
 	return nil
+}
+
+// Don't overwrite a newer fold or recreate a cache that Replace invalidated
+// while the read snapshot was open. A miss is recomputed by the next reader.
+func (f *rosterFold) save(ctx context.Context, d interface {
+	ExecContext(context.Context, string, ...any) (sql.Result, error)
+}, id string) error {
+	_, err := d.ExecContext(ctx, `INSERT INTO session_info_stats(session_id,through_seq,info,summary)
+		SELECT id, ?, ?, ? FROM sessions WHERE id=? AND replacement=?
+		AND COALESCE((SELECT MAX(seq) FROM session_entries WHERE session_id=sessions.id),0)=?
+		ON CONFLICT(session_id) DO UPDATE SET through_seq=excluded.through_seq, info=excluded.info, summary=excluded.summary`,
+		f.seq, f.payload, f.summary, id, f.replacement, f.seq)
+	return err
 }
 
 func init() {
@@ -152,8 +181,11 @@ func init() {
 			end := min(start+batchSize, len(ids))
 			if err := d.Tx(ctx, func(tx *sql.Tx) error {
 				for _, id := range ids[start:end] {
-					var info SessionInfo
-					if err := foldInfoTx(ctx, tx, id, &info); err != nil {
+					var fold rosterFold
+					if err := fold.read(ctx, tx, id); err != nil {
+						return err
+					}
+					if err := fold.save(ctx, tx, id); err != nil {
 						return err
 					}
 				}

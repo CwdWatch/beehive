@@ -127,6 +127,32 @@ func TestSchedulingCommandAuthorizationFailureUsesFailureEnvelope(t *testing.T) 
 	}
 }
 
+func TestPassiveCatalogSkipsOwnedTranscript(t *testing.T) {
+	root := t.TempDir()
+	seedScheduledTranscript(t, root, `{"type":"session","version":3,"id":"s","timestamp":"2026-01-01T00:00:00Z","cwd":"/"}`+"\n"+`{"type":"session_state","id":"s","timestamp":"2026-01-01T00:00:01Z","state":{"status":"active"}}`)
+	store := core.NewSessionArtifactCronJobStore()
+	store.RegisterSessionArtifact("s", filepath.Join(root, "session-artifacts", "s"))
+	job := core.AgentCronJob{ID: "job", SessionID: "s", SessionFile: "s", Status: core.JobStatusActive}
+	if err := store.WriteJobsSessionArtifacts([]core.AgentCronJob{job}); err != nil {
+		t.Fatal(err)
+	}
+	catalog := PassiveCatalog{AgentDir: root, IsOwned: func(path, canonical string) bool { return path == "s" }}
+	if rows := catalog.scan(); len(rows) != 0 {
+		t.Fatalf("owned rows: %v", rows)
+	}
+	transcripts, err := core.TranscriptsForHome(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var count int
+	if err := transcripts.Database().QueryRow(`SELECT count(*) FROM session_info_stats WHERE session_id = 's'`).Scan(&count); err != nil {
+		t.Fatal(err)
+	}
+	if count != 0 {
+		t.Fatal("passive scan folded a worker-owned transcript")
+	}
+}
+
 func TestPassiveCatalogSnapshotRefreshAndInvalidate(t *testing.T) {
 	root := t.TempDir()
 	session := filepath.Join(root, "sessions", "passive.jsonl")

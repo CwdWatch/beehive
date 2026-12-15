@@ -12,6 +12,7 @@ import (
 )
 
 func init() {
+	db.Register(db.Migration{Area: "sessions", Version: 6, SQL: `ALTER TABLE sessions ADD COLUMN replacement INTEGER NOT NULL DEFAULT 0`})
 	db.Register(db.Migration{Area: "sessions", Version: 4, SQL: `CREATE TABLE session_dirs (session_id TEXT PRIMARY KEY, session_dir TEXT NOT NULL)`})
 	db.Register(db.Migration{Area: "sessions", Version: 5, SQL: `ALTER TABLE session_info_stats ADD COLUMN summary TEXT NOT NULL DEFAULT ''`})
 	db.Register(db.Migration{Area: "sessions", Version: 3, SQL: `CREATE TABLE session_info_stats (session_id TEXT PRIMARY KEY REFERENCES sessions(id) ON DELETE CASCADE, through_seq INTEGER NOT NULL, info TEXT NOT NULL)`})
@@ -138,7 +139,7 @@ func (t *Transcripts) AppendUnique(ctx context.Context, sessionID, entryID, line
 // whole-file rewrite).
 func (t *Transcripts) Replace(ctx context.Context, sessionID, header string, lines []string) error {
 	return t.d.Tx(ctx, func(tx *sql.Tx) error {
-		res, err := tx.ExecContext(ctx, `UPDATE sessions SET header = ? WHERE id = ?`, header, sessionID)
+		res, err := tx.ExecContext(ctx, `UPDATE sessions SET header = ?, replacement = replacement + 1 WHERE id = ?`, header, sessionID)
 		if err != nil {
 			return err
 		}

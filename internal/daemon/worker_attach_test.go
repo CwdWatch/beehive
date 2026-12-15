@@ -88,7 +88,7 @@ func TestHandleAttachEmptyStoreMessagesAndReplay(t *testing.T) {
 func TestHandleAttachBoundedWindowOmitsAbsentPromptTime(t *testing.T) {
 	store := &SessionFile{Header: SessionHeader{ID: "session"}}
 	var previous *string
-	for i := 0; i < 513; i++ {
+	for i := 0; i < 181; i++ {
 		id := fmt.Sprintf("m%03d", i)
 		store.appendIndexedEntry(SessionStoreEntry{
 			Type: "message", ID: id, ParentID: previous,
@@ -120,12 +120,17 @@ func TestHandleAttachBoundedWindowOmitsAbsentPromptTime(t *testing.T) {
 	if err := json.Unmarshal(encoded, &data); err != nil {
 		t.Fatal(err)
 	}
-	if string(data.Snapshot["historyBeforeEntryId"]) != `"m001"` {
+	if string(data.Snapshot["historyBeforeEntryId"]) != `"m101"` {
 		t.Errorf("history cursor = %s", data.Snapshot["historyBeforeEntryId"])
 	}
 	var messages []json.RawMessage
-	if err := json.Unmarshal(data.Snapshot["messages"], &messages); err != nil || len(messages) != 512 {
+	if err := json.Unmarshal(data.Snapshot["messages"], &messages); err != nil || len(messages) != 80 {
 		t.Errorf("window has %d messages, err %v", len(messages), err)
+	}
+	before := rawStringValue(data.Snapshot["historyBeforeEntryId"])
+	older := store.TranscriptPage(TranscriptPage{From: "end", Limit: 100, Before: &before})
+	if older == nil || len(older.Messages) != 100 || older.FirstEntryID == nil || *older.FirstEntryID != "m001" || !older.More {
+		t.Errorf("expected previous page m001 through m100: %+v", older)
 	}
 	if _, present := data.Snapshot["lastUserPromptMs"]; present {
 		t.Errorf("absent prompt time serialized as %s", data.Snapshot["lastUserPromptMs"])

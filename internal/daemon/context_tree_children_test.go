@@ -30,3 +30,19 @@ func TestContextTreeChildBridgesMissingParent(t *testing.T) {
 		t.Fatalf("children = %#v", children)
 	}
 }
+
+func TestContextTreeTombstoneKeepsIdentityWithoutLoadingChild(t *testing.T) {
+	home := t.TempDir()
+	store, err := core.TranscriptsForHome(home)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := store.Create(context.Background(), "child", `{"type":"session","id":"child","timestamp":"t","cwd":"/","parentSession":"parent"}`); err != nil {
+		t.Fatal(err)
+	}
+	ledger := ContextLedger{TombstonedFiles: map[string]struct{}{"child": {}}}
+	path, node := loadContextTreeChildWithPath(SessionArtifactsDir(home), "child", "sub-child", nil, ledger)
+	if path != "child" || node != nil {
+		t.Fatalf("tombstoned child: path=%q node=%#v", path, node)
+	}
+}

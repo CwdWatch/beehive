@@ -727,7 +727,7 @@ func reseedCreateRLMChildren(engine *AgentSessionEngine, parentFile string) {
 		return
 	}
 	ledger := NewRLMChildLedger(engine.config.AgentDir, *dir)
-	edges, _, err := ledger.EdgesWithDeletedChildren()
+	edges, err := ledger.Edges(false)
 	if err != nil {
 		return
 	}
@@ -736,9 +736,6 @@ func reseedCreateRLMChildren(engine *AgentSessionEngine, parentFile string) {
 		return
 	}
 	for _, edge := range edges {
-		if edge.Deleted != nil {
-			continue
-		}
 		edgeParent, parentErr := filepath.Abs(edge.Parent)
 		if parentErr != nil || edgeParent != parent {
 			continue

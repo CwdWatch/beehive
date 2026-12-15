@@ -11,7 +11,8 @@ import (
 	"github.com/csmoke66/beehive/internal/types"
 )
 
-const attachTailMessageBudget = 512
+// Match the initial web transcript window. Older rows load via historyBeforeEntryId.
+const attachTailMessageBudget = 80
 
 type attachInputSnapshot struct {
 	core          *SessionSnapshot

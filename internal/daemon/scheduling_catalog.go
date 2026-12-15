@@ -396,11 +396,16 @@ func (p *PassiveCatalog) scan() []PassiveScheduledJob {
 		if file == "" {
 			continue
 		}
+		// Folding an active transcript can take the database writer. Skip live
+		// workers first, then recheck in case one registered during the fold.
+		canonical := CanonicalSessionPath(file)
+		if p.IsOwned != nil && p.IsOwned(file, canonical) {
+			continue
+		}
 		info, ok := rosterSessionInfo(p.AgentDir, file)
 		if !ok || info.State == nil || *info.State != "active" {
 			continue
 		}
-		canonical := CanonicalSessionPath(file)
 		if p.IsOwned != nil && p.IsOwned(file, canonical) {
 			continue
 		}

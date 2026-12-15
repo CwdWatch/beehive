@@ -122,6 +122,11 @@ func SessionArtifactsDir(agentDir string) string {
 }
 
 func loadContextTreeChildWithPath(artifactsRoot, ref, childID string, registry *core.ModelRegistry, ledger ContextLedger) (string, map[string]any) {
+	// Deleted usage comes from the ledger. Keep the identity for stale roster
+	// exclusion without replaying the transcript or its descendants.
+	if ledger.IsTombstonedFile(ref) {
+		return core.SessionIDFromRef(ref), nil
+	}
 	transcripts, err := core.TranscriptsForHome(filepath.Dir(artifactsRoot))
 	if err != nil {
 		return "", nil
@@ -194,8 +199,8 @@ func LoadContextTreeChildren(artifactsRoot, sessionID string, registry *core.Mod
 		if _, skip := skipIDs[id]; skip {
 			continue
 		}
-		path, node := loadContextTreeChildWithPath(artifactsRoot, row.ID, id, registry, ledger)
-		if path != "" && !ledger.IsTombstonedFile(path) {
+		_, node := loadContextTreeChildWithPath(artifactsRoot, row.ID, id, registry, ledger)
+		if node != nil {
 			out = append(out, node)
 		}
 	}
