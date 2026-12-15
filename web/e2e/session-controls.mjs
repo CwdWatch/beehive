@@ -9,9 +9,12 @@ const fixture = `
   import { createRoot } from "react-dom/client";
   import { HomeComposer } from "/src/app/HomeComposer";
   import { StatusBar } from "/src/chat/StatusBar";
+  import { SettingsPanel } from "/src/panels/SettingsPanel";
   import { useChat } from "/src/chat/store";
   useChat.setState({ activeSessionId: "example" });
-  createRoot(document.querySelector("#root")).render(h("div", { style: { marginTop: "55vh" } }, h(HomeComposer), h(StatusBar)));
+  const root = createRoot(document.querySelector("#root"));
+  window.openSettings = () => root.render(h(SettingsPanel));
+  root.render(h("div", { style: { marginTop: "55vh" } }, h(HomeComposer), h(StatusBar)));
 `;
 const server = await createServer({
   plugins: [{ name: "fixture", resolveId: id => id === "/fixture.js" ? id : null, load: id => id === "/fixture.js" ? fixture : null }],
@@ -24,8 +27,23 @@ try {
   const page = await browser.newPage();
   page.setDefaultTimeout(4000);
   const origin = server.resolvedUrls.local[0];
+  let settings = {};
+  let note;
   await page.route("**/api/**", route => {
     const { pathname, searchParams } = new URL(route.request().url());
+    const request = route.request();
+    if (pathname === "/api/settings") {
+      if (request.method() === "PUT") settings = { ...settings, ...request.postDataJSON() };
+      return route.fulfill({ json: settings });
+    }
+    if (pathname === "/api/harness") {
+      if (request.method() === "POST") {
+        note = { ...request.postDataJSON(), id: "example", scope: "global", kind: "prompt", version: (note?.version ?? 0) + 1 };
+        return route.fulfill({ json: { entry: note } });
+      }
+      if (request.method() === "DELETE") note = undefined;
+      return route.fulfill({ json: { entries: note ? [note] : [] } });
+    }
     if (pathname === "/api/files") {
       const dir = searchParams.get("cwd");
       if (dir === "/gone") return route.fulfill({ status: 404, body: "No such file or directory" });
@@ -75,6 +93,27 @@ try {
   await page.getByRole("button", { name: "Fork session" }).click();
   assert.deepEqual(await page.evaluate(async () => (await import("/src/panels/store.ts")).usePanel.getState().open),
     { name: "fork", activeSessionId: "example", args: "" });
+  await page.evaluate(() => window.openSettings());
+  const button = name => page.getByRole("button", { name, exact: true });
+  await button("Manage prompts").click();
+  for (const [tab, noun, label] of [["System prompts", "prompt", "Instructions"], ["Harness notes", "note", "Note"]]) {
+    await page.getByRole("tab", { name: tab }).click();
+    await button(`Add ${noun}`).click();
+    await page.getByLabel("Title", { exact: true }).fill("Writing");
+    const save = button(`Save ${noun}`);
+    assert.equal(await save.isDisabled(), true);
+    await page.getByLabel(label, { exact: true }).fill("Use examples");
+    await save.click();
+    await page.getByText("Writing", { exact: true }).click();
+    await page.getByLabel(label, { exact: true }).fill("More examples");
+    await save.click();
+    await page.getByText("More examples", { exact: true }).click();
+    await button("Delete").click();
+    await button(`Delete ${noun}?`).click();
+    await page.getByText(`No global ${noun}s yet`).waitFor();
+  }
+  assert.deepEqual(settings.globalSystemPrompts, []);
+  assert.equal(note, undefined);
 } finally {
   await browser?.close();
   await server.close();

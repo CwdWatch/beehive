@@ -12,6 +12,8 @@ import (
 	"reflect"
 	"strconv"
 	"strings"
+
+	"github.com/google/uuid"
 )
 
 type WorkflowMemory struct {
@@ -196,6 +198,43 @@ func ApplyWorkflowMemories(dir string, scope HarnessScope, output any) (string, 
 		return nil
 	})
 	return "", err
+}
+
+// SaveGlobalPrompt creates a prompt note or edits the specified version in the global store.
+func SaveGlobalPrompt(dir, id string, version *uint64, title, content string) (HarnessEntry, error) {
+	title = strings.TrimSpace(title)
+	if title == "" || strings.TrimSpace(content) == "" {
+		return HarnessEntry{}, errors.New("prompt title and content cannot be blank")
+	}
+	if (id == "") != (version == nil) {
+		return HarnessEntry{}, errors.New("editing a prompt requires both id and version")
+	}
+	if id == "base_system_prompt" {
+		return HarnessEntry{}, errors.New("base system prompt is not editable")
+	}
+	scope := HarnessScopeGlobal
+	saved, _, err := TryUpdateHarnessState(dir, scope, func(state *HarnessState) (HarnessEntry, error) {
+		prompts := state.Entries[RefinementKindPrompt]
+		now := nowRefinementISO()
+		entry, found := prompts[id]
+		if version == nil {
+			entry = HarnessEntry{
+				ID: uuid.NewString(), Kind: RefinementKindPrompt, Scope: &scope,
+				Path: "policy", CreatedAt: now,
+				Reference: map[string]any{}, Arguments: map[string]any{}, Metadata: map[string]any{},
+			}
+		} else if !found || entry.ID != id || entry.Kind != RefinementKindPrompt || *entry.Scope != scope || entry.Version != *version {
+			return HarnessEntry{}, errors.New("prompt changed or was removed; reload before editing")
+		}
+		entry.Title = title
+		entry.Content = content
+		entry.Source = "user"
+		entry.UpdatedAt = now
+		entry.Version++
+		prompts[entry.ID] = entry
+		return entry, nil
+	})
+	return saved, err
 }
 
 func DeleteHarnessEntryFromStore(dir string, snapshot any) error {

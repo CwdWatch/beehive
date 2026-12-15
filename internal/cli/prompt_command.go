@@ -121,6 +121,6 @@ func AssemblePromptBreakdown(cwd string, model *string, agentDir string) (core.S
 	}
 	depth := uint32(0)
 	allow := true
-	b := core.SystemPromptBreakdownFor(core.BuildSystemPromptOptions{Cwd: cwd, CustomPrompt: r.SystemPrompt, ContextFiles: contexts, Skills: r.Skills, SelectedTools: []string{"python_repl"}, AllowRecursion: &allow, RlmDepth: &depth, GenericMCPServers: generic, ModelPromptExtras: prompts.Extras, ModelPromptParts: prompts.Parts})
+	b := core.SystemPromptBreakdownFor(core.BuildSystemPromptOptions{Cwd: cwd, GlobalSystemPrompts: r.GlobalSystemPrompts, CustomPrompt: r.SystemPrompt, ContextFiles: contexts, Skills: r.Skills, SelectedTools: []string{"python_repl"}, AllowRecursion: &allow, RlmDepth: &depth, GenericMCPServers: generic, ModelPromptExtras: prompts.Extras, ModelPromptParts: prompts.Parts})
 	return b, prompts.Errors, nil
 }

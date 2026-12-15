@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"io"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -66,6 +67,22 @@ func (s *appState) hostAPI(w http.ResponseWriter, r *http.Request) {
 				rows = []json.RawMessage{}
 			}
 			writeJSON(w, map[string]any{"entries": rows})
+			return
+		}
+		if r.Method == http.MethodPost {
+			var q GlobalPromptEdit
+			dec := json.NewDecoder(r.Body)
+			dec.DisallowUnknownFields()
+			if dec.Decode(&q) != nil || dec.Decode(new(any)) != io.EOF {
+				http.Error(w, "invalid request", http.StatusBadRequest)
+				return
+			}
+			entry, err := s.host.SaveGlobalPrompt(q)
+			if err != nil {
+				http.Error(w, err.Error(), http.StatusBadRequest)
+				return
+			}
+			writeJSON(w, map[string]any{"entry": entry})
 			return
 		}
 		if r.Method == http.MethodDelete {

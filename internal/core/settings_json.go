@@ -54,6 +54,7 @@ type settingsWire struct {
 	Images                 *ImageSettings           `json:"images,omitempty"`
 	EnabledModels          *[]string                `json:"enabledModels,omitempty"`
 	AllowedModels          *[]string                `json:"allowedModels,omitempty"`
+	GlobalSystemPrompts    []GlobalSystemPrompt     `json:"globalSystemPrompts,omitempty"`
 	TreeFilterMode         *string                  `json:"treeFilterMode,omitempty"`
 	ChatDetail             *string                  `json:"chatDetail,omitempty"`
 	ThinkingBudgets        *ThinkingBudgetsSettings `json:"thinkingBudgets,omitempty"`
@@ -112,6 +113,7 @@ func (s Settings) MarshalJSON() ([]byte, error) {
 		Images:                 s.images,
 		EnabledModels:          s.enabledModels,
 		AllowedModels:          s.allowedModels,
+		GlobalSystemPrompts:    s.globalSystemPrompts,
 		TreeFilterMode:         s.treeFilterMode,
 		ChatDetail:             s.chatDetail,
 		ThinkingBudgets:        s.thinkingBudgets,
@@ -283,6 +285,7 @@ func (s *Settings) UnmarshalJSON(data []byte) error {
 		images:                 wire.Images,
 		enabledModels:          wire.EnabledModels,
 		allowedModels:          wire.AllowedModels,
+		globalSystemPrompts:    wire.GlobalSystemPrompts,
 		treeFilterMode:         wire.TreeFilterMode,
 		chatDetail:             wire.ChatDetail,
 		thinkingBudgets:        wire.ThinkingBudgets,

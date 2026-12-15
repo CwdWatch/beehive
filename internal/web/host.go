@@ -186,12 +186,21 @@ type FlowUI interface {
 	CancelledWait(context.Context) error
 }
 
+// GlobalPromptEdit creates a prompt note when ID and Version are absent.
+type GlobalPromptEdit struct {
+	ID      string  `json:"id"`
+	Version *uint64 `json:"version"`
+	Title   string  `json:"title"`
+	Content string  `json:"content"`
+}
+
 // WebHost supplies core-backed provider, credential, harness, policy, model, and gist operations.
 // Implementations must not log or echo secret keys or prompt answers.
 type WebHost interface {
 	ProviderRows(context.Context, AuthMode) []ProviderRow
 	RunFlow(context.Context, FlowRequest, FlowUI) FlowOutcome
 	HarnessEntries(string) ([]json.RawMessage, error)
+	SaveGlobalPrompt(GlobalPromptEdit) (json.RawMessage, error)
 	DeleteHarnessEntry(string, json.RawMessage) error
 	ChildPolicy(string) (json.RawMessage, error)
 	SetChildPolicy(string, FieldUpdate[[]string], FieldUpdate[string]) error

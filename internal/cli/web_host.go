@@ -203,6 +203,16 @@ func (h *CliWebHost) HarnessEntries(session string) ([]json.RawMessage, error) {
 	}
 	return out, nil
 }
+
+// SaveGlobalPrompt writes a user-authored global prompt note and returns its new snapshot.
+func (h *CliWebHost) SaveGlobalPrompt(q web.GlobalPromptEdit) (json.RawMessage, error) {
+	entry, err := core.SaveGlobalPrompt(core.GetGlobalHarnessStateDir(h.AgentDir), q.ID, q.Version, q.Title, q.Content)
+	if err != nil {
+		return nil, err
+	}
+	return json.Marshal(entry)
+}
+
 func (h *CliWebHost) DeleteHarnessEntry(session string, raw json.RawMessage) error {
 	var entry map[string]any
 	if err := json.Unmarshal(raw, &entry); err != nil {

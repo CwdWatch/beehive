@@ -51,6 +51,7 @@ type Settings struct {
 	images                 *ImageSettings
 	enabledModels          *[]string
 	allowedModels          *[]string
+	globalSystemPrompts    []GlobalSystemPrompt
 	treeFilterMode         *string
 	chatDetail             *string
 	thinkingBudgets        *ThinkingBudgetsSettings

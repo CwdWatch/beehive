@@ -40,6 +40,7 @@ export const SETTINGS_TABS: SettingsTab[] = [
     id: "general",
     label: "General",
     rows: [
+      { id: "global-system-prompts", label: "Global system prompts", description: "Manage shared instructions and global harness prompt notes", kind: "special" },
       { id: "steering-mode", label: "Steering mode", description: "How queued steering messages are delivered while streaming", path: "steeringMode", fallback: "one-at-a-time", kind: "enum", values: ["one-at-a-time", "all"] },
       { id: "follow-up-mode", label: "Follow-up mode", description: "How queued follow-up messages are delivered when the agent stops", path: "followUpMode", fallback: "one-at-a-time", kind: "enum", values: ["one-at-a-time", "all"] },
       { id: "quiet-startup", label: "Quiet startup", description: "Disable verbose printing at startup", path: "quietStartup", fallback: false, ...BOOL },

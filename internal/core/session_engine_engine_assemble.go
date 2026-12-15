@@ -234,6 +234,7 @@ func buildSessionPrompt(_ context.Context, c *SessionEngineConfig, r *LoadedReso
 		appendPrompt = &value
 	}
 	opts := BuildSystemPromptOptions{CustomPrompt: r.SystemPrompt, ModelPromptExtras: prompts.Extras, ModelPromptParts: prompts.Parts, VisionCapable: &vision, Cwd: c.CWD, MessagesPath: log, ContextFiles: files, Skills: k.ModelVisibleSkills, SelectedTools: k.ActiveToolNames, AllowRecursion: c.AllowRecursion, RlmDepth: c.RlmDepth, FactoryChild: c.FactoryChild, Daemonless: c.Daemonless, CanSpawn: c.RlmSubagentHost != nil, GenericMCPServers: m.GenericServers, AppendSystemPrompt: appendPrompt}
+	opts.GlobalSystemPrompts = r.GlobalSystemPrompts
 	breakdown := SystemPromptBreakdownFor(opts)
 	artifactDir := ""
 	if artifact != nil {

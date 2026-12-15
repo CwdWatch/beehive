@@ -73,7 +73,7 @@ func Router(options WebOptions, host WebHost) http.Handler {
 	register("/api/auth/providers", get, http.HandlerFunc(s.hostAPI))
 	register("/api/auth/flows", post, http.HandlerFunc(s.flowAPI))
 	register("/api/auth/flows/", []string{http.MethodGet, http.MethodPost, http.MethodDelete}, http.HandlerFunc(s.flowAPI))
-	register("/api/harness", []string{http.MethodGet, http.MethodDelete}, http.HandlerFunc(s.hostAPI))
+	register("/api/harness", []string{http.MethodGet, http.MethodPost, http.MethodDelete}, http.HandlerFunc(s.hostAPI))
 	register("/api/share", post, http.HandlerFunc(s.hostAPI))
 	register("/api/global-models", getPut, http.HandlerFunc(s.hostAPI))
 	register("/api/child-policy", getPut, http.HandlerFunc(s.hostAPI))

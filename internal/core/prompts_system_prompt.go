@@ -35,7 +35,14 @@ func (s PromptSegment) NamedParts() [][3]string {
 }
 
 type ModelPromptPart struct{ Name, Body string }
+type GlobalSystemPrompt struct {
+	ID      string `json:"id"`
+	Title   string `json:"title"`
+	Content string `json:"content"`
+}
+
 type BuildSystemPromptOptions struct {
+	GlobalSystemPrompts                []GlobalSystemPrompt
 	CustomPrompt                       *string
 	ModelPromptExtras                  *string
 	ModelPromptParts                   []ModelPromptPart
@@ -186,6 +193,11 @@ func SystemPromptBreakdownFor(o BuildSystemPromptOptions) SystemPromptBreakdown 
 	}
 	if role != "" {
 		add("session-role", "RLM recursion state", Dynamic, role, nil)
+	}
+	for _, prompt := range o.GlobalSystemPrompts {
+		if prompt.ID != "" && strings.TrimSpace(prompt.Content) != "" {
+			add("global:"+prompt.ID, "settings.json", Dynamic, prompt.Content, nil)
+		}
 	}
 	if o.AppendSystemPrompt != nil && *o.AppendSystemPrompt != "" {
 		add("appended-prompt", "--append-system-prompt", Dynamic, *o.AppendSystemPrompt, nil)

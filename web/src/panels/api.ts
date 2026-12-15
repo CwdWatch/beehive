@@ -37,6 +37,8 @@ export const rest = {
   answerFlow: (flowId: number, value: string | null) => send<{ ok: boolean }>(`/auth/flows/${flowId}/answer`, json("POST", { value })),
   cancelFlow: (flowId: number) => send<{ ok: boolean }>(`/auth/flows/${flowId}`, { method: "DELETE" }),
   harness: (sessionFile?: string) => send<{ entries: HarnessEntry[] }>(`/harness?sessionFile=${encodeURIComponent(sessionFile ?? "")}`),
+  saveGlobalNote: (note: { title: string; content: string; id?: string; version?: number }) =>
+    send<{ entry: HarnessEntry }>("/harness", json("POST", note)),
   deleteHarness: (entry: HarnessEntry, sessionFile?: string) => send<{ ok: boolean }>("/harness", json("DELETE", { sessionFile, entry })),
   share: (file: string) => send<{ previewUrl: string; gistUrl: string }>("/share", json("POST", { file })),
   upload: (file: File) => send<{ path: string }>("/upload", { method: "POST", body: file }),

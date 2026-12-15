@@ -91,13 +91,14 @@ func resolvePromptInput(input string) *string {
 
 // LoadedResources contains the skills, prompt templates, context files, and system prompt sources for one session.
 type LoadedResources struct {
-	Skills             []Skill
-	SkillDiagnostics   []ResourceDiagnostic
-	SkillStatuses      []SkillStatus
-	Prompts            []PromptTemplate
-	AgentsFiles        []ContextFile
-	SystemPrompt       *string
-	AppendSystemPrompt []string
+	GlobalSystemPrompts []GlobalSystemPrompt
+	Skills              []Skill
+	SkillDiagnostics    []ResourceDiagnostic
+	SkillStatuses       []SkillStatus
+	Prompts             []PromptTemplate
+	AgentsFiles         []ContextFile
+	SystemPrompt        *string
+	AppendSystemPrompt  []string
 }
 
 // ResourceLoaderOptions controls resource resolution and session loading.
@@ -133,6 +134,7 @@ func LoadResources(options ResourceLoaderOptions) (*LoadedResources, error) {
 	}
 	resolution := ResolveSessionResources(resolved, ResourceResolutionOptions{Cwd: options.CWD, NoSkills: options.NoSkills, NoPromptTemplates: options.NoPromptTemplates, AdditionalSkillPaths: options.AdditionalSkillPaths, AdditionalPromptPaths: options.AdditionalPromptPaths})
 	resources := &LoadedResources{Skills: []Skill{}, SkillDiagnostics: []ResourceDiagnostic{}, SkillStatuses: []SkillStatus{}, Prompts: []PromptTemplate{}, AgentsFiles: []ContextFile{}, AppendSystemPrompt: []string{}}
+	resources.GlobalSystemPrompts = settings.GlobalSettings().globalSystemPrompts
 	var skillResult LoadSkillsResult
 	if !options.NoSkills || len(resolution.SkillPaths) != 0 {
 		skillResult = LoadSkills(LoadSkillsOptions{Cwd: options.CWD, AgentDir: options.AgentDir, SkillPaths: resolution.SkillPaths})

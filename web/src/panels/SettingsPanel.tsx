@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import { AllowedModelChecklist } from "./ui/AllowedModelChecklist";
+import { GlobalPromptsButton } from "./GlobalPrompts";
 import { Sheet } from "./ui/Sheet";
 import { SettingRow as SettingsRow } from "./ui/SettingRow";
 import { Badge, ErrorLine, Spinner, Tabs, Toggle } from "./ui/bits";
@@ -139,6 +140,8 @@ function LinesField({ label, value, onCommit }: { label: string; value: string[]
 
 function SpecialRow({ id, settings }: { id: string; settings: Settings }) {
   switch (id) {
+    case "global-system-prompts":
+      return <GlobalPromptsButton />;
     case "default-model":
       return <DefaultModel settings={settings} />;
     case "allowed-models":
