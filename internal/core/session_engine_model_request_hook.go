@@ -8,28 +8,9 @@ import (
 	"github.com/csmoke66/beehive/internal/agent"
 )
 
-// ContextTokens estimates request context size from the newest measured assistant usage
-// and serialized messages after it.
+// ContextTokens reports the same context estimate to request plugins as to compaction.
 func ContextTokens(messages []agent.AgentMessage) uint64 {
-	anchor := -1
-	for i, message := range messages {
-		if message.Assistant != nil && message.Assistant.Usage.TotalTokens > 0 {
-			anchor = i
-		}
-	}
-	var total uint64
-	start := 0
-	if anchor >= 0 {
-		total = messages[anchor].Assistant.Usage.TotalTokens
-		start = anchor + 1
-	}
-	for _, message := range messages[start:] {
-		encoded, err := json.Marshal(message)
-		if err == nil {
-			total += uint64((len(encoded) + 3) / 4)
-		}
-	}
-	return total
+	return EstimateContextTokens(messages).Tokens
 }
 
 // PluginNotesOnRequest asks model_request handlers for notes before forwarding each request.

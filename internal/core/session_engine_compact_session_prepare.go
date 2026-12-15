@@ -2,6 +2,8 @@ package core
 
 import (
 	"encoding/json"
+	"slices"
+
 	"github.com/csmoke66/beehive/internal/agent"
 	"github.com/csmoke66/beehive/internal/types"
 )
@@ -99,23 +101,26 @@ func messageFromEntry(entry FileEntry) *compactSessionMessage {
 
 // PrepareCompaction resolves the retained cut and prior-summary anchors without invoking a model.
 func PrepareCompaction(entries []FileEntry, keepRecentTokens uint64) (CompactionPreparation, error) {
-	if len(entries) > 0 && entries[len(entries)-1].Type == "compaction" {
-		return CompactionPreparation{}, CompactSkipAlreadyCompacted
-	}
 	start := 0
 	if len(entries) > 0 && entries[0].Type == "session" {
 		start = 1
 	}
 	prevIndex := -1
-	for i := range entries {
+	for i := len(entries) - 1; i >= 0; i-- {
 		if entries[i].Type == "compaction" {
 			prevIndex = i
+			break
 		}
 	}
 	boundary := start
 	var previous *string
 	var prior *types.CompactionEntry
+	isMessage := func(entry FileEntry) bool { return messageFromEntry(entry) != nil }
 	if prevIndex >= 0 {
+		// Kernel snapshots and settings changes can follow a compaction without adding conversation.
+		if !slices.ContainsFunc(entries[prevIndex+1:], isMessage) {
+			return CompactionPreparation{}, CompactSkipAlreadyCompacted
+		}
 		var parsed types.CompactionEntry
 		if json.Unmarshal(entryFieldsJSON(entries[prevIndex]), &parsed) == nil {
 			prior = &parsed
@@ -140,29 +145,10 @@ func PrepareCompaction(entries []FileEntry, keepRecentTokens uint64) (Compaction
 		}
 	}
 	cut := FindCutPoint(entries, boundary, len(entries), keepRecentTokens)
-	historyEnd := cut.FirstKeptEntryIndex
-	if cut.IsSplitTurn && cut.TurnStartIndex != nil {
-		historyEnd = *cut.TurnStartIndex
-	}
-	hasMessages := false
-	for i := boundary; i < historyEnd; i++ {
-		if messageFromEntry(entries[i]) != nil {
-			hasMessages = true
-			break
-		}
-	}
-	if !hasMessages && cut.IsSplitTurn {
-		for i := historyEnd; i < cut.FirstKeptEntryIndex; i++ {
-			if messageFromEntry(entries[i]) != nil {
-				hasMessages = true
-				break
-			}
-		}
-	}
-	anchor := ExtractRecentStateAnchor(entries, cut.FirstKeptEntryIndex, len(entries))
-	if !hasMessages && previous == nil {
+	if previous == nil && !slices.ContainsFunc(entries[boundary:cut.FirstKeptEntryIndex], isMessage) {
 		return CompactionPreparation{}, CompactSkipTooShort
 	}
+	anchor := ExtractRecentStateAnchor(entries, cut.FirstKeptEntryIndex, len(entries))
 	return CompactionPreparation{Cut: cut, BoundaryStart: boundary, PreviousSummary: previous, PreviousCompaction: prior, RecentStateAnchor: anchor}, nil
 }
 
@@ -180,6 +166,6 @@ func sessionContextMessagesToLoop(messages []types.AgentMessage) []AgentMessage 
 	return loopMessages
 }
 
-func estimateSessionContextTokens(messages []types.AgentMessage) ContextTokensEstimate {
+func EstimateSessionContextTokens(messages []types.AgentMessage) ContextTokensEstimate {
 	return EstimateContextTokens(sessionContextMessagesToLoop(messages))
 }

@@ -42,10 +42,32 @@ type CutPointResult struct {
 	IsSplitTurn         bool
 }
 
+// A summary precedes its retained tail, whose usage measured the discarded
+// history. Older summaries may only have a timestamp to identify that tail.
+func firstFreshUsage(messages []AgentMessage) int {
+	for i := len(messages) - 1; i >= 0; i-- {
+		summary := messages[i]
+		if summary.RoleName() != "compactionSummary" {
+			continue
+		}
+		start := i + 1
+		if n, ok := summary.Payload["retainedMessageCount"].(float64); ok && n >= 0 && n <= float64(len(messages)-start) {
+			return start + int(n)
+		}
+		for ; start < len(messages); start++ {
+			if a := messages[start].Assistant; a != nil && a.Timestamp > summary.Timestamp {
+				break
+			}
+		}
+		return start
+	}
+	return 0
+}
+
 // EstimateContextTokens estimates the visible conversation at four characters per token.
 func EstimateContextTokens(messages []AgentMessage) ContextTokensEstimate {
 	lastUsage := -1
-	for i := range messages {
+	for i := firstFreshUsage(messages); i < len(messages); i++ {
 		assistant := messages[i].Assistant
 		if assistant == nil || assistant.StopReason == agent.StopReasonError || assistant.StopReason == agent.StopReasonAborted {
 			continue
@@ -62,6 +84,9 @@ func EstimateContextTokens(messages []AgentMessage) ContextTokensEstimate {
 		total := CalculateContextTokens(usage)
 		prior := LoopReleaseMask(messages[:lastUsage])
 		for i := 0; i < lastUsage; i++ {
+			if releaseEffect(prior, i) == releaseEffect(mask, i) {
+				continue
+			}
 			before := estimateReleaseProjectedTokens(messages[i], releaseEffect(prior, i))
 			after := estimateReleaseProjectedTokens(messages[i], releaseEffect(mask, i))
 			if before > after {
@@ -178,6 +203,9 @@ func estimateProjectedTokens(message AgentMessage) uint64 {
 			chars += uint64(len([]rune(output)))
 		}
 	case "branchSummary", "compactionSummary":
+		if digest, ok := message.Payload["harnessDigest"].(string); ok {
+			chars += uint64(len([]rune(digest)))
+		}
 		if summary, ok := message.Payload["summary"].(string); ok {
 			chars += uint64(len([]rune(summary)))
 		}

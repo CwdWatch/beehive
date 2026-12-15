@@ -150,8 +150,9 @@ func TestRPCSessionStatsCompactedResponse(t *testing.T) {
 	}
 	instance := agent.NewAgent(agent.AgentOptions{})
 	instance.SetMessages([]agent.AgentMessage{
-		{Role: "compactionSummary", Payload: map[string]any{"summary": "older history", "tokensBefore": 40}},
-		{Role: "user", Content: json.RawMessage(`"hello world"`)},
+		{Role: "compactionSummary", Payload: map[string]any{"summary": "older history", "tokensBefore": 40, "retainedMessageCount": 1.0}},
+		{Assistant: &agent.AssistantMessage{Usage: agent.Usage{Input: 40}}},
+		{Role: "user", Content: json.RawMessage(`"hello world!!"`)},
 	})
 	engine := &core.SessionEngine{Session: &core.AgentSession{Agent: instance, Session: manager}}
 	writer := NewLineWriter(&bytes.Buffer{})
@@ -159,11 +160,11 @@ func TestRPCSessionStatsCompactedResponse(t *testing.T) {
 	session := NewRPCSession(&RPCEngineHandle{Engine: engine, Model: types.Model{ContextWindow: 100}}, nil, writer)
 	defer session.FireShutdown()
 	got, handled := rpcSessionCommand(context.Background(), &RPCState{Session: session}, RPCCommand{Command: "get_session_stats"})
-	cost, percent := json.Number("0.25"), json.Number("3.0")
+	cost, percent := json.Number("0.25"), json.Number("8.0")
 	want := map[string]any{"type": "response", "command": "get_session_stats", "success": true, "data": rpcSessionStats{
-		SessionID: manager.GetSessionID(), UserMessages: 1, TotalMessages: 1,
+		SessionID: manager.GetSessionID(), UserMessages: 1, AssistantMessages: 1, TotalMessages: 2,
 		Tokens: rpcStatsTokens{Input: 17, Output: 3, Total: 20}, Cost: &cost,
-		ContextUsage: &rpcStatsContextUsage{Tokens: 3, ContextWindow: 100, Percent: &percent},
+		ContextUsage: &rpcStatsContextUsage{Tokens: 8, ContextWindow: 100, Percent: &percent, Estimated: true},
 	}}
 	if !handled || !reflect.DeepEqual(got, want) {
 		t.Fatalf("compacted stats response = %#v, want %#v", got, want)
@@ -202,10 +203,11 @@ func TestRPCLiveSessionStatsInMemorySession(t *testing.T) {
 	if _, err := manager.AppendMessage(assistant); err != nil {
 		t.Fatal(err)
 	}
-	messages := []json.RawMessage{
-		json.RawMessage(`{"role":"user","content":"hello","timestamp":1}`),
-		json.RawMessage(`{"role":"assistant","content":[{"type":"toolCall","id":"call-1","name":"echo","arguments":{}}],"api":"openai-completions","provider":"openai","model":"fixture","usage":{"input":0,"output":0,"cacheRead":0,"cacheWrite":0,"totalTokens":0,"cost":{"input":0,"output":0,"cacheRead":0,"cacheWrite":0,"total":0}},"stopReason":"toolUse","timestamp":2}`),
-		json.RawMessage(`{"role":"toolResult","toolCallId":"call-1","content":"ok","isError":false,"timestamp":3}`),
+	var messages []agent.AgentMessage
+	if err := json.Unmarshal([]byte(`[{"role":"user","content":"hello","timestamp":1},
+{"role":"assistant","content":[{"type":"toolCall","id":"call-1","name":"echo","arguments":{}}],"api":"openai-completions","provider":"openai","model":"fixture","usage":{"input":0,"output":0,"cacheRead":0,"cacheWrite":0,"totalTokens":0,"cost":{"input":0,"output":0,"cacheRead":0,"cacheWrite":0,"total":0}},"stopReason":"toolUse","timestamp":2},
+{"role":"toolResult","toolCallId":"call-1","content":[{"type":"text","text":"ok"}],"isError":false,"timestamp":3}]`), &messages); err != nil {
+		t.Fatal(err)
 	}
 	stats := rpcLiveSessionStats(manager, messages, 100)
 	if stats.SessionFile != nil || stats.SessionID != manager.GetSessionID() {
@@ -221,7 +223,7 @@ func TestRPCLiveSessionStatsInMemorySession(t *testing.T) {
 
 func TestRPCLiveSessionStatsContextUsageFloatWire(t *testing.T) {
 	manager := core.NewSessionManager(t.TempDir())
-	messages := []json.RawMessage{json.RawMessage(`{"role":"user","content":"x"}`)}
+	messages := []agent.AgentMessage{{Role: "user", Content: json.RawMessage(`"x"`)}}
 	stats := rpcLiveSessionStats(manager, messages, 2_000_000)
 	raw, err := json.Marshal(stats.ContextUsage)
 	if err != nil {

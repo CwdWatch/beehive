@@ -62,8 +62,8 @@ export function StatusBar() {
           </Menu>
         ) : null}
         <span className="flex-1" />
-        <span className={`px-1 ${pctTone}`} title={`${state.contextUsage ? `${formatCount(state.contextUsage.tokens)} / ${formatCount(state.contextUsage.contextWindow)} tokens` : "Context usage unknown"} · ${formatCost(totals.cost)} · tier ${state.serviceTier ?? "default"}`}>
-          ctx {pct === null ? "–" : `${pct.toFixed(0)}%`}
+        <span className={`px-1 ${pctTone}`} title={`${state.contextUsage ? `${state.contextUsage.estimated ? "Estimated: " : ""}${formatCount(state.contextUsage.tokens)} / ${formatCount(state.contextUsage.contextWindow)} tokens` : "Context usage unknown"} · ${formatCost(totals.cost)} · tier ${state.serviceTier ?? "default"}`}>
+          ctx {pct === null ? "–" : `${state.contextUsage?.estimated ? "≈" : ""}${pct.toFixed(0)}%`}
         </span>
         {activeSessionId && <button type="button" aria-label="Fork session" title="Fork from a message" className="rounded px-1.5 py-0.5 hover:bg-selected hover:text-fg [&_svg]:size-3.5" onClick={() => openPanel("fork", { activeSessionId })}><IconFork /></button>}
         <button type="button" aria-label="Session settings" title="Session settings" className="rounded px-1.5 py-0.5 text-xs hover:bg-selected" onClick={() => setOptions(true)}>⚙</button>

@@ -126,7 +126,7 @@ func TestSessionFilePublishedSnapshot(t *testing.T) {
 			actual := *got
 			actual.entries, actual.chain, actual.leafIndex, actual.windowLoadedEntries, actual.windowRetainedIDs, actual.windowed = nil, nil, 0, 0, nil, false
 			actual.window = nil
-			actual.contextTokens, actual.contextHasCompaction, actual.contextPostUsagePositive = 0, false, false
+			actual.contextEstimate = contextEstimate{}
 			if !reflect.DeepEqual(actual, want) {
 				t.Fatalf("snapshot = %+v, want %+v", actual, want)
 			}

@@ -148,15 +148,7 @@ func rpcSessionCommand(ctx context.Context, state *RPCState, command RPCCommand)
 	case "export_html":
 		return rpcExportSession(ctx, state, command)
 	case "get_session_stats":
-		stateSnapshot := engine.Session.Agent.State()
-		messages := make([]json.RawMessage, 0, len(stateSnapshot.Messages))
-		for _, message := range stateSnapshot.Messages {
-			raw, err := json.Marshal(message)
-			if err != nil {
-				return fail(fmt.Sprintf("Cannot encode session message: %v", err))
-			}
-			messages = append(messages, raw)
-		}
+		messages := engine.Session.Agent.State().Messages
 		return ok(RPCResponseData{Present: true, Value: rpcLiveSessionStats(manager, messages, handle.Model.ContextWindow)})
 	case "get_commands":
 		sourceInfo := func(info core.SourceInfo) map[string]any {
@@ -384,6 +376,7 @@ type rpcStatsContextUsage struct {
 	Tokens        uint64       `json:"tokens"`
 	ContextWindow uint64       `json:"contextWindow"`
 	Percent       *json.Number `json:"percent"`
+	Estimated     bool         `json:"estimated,omitempty"`
 }
 
 type rpcSessionStats struct {
@@ -401,26 +394,20 @@ type rpcSessionStats struct {
 
 // rpcLiveSessionStats counts roles from the
 // current agent context, while token/cost totals come from the active persisted branch.
-func rpcLiveSessionStats(manager *core.SessionManager, messages []json.RawMessage, contextWindow uint64) rpcSessionStats {
+func rpcLiveSessionStats(manager *core.SessionManager, messages []core.AgentMessage, contextWindow uint64) rpcSessionStats {
 	counts := map[string]uint64{"userMessages": 0, "assistantMessages": 0, "toolCalls": 0, "toolResults": 0}
-	for _, raw := range messages {
-		var message map[string]json.RawMessage
-		if json.Unmarshal(raw, &message) != nil {
-			continue
-		}
-		var role string
-		_ = json.Unmarshal(message["role"], &role)
-		switch role {
+	compacted := false
+	for _, message := range messages {
+		switch message.RoleName() {
+		case "compactionSummary":
+			compacted = true
 		case "user":
 			counts["userMessages"]++
 		case "assistant":
 			counts["assistantMessages"]++
-			var blocks []map[string]json.RawMessage
-			if json.Unmarshal(message["content"], &blocks) == nil {
-				for _, block := range blocks {
-					var typ string
-					_ = json.Unmarshal(block["type"], &typ)
-					if typ == "toolCall" {
+			if message.Assistant != nil {
+				for _, block := range message.Assistant.Content {
+					if block.ToolCall != nil {
 						counts["toolCalls"]++
 					}
 				}
@@ -456,30 +443,15 @@ func rpcLiveSessionStats(manager *core.SessionManager, messages []json.RawMessag
 	}
 	result := rpcSessionStats{SessionFile: manager.GetSessionFile(), SessionID: manager.GetSessionID(), UserMessages: counts["userMessages"], AssistantMessages: counts["assistantMessages"], ToolCalls: counts["toolCalls"], ToolResults: counts["toolResults"], TotalMessages: counts["userMessages"] + counts["assistantMessages"], Tokens: rpcStatsTokens{Input: spend.Input, Output: spend.Output, CacheRead: spend.CacheRead, CacheWrite: spend.CacheWrite, Total: spend.Input + spend.Output + spend.CacheRead + spend.CacheWrite}, Cost: cost}
 	if contextWindow > 0 {
-		anchor := -1
-		var usage json.RawMessage
-		for i, raw := range messages {
-			if valid := types.ValidAssistantUsage(raw); len(valid) > 0 {
-				anchor = i
-				usage = valid
-			}
-		}
-		var tokens uint64
-		start := 0
-		if anchor >= 0 {
-			tokens = types.CalculateContextTokens(usage)
-			start = anchor + 1
-		}
-		for _, raw := range messages[start:] {
-			tokens += types.EstimateTokens(raw)
-		}
+		estimate := core.EstimateContextTokens(messages)
+		tokens := estimate.Tokens
 		percent := float64(tokens) / float64(contextWindow) * 100
 		var encoded *json.Number
 		if !math.IsInf(percent, 0) && !math.IsNaN(percent) {
 			number := json.Number(types.FormatSerdeJSONFloat(percent))
 			encoded = &number
 		}
-		result.ContextUsage = &rpcStatsContextUsage{Tokens: tokens, ContextWindow: contextWindow, Percent: encoded}
+		result.ContextUsage = &rpcStatsContextUsage{Tokens: tokens, ContextWindow: contextWindow, Percent: encoded, Estimated: compacted && estimate.LastUsageIndex == nil}
 	}
 	return result
 }

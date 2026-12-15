@@ -84,19 +84,78 @@ func SessionStats(store *SessionFile, contextWindow *uint64) map[string]any {
 	}
 	return result
 }
-func estimateContext(messages []json.RawMessage, anchor int) uint64 {
-	var tokens uint64
-	start := 0
-	if anchor >= 0 {
-		var message map[string]json.RawMessage
-		_ = json.Unmarshal(messages[anchor], &message)
-		tokens = types.CalculateContextTokens(message["usage"])
-		start = anchor + 1
+
+type contextEstimate struct {
+	tokens    uint64
+	estimated bool
+	unknown   bool
+}
+
+// Only usage after the last compaction measures the current prompt. Retained
+// messages still carry their old usage, so rebuild the cut before folding new rows.
+func branchContextEstimate(branch []SessionStoreEntry) contextEstimate {
+	var result contextEstimate
+	for i := len(branch) - 1; i >= 0; i-- {
+		entry := branch[i]
+		if entry.Type == "message" && len(types.ValidAssistantUsage(entry.Fields["message"])) > 0 {
+			branch = branch[i:]
+			break
+		}
+		if entry.Type != "compaction" {
+			continue
+		}
+		cut := rawStringValue(entry.Fields["firstKeptEntryId"])
+		start := i
+		if cut != "" {
+			for start > 0 && branch[start].ID != cut {
+				start--
+			}
+		}
+		if cut != "" && branch[start].ID != cut || cut == "" && rawStringValue(entry.Fields["summary"]) == "" {
+			result.unknown = true
+		} else {
+			entries := make([]types.FileEntry, 0, i-start+1)
+			for _, row := range branch[start : i+1] {
+				entries = append(entries, types.FileEntry{Type: row.Type, ID: row.ID, ParentID: row.ParentID, Timestamp: row.Timestamp, Fields: types.OrderedObject{Keys: row.fieldOrder, Values: row.Fields}})
+			}
+			visible := core.BuildSessionContext(entries, nil)
+			result.tokens = core.EstimateSessionContextTokens(visible.Messages).Tokens
+			result.estimated = true
+		}
+		branch = branch[i+1:]
+		break
 	}
-	for _, message := range messages[start:] {
-		tokens += types.EstimateTokens(message)
+	for _, entry := range branch {
+		result.foldContext(entry)
 	}
-	return tokens
+	return result
+}
+
+func (c *contextEstimate) foldContext(e SessionStoreEntry) {
+	if e.Type != "message" {
+		return
+	}
+	raw := e.Fields["message"]
+	if usage := types.ValidAssistantUsage(raw); len(usage) > 0 {
+		*c = contextEstimate{tokens: types.CalculateContextTokens(usage)}
+	} else {
+		c.tokens += types.EstimateTokens(raw)
+	}
+}
+
+func (c contextEstimate) contextUsage(window *uint64) map[string]any {
+	if window == nil || *window == 0 {
+		return nil
+	}
+	usage := map[string]any{"tokens": nil, "contextWindow": *window, "percent": nil}
+	if !c.unknown {
+		usage["tokens"] = c.tokens
+		usage["percent"] = float64(c.tokens) / float64(*window) * 100
+	}
+	if c.estimated {
+		usage["estimated"] = true
+	}
+	return usage
 }
 
 // sessionStatsWire preserves the worker response's serde_json field order and float representation.
@@ -143,7 +202,8 @@ func (usage contextUsageWire) MarshalJSON() ([]byte, error) {
 		Tokens        any          `json:"tokens"`
 		ContextWindow any          `json:"contextWindow"`
 		Percent       *json.Number `json:"percent"`
-	}{usage["tokens"], usage["contextWindow"], percent})
+		Estimated     any          `json:"estimated,omitempty"`
+	}{usage["tokens"], usage["contextWindow"], percent, usage["estimated"]})
 }
 
 // ContextUsage estimates the active branch context load; unknown windows omit it.
@@ -151,43 +211,7 @@ func ContextUsage(branch []SessionStoreEntry, contextWindow *uint64) map[string]
 	if contextWindow == nil || *contextWindow == 0 {
 		return nil
 	}
-	messages := make([]json.RawMessage, 0)
-	compact := -1
-	for i, e := range branch {
-		if e.Type == "compaction" {
-			compact = i
-		}
-		if e.Type == "message" {
-			messages = append(messages, e.Fields["message"])
-		}
-	}
-	anchor := -1
-	for i, m := range messages {
-		if len(types.ValidAssistantUsage(m)) > 0 {
-			anchor = i
-		}
-	}
-	var tokens any = estimateContext(messages, anchor)
-	if compact >= 0 {
-		var latestPostUsage json.RawMessage
-		for i := len(branch) - 1; i > compact; i-- {
-			if branch[i].Type == "message" {
-				latestPostUsage = types.ValidAssistantUsage(branch[i].Fields["message"])
-				if len(latestPostUsage) > 0 {
-					break
-				}
-			}
-		}
-		hasPost := types.CalculateContextTokens(latestPostUsage) > 0
-		if !hasPost {
-			tokens = nil
-		}
-	}
-	var percent any
-	if n, ok := tokens.(uint64); ok {
-		percent = float64(n) / float64(*contextWindow) * 100
-	}
-	return map[string]any{"tokens": tokens, "contextWindow": *contextWindow, "percent": percent}
+	return branchContextEstimate(branch).contextUsage(contextWindow)
 }
 
 // StoreContextUsage computes context usage for a whole store.

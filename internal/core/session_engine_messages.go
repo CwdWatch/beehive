@@ -427,6 +427,15 @@ func latestContextNote(messages []AgentMessage) ([]AgentMessage, *string) {
 // LoopConvertToLLM projects runtime-only messages and bookkeeping from provider history.
 func LoopConvertToLLM(messages []AgentMessage) agent.ProviderMessages {
 	messages, tailContext := latestContextNote(messages)
+	// Projection turns the summary into a user message. Remove stale usage
+	// from the request copies before plugins lose sight of that boundary.
+	for i := range firstFreshUsage(messages) {
+		if a := messages[i].Assistant; a != nil {
+			copy := *a
+			copy.Usage = agent.Usage{}
+			messages[i].Assistant = &copy
+		}
+	}
 	messages = ProjectLoopHistoryToolOutputReleases(messages)
 	for index, message := range messages {
 		if message.ToolResult == nil {

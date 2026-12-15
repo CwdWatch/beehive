@@ -5,67 +5,33 @@ import (
 	"maps"
 	"strings"
 	"time"
-
-	"github.com/csmoke66/beehive/internal/types"
 )
 
 // sessionFileSnapshot is an immutable, independently published view of store facts.
 // It need not represent the same instant as a worker or engine snapshot.
 type sessionFileSnapshot struct {
-	entries                                        []SessionStoreEntry
-	chain                                          []sessionChainLink
-	leafIndex                                      int
-	windowLoadedEntries                            int
-	windowRetainedIDs                              map[string]bool
-	window                                         *SessionWindowView
-	windowed                                       bool
-	Path, SessionID, LeafID                        string
-	header                                         SessionHeader
-	ActiveLeafID                                   string
-	HasActiveLeaf                                  bool
-	Goal                                           json.RawMessage
-	MessageCount, CompactionCount                  int
-	LastUserPromptMS                               uint64
-	HasLastUserPrompt                              bool
-	Name, FirstMessage, Created, ParentPath        string
-	HasName, HasFirstMessage, HasParentPath        bool
-	LastActivityMS                                 uint64
-	HasLastActivity                                bool
-	AnthropicWarning                               bool
-	OwnUsage                                       *SessionUsageSummary
-	contextTokens                                  uint64
-	contextHasCompaction, contextPostUsagePositive bool
-}
-
-func (s *sessionFileSnapshot) foldContext(e SessionStoreEntry) {
-	if e.Type == "compaction" {
-		s.contextHasCompaction, s.contextPostUsagePositive = true, false
-	}
-	if e.Type != "message" {
-		return
-	}
-	raw := e.Fields["message"]
-	usage := types.ValidAssistantUsage(raw)
-	if len(usage) > 0 {
-		s.contextTokens = types.CalculateContextTokens(usage)
-		if s.contextHasCompaction {
-			s.contextPostUsagePositive = s.contextTokens > 0
-		}
-	} else {
-		s.contextTokens += types.EstimateTokens(raw)
-	}
-}
-
-func (s *sessionFileSnapshot) contextUsage(window *uint64) map[string]any {
-	if window == nil || *window == 0 {
-		return nil
-	}
-	var tokens, percent any
-	if !s.contextHasCompaction || s.contextPostUsagePositive {
-		tokens = s.contextTokens
-		percent = float64(s.contextTokens) / float64(*window) * 100
-	}
-	return map[string]any{"tokens": tokens, "contextWindow": *window, "percent": percent}
+	entries                                 []SessionStoreEntry
+	chain                                   []sessionChainLink
+	leafIndex                               int
+	windowLoadedEntries                     int
+	windowRetainedIDs                       map[string]bool
+	window                                  *SessionWindowView
+	windowed                                bool
+	Path, SessionID, LeafID                 string
+	header                                  SessionHeader
+	ActiveLeafID                            string
+	HasActiveLeaf                           bool
+	Goal                                    json.RawMessage
+	MessageCount, CompactionCount           int
+	LastUserPromptMS                        uint64
+	HasLastUserPrompt                       bool
+	Name, FirstMessage, Created, ParentPath string
+	HasName, HasFirstMessage, HasParentPath bool
+	LastActivityMS                          uint64
+	HasLastActivity                         bool
+	AnthropicWarning                        bool
+	OwnUsage                                *SessionUsageSummary
+	contextEstimate
 }
 
 func cloneSessionHeader(header SessionHeader) SessionHeader {
@@ -162,9 +128,7 @@ func (s *SessionFile) publishStoreState() {
 	if p := s.ScanMessageScalars().LastTimestampMS; p != nil {
 		snap.LastActivityMS, snap.HasLastActivity = *p, true
 	}
-	for _, entry := range s.Branch() {
-		snap.foldContext(entry)
-	}
+	snap.contextEstimate = branchContextEstimate(s.Branch())
 	s.usageScan = &UsageScan{}
 	for _, entry := range s.Entries {
 		s.usageScan.foldStoreEntry(entry.Type, entry.ID, entry.Fields)
@@ -223,7 +187,7 @@ func (s *SessionFile) publishStoreAppends(entries []SessionStoreEntry) {
 		if WarningShownRow(e) {
 			snap.AnthropicWarning = true
 		}
-		if e.Type == "child_usage_attributed" {
+		if e.Type == "child_usage_attributed" || e.Type == "compaction" {
 			recalculateContext = true
 		} else if !recalculateContext {
 			snap.foldContext(e)
@@ -263,10 +227,7 @@ func (s *SessionFile) publishStoreAppends(entries []SessionStoreEntry) {
 		}
 	}
 	if recalculateContext {
-		snap.contextTokens, snap.contextHasCompaction, snap.contextPostUsagePositive = 0, false, false
-		for _, entry := range s.Branch() {
-			snap.foldContext(entry)
-		}
+		snap.contextEstimate = branchContextEstimate(s.Branch())
 	}
 	snap.OwnUsage = SessionUsageSummaryFrom(s.usageScan.totals().Own)
 	s.published.Store(&snap)

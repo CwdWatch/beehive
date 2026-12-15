@@ -308,51 +308,12 @@ func (e *SessionEngine) StartPendingRefinement(model types.Model, apiKey *string
 	return e.Session.startRefinement(RefineOptions{Global: pending.Global, Group: pending.Group, Instructions: pending.Instructions, RollbackID: nil}, RefinementSelf, model, apiKey)
 }
 
-func messageValue(entry types.FileEntry) json.RawMessage {
-	if entry.Type != "message" {
-		return nil
-	}
-	return entry.Fields.Values["message"]
-}
-
 func ContextUsageForEntries(entries []types.FileEntry, window *uint64) *ContextUsage {
 	if window == nil || *window == 0 {
 		return nil
 	}
-	compacted := false
-	for _, entry := range entries {
-		if entry.Type == "compaction" {
-			compacted = true
-		}
-	}
-	if compacted {
-		lastCompaction := -1
-		for i, entry := range entries {
-			if entry.Type == "compaction" {
-				lastCompaction = i
-			}
-		}
-		usable := false
-		for _, entry := range entries[lastCompaction+1:] {
-			if raw := messageValue(entry); raw != nil {
-				usage := types.ValidAssistantUsage(raw)
-				if usage != nil && types.CalculateContextTokens(usage) > 0 {
-					usable = true
-					break
-				}
-			}
-		}
-		if !usable {
-			return &ContextUsage{ContextWindow: *window}
-		}
-	}
-	messages := make([]AgentMessage, 0, len(entries))
-	for _, entry := range entries {
-		if message := messageFromEntry(entry); message != nil {
-			messages = append(messages, message.Loop)
-		}
-	}
-	tokens := EstimateContextTokens(messages).Tokens
+	visible := BuildSessionContext(entries, nil)
+	tokens := EstimateSessionContextTokens(visible.Messages).Tokens
 	percent := float64(tokens) / float64(*window) * 100
 	return &ContextUsage{Tokens: &tokens, ContextWindow: *window, Percent: &percent}
 }

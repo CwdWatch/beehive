@@ -258,7 +258,7 @@ export function modelLabel(state: Record<string, any>, messages: Msg[] = []): st
 
 export function contextPercent(state: Record<string, any>): number | null {
   const usage = state.contextUsage;
-  // `tokens` is null right after a compaction until the next reply reports usage: unknown, not 0%.
+  // Missing context data is unknown, not 0%.
   if (!usage || !usage.contextWindow || usage.tokens == null) return null;
   return (usage.tokens / usage.contextWindow) * 100;
 }
@@ -271,7 +271,7 @@ export function formatTokens(count: number): string {
   return `${Math.round(count / 1_000_000)}M`;
 }
 
-/** A token count for display; the daemon reports `null` while a count is unknown (e.g. right after compaction). */
+/** A token count for display; the daemon reports `null` while a count is unknown. */
 export function formatCount(value: number | null | undefined): string {
   return value == null ? "?" : value.toLocaleString();
 }

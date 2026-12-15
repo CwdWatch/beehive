@@ -7,6 +7,35 @@ import (
 	"github.com/csmoke66/beehive/internal/types"
 )
 
+func TestPrepareCompactionIgnoresMetadataAfterCompaction(t *testing.T) {
+	store := InMemory(t.TempDir())
+	kept, err := store.AppendMessage(types.AgentMessage{Raw: json.RawMessage(`{"role":"user","content":"retained context","timestamp":0}`)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := store.AppendCompaction(types.CompactionEntry{Summary: "prior summary", FirstKeptEntryID: kept}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := store.AppendCustomMessage(IPYTHON_STATE_CUSTOM_TYPE, types.UserContent{Text: "kernel state"}, false, nil); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := store.AppendModelChange("anthropic", "claude"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := store.AppendThinkingLevelChange("high"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := PrepareCompaction(store.RetainedEntries(), 100); err != CompactSkipAlreadyCompacted {
+		t.Fatalf("metadata-only retry: got %v, want already compacted", err)
+	}
+	if _, err := store.AppendMessage(types.AgentMessage{Raw: json.RawMessage(`{"role":"user","content":"continue","timestamp":1}`)}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := PrepareCompaction(store.RetainedEntries(), 100); err != nil {
+		t.Fatalf("retry after new message: %v", err)
+	}
+}
+
 func TestBranchSummaryReachesCompactionHistory(t *testing.T) {
 	entry := FileEntry{Type: "branch_summary", Fields: types.OrderedObject{Values: map[string]json.RawMessage{
 		"summary": json.RawMessage(`"work on the other branch"`),

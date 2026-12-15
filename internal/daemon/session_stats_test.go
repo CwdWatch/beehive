@@ -40,6 +40,28 @@ func TestContextUsageWire(t *testing.T) {
 	}
 }
 
+func TestContextUsageEstimatesCompactedBranchUntilNewUsage(t *testing.T) {
+	s := NewSessionFile("/work", nil, 0)
+	s.AppendMessage(json.RawMessage(`{"role":"user","content":"discarded"}`), "")
+	kept := s.AppendMessage(json.RawMessage(`{"role":"assistant","content":[{"type":"text","text":"kept"}],"api":"openai-completions","provider":"openai","model":"fixture","usage":{"input":80,"output":0,"cacheRead":0,"cacheWrite":0,"totalTokens":80,"cost":{"input":0,"output":0,"cacheRead":0,"cacheWrite":0,"total":0}},"stopReason":"stop","timestamp":2}`), "")
+	s.AppendEntry("compaction", map[string]json.RawMessage{"summary": mustJSON("12345678"), "firstKeptEntryId": mustJSON(kept)}, "")
+	window := uint64(100)
+	check := func(want string) {
+		t.Helper()
+		for _, usage := range []any{SessionStats(s, &window)["contextUsage"], s.publishedSnapshot().contextUsage(&window)} {
+			raw, err := json.Marshal(contextUsageWire(usage.(map[string]any)))
+			if err != nil || string(raw) != want {
+				t.Fatalf("context usage = %s, err = %v, want %s", raw, err, want)
+			}
+		}
+	}
+	check(`{"tokens":3,"contextWindow":100,"percent":3.0,"estimated":true}`)
+	s.AppendMessage(json.RawMessage(`{"role":"user","content":"next"}`), "")
+	check(`{"tokens":4,"contextWindow":100,"percent":4.0,"estimated":true}`)
+	s.AppendMessage(json.RawMessage(`{"role":"assistant","content":[],"usage":{"input":12},"stopReason":"stop"}`), "")
+	check(`{"tokens":12,"contextWindow":100,"percent":12.0}`)
+}
+
 func TestSessionStatsCountsAndContextUsage(t *testing.T) {
 	home := t.TempDir()
 	data := `{"type":"session","id":"stats-id","timestamp":"t","cwd":"/tmp"}
