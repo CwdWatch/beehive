@@ -1,7 +1,6 @@
 package daemon
 
 import (
-	"context"
 	"encoding/json"
 	"fmt"
 	"os"
@@ -163,17 +162,6 @@ func (w *Worker) HandleAttach(payload json.RawMessage) DaemonResponse {
 	facts := core.summary
 	facts.actions = core.sessionActions()
 	summary := attachSessionSummaryFromFacts(w, facts, captured.summary)
-	if captured.store != nil {
-		if engine, ok := w.Engine.(*AgentSessionEngine); ok {
-			engine.modelRegistryMu.RLock()
-			registry := engine.modelRegistry
-			engine.modelRegistryMu.RUnlock()
-			sessionID := captured.store.SessionID
-			w.contextTree.PokeRefresh(context.Background(), &sessionID, captured.store.Path, func(ctx context.Context, id, file string) (*CachedContextTreeWalk, error) {
-				return walkContextTreeChildren(w.Config.AgentDir, id, nil, file, registry)
-			})
-		}
-	}
 	if WantsImageElision(clientCaps) {
 		ElideSnapshotImagePayloads(messages)
 	}

@@ -49,17 +49,31 @@ func TestContextTreeRefreshLoadsLiveChildOutsideArtifacts(t *testing.T) {
 	dir := os.Getenv("BEEHIVE_CODING_AGENT_DIR")
 	children := NewSupervisorChildSessions(nil, dir, "parent", "")
 	children.Register(ChildRecord{ChildID: "sub-live", SessionID: &childID, Label: "live", State: RunningRunState()})
-	worker := NewWorker(WorkerConfig{AgentDir: dir}, nil)
-	worker.Engine = &AgentSessionEngine{children: children}
+	engine, err := NewAgentSessionEngine(AgentEngineConfig{AgentDir: dir, CWD: dir})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(engine.Close)
+	engine.children = children
+	worker := NewWorker(WorkerConfig{AgentDir: dir}, engine)
 	worker.Core.Store = &SessionFile{Header: SessionHeader{ID: "parent"}}
 	worker.Core.Store.publishStoreState()
 	setCreatedForTest(worker)
-	worker.pokeContextTreeRefresh()
+	if response := worker.HandleAttach(json.RawMessage(`{}`)); !response.Success {
+		t.Fatalf("attach failed: %#v", response)
+	}
+	// An attach walk without the live roster would consume the cache's
+	// refresh interval and prevent /context from loading this child.
+	worker.contextTree.refreshMu.Lock()
+	worker.contextTree.refreshMu.Unlock()
+	if response := worker.HandleGetContextTree(); !response.Success {
+		t.Fatalf("context tree failed: %#v", response)
+	}
 	worker.contextTree.refreshMu.Lock()
 	worker.contextTree.refreshMu.Unlock()
 	id := "parent"
 	rows := worker.contextTree.ServeChildren(&id, []map[string]any{{"id": "sub-live", "label": "live", "status": "working"}})
-	if len(rows) != 1 || rows[0]["totalUsage"].(Usage).Input != 42 {
+	if len(rows) != 1 || rows[0]["totalUsage"] != (Usage{Input: 42, TotalTokens: 42}) {
 		t.Fatalf("live child usage missing: %#v", rows)
 	}
 }
