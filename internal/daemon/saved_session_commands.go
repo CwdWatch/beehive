@@ -121,7 +121,7 @@ func sameNameParent(row familyRow, scope NameScope) bool {
 	return CanonicalSessionPath(*row.parentSessionPath) == CanonicalSessionPath(*scope.ParentSessionPath)
 }
 
-func (s *Supervisor) familyRows(extraSessionsDir string) []familyRow {
+func (s *Supervisor) familyRows() []familyRow {
 	rows := make([]familyRow, 0)
 	s.rosterMu.Lock()
 	if s.roster != nil {
@@ -137,28 +137,60 @@ func (s *Supervisor) familyRows(extraSessionsDir string) []familyRow {
 		}
 	}
 	s.rosterMu.Unlock()
-	if extraSessionsDir == "" {
-		return rows
-	}
-	for _, info := range listSessions(s.options.AgentDir) {
-		if info.RLMDepth != 0 || info.ParentSessionPath != nil {
-			continue
-		}
-		rows = append(rows, familyRow{id: info.ID, name: valueOr(info.Name, ""), depth: 0})
-	}
 	return rows
 }
 
-func (s *Supervisor) sessionsDirPath() string {
-	dir, err := SessionsDir(s.options.AgentDir)
-	if err != nil {
-		return ""
+// Check just sibling session_info entries via the (session_id, type, seq) index.
+// Rebuilding roster summaries here would read every message while holding the name.
+func checkSavedSessionName(store *core.Transcripts, scope NameScope) error {
+	var parent *string
+	if scope.ParentSessionPath != nil {
+		id := core.SessionIDFromRef(*scope.ParentSessionPath)
+		parent = &id
 	}
-	return dir
+	d := store.Database()
+	artifacts := filepath.Join(filepath.Dir(d.Path), "session-artifacts") + string(filepath.Separator)
+	rows, err := d.QueryContext(context.Background(), `
+		SELECT s.id, s.header, e.line FROM sessions s
+		CROSS JOIN session_entries e INDEXED BY session_entries_type ON e.session_id = s.id AND e.type = 'session_info'
+		LEFT JOIN session_dirs d ON d.session_id = s.id
+		WHERE s.parent_id IS ? AND s.id <> ?
+		AND (s.parent_id IS NOT NULL OR COALESCE(substr(d.session_dir, 1, length(?)), '') <> ?)
+		ORDER BY s.id, e.seq`, parent, scope.ID, artifacts, artifacts)
+	if err != nil {
+		return err
+	}
+	defer rows.Close()
+	var acc sessionInfoAccumulator
+	var previous string
+	for rows.Next() {
+		var id, header, line string
+		if err := rows.Scan(&id, &header, &line); err != nil {
+			return err
+		}
+		if id != previous {
+			if acc.info.Name != nil && *acc.info.Name == scope.Name {
+				return errors.New(NameUnavailableError(scope.Name, scope.Depth))
+			}
+			previous = id
+			acc = sessionInfoAccumulator{}
+			foldSessionInfoLine(&acc, []byte(header))
+		}
+		if acc.info.ID != "" && acc.info.RLMDepth == scope.Depth {
+			foldSessionInfoLine(&acc, []byte(line))
+		}
+	}
+	if err := rows.Err(); err != nil {
+		return err
+	}
+	if acc.info.Name != nil && *acc.info.Name == scope.Name {
+		return errors.New(NameUnavailableError(scope.Name, scope.Depth))
+	}
+	return nil
 }
 
 func (s *Supervisor) assertFamilyNameAvailable(scope NameScope) error {
-	for _, row := range s.familyRows(s.sessionsDirPath()) {
+	for _, row := range s.familyRows() {
 		if row.id == scope.ID || row.name != scope.Name {
 			continue
 		}
@@ -166,7 +198,11 @@ func (s *Supervisor) assertFamilyNameAvailable(scope NameScope) error {
 			return errors.New(NameUnavailableError(scope.Name, scope.Depth))
 		}
 	}
-	return nil
+	store, err := core.TranscriptsForHome(s.options.AgentDir)
+	if err != nil {
+		return err
+	}
+	return checkSavedSessionName(store, scope)
 }
 
 func (s *Supervisor) savedSessionNameScope(sessionPath, name string) (NameScope, error) {
@@ -182,11 +218,15 @@ func (s *Supervisor) savedSessionNameScope(sessionPath, name string) (NameScope,
 	if summary != nil {
 		return nameScopeFromSummary(summary, name), nil
 	}
-	info, ok := ReadSessionInfo(sessionPath)
+	header, ok := ReadSessionHeader(sessionPath)
 	if !ok {
 		return NameScope{}, fmt.Errorf("Session not found: %s", sessionPath)
 	}
-	return NameScope{ID: info.ID, Name: name, Depth: info.RLMDepth, ParentSessionPath: info.ParentSessionPath}, nil
+	scope := NameScope{ID: header.ID, Name: name, ParentSessionPath: header.ParentSession}
+	if header.RLMDepth != nil {
+		scope.Depth = uint32(*header.RLMDepth)
+	}
+	return scope, nil
 }
 
 func (s *Supervisor) liveSessionNameScope(activeSessionID, name string) (NameScope, error) {

@@ -258,25 +258,10 @@ func (s *Supervisor) reserveRoutedSessionName(worker *ResidentWorker, requested 
 			reservation.Release()
 			return nil, err
 		}
-		rows, err := transcripts.List(context.Background(), nil)
-		if err != nil {
+		scope.ID = core.SessionIDFromRef(descriptor.SessionFile)
+		if err := checkSavedSessionName(transcripts, scope); err != nil {
 			reservation.Release()
 			return nil, err
-		}
-		for _, row := range rows {
-			if row.ID == core.SessionIDFromRef(descriptor.SessionFile) {
-				continue
-			}
-			info, ok := ReadSessionInfo(row.ID)
-			if !ok || info.Name == nil || *info.Name != name || info.RLMDepth != depth {
-				continue
-			}
-			sameParent := (parentPath == nil && info.ParentSessionPath == nil) ||
-				(parentPath != nil && info.ParentSessionPath != nil && core.SessionIDFromRef(*parentPath) == core.SessionIDFromRef(*info.ParentSessionPath))
-			if sameParent {
-				conflict = true
-				break
-			}
 		}
 	}
 	if !conflict {

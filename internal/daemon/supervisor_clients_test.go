@@ -5,6 +5,8 @@ import (
 	"encoding/json"
 	"reflect"
 	"testing"
+
+	"github.com/csmoke66/beehive/internal/core"
 )
 
 func TestDispatchRejectsBareSupervisorCommands(t *testing.T) {
@@ -199,6 +201,39 @@ func TestRoutedSessionNameReservationFindsSavedSiblingOnDisk(t *testing.T) {
 	worker := &ResidentWorker{Descriptor: WorkerDescriptor{WorkerID: "current", SessionFile: current, CreateCommand: WorkerCreateCommand{Rest: map[string]json.RawMessage{}}}}
 	if _, err := supervisor.reserveRoutedSessionName(worker, "taken"); err == nil {
 		t.Fatal("name used only by a saved sibling was available")
+	}
+}
+
+func TestRoutedSessionNameReservationDoesNotFoldTranscripts(t *testing.T) {
+	dir := t.TempDir()
+	current := seedTranscript(t, dir, "current", `{"type":"session","id":"current","timestamp":"now","cwd":"/"}`, `{"type":"session_info","id":"a","timestamp":"now","name":"free"}`)
+	seedTranscript(t, dir, "peer", `{"type":"session","id":"peer","timestamp":"now","cwd":"/"}`, `{"type":"session_info","id":"a","timestamp":"now","name":"free"}
+{"type":"session_info","id":"b","timestamp":"now","name":" taken "}
+{"type":"session_info","id":"c","timestamp":"now","name":"bad","name":"row"}`)
+	seedTranscript(t, dir, "child", `{"type":"session","id":"child","timestamp":"now","cwd":"/","parentSession":"peer","rlmDepth":1}`, `{"type":"session_info","id":"a","timestamp":"now","name":"free"}`)
+	s := &Supervisor{registry: NewSessionRegistry(), roster: NewAgentRoster(), options: SupervisorOptions{AgentDir: dir}, pendingSessionNames: make(map[string]struct{})}
+	worker := &ResidentWorker{WorkerID: "worker", Descriptor: WorkerDescriptor{SessionFile: current}}
+	if _, err := s.reserveRoutedSessionName(worker, "taken"); err == nil || err.Error() != NameUnavailableError("taken", 0) || len(s.pendingSessionNames) != 0 {
+		t.Fatalf("conflict: err=%v, pending=%v", err, s.pendingSessionNames)
+	}
+	reservation, err := s.reserveRoutedSessionName(worker, "free")
+	if err != nil {
+		t.Fatal(err)
+	}
+	reservation.Release()
+	if err := s.assertFamilyNameAvailable(NameScope{ID: current, Name: "free"}); err != nil {
+		t.Fatal(err)
+	}
+	store, err := core.TranscriptsForHome(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var count int
+	if err := store.Database().QueryRowContext(context.Background(), `SELECT COUNT(*) FROM session_info_stats`).Scan(&count); err != nil {
+		t.Fatal(err)
+	}
+	if count != 0 {
+		t.Fatalf("name checks rebuilt %d transcript summaries", count)
 	}
 }
 
