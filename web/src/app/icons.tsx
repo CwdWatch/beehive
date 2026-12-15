@@ -3,6 +3,7 @@ import type { ReactNode } from "react";
 const base = { width: 16, height: 16, viewBox: "0 0 16 16", fill: "none", stroke: "currentColor", strokeWidth: 1.5, strokeLinecap: "round", strokeLinejoin: "round", "aria-hidden": true } as const;
 const icon = (children: ReactNode) => () => <svg {...base}>{children}</svg>;
 
+export const IconFork = icon(<><circle cx="3.5" cy="3" r="1.6" /><circle cx="12.5" cy="3" r="1.6" /><circle cx="8" cy="13" r="1.6" /><path d="M3.5 5v1A2 2 0 0 0 5.5 8h5a2 2 0 0 0 2-2V5M8 8v3" /></>);
 export const IconSidebar = icon(<><rect x="2" y="3" width="12" height="10" rx="2" /><path d="M6 3v10" /></>);
 export const IconInspector = icon(<><rect x="2" y="3" width="12" height="10" rx="2" /><path d="M10 3v10" /></>);
 export const IconSearch = icon(<><circle cx="7" cy="7" r="4" /><path d="m10 10 3 3" /></>);

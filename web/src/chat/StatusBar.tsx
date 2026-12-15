@@ -1,5 +1,7 @@
 import { lazy, Suspense, useEffect, useRef, useState, type ReactNode } from "react";
 import { formatCount, contextPercent, formatCost, modelLabel, usageTotals } from "./model";
+import { IconFork } from "../app/icons";
+import { openPanel } from "../panels/store";
 import { ModelPicker } from "./panels";
 import { setThinking, useChat } from "./store";
 const SessionSettings = lazy(() => import("./SessionSettings").then((m) => ({ default: m.SessionSettings })));
@@ -34,6 +36,7 @@ const Item = ({ active, onClick, children }: { active?: boolean; onClick: () => 
 
 export function StatusBar() {
   const data = useChat((s) => s.data);
+  const activeSessionId = useChat((s) => s.activeSessionId);
   const state = data.state;
   const [picker, setPicker] = useState(false);
   const [options, setOptions] = useState(false);
@@ -62,6 +65,7 @@ export function StatusBar() {
         <span className={`px-1 ${pctTone}`} title={`${state.contextUsage ? `${formatCount(state.contextUsage.tokens)} / ${formatCount(state.contextUsage.contextWindow)} tokens` : "Context usage unknown"} · ${formatCost(totals.cost)} · tier ${state.serviceTier ?? "default"}`}>
           ctx {pct === null ? "–" : `${pct.toFixed(0)}%`}
         </span>
+        {activeSessionId && <button type="button" aria-label="Fork session" title="Fork from a message" className="rounded px-1.5 py-0.5 hover:bg-selected hover:text-fg [&_svg]:size-3.5" onClick={() => openPanel("fork", { activeSessionId })}><IconFork /></button>}
         <button type="button" aria-label="Session settings" title="Session settings" className="rounded px-1.5 py-0.5 text-xs hover:bg-selected" onClick={() => setOptions(true)}>⚙</button>
       </div>
       {picker ? <ModelPicker onClose={() => setPicker(false)} /> : null}

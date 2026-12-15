@@ -1,21 +1,14 @@
 import { useEffect, useState } from "react";
 import { Modal } from "./ui/Modal";
 import { ErrorLine } from "./ui/bits";
-import { rest, type GlobalModels } from "./api";
+import { rest } from "./api";
 import { FolderPicker } from "./FolderPicker";
 import { startNewSession } from "./sessionActions";
 import { errorText } from "./toasts";
+import { recentCwds, rememberCwd } from "../app/newSession";
+import { NewSessionModel } from "./NewSessionModel";
 
-const RECENT_KEY = "bh.recentCwds";
 const THINKING = ["", "off", "minimal", "low", "medium", "high", "max"];
-
-function recentCwds(): string[] {
-  try {
-    return JSON.parse(localStorage.getItem(RECENT_KEY) ?? "[]");
-  } catch {
-    return [];
-  }
-}
 
 /** `/new [--name "n" --] [prompt]` argument form of the TUI. */
 export function parseNewArgs(args: string): { name: string; prompt: string } {
@@ -33,14 +26,8 @@ export function NewSessionDialog({ args, onClose }: { args: string; onClose: () 
   const [thinking, setThinking] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
-  const [suggestions, setSuggestions] = useState<string[]>(recentCwds());
+  const [suggestions, setSuggestions] = useState(recentCwds);
   const [browsing, setBrowsing] = useState(false);
-  const [catalog, setCatalog] = useState<GlobalModels>();
-
-  useEffect(() => {
-    rest.globalModels().then(setCatalog, () => undefined);
-  }, []);
-  const models = (catalog?.models ?? []).filter((m) => catalog?.unrestricted || m.allowed);
 
   useEffect(() => {
     rest.info().then((info) => setCwd((current) => current || info.cwd), () => undefined);
@@ -53,7 +40,7 @@ export function NewSessionDialog({ args, onClose }: { args: string; onClose: () 
     const timer = window.setTimeout(() => {
       rest.files(base, cwd.slice(slash + 1)).then(
         (result) => {
-          setSuggestions([...result.entries.filter((e) => e.isDir).map((e) => e.path.replace(/\/$/, "")).slice(0, 8), ...recentCwds()]);
+          setSuggestions([...new Set([...result.entries.filter(e => e.isDir).map(e => e.path).slice(0, 8), ...recentCwds()])]);
         },
         () => undefined,
       );
@@ -62,12 +49,13 @@ export function NewSessionDialog({ args, onClose }: { args: string; onClose: () 
   }, [cwd]);
 
   const submit = async () => {
+    if (browsing) return;
     setBusy(true);
     setError("");
     try {
       const [provider, ...rest_] = model.includes("/") ? model.split("/") : ["", model];
-      localStorage.setItem(RECENT_KEY, JSON.stringify([cwd, ...recentCwds().filter((c) => c !== cwd)].slice(0, 8)));
       await startNewSession({ cwd, name, prompt, provider: provider || undefined, model: rest_.join("/") || undefined, thinking: thinking || undefined });
+      rememberCwd(cwd);
       onClose();
     } catch (reason) {
       setError(errorText(reason));
@@ -82,7 +70,7 @@ export function NewSessionDialog({ args, onClose }: { args: string; onClose: () 
       footer={
         <>
           <button className="bh-btn" onClick={onClose}>Cancel</button>
-          <button className="bh-btn bh-btn-primary" disabled={busy || !cwd.trim()} onClick={() => void submit()}>
+          <button className="bh-btn bh-btn-primary" disabled={busy || browsing || !cwd.trim()} onClick={() => void submit()}>
             {busy ? "Starting…" : prompt.trim() ? "Start and send" : "Start"}
           </button>
         </>
@@ -120,15 +108,9 @@ export function NewSessionDialog({ args, onClose }: { args: string; onClose: () 
             </select>
           </label>
         </details>
-        <div className="grid gap-3">
-          <label className="flex flex-col gap-1 text-sm">
-            <span className="text-muted">Model</span>
-            <select className="bh-input font-mono" value={model} onChange={(e) => setModel(e.target.value)}>
-              <option value="">Default model</option>
-              {models.map((m) => <option key={m.selector} value={m.selector}>{m.selector}</option>)}
-            </select>
-          </label>
-
+        <div className="flex flex-col gap-1 text-sm">
+          <span className="text-muted">Model</span>
+          <NewSessionModel value={model} onChange={setModel} />
         </div>
         <ErrorLine>{error}</ErrorLine>
         <button type="submit" hidden />

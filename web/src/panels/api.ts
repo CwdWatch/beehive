@@ -24,7 +24,7 @@ export const rest = {
   settings: () => send<Settings>("/settings"),
   saveSettings: (settings: Settings) => send<Settings>("/settings", json("PUT", settings)),
   files: (cwd: string, text: string, mode: "prefix" | "search" = "prefix") =>
-    send<{ entries: { value: string; path: string; isDir: boolean }[] }>(`/files?cwd=${encodeURIComponent(cwd)}&${mode === "search" ? "search" : "prefix"}=${encodeURIComponent(text)}`),
+    send<{ dir: string; entries: { value: string; path: string; isDir: boolean }[] }>(`/files?cwd=${encodeURIComponent(cwd)}&${mode === "search" ? "search" : "prefix"}=${encodeURIComponent(text)}`),
   globalModels: () => send<GlobalModels>("/global-models"),
   setGlobalModels: (models: string[]) => send<GlobalModels>("/global-models", json("PUT", { models })),
   changelog: () => send<{ markdown: string }>("/changelog"),

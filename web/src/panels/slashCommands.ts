@@ -17,7 +17,6 @@ export const SLASH_COMMANDS: SlashCommand[] = [
   { name: "context", description: "Show token, cost, and context usage for agent and sub-agents", aliases: ["usage"], owner: "chat" },
   { name: "changelog", description: "Show changelog entries", owner: "panel" },
   { name: "hotkeys", description: "Show all keyboard shortcuts", owner: "panel" },
-  { name: "fork", description: "Create a new fork from a previous user message", owner: "panel" },
   { name: "clone", description: "Duplicate the current session at the current position", owner: "panel" },
   { name: "tree", description: "Navigate session tree (switch branches)", owner: "panel" },
   { name: "mcp", description: "Open the MCP connections menu", owner: "panel" },

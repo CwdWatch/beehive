@@ -2,6 +2,7 @@ import { useEffect, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { wire } from "../wire";
 import { jsonBody, send } from "../wire/http";
+import { AllowedModelChecklist } from "../panels/ui/AllowedModelChecklist";
 import { Modal } from "../panels/ui/Modal";
 import { Sheet } from "../panels/ui/Sheet";
 import { SettingRow as Row } from "../panels/ui/SettingRow";
@@ -109,8 +110,6 @@ function ChildPolicyRows({ sessionFile, levels, advancedTarget }: { sessionFile:
   const [policy, setPolicy] = useState<ChildPolicy>();
   const [error, setError] = useState("");
   const [editing, setEditing] = useState(false);
-  const [checked, setChecked] = useState<Set<string>>(new Set());
-  const [filter, setFilter] = useState("");
   const run = async (method: "GET" | "PUT", body?: Record<string, unknown>) => {
     try {
       const next = await childPolicyCall(method, sessionFile, body);
@@ -129,12 +128,6 @@ function ChildPolicyRows({ sessionFile, levels, advancedTarget }: { sessionFile:
 
   const inheritedText = policy.inherited === "all" ? "all models" : policy.inherited === "unreadable" ? "the global list (unreadable)" : `the global list (${policy.inherited} rule${policy.inherited === 1 ? "" : "s"})`;
   const summary = policy.modelRules === null ? `Inherits ${inheritedText}` : policy.modelRules === 0 ? "All models" : `${policy.modelRules} selected`;
-  const startEdit = () => {
-    setChecked(new Set(policy.models.filter((m) => m.allowed).map((m) => m.selector)));
-    setFilter("");
-    setEditing(true);
-  };
-  const shown = policy.models.filter((m) => `${m.selector} ${m.name}`.toLowerCase().includes(filter.toLowerCase()));
   const saveModels = async (models: string[] | null) => {
     if (await run("PUT", { models })) {
       setEditing(false);
@@ -145,29 +138,15 @@ function ChildPolicyRows({ sessionFile, levels, advancedTarget }: { sessionFile:
   return (
     <>
       <Row label="Allowed subagent models">
-        <div className="flex items-center gap-2"><Badge>{summary}</Badge><button className="bh-btn" onClick={() => (editing ? setEditing(false) : startEdit())}>{editing ? "Cancel" : "Edit…"}</button></div>
+        <div className="flex items-center gap-2"><Badge>{summary}</Badge><button className="bh-btn" onClick={() => setEditing(!editing)}>{editing ? "Cancel" : "Edit…"}</button></div>
       </Row>
       {editing ? (
-        <div className="mb-2 rounded border border-line bg-surface p-2">
-          <input className="bh-input mb-2" placeholder="Filter models…" value={filter} onChange={(e) => setFilter(e.target.value)} autoFocus />
-          <ul className="max-h-64 overflow-y-auto text-[12px]">
-            {shown.map((m) => (
-              <li key={m.selector}>
-                <label className="flex cursor-pointer items-center gap-2 rounded px-1 py-0.5 hover:bg-selected">
-                  <input type="checkbox" checked={checked.has(m.selector)} onChange={(e) => setChecked((prev) => { const next = new Set(prev); if (e.target.checked) next.add(m.selector); else next.delete(m.selector); return next; })} />
-                  <span className="font-mono">{m.selector}</span>
-                  <span className="truncate text-dim">{m.name}</span>
-                  {!m.inherited ? <span className="ml-auto text-[10px] text-warning" title="Not allowed by the global list">outside global</span> : null}
-                </label>
-              </li>
-            ))}
-          </ul>
-          <div className="mt-2 flex flex-wrap justify-end gap-2">
-            <button className="bh-btn" onClick={() => void saveModels(null)}>Inherit global</button>
-            <button className="bh-btn" onClick={() => void saveModels([])}>Allow all</button>
-            <button className="bh-btn bh-btn-primary" disabled={checked.size === 0} onClick={() => void saveModels([...checked])}>Save {checked.size} selected</button>
-          </div>
-        </div>
+        <AllowedModelChecklist
+          models={policy.models}
+          initialSelection={policy.models.filter((m) => m.allowed).map((m) => m.selector)}
+          onSave={saveModels}
+          onInherit={() => void saveModels(null)}
+        />
       ) : null}
       {advancedTarget ? createPortal(<Row label="Subagent thinking level">{(save) =>
         <Select

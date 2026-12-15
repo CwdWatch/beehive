@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import { AllowedModelChecklist } from "./ui/AllowedModelChecklist";
 import { Sheet } from "./ui/Sheet";
 import { SettingRow as SettingsRow } from "./ui/SettingRow";
 import { Badge, ErrorLine, Spinner, Tabs, Toggle } from "./ui/bits";
@@ -172,21 +173,14 @@ function DefaultModel({ settings }: { settings: Settings }) {
   );
 }
 
-/** The global allowed-models list as a searchable checklist; nothing checked allows every model. */
 function AllowedModels() {
   const [data, setData] = useState<GlobalModels>();
-  const [checked, setChecked] = useState<Set<string>>(new Set());
-  const [filter, setFilter] = useState("");
   const [open, setOpen] = useState(false);
   const [error, setError] = useState("");
-  const load = (next: GlobalModels) => {
-    setData(next);
-    setChecked(new Set(next.unrestricted ? [] : next.models.filter((m) => m.allowed).map((m) => m.selector)));
-  };
-  useEffect(() => { rest.globalModels().then(load, (e) => setError(errorText(e))); }, []);
+  useEffect(() => { rest.globalModels().then(setData, (e) => setError(errorText(e))); }, []);
   const save = async (models: string[]) => {
     try {
-      load(await rest.setGlobalModels(models));
+      setData(await rest.setGlobalModels(models));
       setOpen(false);
       toast.success(models.length ? `${models.length} models allowed` : "All models allowed");
     } catch (reason) {
@@ -195,32 +189,12 @@ function AllowedModels() {
   };
   if (error) return <ErrorLine>{error}</ErrorLine>;
   if (!data) return <Spinner />;
-  const summary = data.unrestricted ? "All models" : `${data.models.filter((m) => m.allowed).length} allowed`;
-  const shown = data.models.filter((m) => `${m.selector} ${m.name}`.toLowerCase().includes(filter.toLowerCase()));
+  const selected = data.unrestricted ? [] : data.models.filter((m) => m.allowed).map((m) => m.selector);
+  const summary = data.unrestricted ? "All models" : `${selected.length} allowed`;
   return (
-    <div className="flex w-full flex-col items-end gap-2">
+    <div className="flex w-72 max-w-[65vw] flex-col items-end gap-2">
       <div className="flex items-center gap-2"><Badge>{summary}</Badge><button className="bh-btn" onClick={() => setOpen(!open)}>{open ? "Cancel" : "Edit…"}</button></div>
-      {open ? (
-        <div className="w-full rounded border border-line bg-surface p-2">
-          <input className="bh-input mb-2" placeholder="Filter models…" value={filter} onChange={(e) => setFilter(e.target.value)} autoFocus />
-          <ul className="max-h-72 overflow-y-auto text-[12px]">
-            {shown.map((m) => (
-              <li key={m.selector}>
-                <label className="flex cursor-pointer items-center gap-2 rounded px-1 py-0.5 hover:bg-selected">
-                  <input type="checkbox" checked={checked.has(m.selector)} onChange={(e) => setChecked((prev) => { const next = new Set(prev); if (e.target.checked) next.add(m.selector); else next.delete(m.selector); return next; })} />
-                  <span className="font-mono">{m.selector}</span>
-                  <span className="truncate text-dim">{m.name}</span>
-                </label>
-              </li>
-            ))}
-          </ul>
-          <div className="mt-2 flex justify-end gap-2">
-            <button className="bh-btn" onClick={() => void save([])}>Allow all</button>
-            <button className="bh-btn bh-btn-primary" disabled={checked.size === 0} onClick={() => void save([...checked])}>Save {checked.size} selected</button>
-          </div>
-        </div>
-      ) : null}
+      {open ? <AllowedModelChecklist models={data.models} initialSelection={selected} onSave={save} /> : null}
     </div>
   );
 }
-

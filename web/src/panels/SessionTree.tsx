@@ -144,7 +144,7 @@ function NavigateConfirm({ busy, onConfirm, onCancel }: { busy: boolean; onConfi
   );
 }
 
-/** `/fork`: choose a previous user message; the session continues from just before it. */
+/** Fork button: choose a previous user message; the session continues from just before it. */
 export function ForkPanel({ activeSessionId, onClose }: { activeSessionId: string; onClose: () => void }) {
   const messages = useAsync(() => wire.call<{ messages?: { entryId: string; text: string }[] }>({ type: "get_user_messages_for_forking", activeSessionId }), [activeSessionId]);
   const [busy, setBusy] = useState("");
