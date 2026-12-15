@@ -238,6 +238,62 @@ func TestConsumedBashCompletionRefusesFailedMailbox(t *testing.T) {
 	}
 }
 
+func TestClearQueueWithdrawsInboxBatch(t *testing.T) {
+	for _, row := range []string{"arrival", "reminder"} {
+		t.Run(row, func(t *testing.T) {
+			path := filepath.Join(t.TempDir(), "mailbox")
+			mailbox, err := openTestMailbox(path)
+			if err != nil {
+				t.Fatal(err)
+			}
+			engine := &AgentSessionEngine{}
+			inbox := core.NewMemorySessionInbox()
+			engine.SetInbox(inbox)
+			worker := NewWorker(WorkerConfig{ActiveSessionID: "active"}, engine)
+			setCreatedForTest(worker)
+			worker.mailbox = mailbox
+			// A silent advisory piggybacks on the batch but is not itself queued.
+			notice := core.InboxNotice{Class: core.InboxClassAgentMessage, Text: "keep", Meta: map[string]any{"id": "request", "priority": "low"}}
+			if _, err := worker.AdmitInboxNoticeWithoutWake(inbox, engine, notice, LaneSteering, nil); err != nil {
+				t.Fatal(err)
+			}
+			for _, class := range []string{core.InboxClassBashDone, core.InboxClassChildExited} {
+				if _, err := worker.AdmitInboxNotice(inbox, engine, core.InboxNotice{Class: class, Text: "done"}, LaneFollowUp, nil); err != nil {
+					t.Fatal(err)
+				}
+			}
+			batch := worker.Core.followUpItems()
+			if len(batch) != 1 || len(batch[0].InputIDs) != 3 {
+				t.Fatalf("expected one coalesced batch, got %+v", batch)
+			}
+			if row == "reminder" {
+				if err := mailbox.ConsumeMany(batch[0].InputIDs); err != nil {
+					t.Fatal(err)
+				}
+				worker.Core.setQueues(nil, nil)
+				worker.AdmitInboxReminder(inbox, engine)
+			}
+			if response := worker.HandleClearQueue(); !response.Success {
+				t.Fatalf("clear failed: %+v", response)
+			}
+			if waiting := inbox.WaitingMessages(); len(waiting) != 1 || waiting[0].MailboxID != "request" {
+				t.Errorf("live inbox after clear: %+v", waiting)
+			}
+			if err := mailbox.Close(); err != nil {
+				t.Fatal(err)
+			}
+			mailbox, err = openTestMailbox(path)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer mailbox.Close()
+			if pending := mailbox.Pending(); len(pending) != 1 || pending[0].ID != "request" {
+				t.Fatalf("pending after reopen: %d, want only request", len(pending))
+			}
+		})
+	}
+}
+
 func TestConsumedBashCompletionWithdrawsMailboxInput(t *testing.T) {
 	engine := &AgentSessionEngine{}
 	inbox := core.NewMemorySessionInbox()

@@ -304,6 +304,11 @@ func (s *SessionInbox) DrainMatching(f InboxReadFilter) []InboxMessage {
 	return out
 }
 
+// WithdrawMailboxIDs removes only the unread bodies for the specified durable inputs.
+func (s *SessionInbox) WithdrawMailboxIDs(ids map[string]bool) {
+	s.withdraw(func(m InboxMessage) bool { return ids[m.MailboxID] })
+}
+
 func (s *SessionInbox) WithdrawClass(class string) []InboxMessage {
 	return s.withdraw(func(m InboxMessage) bool { return m.Class == class })
 }

@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"github.com/csmoke66/beehive/internal/types"
 	"log"
+	"slices"
 	"strings"
 	"time"
 
@@ -892,15 +893,49 @@ func (w *Worker) HandleClearQueue() DaemonResponse {
 		}
 		if w.mailbox != nil {
 			var ids []string
+			inboxIDs := make(map[string]bool)
 			for _, lane := range [][]QueuedItem{session.steeringItems(), session.followUpItems()} {
 				for _, item := range lane {
 					if item.InputID != "" {
 						ids = append(ids, item.InputID)
 					}
+					if item.QueueKey != nil && *item.QueueKey == InboxArrivalQueueKey {
+						for _, id := range item.InputIDs {
+							inboxIDs[id] = true
+						}
+					}
+					for _, id := range item.reminderIDs {
+						inboxIDs[id] = true
+					}
+				}
+			}
+			if len(inboxIDs) > 0 {
+				// Silent mail can piggyback on an unrelated wake without being queued itself.
+				for _, input := range w.mailbox.Pending() {
+					if input.Kind != "inbox" || !inboxIDs[input.ID] {
+						continue
+					}
+					var saved mailboxInboxNotice
+					if err := json.Unmarshal(input.Message, &saved); err != nil {
+						return fmt.Errorf("decode inbox input %s: %w", input.ID, err)
+					}
+					if saved.WithoutWake || saved.Notice.Priority() == core.InboxPriorityLow {
+						delete(inboxIDs, input.ID)
+						continue
+					}
+					ids = append(ids, input.ID)
 				}
 			}
 			if err := w.mailbox.WithdrawMany(ids); err != nil {
 				return fmt.Errorf("Could not persist queue clear: %w", err)
+			}
+			if engine, ok := w.Engine.(*AgentSessionEngine); ok && len(inboxIDs) > 0 {
+				engine.inboxMu.Lock()
+				if inbox := engine.inbox; inbox != nil {
+					inbox.WithdrawMailboxIDs(inboxIDs)
+					engine.inboxArrivals = slices.DeleteFunc(engine.inboxArrivals, func(m core.InboxMessage) bool { return inboxIDs[m.MailboxID] })
+				}
+				engine.inboxMu.Unlock()
 			}
 		}
 		drain := func(lane []QueuedItem) []string {

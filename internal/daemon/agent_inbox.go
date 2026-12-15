@@ -164,7 +164,8 @@ func (w *Worker) AdmitInboxReminder(inbox *core.SessionInbox, engine *AgentSessi
 		if engine.inbox != inbox || engine.SessionIsClosed() {
 			return nil
 		}
-		_, message, ok := core.UnreadInboxReminder(inbox.WaitingMessages())
+		waiting := inbox.WaitingMessages()
+		_, message, ok := core.UnreadInboxReminder(waiting)
 		if !ok {
 			return nil
 		}
@@ -175,7 +176,16 @@ func (w *Worker) AdmitInboxReminder(inbox *core.SessionInbox, engine *AgentSessi
 		}
 		steering := removeInboxReminderRows(append([]QueuedItem(nil), session.steeringItems()...))
 		followUp := removeInboxReminderRows(append([]QueuedItem(nil), session.followUpItems()...))
-		steering = append(steering, QueuedItem{Priority: PriorityBackground, Preview: inboxStringPtr("Inbox reminder"), Message: message, CustomMessage: inboxNoticeRow(message, types.InboxNoticeClassReminder, uint64(time.Now().UnixMilli())), QueueKey: inboxStringPtr(InboxReminderQueueKey), Policy: TurnInjected})
+		var reminderIDs []string
+		for _, m := range waiting {
+			switch m.Class {
+			case core.InboxClassBashDone, core.InboxClassChildExited, core.InboxClassChildFailed, core.InboxClassFactoryProgress:
+				if m.MailboxID != "" {
+					reminderIDs = append(reminderIDs, m.MailboxID)
+				}
+			}
+		}
+		steering = append(steering, QueuedItem{reminderIDs: reminderIDs, Priority: PriorityBackground, Preview: inboxStringPtr("Inbox reminder"), Message: message, CustomMessage: inboxNoticeRow(message, types.InboxNoticeClassReminder, uint64(time.Now().UnixMilli())), QueueKey: inboxStringPtr(InboxReminderQueueKey), Policy: TurnInjected})
 		if journal != nil {
 			busy := session.Busy || len(steering) != 0 || len(followUp) != 0
 			if err := w.recordInboxQueue(journal, "steer_queued", busy, steering, followUp); err != nil {

@@ -1081,6 +1081,8 @@ class PersistentBashHandle(BashHandle):
         home: str,
         proc: subprocess.Popen[bytes] | None,
         running: bool = True,
+        *,
+        notified: bool = False,
     ) -> None:
         self.command = command
         self._activity_id = shell_id
@@ -1111,10 +1113,15 @@ class PersistentBashHandle(BashHandle):
         self._start_id = start_id
         self._proc = proc  # type: ignore[assignment]
         self._released = True
+        # Acceptance and consumption are separate: restore unread output even
+        # when the host already accepted this shell's notice in an earlier boot.
+        if notified:
+            self._arm_consumed_notice(_capped(command))
         with _live_lock:
             _activity_handles[shell_id] = self
         threading.Thread(target=self._watch, args=(running,), daemon=True).start()
-        self._schedule_background_completion_notice()
+        if not notified:
+            self._schedule_background_completion_notice()
 
     def kill(self, sig: int = signal.SIGTERM, grace: float = 5.0) -> None:
         # Even a fresh Popen may have been reaped by the watcher before it
@@ -1237,6 +1244,17 @@ class PersistentBashHandle(BashHandle):
             )
             if isinstance(reply, dict) and reply.get("status") == "ok":
                 self._arm_consumed_notice(command)
+
+                def mark_notified() -> None:
+                    from . import db
+
+                    with db.write() as conn:
+                        conn.execute("UPDATE persistent_shells SET notified=1 WHERE id=?", (self._activity_id,))
+
+                try:
+                    await asyncio.to_thread(mark_notified)
+                except (OSError, sqlite3.Error) as error:
+                    sys.stderr.write(f"Could not save bash notification for pid {self._pid}: {error}\n")
             else:
                 reason = reply.get("error") if isinstance(reply, dict) else None
                 detail = f" {reason}" if isinstance(reason, str) and reason else ""
@@ -1422,12 +1440,13 @@ def _session_records(home: str, session_id: str) -> list[dict[str, Any]]:
     conn = db.connect()
     try:
         rows = conn.execute(
-            "SELECT id, pid, start_id, command, started_at, session_id "
+            "SELECT id, pid, start_id, command, started_at, session_id, notified "
             "FROM persistent_shells WHERE session_id = ? ORDER BY started_at", (session_id,)
         ).fetchall()
     finally:
         conn.close()
-    return [dict(zip(("id", "pid", "startId", "command", "startedAt", "sessionId"), row)) for row in rows]
+    fields = ("id", "pid", "startId", "command", "startedAt", "sessionId", "notified")
+    return [dict(zip(fields, row)) for row in rows]
 
 
 def _pid_alive(pid: int) -> bool:
@@ -1568,7 +1587,7 @@ def _rehydrate_persistent_shells() -> None:
         # the unknown exit status rather than silently deleting its record.
         PersistentBashHandle(
             record["command"], record["id"], record["pid"], record["startId"], record["startedAt"],
-            home, None, identity,
+            home, None, identity, notified=bool(record["notified"]),
         )
 
 

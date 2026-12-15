@@ -6,6 +6,7 @@ import (
 	"path/filepath"
 	"testing"
 
+	"github.com/csmoke66/beehive/internal/core"
 	"github.com/csmoke66/beehive/internal/db"
 )
 
@@ -50,5 +51,54 @@ func TestPersistentShellImportIdempotent(t *testing.T) {
 		if _, err := os.Stat(filepath.Join(db.LegacyDir(home, "persistent_shells"), name)); err != nil {
 			t.Fatal(err)
 		}
+	}
+}
+
+func TestPersistentShellReceiptUpgrade(t *testing.T) {
+	home := t.TempDir()
+	d, err := db.OpenHome(home)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = d.Exec(`DELETE FROM schema_migrations WHERE area='persistent_shells' AND version=2;
+		ALTER TABLE persistent_shells DROP COLUMN notified;
+		INSERT INTO persistent_shells(id,pid,start_id,command,started_at,session_id) VALUES
+		('one',42,'proc:1','build','then','s'), ('other',42,'proc:2','build','later','t');`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	m, err := core.OpenMailboxDB(d, "s")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, id := range []string{"first", "again", "twice"} {
+		err := m.Accept(&core.Input{ID: id, Kind: "inbox", Message: []byte(`{"notice":{"Class":"bash-done","Meta":{"pid":42,"command":"build"}}}`)})
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := m.DeliverMany([]string{"first"}); err != nil {
+		t.Fatal(err)
+	}
+	m.Close()
+	copyHome := t.TempDir()
+	if _, err := d.Exec(`VACUUM INTO ?`, filepath.Join(copyHome, db.FileName)); err != nil {
+		t.Fatal(err)
+	}
+	d, err = db.OpenHome(copyHome)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var count int
+	if err := d.QueryRow(`SELECT sum(notified) FROM persistent_shells`).Scan(&count); err != nil || count != 1 {
+		t.Fatalf("got %d shell receipts, want one: %v", count, err)
+	}
+	m, err = core.OpenMailboxDB(d, "s")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer m.Close()
+	if len(m.Pending()) != 0 {
+		t.Fatal("duplicate notices restored after upgrade")
 	}
 }

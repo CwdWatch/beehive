@@ -107,6 +107,7 @@ type QueuedItem struct {
 	AdmissionID         *string
 	InputID             string
 	InputIDs            []string
+	reminderIDs         []string // For explicit clear only; delivering a reminder does not consume inputs.
 	parkedRows          []parkedTurnRow
 	QueueVisible        bool
 	Policy              TurnPolicy

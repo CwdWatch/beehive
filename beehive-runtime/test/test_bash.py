@@ -856,6 +856,30 @@ class PersistentBashTest(unittest.IsolatedAsyncioTestCase):
             recovered = [h for h in bash_module.persistent_shells() if h._activity_id == handle._activity_id][-1]
             self.assertEqual((await asyncio.wait_for(recovered, 5)).output, "durable")
 
+    async def test_restart_retries_only_unaccepted_persistent_notices(self):
+        from rlm import repl
+
+        pid = 12345
+        self.write_record(self.record("a" * 32, pid, "proc:gone"))
+        request = mock.AsyncMock(side_effect=[{"status": "error"}, {"status": "ok"}, {"status": "ok"}])
+        with mock.patch.object(repl, "is_active", return_value=True), \
+             mock.patch.object(repl, "host_request", request), \
+             mock.patch.object(bash_module, "_shell_identity", return_value=False), \
+             mock.patch.object(bash_module, "_reap_persistent_group", return_value=True), \
+             mock.patch.object(sys, "stderr", io.StringIO()):
+            for _ in range(3):
+                # Boot with a fresh registry and drain the notifier before the next restart.
+                with mock.patch.object(bash_module, "_activity_handles", {}):
+                    before = asyncio.all_tasks()
+                    bash_module._rehydrate_persistent_shells()
+                    handle = self.handle_for(pid)
+                    await asyncio.gather(handle._wait(), *(asyncio.all_tasks() - before))
+
+        notice = {"type": "bash.completed", "pid": pid, "command": "sleep 60", "exitCode": -1}
+        self.assertEqual(request.await_args_list, [mock.call(notice)] * 2)
+        self.assertEqual((await handle).output, "old output\n")
+        self.assertEqual(self.records(), [])
+
     async def test_rejected_persistent_completion_reports_failure(self):
         from rlm import repl
 
