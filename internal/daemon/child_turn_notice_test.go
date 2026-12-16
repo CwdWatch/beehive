@@ -145,6 +145,33 @@ func TestChildTurnCutMidWorkDoesNotNotifyParent(t *testing.T) {
 	}
 }
 
+func TestChildInboxReminderDoesNotNotifyParent(t *testing.T) {
+	for _, tc := range []struct {
+		class, relationship string
+		wantNotice          bool
+	}{
+		{"reminder", "", false},
+		{"arrival", "sibling", false},
+		{"arrival", "", true},
+	} {
+		rows := []SessionStoreEntry{
+			{Type: "custom_message", Fields: map[string]json.RawMessage{
+				"customType": json.RawMessage(`"inbox_notice"`),
+				"details":    rawJSON(map[string]string{"class": tc.class, "fromRelationship": tc.relationship}),
+			}},
+			{Type: "message", ID: "end", Fields: map[string]json.RawMessage{"message": json.RawMessage(`{"role":"assistant","stopReason":"toolUse"}`)}},
+			{Type: "message", Fields: map[string]json.RawMessage{"message": json.RawMessage(`{"role":"toolResult","content":"turn ended"}`)}},
+		}
+		if _, _, got := pendingChildTurnNotice(rows, false); got != tc.wantNotice {
+			t.Errorf("%s %s: explicit end_turn notified parent=%t, want %t", tc.class, tc.relationship, got, tc.wantNotice)
+		}
+		rows[1].Fields["message"] = json.RawMessage(`{"role":"assistant","stopReason":"stop","content":"Acknowledged"}`)
+		if _, _, got := pendingChildTurnNotice(rows[:2], true); got != tc.wantNotice {
+			t.Errorf("%s %s: recovery notified parent=%t, want %t", tc.class, tc.relationship, got, tc.wantNotice)
+		}
+	}
+}
+
 func TestBackgroundChildWorkVisibleToParent(t *testing.T) {
 	var running atomic.Int32
 	dir := t.TempDir()
