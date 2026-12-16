@@ -1,5 +1,6 @@
 import { wire, WireError, send, type CommandBody } from "../wire";
 import { navigate, watchRoute } from "../app/router";
+import { wireAttachments, type Attachment } from "../chat/attachments";
 import { SAVED_REMOVED_EVENT } from "./savedSessions";
 
 export type CreateOptions = {
@@ -113,9 +114,14 @@ function beginSelection(selection: SessionSelection, claim?: Promise<ContinueLau
   return { current, done };
 }
 
-export async function startNewSession(options: CreateOptions & { prompt?: string }): Promise<void> {
+export async function startNewSession(options: CreateOptions & { prompt?: string; attachments?: Attachment[] }): Promise<void> {
   const id = await createSession(options);
-  if (options.prompt?.trim()) await wire.call({ type: "prompt", activeSessionId: id, message: options.prompt, input: {} });
+  const { prompt = "", attachments = [] } = options;
+  if (prompt.trim() || attachments.length) {
+    await wire.call({ type: "prompt", activeSessionId: id, message: prompt, input: {},
+      ...(attachments.length ? { images: wireAttachments(attachments) } : {}),
+    });
+  }
   await openSession(id);
 }
 

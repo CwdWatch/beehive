@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import { useAttachments } from "../chat/useAttachments";
 import { rest } from "../panels/api";
 import { FolderPicker } from "../panels/FolderPicker";
 import { startNewSession } from "../panels/sessionActions";
@@ -14,23 +15,29 @@ export function HomeComposer() {
   const [model, setModel] = useState("");
   const [folderOpen, setFolderOpen] = useState(false);
   const [busy, setBusy] = useState(false);
+  const files = useAttachments(busy);
+  const canSend = !busy && !files.reading && !!cwd && (!!text.trim() || files.attachments.length > 0);
   useEffect(() => {
     setCwd(recentCwds()[0] ?? "");
     void rest.info().then(info => setCwd(current => current || info.cwd), () => undefined);
   }, []);
   const submit = async () => {
-    if (!text.trim() || !cwd || busy) return;
+    if (!canSend) return;
     setBusy(true);
     try {
       const [provider, ...parts] = model ? model.split("/") : [""];
-      await startNewSession({ cwd, provider: provider || undefined, model: parts.join("/") || undefined, prompt: text });
+      await startNewSession({ cwd, provider: provider || undefined, model: parts.join("/") || undefined, prompt: text, attachments: files.attachments });
       rememberCwd(cwd);
     } catch (error) { toast.error(errorText(error)); setBusy(false); }
   };
   return <div className="mx-auto w-full max-w-[820px]">
-    <form className="bh-glow rounded-xl border border-line bg-surface p-3" onSubmit={event => { event.preventDefault(); void submit(); }}>
-      <textarea rows={2} className="w-full resize-none bg-transparent text-[13px] !outline-none focus-visible:!outline-none" placeholder="Start a new session…" value={text} onChange={event => setText(event.target.value)} onKeyDown={event => { if (event.key === "Enter" && !event.shiftKey && !event.nativeEvent.isComposing) { event.preventDefault(); void submit(); } }} />
-      <div className="flex justify-end"><button className="bh-btn bh-btn-primary" disabled={busy || !text.trim() || !cwd} type="submit" aria-label="Send">↑</button></div>
+    <form {...files.dropHandlers} className={`bh-glow rounded-xl border bg-surface p-3 ${files.dragging ? "border-primary" : "border-line"}`} onSubmit={event => { event.preventDefault(); void submit(); }}>
+      {files.previews}
+      <textarea rows={2} disabled={busy} onPaste={files.onPaste} className="w-full resize-none bg-transparent text-[13px] !outline-none focus-visible:!outline-none" placeholder="Start a new session…" value={text} onChange={event => setText(event.target.value)} onKeyDown={event => { if (event.key === "Enter" && !event.shiftKey && !event.nativeEvent.isComposing) { event.preventDefault(); void submit(); } }} />
+      <div className="flex items-center gap-2">
+        {files.picker}
+        <button className="bh-btn bh-btn-primary ml-auto" disabled={!canSend} type="submit" aria-label="Send">↑</button>
+      </div>
     </form>
     <div className="mt-2 flex items-center gap-2">
       <button type="button" title={cwd} aria-label="Choose folder" onClick={() => setFolderOpen(true)}

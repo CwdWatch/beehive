@@ -1,7 +1,7 @@
 import { beforeEach, expect, it, vi } from "vitest";
 import { wire } from "../wire";
 import { openEntry } from "../agents/useAgentActions";
-import { deleteSaved, openSelectedSession, resumeSaved } from "./sessionActions";
+import { deleteSaved, openSelectedSession, resumeSaved, startNewSession } from "./sessionActions";
 import { SAVED_REMOVED_EVENT } from "./savedSessions";
 
 vi.mock("../wire", async (importOriginal) => ({
@@ -10,6 +10,21 @@ vi.mock("../wire", async (importOriginal) => ({
 }));
 
 beforeEach(() => vi.stubGlobal("window", new EventTarget()));
+
+it("sends attachments on the first prompt even without text", async () => {
+  const location = { hash: "#/" };
+  vi.stubGlobal("location", location);
+  vi.mocked(wire.call).mockResolvedValueOnce({ activeSessionId: "created" }).mockResolvedValueOnce({});
+  try {
+    await startNewSession({ cwd: "/work", attachments: [{ kind: "file", name: "notes.txt", data: "YQ==", mimeType: "text/plain" }] });
+    expect(wire.call).toHaveBeenCalledWith({ type: "prompt", activeSessionId: "created", message: "", input: {},
+      images: [{ type: "file", name: "notes.txt", data: "YQ==", mimeType: "text/plain" }] });
+    expect(location.hash).toBe("#/session/created");
+  } finally {
+    vi.mocked(wire.call).mockReset();
+    vi.unstubAllGlobals();
+  }
+});
 
 it("reuses claimed launch settings after a failed create", async () => {
   const location = { hash: "#/sessions?continue=recent&launch=1" };

@@ -11,8 +11,15 @@ const fixture = `
   import { StatusBar } from "/src/chat/StatusBar";
   import { SettingsPanel } from "/src/panels/SettingsPanel";
   import { useChat } from "/src/chat/store";
+  import { wire } from "/src/wire";
+  window.commands = [];
+  wire.call = async command => {
+    window.commands.push(command);
+    if (command.type === "create") return { activeSessionId: "created" };
+  };
   useChat.setState({ activeSessionId: "example" });
   const root = createRoot(document.querySelector("#root"));
+  window.openHome = () => root.render(h(HomeComposer));
   window.openSettings = () => root.render(h(SettingsPanel));
   root.render(h("div", { style: { marginTop: "55vh" } }, h(HomeComposer), h(StatusBar)));
 `;
@@ -93,8 +100,40 @@ try {
   await page.getByRole("button", { name: "Fork session" }).click();
   assert.deepEqual(await page.evaluate(async () => (await import("/src/panels/store.ts")).usePanel.getState().open),
     { name: "fork", activeSessionId: "example", args: "" });
-  await page.evaluate(() => window.openSettings());
   const button = name => page.getByRole("button", { name, exact: true });
+  const attach = async files => {
+    const [chooser] = await Promise.all([page.waitForEvent("filechooser"), button("Attach file").click()]);
+    await chooser.setFiles(files);
+    await button("Remove attachment").nth(files.length - 1).waitFor();
+  };
+  const send = async (message, images) => {
+    await button("Send").click();
+    await page.waitForFunction(() => window.commands.some(c => c.type === "prompt"));
+    const commands = await page.evaluate(() => window.commands.splice(0));
+    assert.deepEqual(commands.map(c => c.type), ["create", "prompt"]);
+    assert.equal(commands[1].activeSessionId, "created");
+    assert.equal(commands[1].message, message);
+    assert.deepEqual(commands[1].images, images);
+  };
+  const noteFile = { name: "note.txt", mimeType: "text/plain", buffer: Buffer.from("hello") };
+  const notePayload = { type: "file", name: "note.txt", mimeType: "text/plain", data: "aGVsbG8=" };
+  const gif = "R0lGODlhAQABAIAAAAAAAP///ywAAAAAAQABAAACAUwAOw==";
+  assert.equal(await button("Attach file").isVisible(), true, "Attach file missing on HomeComposer");
+  assert.equal(await button("Send").isDisabled(), true);
+  await attach([noteFile, { ...noteFile, name: "discard.txt" }, { name: "dot.gif", mimeType: "image/gif", buffer: Buffer.from(gif, "base64") }]);
+  await page.getByAltText("dot.gif").waitFor();
+  await page.getByText("discard.txt").waitFor();
+  await button("Remove attachment").nth(1).click();
+  assert.equal(await page.getByText("discard.txt").count(), 0);
+  await page.getByRole("textbox").fill("Review these");
+  await send("Review these", [notePayload, { type: "image", mimeType: "image/gif", data: gif }]);
+
+  await page.evaluate(() => window.openHome());
+  await button("Remove attachment").first().waitFor({ state: "detached" });
+  await attach([noteFile]);
+  await send("", [notePayload]);
+
+  await page.evaluate(() => window.openSettings());
   await button("Manage prompts").click();
   for (const [tab, noun, label] of [["System prompts", "prompt", "Instructions"], ["Harness notes", "note", "Note"]]) {
     await page.getByRole("tab", { name: tab }).click();

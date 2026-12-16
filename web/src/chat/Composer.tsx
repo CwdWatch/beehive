@@ -2,7 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { rest } from "../panels/api";
 import { BUILTIN_COMMANDS, filterCommands, parseBang, pathTokenAt, skillSourceTag, spellPathToken, type SlashCommand } from "./model";
 import { abort, abortBash, runBash, sendPrompt, toast, useChat, type SendMode } from "./store";
-import { MAX_ATTACHMENT_BYTES, attachmentKind, attachmentLabel, attachmentMimeType, type Attachment } from "./attachments";
+import { useAttachments } from "./useAttachments";
 import { runSlash } from "./slash";
 import { loadKeybindings, matches } from "../app/keybindings";
 
@@ -22,18 +22,6 @@ const pushHistory = (text: string) => {
   localStorage.setItem(HISTORY_KEY, JSON.stringify(history.slice(-100)));
 };
 
-const readAttachment = (file: File): Promise<Attachment> =>
-  new Promise((resolve, reject) => {
-    const reader = new FileReader();
-    reader.onerror = () => reject(reader.error);
-    reader.onload = () => {
-      const url = String(reader.result);
-      const mimeType = attachmentMimeType(file);
-      resolve({ kind: attachmentKind(mimeType), data: url.slice(url.indexOf(",") + 1), mimeType, name: file.name });
-    };
-    reader.readAsDataURL(file);
-  });
-
 interface Suggestion {
   label: string;
   detail?: string;
@@ -49,14 +37,12 @@ export function Composer() {
   const commands = useChat((s) => s.commands);
   const insert = useChat((s) => s.composerInsert);
   const [text, setText] = useState("");
-  const [images, setImages] = useState<Attachment[]>([]);
+  const files = useAttachments();
   const [caret, setCaret] = useState(0);
   const [suggestions, setSuggestions] = useState<Suggestion[]>([]);
   const [selected, setSelected] = useState(0);
   const [dismissed, setDismissed] = useState(false);
-  const [dragging, setDragging] = useState(false);
   const area = useRef<HTMLTextAreaElement>(null);
-  const fileInput = useRef<HTMLInputElement>(null);
   const historyIndex = useRef<number | null>(null);
   useEffect(() => { void loadKeybindings(); }, []);
   const draftBeforeHistory = useRef("");
@@ -141,29 +127,16 @@ export function Composer() {
     });
   };
 
-  const addFiles = async (files: FileList | File[]) => {
-    const all = [...files];
-    const picked = all.filter((f) => f.size <= MAX_ATTACHMENT_BYTES);
-    if (picked.length < all.length) toast("Attachments larger than 32 MB were skipped", "error");
-    if (!picked.length) return;
-    try {
-      const loaded = await Promise.all(picked.map(readAttachment));
-      setImages((prev) => [...prev, ...loaded]);
-    } catch {
-      toast("Could not read the attachment", "error");
-    }
-  };
-
   const submit = async (mode: SendMode) => {
     const value = text.trim();
-    if (!value && !images.length) return;
-    const attached = images;
+    if (files.reading || (!value && !files.attachments.length)) return;
+    const attached = files.attachments;
     setText("");
-    setImages([]);
+    files.setAttachments([]);
     historyIndex.current = null;
     const restore = () => {
       setText(value);
-      setImages(attached);
+      files.setAttachments(attached);
     };
     const bangCommand = parseBang(value);
     if (bangCommand) {
@@ -233,7 +206,7 @@ export function Composer() {
     if (event.key === "Escape") {
       if (bash && state.isBashRunning) return void abortBash();
       if (streaming) return void abort();
-      if (text || images.length) { setText(""); setImages([]); }
+      if (text || files.attachments.length) { setText(""); files.setAttachments([]); }
       return;
     }
     if (matches(event.nativeEvent, "app.prompt.stash")) { event.preventDefault(); return stash(); }
@@ -242,15 +215,13 @@ export function Composer() {
     if (event.key === "c" && event.ctrlKey && streaming && area.current?.selectionStart === area.current?.selectionEnd) { event.preventDefault(); void abort(); }
   };
 
-  const border = bash ? "border-success/60" : dragging ? "border-primary" : "border-line";
+  const border = bash ? "border-success/60" : files.dragging ? "border-primary" : "border-line";
   return (
     <div className="bh-composer border-t border-line bg-surface px-2 pb-1.5 pt-1.5">
       <div className="w-full">
         <div
           className={`bh-composer-box bh-glow relative rounded border bg-panel transition-colors ${border}`}
-          onDragOver={(e) => { e.preventDefault(); setDragging(true); }}
-          onDragLeave={() => setDragging(false)}
-          onDrop={(e) => { e.preventDefault(); setDragging(false); void addFiles(e.dataTransfer.files); }}
+          {...files.dropHandlers}
         >
           {suggestions.length ? (
             <ul role="listbox" className="absolute inset-x-0 bottom-full z-20 mb-2 max-h-72 overflow-auto rounded border border-line bg-surface p-0.5 shadow-xl">
@@ -264,27 +235,10 @@ export function Composer() {
               ))}
             </ul>
           ) : null}
-          {images.length ? (
-            <div className="flex flex-wrap gap-2 px-3 pt-3">
-              {images.map((image, i) => (
-                <div key={i} className="group relative">
-                  {image.kind === "image" ? (
-                    <img src={`data:${image.mimeType};base64,${image.data}`} alt={image.name ?? "attachment"} className="h-16 w-16 rounded-lg border border-line object-cover" />
-                  ) : (
-                    <div className="flex h-16 w-28 flex-col justify-center gap-0.5 rounded-lg border border-line px-2 text-[11px]" title={attachmentLabel(image)}>
-                      <span className="text-dim">{image.kind === "audio" ? "audio" : image.mimeType === "application/pdf" ? "PDF" : "file"}</span>
-                      <span className="truncate">{attachmentLabel(image)}</span>
-                    </div>
-                  )}
-                  <button type="button" aria-label="Remove attachment" className="absolute -right-1.5 -top-1.5 grid h-5 w-5 place-items-center rounded-full bg-error text-[11px] text-white" onClick={() => setImages(images.filter((_, j) => j !== i))}>×</button>
-                </div>
-              ))}
-            </div>
-          ) : null}
+          {files.previews}
           <div className="flex items-end gap-1 p-1">
             {bash ? <span className="mb-1.5 ml-1 font-mono text-success" title={bash.excludeFromContext ? "Output excluded from context" : "Output joins the context"}>{bash.excludeFromContext ? "!!" : "!"}</span> : null}
-            <input ref={fileInput} type="file" multiple hidden onChange={(e) => { if (e.target.files) void addFiles(e.target.files); e.target.value = ""; }} />
-            <button type="button" className="bh-btn !border-transparent !bg-transparent px-2" aria-label="Attach file" title="Attach an image, PDF, audio or other file" onClick={() => fileInput.current?.click()}>📎</button>
+            {files.picker}
             <textarea
               ref={area}
               value={text}
@@ -296,15 +250,12 @@ export function Composer() {
               onChange={(e) => { setText(e.target.value); setCaret(e.target.selectionStart); setDismissed(false); if (historyIndex.current !== null && e.target.value !== loadHistory()[historyIndex.current]) historyIndex.current = null; }}
               onSelect={(e) => setCaret(e.currentTarget.selectionStart)}
               onKeyDown={onKeyDown}
-              onPaste={(e) => {
-                const files = [...e.clipboardData.files];
-                if (files.length) { e.preventDefault(); void addFiles(files); }
-              }}
+              onPaste={files.onPaste}
             />
             {streaming ? (
               <button type="button" className="bh-btn" aria-label="Stop" title="Stop (Esc). Enter steers; Alt+Enter queues." onClick={() => void abort()}>■</button>
             ) : (
-              <button type="button" className="bh-btn bh-btn-primary" disabled={!text.trim() && !images.length} onClick={() => void submit("steer")} aria-label="Send" title="Send">↑</button>
+              <button type="button" className="bh-btn bh-btn-primary" disabled={files.reading || (!text.trim() && !files.attachments.length)} onClick={() => void submit("steer")} aria-label="Send" title="Send">↑</button>
             )}
           </div>
         </div>
