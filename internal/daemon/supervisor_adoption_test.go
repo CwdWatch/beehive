@@ -270,6 +270,56 @@ func TestAdoptionChecksArchiveStateOfRepairedIdentity(t *testing.T) {
 	}
 }
 
+func TestAdoptionRestoresIdleAncestorsOfRevivedSubagent(t *testing.T) {
+	dir := t.TempDir()
+	t.Setenv("BEEHIVE_CODING_AGENT_DIR", dir)
+	socket := filepath.Join(dir, "s")
+	s, err := NewSupervisor(SupervisorOptions{AgentDir: dir, SocketPath: socket})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.beginShutdown()
+	for id, parent := range map[string]string{"root": "", "parent": "root", "child": "parent", "idle": "other", "other": ""} {
+		d := WorkerDescriptor{
+			Version: 2, WorkerID: id, RootActiveSessionID: id, PID: 4_000_000_000, Lifecycle: "ready",
+			SocketPath: filepath.Join(dir, id+".sock"), SupervisorSocketPath: socket, AuthenticationToken: "token",
+			RecoveryJournalPath: filepath.Join(dir, id+".recovery.jsonl"), CreateCommand: WorkerCreateCommand{NoSession: new(true)},
+		}
+		if parent != "" {
+			d.CreateCommand.Rest = map[string]json.RawMessage{
+				"runtimeMetadata": json.RawMessage(fmt.Sprintf(`{"kind":"subagent","rlmChildId":%q,"parentActiveSessionId":%q}`, id, parent)),
+			}
+		}
+		if id == "child" {
+			journal, err := OpenWorkerRecoveryJournal(dir, d.RecoveryJournalPath)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := journal.Record(id, id, nil, true, "prompt"); err != nil {
+				t.Fatal(err)
+			}
+			if err := journal.Close(); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if err := PersistWorker(filepath.Join(s.descriptorDir, id+".json"), d); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := s.AdoptPersistedWorkers(t.Context()); err != nil {
+		log, _ := os.ReadFile(s.log.Path)
+		t.Fatalf("%v: %s", err, log)
+	}
+	for _, id := range []string{"child", "parent", "root"} {
+		if s.registry.Get(id) == nil {
+			t.Fatalf("missing %s after boot", id)
+		}
+	}
+	if len(s.registry.List()) != 3 {
+		t.Fatal("unrelated idle family revived")
+	}
+}
+
 func TestAdoptionReportsUnreadableRecoveryJournal(t *testing.T) {
 	dir := t.TempDir()
 	supervisor, err := NewSupervisor(SupervisorOptions{AgentDir: dir, SocketPath: filepath.Join(dir, "daemon.sock")})

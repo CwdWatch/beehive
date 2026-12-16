@@ -2,6 +2,7 @@ package daemon
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"github.com/csmoke66/beehive/internal/workerdescriptors"
@@ -44,20 +45,72 @@ func (s *Supervisor) AdoptPersistedWorkers(ctx context.Context) error {
 	descriptors, loadErr := LoadDescriptors(s.descriptorDir, s.options.SocketPath)
 	var counts [5]atomic.Uint64
 	descriptors = s.retireSupersededDescriptors(descriptors, &counts)
-	jobs := make([]func(), 0, len(descriptors))
-	for _, descriptor := range descriptors {
-		descriptor := descriptor
-		path := filepath.Join(s.descriptorDir, descriptor.WorkerID+".json")
-		jobs = append(jobs, func() {
+	outcomes := make([]AdoptionOutcome, len(descriptors))
+	adopt := func(i int, intent adoptionIntent) func() {
+		return func() {
 			if ctx.Err() != nil {
-				counts[AdoptionFailed].Add(1)
+				outcomes[i] = AdoptionFailed
 				return
 			}
-			outcome := s.adoptPersistedWorker(ctx, path, descriptor)
-			counts[outcome].Add(1)
-		})
+			d := descriptors[i]
+			path := filepath.Join(s.descriptorDir, d.WorkerID+".json")
+			outcomes[i] = s.adoptPersistedWorkerWithIntent(ctx, path, d, intent)
+		}
+	}
+	jobs := make([]func(), 0, len(descriptors))
+	for i := range descriptors {
+		jobs = append(jobs, adopt(i, adoptionAtBoot))
 	}
 	runBounded(jobs, adoptionConcurrency)
+
+	// Only a resident subagent needs a live parent. Walk up one generation at a
+	// time, consuming each idle descriptor once even for siblings or cycles.
+	idle := make(map[string]int)
+	for i, outcome := range outcomes {
+		if outcome == AdoptionSkippedIdle {
+			idle[descriptors[i].RootActiveSessionID] = i
+		}
+	}
+	children := s.registry.List()
+	for len(children) > 0 && len(idle) > 0 {
+		jobs = jobs[:0]
+		var parents []int
+		for _, child := range children {
+			state := child.RouteState()
+			if state.End != WorkerLive || !state.Connected || !state.SessionReady {
+				continue
+			}
+			d := child.DescriptorSnapshot()
+			var metadata struct {
+				Kind                  string `json:"kind"`
+				ParentActiveSessionID string `json:"parentActiveSessionId"`
+				ParentSessionID       string `json:"parentSessionId"`
+			}
+			if d.StopRequestedAt != nil || json.Unmarshal(d.CreateCommand.Rest["runtimeMetadata"], &metadata) != nil || metadata.Kind != "subagent" {
+				continue
+			}
+			i, ok := idle[metadata.ParentActiveSessionID]
+			if !ok || metadata.ParentActiveSessionID == d.RootActiveSessionID {
+				continue
+			}
+			if id := descriptors[i].RootSessionID; id != nil && metadata.ParentSessionID != "" && metadata.ParentSessionID != *id {
+				continue
+			}
+			delete(idle, metadata.ParentActiveSessionID)
+			parents = append(parents, i)
+			jobs = append(jobs, adopt(i, adoptionForChild))
+		}
+		runBounded(jobs, adoptionConcurrency)
+		children = children[:0]
+		for _, i := range parents {
+			if parent := s.registry.Get(descriptors[i].WorkerID); parent != nil {
+				children = append(children, parent)
+			}
+		}
+	}
+	for _, outcome := range outcomes {
+		counts[outcome].Add(1)
+	}
 	for _, resident := range s.registry.List() {
 		s.scheduleOwnedWorkerCleanup(resident)
 	}
@@ -117,6 +170,7 @@ type adoptionIntent uint8
 const (
 	adoptionAtBoot adoptionIntent = iota
 	adoptionForOpen
+	adoptionForChild
 )
 
 // adoptPersistedWorker serializes descriptor adoption against self-registration and either
@@ -181,13 +235,11 @@ func (s *Supervisor) adoptPersistedWorkerWithIntent(ctx context.Context, path st
 		}
 		input := s.revivalInput(resident.DescriptorSnapshot(), records)
 		activeGoal := activeGoalPersisted(descriptor.SessionFile)
-		if !interrupted {
-			if !activeGoal && !explicitOpen {
-				s.logLine(fmt.Sprintf("session worker %s was idle at exit; not revived", workerID))
-				return AdoptionSkippedIdle
-			}
-			// An idle session with an active goal is still working toward it; only its own
-			// restart brings the goal back.
+		// Active goals and live children need their worker even if it was idle.
+		// Unlike an explicit open, a child's request still respects all boot vetoes.
+		if !interrupted && !activeGoal && intent == adoptionAtBoot {
+			s.logLine(fmt.Sprintf("session worker %s was idle at exit; deferring revival", workerID))
+			return AdoptionSkippedIdle
 		}
 		if activeGoal || explicitOpen {
 			input.BusyRecordedAt = nil

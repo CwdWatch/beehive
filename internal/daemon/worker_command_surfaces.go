@@ -6,7 +6,6 @@ import (
 	"errors"
 	"fmt"
 	"path/filepath"
-	"time"
 
 	"github.com/csmoke66/beehive/internal/ai"
 	"github.com/csmoke66/beehive/internal/core"
@@ -439,11 +438,10 @@ func (w *Worker) workerStateGetters() StateGetterCallbacks {
 			if err != nil {
 				return nil, err
 			}
-			children := host.ChildSnapshots()
-			nowMS := uint64(time.Now().UnixMilli())
+			children := host.childEntries(false)
 			rows := make([]json.RawMessage, 0, len(children))
 			for _, child := range children {
-				raw, err := json.Marshal(child.Entry(nowMS))
+				raw, err := json.Marshal(child)
 				if err != nil {
 					return nil, err
 				}

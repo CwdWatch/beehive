@@ -270,47 +270,61 @@ func (s *SupervisorChildSessions) CreateSession(request core.RlmCreateSessionReq
 }
 
 func (s *SupervisorChildSessions) ListSubagents() ([]core.RlmSubagentEntry, error) {
+	return s.childEntries(true), nil
+}
+
+// The state getter overlays live workers on the saved ledger without starting
+// observations or updating child lifecycle state.
+func (s *SupervisorChildSessions) childEntries(observe bool) []core.RlmSubagentEntry {
 	records := s.ChildSnapshots()
-	order := s.BeginObservation()
+	var order uint64
+	if observe {
+		order = s.BeginObservation()
+	}
 	var peers []map[string]any
-	if len(records) > 0 {
+	if len(records) > 0 && s.link != nil {
 		peers = s.childRosterRows()
 	}
-	if peers != nil {
-		for _, record := range records {
-			var live map[string]any
-			for _, peer := range peers {
-				if peerString(peer, "rlmChildId") == record.ChildID {
-					live = peer
-					break
-				}
-			}
-			if live == nil {
-				for _, peer := range peers {
-					if peerString(peer, "activeSessionId") == record.ActiveSessionID {
-						live = peer
-						break
-					}
-				}
-			}
-			current := s.Find(record.ChildID)
-			if current == nil {
-				continue
-			}
-			if live == nil {
-				current.followUpRunning = false
-				continue
-			}
-			current.followUpRunning = childFollowUpEligible(current) && childHasActiveWork(live)
-			s.ObserveLiveState(current.ChildID, live, order, childObservationRoster)
-		}
-	}
-	records = s.ChildSnapshots()
 	out := make([]core.RlmSubagentEntry, 0, len(records))
 	for _, record := range records {
+		if peers != nil {
+			live := childPeer(record, peers)
+			record.followUpRunning = childFollowUpEligible(&record) && childHasActiveWork(live)
+			if observe {
+				if live != nil {
+					s.ObserveLiveState(record.ChildID, live, order, childObservationRoster)
+				}
+				s.mu.Lock()
+				current := s.records[record.ChildID]
+				if current != nil {
+					current.followUpRunning = record.followUpRunning
+					record = *current
+				}
+				s.mu.Unlock()
+				if current == nil {
+					continue
+				}
+			}
+			if active := peerString(live, "activeSessionId"); active != "" {
+				record.ActiveSessionID = active
+			}
+		}
 		out = append(out, record.Entry(uint64(time.Now().UnixMilli())))
 	}
-	return out, nil
+	return out
+}
+
+func childPeer(record ChildRecord, peers []map[string]any) map[string]any {
+	var match map[string]any
+	for _, peer := range peers {
+		if peerString(peer, "rlmChildId") == record.ChildID {
+			return peer
+		}
+		if peerString(peer, "activeSessionId") == record.ActiveSessionID {
+			match = peer
+		}
+	}
+	return match
 }
 
 func (s *SupervisorChildSessions) childRosterRows() []map[string]any {

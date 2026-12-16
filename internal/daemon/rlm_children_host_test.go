@@ -167,14 +167,14 @@ func TestListSubagentsShowsStreamingFollowUp(t *testing.T) {
 	}
 	go func() {
 		for _, step := range steps {
-			for range 2 { // goal probe, then roster
+			for range 3 { // goal probe, Python roster, then worker RPC
 				conn, err := listener.Accept()
 				if err != nil {
 					return
 				}
 				fmt.Fprintln(conn, `{"type":"daemon_hello"}`)
 				_, _ = bufio.NewReader(conn).ReadString('\n')
-				fmt.Fprintf(conn, `{"id":"link-1","success":true,"data":{"peers":[{"rlmChildId":"child",%s}]}}`+"\n", step.flags)
+				fmt.Fprintf(conn, `{"id":"link-1","success":true,"data":{"peers":[{"rlmChildId":"child","activeSessionId":"revived",%s}]}}`+"\n", step.flags)
 				conn.Close()
 			}
 		}
@@ -182,6 +182,7 @@ func TestListSubagentsShowsStreamingFollowUp(t *testing.T) {
 	host := NewSupervisorChildSessions(NewSupervisorLink(listener.Addr().String()), "", "parent", "token")
 	host.Register(ChildRecord{ChildID: "child", ActiveSessionID: "active", State: ReseededRunState(RunVerdict{Kind: "done"}), rlmChildRecordExtra: rlmChildRecordExtra{promptAdmitted: true, repliedSinceTask: true}})
 	engine := &AgentSessionEngine{children: host}
+	getters := (&Worker{Engine: engine}).workerStateGetters()
 	for _, step := range steps {
 		if held := engine.refreshGoalContinuationWork().WorkUnsettled; held != (step.status == "running") {
 			t.Errorf("goal held for %s = %v", step.flags, held)
@@ -189,6 +190,14 @@ func TestListSubagentsShowsStreamingFollowUp(t *testing.T) {
 		rows, err := host.ListSubagents()
 		if err != nil || len(rows) != 1 || rows[0].Status != step.status {
 			t.Fatalf("follow-up roster for %s = %#v, error %v; want %s", step.flags, rows, err, step.status)
+		}
+		wire, err := getters.RLMChildren(context.Background())
+		var child struct {
+			Status string `json:"status"`
+			Active string `json:"active_session_id"`
+		}
+		if err != nil || len(wire) != 1 || json.Unmarshal(wire[0], &child) != nil || child.Status != step.status || child.Active != "revived" {
+			t.Fatalf("worker RPC for %s: %s, %v", step.flags, wire, err)
 		}
 	}
 }
