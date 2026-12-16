@@ -144,3 +144,39 @@ func TestChildTurnCutMidWorkDoesNotNotifyParent(t *testing.T) {
 		t.Fatalf("parent received %d turn-end notices for a child that was still working", got)
 	}
 }
+
+func TestBackgroundChildWorkVisibleToParent(t *testing.T) {
+	var running atomic.Int32
+	dir := t.TempDir()
+	engine, err := NewAgentSessionEngine(AgentEngineConfig{AgentDir: dir, CWD: dir})
+	if err != nil {
+		t.Fatal(err)
+	}
+	engine.AdoptHandles(&BuiltHandles{BackgroundBashProbe: func() int { return int(running.Load()) }})
+	worker := NewWorker(WorkerConfig{ActiveSessionID: "child-active"}, engine)
+	worker.Core.Store = NewSessionFile(dir, nil, 0)
+	setCreatedForTest(worker)
+	for _, busy := range []bool{true, false} {
+		if busy {
+			running.Store(1)
+		} else {
+			running.Store(0)
+		}
+		response := worker.HandleGetState()
+		var state map[string]any
+		if !response.Success || json.Unmarshal(rawJSON(response.Data), &state) != nil {
+			t.Fatalf("get_state failed: %+v", response)
+		}
+		peer := agentPeerSummary(state)
+		if (state["hasBackgroundBash"] == true) != busy || (peer["hasBackgroundBash"] == true) != busy || peer["isStreaming"] != false {
+			t.Fatalf("shell running=%t: child=%v peer=%v streaming=%v", busy, state["hasBackgroundBash"], peer["hasBackgroundBash"], peer["isStreaming"])
+		}
+		if busy {
+			passive, err := PassivatedSummary(rawJSON(state))
+			var row map[string]any
+			if err != nil || json.Unmarshal(passive, &row) != nil || row["hasBackgroundBash"] == true {
+				t.Fatalf("passivation retained a live job: %v", err)
+			}
+		}
+	}
+}

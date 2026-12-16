@@ -160,21 +160,36 @@ func TestListSubagentsShowsStreamingFollowUp(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer listener.Close()
+	steps := []struct{ flags, status string }{
+		{`"isStreaming":true`, "running"},
+		{`"isStreaming":false,"hasBackgroundBash":true`, "running"},
+		{`"isStreaming":false,"hasBackgroundBash":false`, "completed"},
+	}
 	go func() {
-		conn, err := listener.Accept()
-		if err != nil {
-			return
+		for _, step := range steps {
+			for range 2 { // goal probe, then roster
+				conn, err := listener.Accept()
+				if err != nil {
+					return
+				}
+				fmt.Fprintln(conn, `{"type":"daemon_hello"}`)
+				_, _ = bufio.NewReader(conn).ReadString('\n')
+				fmt.Fprintf(conn, `{"id":"link-1","success":true,"data":{"peers":[{"rlmChildId":"child",%s}]}}`+"\n", step.flags)
+				conn.Close()
+			}
 		}
-		defer conn.Close()
-		fmt.Fprintln(conn, `{"type":"daemon_hello"}`)
-		_, _ = bufio.NewReader(conn).ReadString('\n')
-		fmt.Fprintln(conn, `{"id":"link-1","success":true,"data":{"peers":[{"rlmChildId":"child","isStreaming":true}]}}`)
 	}()
 	host := NewSupervisorChildSessions(NewSupervisorLink(listener.Addr().String()), "", "parent", "token")
-	host.Register(ChildRecord{ChildID: "child", ActiveSessionID: "active", State: ReseededRunState(RunVerdict{Kind: "done"}), rlmChildRecordExtra: rlmChildRecordExtra{promptAdmitted: true}})
-	rows, err := host.ListSubagents()
-	if err != nil || len(rows) != 1 || rows[0].Status != "running" {
-		t.Fatalf("follow-up roster = %#v, error %v", rows, err)
+	host.Register(ChildRecord{ChildID: "child", ActiveSessionID: "active", State: ReseededRunState(RunVerdict{Kind: "done"}), rlmChildRecordExtra: rlmChildRecordExtra{promptAdmitted: true, repliedSinceTask: true}})
+	engine := &AgentSessionEngine{children: host}
+	for _, step := range steps {
+		if held := engine.refreshGoalContinuationWork().WorkUnsettled; held != (step.status == "running") {
+			t.Errorf("goal held for %s = %v", step.flags, held)
+		}
+		rows, err := host.ListSubagents()
+		if err != nil || len(rows) != 1 || rows[0].Status != step.status {
+			t.Fatalf("follow-up roster for %s = %#v, error %v; want %s", step.flags, rows, err, step.status)
+		}
 	}
 }
 

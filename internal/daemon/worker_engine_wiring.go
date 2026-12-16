@@ -27,6 +27,7 @@ type EngineCallbacks struct {
 	RefinementCompletion func(RefinementPending)
 	KernelNotice         func(core.KernelNotice) error
 	BashConsumed         func(core.BashConsumedNotice) error
+	BashSettled          func()
 	ProgressNote         func(string, uint64)
 	PersistQuotaEntry    func(string, string, json.RawMessage) error
 	PersistModelUsage    func(string, core.ModelUsage) error
@@ -50,6 +51,7 @@ type EngineWiring struct {
 	AdmitInboxNotice     func(core.KernelNotice) (bool, error)
 	AdmitKernelNotice    func(core.KernelNotice) error
 	WithdrawBashNotice   func(core.BashConsumedNotice) error
+	BashSettled          func()
 	ProgressNote         func(string, uint64)
 	PersistQuotaEntry    func(string, string, json.RawMessage) error
 	PersistModelUsage    func(string, core.ModelUsage) error
@@ -73,6 +75,7 @@ func WireAgentEngine(engine workerCallbackRegistrar, wiring EngineWiring) {
 		RegisteredJobsProbe:  wiring.RegisteredJobsProbe,
 		SummaryDelta:         wiring.SummaryDelta,
 		RefinementCompletion: wiring.RefinementCompletion,
+		BashSettled:          wiring.BashSettled,
 		ProgressNote:         wiring.ProgressNote,
 		PersistQuotaEntry:    wiring.PersistQuotaEntry,
 		PersistModelUsage:    wiring.PersistModelUsage,
@@ -427,6 +430,13 @@ func (w *Worker) workerEngineWiring(engine *AgentSessionEngine) EngineWiring {
 				return worker.admitKernelNotice(generation, notice, live)
 			}
 			return nil
+		},
+		BashSettled: func() {
+			// The kernel reader calls this even when there is no completion notice.
+			// Queue the refresh; never enter the session loop from this callback.
+			if worker := workerRef.Value(); worker != nil && worker.checkEngineAdmissionGeneration(generation) == nil {
+				worker.PushRosterDelta()
+			}
 		},
 		WithdrawBashNotice: func(notice core.BashConsumedNotice) error {
 			if live, worker := engineRef.Value(), workerRef.Value(); live != nil && worker != nil {

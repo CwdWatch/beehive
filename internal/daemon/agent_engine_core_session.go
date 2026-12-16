@@ -143,6 +143,7 @@ func (e *AgentSessionEngine) buildCoreSession(ctx context.Context, model types.M
 		},
 		Inbox:                     e.sessionInboxForDir(inboxDir),
 		OnLateSentAgentMessage:    lateAgentMessage,
+		OnBackgroundWorkSettled:   callbacks.BashSettled,
 		Daemonless:                false,
 		DeferInitialHarnessDigest: true,
 		SemanticEdges:             e.BuildWiring().SemanticEdges,

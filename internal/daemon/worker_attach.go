@@ -480,7 +480,8 @@ func attachSessionSummaryFromFacts(w *Worker, facts summaryCoreFacts, inputs sum
 	messageCount := uint32(count)
 	lifecycle := activeLifecycle(facts.runtimeKind, count == 0, facts.busy)
 	activity := "idle"
-	if facts.busy || facts.compacting || subagentsRunning {
+	hasBackgroundBash := w.OutstandingBackgroundJobs() > 0
+	if facts.busy || facts.compacting || subagentsRunning || hasBackgroundBash {
 		activity = "working"
 	}
 	active := facts.busy || facts.compacting || facts.queuedCount > 0
@@ -515,6 +516,7 @@ func attachSessionSummaryFromFacts(w *Worker, facts summaryCoreFacts, inputs sum
 		SessionID: sessionID, SessionFile: sessionFile, SessionName: sessionName, Cwd: facts.cwd,
 		ThinkingLevel: &thinking, IsStreaming: facts.busy, IsCompacting: facts.compacting,
 		IsQuotaParked: &quotaParked, IsBashRunning: &bashRunning, IsRunningTools: facts.busy && facts.runningTools,
+		HasBackgroundBash:   hasBackgroundBash,
 		HasRunningSubagents: subagentsRunning, AttachedClients: uint32(facts.attachedClients), MessageCount: messageCount,
 		SessionActions: facts.actions, Created: created, Modified: modified, LastActivityAt: lastActivityAt, FirstMessage: firstMessage,
 		ProgressNote: progress, ToolUseCount: toolCountPtr, ContextHealth: contextHealth, ParentSessionPath: parentSessionPath,

@@ -86,6 +86,7 @@ type SessionSummary struct {
 	IsCompacting                bool                   `json:"isCompacting"`
 	IsQuotaParked               *bool                  `json:"isQuotaParked,omitempty"`
 	IsBashRunning               *bool                  `json:"isBashRunning,omitempty"`
+	HasBackgroundBash           bool                   `json:"hasBackgroundBash,omitempty"`
 	IsRunningTools              bool                   `json:"isRunningTools"`
 	HasRunningSubagents         bool                   `json:"hasRunningSubagents"`
 	BackgroundWakesPausedUnread *uint32                `json:"backgroundWakesPausedUnread,omitempty"`

@@ -282,7 +282,7 @@ func agentPeerSummary(summary map[string]any) map[string]any {
 		peer["sessionName"] = name
 	}
 	for _, key := range []string{
-		"parentActiveSessionId", "parentSessionId", "parentSessionPath", "progressNote",
+		"parentActiveSessionId", "parentSessionId", "parentSessionPath", "progressNote", "hasBackgroundBash",
 		"toolUseCount", "workerInstanceId", "rosterDeltaSequence",
 	} {
 		if value, ok := summary[key]; ok && value != nil {

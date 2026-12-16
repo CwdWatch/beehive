@@ -301,7 +301,7 @@ func (s *SupervisorChildSessions) ListSubagents() ([]core.RlmSubagentEntry, erro
 				current.followUpRunning = false
 				continue
 			}
-			current.followUpRunning = childFollowUpEligible(current) && live["isStreaming"] == true
+			current.followUpRunning = childFollowUpEligible(current) && childHasActiveWork(live)
 			s.ObserveLiveState(current.ChildID, live, order, childObservationRoster)
 		}
 	}
@@ -335,8 +335,8 @@ func (s *SupervisorChildSessions) childRosterRows() []map[string]any {
 	return rows
 }
 
-// AnyChildBusy reports whether a direct child is mid-turn. A child whose first run settled keeps
-// working on the parent's later messages, and the parent's goal must wait for it.
+// AnyChildBusy checks direct children for live turns and background shells,
+// including follow-ups that started after the initial run settled.
 func (s *SupervisorChildSessions) AnyChildBusy() bool {
 	records := s.ChildSnapshots()
 	if len(records) == 0 {
@@ -352,7 +352,7 @@ func childrenBusy(records []ChildRecord, peers []map[string]any) bool {
 		ids[record.ActiveSessionID] = true
 	}
 	for _, peer := range peers {
-		if peer["isStreaming"] == true && (ids[peerString(peer, "rlmChildId")] || ids[peerString(peer, "activeSessionId")]) {
+		if childHasActiveWork(peer) && (ids[peerString(peer, "rlmChildId")] || ids[peerString(peer, "activeSessionId")]) {
 			return true
 		}
 	}

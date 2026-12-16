@@ -9,7 +9,7 @@ import (
 
 var passivatedTransientFields = []string{
 	"activeSessionId", "directAttachedClients", "hasActiveHeartbeat", "hasRegisteredHeartbeat",
-	"hasRegisteredCronJob", "hasRunningRlmChildren", "isBashRunning", "isRunningTools",
+	"hasRegisteredCronJob", "hasRunningRlmChildren", "hasBackgroundBash", "isBashRunning", "isRunningTools",
 	"workerState", "workerPid",
 }
 

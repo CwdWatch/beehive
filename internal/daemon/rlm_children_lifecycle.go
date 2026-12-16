@@ -264,8 +264,13 @@ func (s *SupervisorChildSessions) childState(ctx context.Context, activeID strin
 	err = json.Unmarshal(b, &state)
 	return state, err
 }
+
+func childHasActiveWork(state map[string]any) bool {
+	return state["isStreaming"] == true || state["hasBackgroundBash"] == true
+}
+
 func childBusyFlags(state map[string]any) bool {
-	if state["isStreaming"] == true || state["hasRunningSubagents"] == true {
+	if childHasActiveWork(state) || state["hasRunningSubagents"] == true {
 		return true
 	}
 	a, _ := state["sessionActions"].(map[string]any)

@@ -5,6 +5,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"github.com/csmoke66/beehive/internal/workerdescriptors"
 	"io"
@@ -131,7 +132,8 @@ func runE2EWorkers(t *testing.T, group string) {
 	nestedChildStarted := make(chan struct{}, 1)
 	nestedGrandchildStarted := make(chan struct{}, 1)
 	releaseNested := make(chan struct{})
-	var goalAPITarget atomic.Value
+	var goalAPITarget, goalFIFO atomic.Value
+	var goalBashOnce atomic.Bool
 	goalChildStarted := make(chan struct{}, 1)
 	releaseGoalChild := make(chan struct{})
 	var releaseGoal sync.Once
@@ -199,13 +201,18 @@ func runE2EWorkers(t *testing.T, group string) {
 			fmt.Fprintf(w, "data: %s\n\ndata: [DONE]\n\n", event)
 			return
 		}
-		if strings.Contains(string(body), "GOAL_CHILD_BLOCK") && !strings.Contains(string(body), "GOAL_SPAWN_FIXTURE") {
+		if strings.Contains(string(body), "GOAL_CHILD_BLOCK") && !strings.Contains(string(body), "GOAL_SPAWN_FIXTURE") && goalBashOnce.CompareAndSwap(false, true) {
 			goalChildStarted <- struct{}{}
 			select {
 			case <-releaseGoalChild:
 			case <-r.Context().Done():
 				return
 			}
+			code := fmt.Sprintf("h = bash(%q)\nawait rlm.end_turn()", "cat "+goalFIFO.Load().(string))
+			args, _ := json.Marshal(map[string]any{"code": code})
+			event, _ := json.Marshal(map[string]any{"id": "fixture", "choices": []any{map[string]any{"index": 0, "delta": map[string]any{"tool_calls": []any{map[string]any{"index": 0, "id": "goal_bash", "type": "function", "function": map[string]any{"name": "python_repl", "arguments": string(args)}}}}, "finish_reason": "tool_calls"}}})
+			fmt.Fprintf(w, "data: %s\n\ndata: [DONE]\n\n", event)
+			return
 		}
 		if strings.Contains(string(body), "SHUTDOWN_MAILBOX_BLOCK") && shutdownBlockOnce.CompareAndSwap(false, true) {
 			shutdownBlocked <- struct{}{}
@@ -2400,6 +2407,11 @@ print("PYGOAL" + "SUCCESS")
 	run("goals-restart", "goal waits for child", func(t *testing.T) {
 		f.t = t
 		defer releaseGoal.Do(func() { close(releaseGoalChild) })
+		fifo := filepath.Join(dir, "GOAL_CHILD_FIFO")
+		if err := syscall.Mkfifo(fifo, 0600); err != nil {
+			t.Fatal(err)
+		}
+		goalFIFO.Store(fifo)
 		goalParent := create("goal-parent", nil)
 		f.command(map[string]any{"type": "prompt_and_wait", "activeSessionId": id(goalParent), "message": "GOAL_SPAWN_FIXTURE"})
 		select {
@@ -2423,6 +2435,39 @@ print("PYGOAL" + "SUCCESS")
 			}
 		}
 		releaseGoal.Do(func() { close(releaseGoalChild) })
+		// The child ends its model turn but still owns a shell. Force a
+		// parent turn in that gap, like a user asking for a status update.
+		roster := f.command(map[string]any{"type": "get_rlm_children", "activeSessionId": id(goalParent)})["data"].(map[string]any)
+		childID := roster["children"].([]any)[0].(map[string]any)["active_session_id"]
+		f.command(map[string]any{"type": "wait_for_idle", "activeSessionId": childID})
+		// REPL admission can beat the shell opening its end of the pipe.
+		deadline := time.Now().Add(5 * time.Second)
+		writer, err := os.OpenFile(fifo, os.O_WRONLY|syscall.O_NONBLOCK, 0)
+		for errors.Is(err, syscall.ENXIO) && time.Now().Before(deadline) {
+			time.Sleep(10 * time.Millisecond)
+			writer, err = os.OpenFile(fifo, os.O_WRONLY|syscall.O_NONBLOCK, 0)
+		}
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer writer.Close()
+		state := f.command(map[string]any{"type": "get_state", "activeSessionId": childID})["data"].(map[string]any)
+		if state["isStreaming"] != false || state["hasBackgroundBash"] != true {
+			t.Fatalf("waiting child: streaming=%v, background=%v", state["isStreaming"], state["hasBackgroundBash"])
+		}
+		f.command(map[string]any{"type": "prompt_and_wait", "activeSessionId": id(goalParent), "message": "PARENT_STATUS_CHECK"})
+		if nextRequestWith(t, requests, "PARENT_STATUS_CHECK") == "" {
+			t.Fatal("parent did not receive status request")
+		}
+		// Wait past the 10s text-only backoff, not just the first watchdog tick.
+		select {
+		case <-requests:
+			t.Fatal("unexpected model request while child shell was running")
+		case <-time.After(12 * time.Second):
+		}
+		if err := writer.Close(); err != nil {
+			t.Fatal(err)
+		}
 		// The child notice can trigger a text-only parent turn, which arms the goal's
 		// 10-second no-progress backoff. A busy-child recheck can also take 20 seconds.
 		timer := time.NewTimer(40 * time.Second)
