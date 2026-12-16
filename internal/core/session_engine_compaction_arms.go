@@ -196,33 +196,49 @@ func (s *AgentSession) DropFailedGoalContinuation() {
 	})
 }
 
-// LastTurnActivity reports whether the assistant called a tool since the latest user message or
-// goal context row.
+// LastTurnActivity distinguishes a single REPL check on an automatic retry
+// from a new request, a completion notice, or sustained tool work.
 func (s *AgentSession) LastTurnActivity() TurnActivity {
 	if s.Agent == nil {
 		return TurnUsedTools
 	}
+	activity := TurnWithoutTools
 	messages := s.Agent.State().Messages
 	for i := len(messages) - 1; i >= 0; i-- {
 		row := messages[i]
 		switch row.RoleName() {
 		case "user":
-			return TurnWithoutTools
+			if activity == TurnUsedTools && row.User != nil && loopUserText(row.User.Content) == GoalBackoffWakeMarkerText {
+				return TurnAutomaticCheck
+			}
+			return activity
 		case "custom":
-			if customType, _ := row.Payload["customType"].(string); customType == "goal_context" {
-				return TurnWithoutTools
+			switch row.Payload["customType"] {
+			case types.InboxNoticeCustomType, HEARTBEAT_PROMPT_CUSTOM_TYPE:
+				return activity
+			case GoalContextCustomType:
+				details, _ := row.Payload["details"].(map[string]any)
+				if activity == TurnUsedTools && details["kind"] == string(GoalContextContinuation) {
+					return TurnAutomaticCheck
+				}
+				return activity
 			}
 		case "assistant":
-			if row.Assistant != nil && !TurnProducedNoOutput(row.Assistant) {
-				for _, part := range row.Assistant.Content {
-					if part.Type == "toolCall" || part.ToolCall != nil {
-						return TurnUsedTools
-					}
+			if row.Assistant == nil {
+				continue
+			}
+			for _, part := range row.Assistant.Content {
+				if part.Type != "toolCall" && part.ToolCall == nil {
+					continue
 				}
+				if activity == TurnUsedTools || part.ToolCall == nil || part.ToolCall.Name != "python_repl" {
+					return TurnUsedTools
+				}
+				activity = TurnUsedTools
 			}
 		}
 	}
-	return TurnWithoutTools
+	return activity
 }
 
 func (s *AgentSession) LastAssistantMessage() *SessionAgentMessage {

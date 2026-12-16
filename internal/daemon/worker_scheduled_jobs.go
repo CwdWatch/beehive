@@ -92,6 +92,20 @@ func (w *Worker) QueueScheduledFire(ctx context.Context, job core.AgentCronJob, 
 	if w.PersistedTargetGone(job) {
 		return ScheduledJobSkipped, nil
 	}
+	if job.Source != nil && *job.Source == goalBackoffWakeSource {
+		// The alarm is a request to recheck the goal, not user input. A
+		// turn already in progress will make its own check when it ends.
+		engine, ok := w.Engine.(*AgentSessionEngine)
+		if !ok || job.Status != core.JobStatusActive {
+			return ScheduledJobSkipped, nil
+		}
+		admission := engine.captureGoalAdmission()
+		snapshot := w.coreSnapshot()
+		if snapshot.Generation != generation || snapshot.Busy || snapshot.Compacting || snapshot.ShutdownRequested || !snapshot.Created {
+			return ScheduledJobSkipped, nil
+		}
+		return ScheduledJobRan, engine.retryTimedGoal(ctx, admission)
+	}
 	message := job.Prompt
 	var customMessage json.RawMessage
 	var preview, queueKey *string

@@ -12,13 +12,13 @@ const continuationNoProgressBackoffMaxMS uint64 = 5 * 60 * 1_000
 const GoalBackoffWakeCronLabel = "goal-backoff-wake"
 const GoalBackoffWakeMarkerText = "<goal_backoff_wake>\nThe goal continuation backoff window has elapsed; this wake is automatic. Continue the goal work from where it stopped.\n</goal_backoff_wake>"
 
-// TurnActivity says whether a settled turn called any tool. A goal turn that only talks (for
-// example "waiting on the workers") makes no progress and backs the continuation off.
+// TurnActivity describes the work done since the latest input.
 type TurnActivity uint8
 
 const (
 	TurnUsedTools TurnActivity = iota
 	TurnWithoutTools
+	TurnAutomaticCheck
 )
 
 // TurnProducedNoOutput reports whether every content block is empty.
@@ -92,7 +92,9 @@ func (d *GoalDriver) progressGate(session *SessionManager, turn *agent.Assistant
 			d.parkedRefusalUntilMS = nowMillis() + continuationNoProgressBackoffBaseMS
 			return false, nil
 		}
-		if TurnProducedNoOutput(turn) || activity == TurnWithoutTools {
+		// A single REPL call can just be a poll. On its own it shouldn't
+		// cancel an existing backoff, but don't delay a normally active goal.
+		if TurnProducedNoOutput(turn) || activity == TurnWithoutTools || (activity == TurnAutomaticCheck && d.noProgressStreak > 0) {
 			d.countedNoProgressTurnMS = new(turn.Timestamp)
 			if d.noProgressStreak < math.MaxUint32 {
 				d.noProgressStreak++

@@ -129,8 +129,10 @@ func (e *AgentSessionEngine) refreshGoalContinuationWork() core.GoalContinuation
 	if e.children != nil && e.children.AnyAwaitingReply() {
 		awaitingReply = 1
 	}
-	childBusy := e.children != nil && e.children.AnyChildBusy()
-	if childBusy {
+	if e.children != nil && e.children.AnyChildBusy() {
+		// A settled child may be handling a follow-up. Keep the delivery
+		// gate closed too, even if the child started after the initial check.
+		children = max(children, 1)
 		e.retryGoalWhenChildrenIdle()
 	}
 	var bash uint64
@@ -143,7 +145,7 @@ func (e *AgentSessionEngine) refreshGoalContinuationWork() core.GoalContinuation
 		e.goalContinuation.UpdateWork(inputQueued, children, bash)
 		e.goalContinuation.UpdateAwaitingChildReplies(awaitingReply)
 	}
-	return core.GoalContinuationBlockers{InputQueued: inputQueued, WorkUnsettled: children > 0 || awaitingReply > 0 || bash > 0 || childBusy}
+	return core.GoalContinuationBlockers{InputQueued: inputQueued, WorkUnsettled: children > 0 || awaitingReply > 0 || bash > 0}
 }
 
 // childBusyRecheck is how often a goal held by a busy child checks again. A child that replies

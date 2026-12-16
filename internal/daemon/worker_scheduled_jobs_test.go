@@ -351,3 +351,32 @@ func TestScheduledFireDeadlineRecordsAdmissionAndCoalescesHeartbeat(t *testing.T
 		t.Fatalf("running deadline: outcome %v, cancelled %v", got, cancelled)
 	}
 }
+
+func TestScheduledGoalWakeUsesContinuationGates(t *testing.T) {
+	store := scheduledTestSession(t, filepath.Join(t.TempDir(), "goal.jsonl"))
+	engine := &AgentSessionEngine{goalContinuation: &GoalContinuationGate{}}
+	session := &core.SessionEngine{Session: &core.AgentSession{Session: core.InMemory(t.TempDir())}, GoalDriver: core.NewGoalDriver()}
+	if seeded, err := session.SeedInitialGoal("work", nil); err != nil || !seeded {
+		t.Fatalf("seed: %v, %v", seeded, err)
+	}
+	engine.AdoptHandles(session)
+	w := NewWorker(WorkerConfig{}, engine)
+	w.mutateCoreForTest(t, func(s *SessionCore) { s.Store, s.Created = store, true })
+	jobs, delivered := 1, 0
+	engine.LiveHandles().BackgroundBashProbe = func() int { return jobs }
+	engine.SetWorkerCallbacks(EngineCallbacks{GoalAdmission: func(any) error { delivered++; return nil }})
+	source := "goal_backoff_wake"
+	job := core.AgentCronJob{ID: "wake", Source: &source, Status: core.JobStatusActive, SessionID: store.Header.ID, SessionFile: store.Path, Prompt: core.GoalBackoffWakeMarkerText}
+	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+	defer cancel()
+	_, err := w.QueueScheduledFire(ctx, job, "dispatch")
+	if err != nil || delivered != 0 || w.coreSnapshot().FollowUpCount != 0 || session.GoalState().ContinuationsUsed != 0 {
+		t.Fatalf("wake bypassed running job: %v, delivered=%d queued=%d", err, delivered, w.coreSnapshot().FollowUpCount)
+	}
+	jobs = 0
+	engine.RetryGoalContinuation()
+	engine.RetryGoalContinuation()
+	if delivered != 1 || session.GoalState().ContinuationsUsed != 1 {
+		t.Fatalf("expected one continuation on completion, got %d", delivered)
+	}
+}

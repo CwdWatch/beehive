@@ -118,3 +118,26 @@ func TestGoalWatchdogDue(t *testing.T) {
 		}
 	}
 }
+
+func TestGoalWatchdogDoesNotChargeWhileBashRunning(t *testing.T) {
+	engine := &AgentSessionEngine{goalContinuation: &GoalContinuationGate{}}
+	session := &core.SessionEngine{Session: &core.AgentSession{Session: core.InMemory(t.TempDir())}, GoalDriver: core.NewGoalDriver()}
+	if _, err := session.SeedInitialGoal("work", nil); err != nil {
+		t.Fatal(err)
+	}
+	engine.AdoptHandles(session)
+	engine.LiveHandles().BackgroundBashProbe = func() int { return 1 }
+	engine.SetWorkerCallbacks(EngineCallbacks{GoalAdmission: func(any) error { t.Error("unexpected continuation"); return nil }})
+	worker := NewWorker(WorkerConfig{}, nil)
+	worker.Core.Store = NewSessionFile(t.TempDir(), nil, 0)
+	setCreatedForTest(worker)
+	oldTick, oldRetry := goalWatchdogTick, goalIdleRetryAfter
+	goalWatchdogTick, goalIdleRetryAfter = time.Millisecond, time.Millisecond
+	defer func() { goalWatchdogTick, goalIdleRetryAfter = oldTick, oldRetry }()
+	ctx, cancel := context.WithTimeout(context.Background(), 50*time.Millisecond)
+	defer cancel()
+	worker.runGoalWatchdog(ctx, engine)
+	if used := session.GoalState().ContinuationsUsed; used != 0 || !session.GoalDriver.OwesContinuation() {
+		t.Fatalf("watchdog must defer, not charge a blocked goal: used=%d", used)
+	}
+}

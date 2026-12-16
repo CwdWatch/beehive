@@ -122,12 +122,14 @@ func (e *AgentSessionEngine) kernelCronBinding() (kernelCronBinding, bool) {
 	return kernelCronBinding{activeSessionID: e.config.SupervisorLink.ActiveSessionID, sessionID: header.ID, sessionFile: *path, cwd: e.lifecycle.CWD()}, true
 }
 
+const goalBackoffWakeSource = "goal_backoff_wake"
+
 // ScheduleGoalBackoffWake replaces the one-shot wake for the current no-progress window.
 func (e *AgentSessionEngine) ScheduleGoalBackoffWake(wakeAtMS uint64) (string, bool) {
 	e.CancelGoalBackoffWake()
 	label := core.GoalBackoffWakeCronLabel
 	marker := core.GoalBackoffWakeMarkerText
-	id, ok := e.armOneShotWakeJob(wakeAtMS, "goal_backoff_wake", label, marker)
+	id, ok := e.armOneShotWakeJob(wakeAtMS, goalBackoffWakeSource, label, marker)
 	if !ok {
 		return "", false
 	}
@@ -322,6 +324,19 @@ func (e *AgentSessionEngine) admitGoalContinuationWith(ctx context.Context, trig
 		return false, err
 	}
 	return true, nil
+}
+
+// Timers request the same admission check as a settled turn. In particular,
+// they must not create another input while a child or shell is working.
+func (e *AgentSessionEngine) retryTimedGoal(ctx context.Context, admission *goalAdmissionSnapshot) error {
+	blockers := e.refreshGoalContinuationWork()
+	if !blockers.InputQueued && !blockers.WorkUnsettled && e.goalContinuation != nil {
+		if delivered, err := e.goalContinuation.RetryHeld(); delivered || err != nil {
+			return err
+		}
+	}
+	_, err := e.admitGoalContinuationWith(ctx, core.ContinuationTriggerTurnEnd, blockers, admission)
+	return err
 }
 
 func (e *AgentSessionEngine) retryOwedGoalContinuationWith(blockers core.GoalContinuationBlockers, admission *goalAdmissionSnapshot) bool {

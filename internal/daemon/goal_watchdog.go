@@ -5,15 +5,13 @@ import (
 	"log"
 	"time"
 
-	"github.com/csmoke66/beehive/internal/core"
 	"github.com/csmoke66/beehive/internal/types"
 )
 
 // An idle session with an active goal must not sit idle: after a restart nothing else wakes it,
 // and a missed retry leaves the goal stuck. The watchdog re-consults the goal once the session has
-// been idle long enough, more slowly while a subagent is still mid-turn. The first check after the
-// worker starts ignores busy subagents: a restart may have stopped some of them, and the session
-// has to look.
+// been idle long enough, more slowly while a subagent is still mid-turn. After startup,
+// recheck sooner, but still respect live work when deciding whether to send a prompt.
 var (
 	goalWatchdogTick      = 15 * time.Second
 	goalIdleRetryAfter    = 30 * time.Second
@@ -78,7 +76,7 @@ func (w *Worker) runGoalWatchdog(ctx context.Context, engine *AgentSessionEngine
 			continue
 		}
 		idleSince, sinceStart = time.Now(), false
-		_, err := engine.admitGoalContinuationWith(ctx, core.ContinuationTriggerTurnEnd, core.GoalContinuationBlockers{}, admission)
+		err := engine.retryTimedGoal(ctx, admission)
 		if ctx.Err() != nil {
 			return
 		}
