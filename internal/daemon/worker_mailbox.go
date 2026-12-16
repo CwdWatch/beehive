@@ -9,7 +9,6 @@ import (
 
 	"github.com/csmoke66/beehive/internal/core"
 	"github.com/csmoke66/beehive/internal/db"
-	"github.com/csmoke66/beehive/internal/types"
 	"github.com/google/uuid"
 )
 
@@ -318,7 +317,7 @@ func restoreInboxMailbox(mailbox *core.Mailbox, engine *AgentSessionEngine, stor
 		engine.setInboxArrivalBatch(inbox, batch)
 		preview, text := core.ArrivalNotice(batch, len(batch))
 		text = core.AppendInboxPriorityDetails(text, batch)
-		custom, err := json.Marshal(core.CreateInboxNoticeRow(text, types.InboxNoticeClassArrival, core.NowMillis()))
+		custom, err := json.Marshal(inboxArrivalRow(text, batch))
 		if err != nil {
 			return nil, nil, err
 		}

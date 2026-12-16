@@ -147,7 +147,7 @@ func TakeHeldLowNotice(inbox *core.SessionInbox, policy TurnPolicy, mailbox *cor
 	}
 	preview, text := core.ArrivalNotice(messages, len(messages))
 	text = core.AppendInboxPriorityDetails(text, messages)
-	row, _ := json.Marshal(core.CreateInboxNoticeRow(text, types.InboxNoticeClassArrival, uint64(time.Now().UnixMilli())))
+	row, _ := json.Marshal(inboxArrivalRow(text, messages))
 	return &QueuedItem{InputIDs: inboxMailboxIDs(mailbox, messages), Message: text, Priority: PriorityBackground, Preview: &preview, CustomMessage: row, QueueKey: inboxStringPtr(InboxLowPiggybackQueueKey), Policy: policy}
 }
 

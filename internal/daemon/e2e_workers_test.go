@@ -2187,6 +2187,40 @@ print("PYGOAL" + "SUCCESS")
 		}
 	})
 	f.t = t
+	run("messaging", "sibling acknowledgment does not wake parent", func(t *testing.T) {
+		f.t = t
+		owner := create("coordinator", nil)
+		sender := create("sender", owner)
+		receiver := create("receiver", owner)
+		send := func(from map[string]any, marker string) {
+			t.Helper()
+			f.command(map[string]any{"type": "send_message", "fromActiveSessionId": id(from), "targetActiveSessionId": id(receiver), "message": marker, "priority": "high"})
+			if nextRequestWith(t, requests, marker) == "" {
+				t.Fatal("child missed", marker)
+			}
+			f.command(map[string]any{"type": "wait_for_idle", "activeSessionId": id(receiver)})
+		}
+		for _, marker := range []string{"SIBLING_STARTED", "SIBLING_PROGRESS"} {
+			send(sender, marker)
+			store, err := OpenSessionFile(receiver["sessionFile"].(string))
+			if err != nil {
+				t.Fatal(err)
+			}
+			if _, _, pending := pendingChildTurnNotice(store.Branch(), true); pending {
+				t.Fatal("sibling acknowledgment would notify parent on restart")
+			}
+			for _, row := range store.Entries {
+				if string(row.Fields["customType"]) == `"rlm_turn_end_notice"` {
+					t.Fatal("sibling acknowledgment notified parent")
+				}
+			}
+		}
+		send(owner, "PARENT_QUESTION")
+		if nextRequestWith(t, requests, "Automatic child turn-end notice") == "" {
+			t.Fatal("parent did not receive fallback answer to its own question")
+		}
+	})
+	f.t = t
 	run("messaging", "child plain-text completion", func(t *testing.T) {
 		f.t = t
 		f.command(map[string]any{"type": "prompt_and_wait", "activeSessionId": id(parent), "message": "SPAWN_FIXTURE_CHILD", "streamingBehavior": "followUp"})

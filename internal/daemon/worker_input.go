@@ -360,6 +360,10 @@ func (w *Worker) HandleWorkerDeliverMessage(payload json.RawMessage) DaemonRespo
 	if (senderParentActive != "" && senderParentActive == snapshot.ActiveSessionID) || (senderParent != "" && store != nil && senderParent == store.SessionID) {
 		child := core.AgentFamilyChild
 		relationship = &child
+	} else if (senderParent != "" && senderParent == valueOr(snapshot.summary.parentSessionID, "")) ||
+		(senderParentActive != "" && senderParentActive == valueOr(snapshot.summary.parentActiveSessionID, "")) {
+		sibling := core.AgentFamilySibling
+		relationship = &sibling
 	}
 	queued := snapshot.Busy
 	activeSessionID := snapshot.ActiveSessionID

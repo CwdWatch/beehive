@@ -6,8 +6,6 @@ import (
 	"fmt"
 	"time"
 
-	"github.com/csmoke66/beehive/internal/types"
-
 	"github.com/csmoke66/beehive/internal/core"
 )
 
@@ -354,7 +352,7 @@ func flushFullInbox(w *Worker, journal *WorkerRecoveryJournal, inbox *core.Sessi
 		return false
 	}
 	return inbox.DeliverFullMailbox(func(text string, messages []core.InboxMessage) bool {
-		row, _ := json.Marshal(core.CreateInboxNoticeRow(text, types.InboxNoticeClassArrival, uint64(time.Now().UnixMilli())))
+		row, _ := json.Marshal(inboxArrivalRow(text, messages))
 		item := QueuedItem{InputIDs: inboxReadMailboxIDs(w.mailbox, messages), Message: text, Priority: PriorityPinned, Preview: inboxStringPtr("Full inbox: all messages"), CustomMessage: row, QueueVisible: w.Core.Busy, Policy: TurnInjected}
 		if w.Core.Busy {
 			item.Policy = TurnQueued
@@ -430,7 +428,7 @@ func flushHighInbox(w *Worker, journal *WorkerRecoveryJournal, inbox *core.Sessi
 		return false
 	}
 	return inbox.DeliverHighMessages(func(text string, messages []core.InboxMessage) bool {
-		row, _ := json.Marshal(core.CreateInboxNoticeRow(text, types.InboxNoticeClassArrival, uint64(time.Now().UnixMilli())))
+		row, _ := json.Marshal(inboxArrivalRow(text, messages))
 		item := QueuedItem{InputIDs: inboxReadMailboxIDs(w.mailbox, messages), Message: text, Priority: PriorityPinned, Preview: inboxStringPtr("High-priority inbox message"), CustomMessage: row, QueueVisible: w.Core.Busy, Policy: TurnInjected}
 		if w.Core.Busy {
 			item.Policy = TurnQueued
@@ -596,7 +594,7 @@ func (w *Worker) admitInboxNoticeForGeneration(engine *AgentSessionEngine, inbox
 			unread, _, _ := inbox.Count()
 			preview, text := core.ArrivalNotice(batch, unread)
 			text = core.AppendInboxPriorityDetails(text, batch)
-			custom, _ := json.Marshal(core.CreateInboxNoticeRow(text, types.InboxNoticeClassArrival, uint64(time.Now().UnixMilli())))
+			custom, _ := json.Marshal(inboxArrivalRow(text, batch))
 			policy, visible := TurnInjected, false
 			if queued {
 				policy, visible = TurnQueued, true

@@ -202,6 +202,14 @@ func pendingChildTurnNotice(rows []SessionStoreEntry, recovery bool) (string, st
 	for i := answerIndex - 1; i >= 0; i-- {
 		row := rows[i]
 		if row.Type == "custom_message" {
+			// A sibling coordinating work did not ask for a report to the parent.
+			// Use the recorded sender relationship on both live and recovered turns.
+			var details struct {
+				FromRelationship string `json:"fromRelationship"`
+			}
+			if json.Unmarshal(row.Fields["details"], &details) == nil && details.FromRelationship == core.AgentFamilySibling.String() {
+				return "", "", false
+			}
 			break
 		}
 		if row.Type != "message" {

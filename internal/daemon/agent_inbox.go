@@ -207,6 +207,22 @@ func (w *Worker) AdmitInboxReminder(inbox *core.SessionInbox, engine *AgentSessi
 	}
 }
 
+// Preserve sibling-only provenance through queueing, transcript writes and recovery.
+// A mixed batch may include a parent request, so it still needs the usual fallback.
+func inboxArrivalRow(text string, batch []core.InboxMessage) map[string]any {
+	row := core.CreateInboxNoticeRow(text, types.InboxNoticeClassArrival, core.NowMillis())
+	for _, message := range batch {
+		meta, _ := message.Meta.(map[string]any)
+		if message.Class != core.InboxClassAgentMessage || meta["relationship"] != core.AgentFamilySibling.String() {
+			return row
+		}
+	}
+	if len(batch) > 0 {
+		row["details"].(map[string]any)["fromRelationship"] = core.AgentFamilySibling.String()
+	}
+	return row
+}
+
 func inboxNoticeRow(text, class string, timestamp uint64) json.RawMessage {
 	row, _ := json.Marshal(map[string]any{"role": "custom", "customType": types.InboxNoticeCustomType, "content": text, "display": true, "details": map[string]string{"sender": types.InboxNoticeSender, "class": class}, "timestamp": timestamp})
 	return row
