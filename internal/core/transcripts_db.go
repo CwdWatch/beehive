@@ -63,11 +63,16 @@ func (t *Transcripts) RegisterSessionDir(ctx context.Context, sessionID, dir str
 }
 
 // SavedRootIDs returns the top-level sessions of the saved-session list, most
-// recently updated first. Sessions stored inside another session's artifact
-// directory (tool and test leftovers) were never part of that list.
+// recently updated first. A fork names its source as parent but has explicit
+// depth zero. Legacy children lack depth. Sessions in artifact directories
+// (tool and test leftovers) were never part of the list.
 func (t *Transcripts) SavedRootIDs(ctx context.Context) ([]string, error) {
 	artifacts := filepath.Join(filepath.Dir(t.d.Path), "session-artifacts") + string(filepath.Separator)
-	rows, err := t.d.QueryContext(ctx, `SELECT s.id FROM sessions s LEFT JOIN session_dirs d ON d.session_id = s.id WHERE s.parent_id IS NULL AND COALESCE(substr(d.session_dir, 1, length(?)), '') <> ? ORDER BY s.updated_at DESC`, artifacts, artifacts)
+	rows, err := t.d.QueryContext(ctx, `SELECT s.id FROM sessions s
+		LEFT JOIN session_dirs d ON d.session_id = s.id
+		WHERE (s.parent_id IS NULL OR CASE WHEN json_valid(s.header) THEN s.header -> '$.rlmDepth' = '0' END)
+		  AND COALESCE(substr(d.session_dir, 1, length(?)), '') <> ?
+		ORDER BY s.updated_at DESC`, artifacts, artifacts)
 	if err != nil {
 		return nil, err
 	}

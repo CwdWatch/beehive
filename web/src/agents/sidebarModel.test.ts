@@ -22,6 +22,21 @@ describe("sidebarSections", () => {
     ]);
   });
 
+  it("keeps a saved depth-zero fork beside its source while nesting children", () => {
+    const parent = entry("root", "idle");
+    const base = { parentSessionPath: "root", cwd: "/w", created: "", modified: "", messageCount: 1, firstMessage: "hi" };
+    const saved = inactiveEntries([parent], [
+      { ...base, id: "fork", path: "fork", rlmDepth: 0 },
+      { ...base, id: "child", path: "child", rlmDepth: 1 },
+      { ...base, id: "legacy", path: "legacy" },
+    ]);
+    const forest = buildForest([parent, ...saved]);
+    expect(forest.map((r) => [r.entry.agentId, r.children.map((k) => k.entry.agentId)])).toEqual([
+      ["root", ["saved:child", "saved:legacy"]],
+      ["saved:fork", []],
+    ]);
+  });
+
   it("adds saved sessions that the roster does not cover as inactive entries", () => {
     const saved = [
       { id: "s1", path: "/p/s1.jsonl", cwd: "/w", name: "old", created: "", modified: "", messageCount: 3, firstMessage: "hi" },

@@ -43,6 +43,34 @@ func TestTranscriptsAppendTailReplace(t *testing.T) {
 	}
 }
 
+func TestTranscriptsSavedRootIDsIncludesForks(t *testing.T) {
+	dir := t.TempDir()
+	d, err := db.Open(filepath.Join(dir, db.FileName))
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx := context.Background()
+	tr := OpenTranscripts(d)
+	for id, header := range map[string]string{
+		"root":     `{"type":"session","id":"root","timestamp":"t0"}`,
+		"fork":     `{"type":"session","id":"fork","timestamp":"t1","parentSession":"root","rlmDepth":0}`,
+		"child":    `{"type":"session","id":"child","parentSession":"root","rlmDepth":1}`,
+		"legacy":   `{"type":"session","id":"legacy","parentSession":"root"}`,
+		"artifact": `{"type":"session","id":"artifact","parentSession":"root","rlmDepth":0}`,
+	} {
+		if err := tr.Create(ctx, id, header); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := tr.RegisterSessionDir(ctx, "artifact", filepath.Join(dir, "session-artifacts", "root")); err != nil {
+		t.Fatal(err)
+	}
+	ids, err := tr.SavedRootIDs(ctx)
+	if err != nil || !reflect.DeepEqual(ids, []string{"fork", "root"}) {
+		t.Fatalf("SavedRootIDs = %v, %v", ids, err)
+	}
+}
+
 func TestTranscriptsNormalizeLegacyParentPath(t *testing.T) {
 	d, err := db.Open(filepath.Join(t.TempDir(), db.FileName))
 	if err != nil {

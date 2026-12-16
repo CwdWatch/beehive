@@ -24,7 +24,7 @@ export function savedEntry(saved: SavedSession): RosterEntry {
       created: saved.created,
       modified: saved.modified,
       parentSessionPath: saved.parentSessionPath,
-      runtimeKind: saved.parentSessionPath ? "subagent" : undefined,
+      runtimeKind: saved.parentSessionPath && saved.rlmDepth !== 0 ? "subagent" : undefined,
       rlmDepth: saved.rlmDepth,
       cost: saved.usage?.cost,
       model,
