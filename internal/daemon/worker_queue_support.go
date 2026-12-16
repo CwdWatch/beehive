@@ -352,7 +352,7 @@ func flushFullInbox(w *Worker, journal *WorkerRecoveryJournal, inbox *core.Sessi
 		return false
 	}
 	return inbox.DeliverFullMailbox(func(text string, messages []core.InboxMessage) bool {
-		row, _ := json.Marshal(inboxArrivalRow(text, messages))
+		row, _ := json.Marshal(directInboxRow(text, messages))
 		item := QueuedItem{InputIDs: inboxReadMailboxIDs(w.mailbox, messages), Message: text, Priority: PriorityPinned, Preview: inboxStringPtr("Full inbox: all messages"), CustomMessage: row, QueueVisible: w.Core.Busy, Policy: TurnInjected}
 		if w.Core.Busy {
 			item.Policy = TurnQueued
@@ -428,7 +428,7 @@ func flushHighInbox(w *Worker, journal *WorkerRecoveryJournal, inbox *core.Sessi
 		return false
 	}
 	return inbox.DeliverHighMessages(func(text string, messages []core.InboxMessage) bool {
-		row, _ := json.Marshal(inboxArrivalRow(text, messages))
+		row, _ := json.Marshal(directInboxRow(text, messages))
 		item := QueuedItem{InputIDs: inboxReadMailboxIDs(w.mailbox, messages), Message: text, Priority: PriorityPinned, Preview: inboxStringPtr("High-priority inbox message"), CustomMessage: row, QueueVisible: w.Core.Busy, Policy: TurnInjected}
 		if w.Core.Busy {
 			item.Policy = TurnQueued

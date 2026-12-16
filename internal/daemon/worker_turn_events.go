@@ -257,7 +257,7 @@ func (s *WorkerTurnEventSink) Emit(event EngineEvent) bool {
 		if len(inputIDs) > 0 {
 			var err error
 			if w.mailbox != nil {
-				if event.Type == "tool_result_message" {
+				if event.Type == "tool_result_message" || event.Type == "custom_message" && directInboxDelivery(rawObject(projected.Message)) {
 					err = w.mailbox.DeliverMany(inputIDs)
 				} else {
 					err = w.mailbox.ConsumeMany(inputIDs)

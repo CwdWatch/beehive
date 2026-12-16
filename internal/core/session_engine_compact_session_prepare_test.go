@@ -2,10 +2,53 @@ package core
 
 import (
 	"encoding/json"
+	"strings"
 	"testing"
 
 	"github.com/csmoke66/beehive/internal/types"
 )
+
+func TestCompactionMovesLargeInboxIntoSummary(t *testing.T) {
+	store := InMemory(t.TempDir())
+	first, err := store.AppendMessage(types.AgentMessage{Raw: json.RawMessage(`{"role":"user","content":"original task","timestamp":0}`)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for i := 0; i < 2; i++ {
+		if _, err := store.AppendCustomMessage(types.InboxNoticeCustomType, types.UserContent{Text: strings.Repeat("a", 450000)}, true, nil); err != nil {
+			t.Fatal(err)
+		}
+		if i == 0 {
+			if _, err := store.AppendCompaction(types.CompactionEntry{Summary: "previous summary", FirstKeptEntryID: first}); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	last, err := store.AppendMessage(types.AgentMessage{Raw: json.RawMessage(`{"role":"assistant","content":[{"type":"text","text":"Received"}],"timestamp":1,"stopReason":"stop"}`)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := store.AppendCustomMessage(IPYTHON_STATE_CUSTOM_TYPE, types.UserContent{Text: "state"}, false, nil); err != nil {
+		t.Fatal(err)
+	}
+	attempt, err := PrepareAttempt(store, CompactOptions{Settings: DefaultCompactionSettings()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	summarized := SerializeSummaryConversation(attempt.History) + SerializeSummaryConversation(attempt.TurnPrefixMessages)
+	if got := strings.Count(summarized, strings.Repeat("a", 450000)); got != 2 {
+		t.Fatalf("summarizer received %d of 2 inbox messages", got)
+	}
+	if attempt.FirstKeptEntry != last {
+		t.Fatalf("compaction retained oversized inbox: cut=%+v", attempt.Cut)
+	}
+	if _, err := store.AppendCompaction(types.CompactionEntry{Summary: "new summary", FirstKeptEntryID: last}); err != nil {
+		t.Fatal(err)
+	}
+	if got := EstimateContextTokens(RebuiltContextAfterCompaction(store)).Tokens; got > DefaultKeepRecentTokens {
+		t.Fatalf("rebuilt context still contains %d tokens", got)
+	}
+}
 
 func TestPrepareCompactionIgnoresMetadataAfterCompaction(t *testing.T) {
 	store := InMemory(t.TempDir())

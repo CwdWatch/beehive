@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"log"
+	"strings"
 	"time"
 
 	"github.com/csmoke66/beehive/internal/types"
@@ -221,6 +222,33 @@ func inboxArrivalRow(text string, batch []core.InboxMessage) map[string]any {
 		row["details"].(map[string]any)["fromRelationship"] = core.AgentFamilySibling.String()
 	}
 	return row
+}
+
+func directInboxRow(text string, messages []core.InboxMessage) map[string]any {
+	row := inboxArrivalRow(text, messages)
+	row["details"].(map[string]any)["direct"] = true
+	return row
+}
+
+// Direct batches contain the messages themselves. A preview only notifies
+// the recipient and must leave the original available for inbox.read().
+func directInboxDelivery(fields map[string]json.RawMessage) bool {
+	if rawStringValue(fields["customType"]) != types.InboxNoticeCustomType {
+		return false
+	}
+	var details struct {
+		Class  string `json:"class"`
+		Direct bool   `json:"direct"`
+	}
+	if json.Unmarshal(fields["details"], &details) != nil || details.Class != types.InboxNoticeClassArrival {
+		return false
+	}
+	if details.Direct {
+		return true
+	}
+	// Older transcripts have only the generated envelope, not the direct flag.
+	text := rawStringValue(fields["content"])
+	return strings.HasPrefix(text, "[inbox full] Delivering all ") || strings.HasPrefix(text, "[inbox high] Delivering ")
 }
 
 func inboxNoticeRow(text, class string, timestamp uint64) json.RawMessage {

@@ -161,6 +161,69 @@ func TestTurnFailsWhenInputTranscriptCannotBePersisted(t *testing.T) {
 	}
 }
 
+func TestInboxDirectDeliveryDoesNotReplay(t *testing.T) {
+	for _, tc := range []struct {
+		name, text string
+		direct     bool
+	}{
+		{"full", "[inbox full] Delivering all 501 waiting messages directly:\n • report", true},
+		{"high", "[inbox high] Delivering 1 high-priority messages directly:\n • report", true},
+		{"preview", "[inbox] 1 new message; rlm.inbox.read()", false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			dir := t.TempDir()
+			t.Setenv(AgentDirEnv, dir)
+			store := NewSessionFile(dir, nil, 0)
+			store.Path = store.Header.ID
+			if err := store.Rewrite(); err != nil {
+				t.Fatal(err)
+			}
+			mailbox, _, _, err := openInputMailbox(store, nil, dir)
+			if err != nil {
+				t.Fatal(err)
+			}
+			for _, id := range []string{"live", "legacy"} {
+				if err := mailbox.Accept(&corepkg.Input{ID: id, Kind: "inbox", Message: json.RawMessage(`{}`)}); err != nil {
+					t.Fatal(err)
+				}
+			}
+			w := NewWorker(WorkerConfig{ActiveSessionID: "active"}, nil)
+			w.mailbox, w.Core.Store = mailbox, store
+			row := corepkg.CreateInboxNoticeRow(tc.text, "arrival", 1)
+			if tc.direct {
+				row = directInboxRow(tc.text, nil)
+			}
+			sink := newWorkerTurnEventSink(w, []QueuedItem{{InputIDs: []string{"live"}, CustomMessage: mustJSON(row)}}, LaneSteering)
+			defer sink.coalescer.Close()
+			if !sink.Emit(EngineEvent{Type: "custom_message", Payload: mustJSON(map[string]any{"message": row})}) {
+				t.Fatal("inbox notice rejected")
+			}
+			if got := len(mailbox.Pending()); tc.direct && got != 1 || !tc.direct && got != 2 {
+				t.Errorf("live delivery left %d pending inputs", got)
+			}
+			// An earlier build persisted the notice but only marked it notified.
+			if err := mailbox.ConsumeMany([]string{"legacy"}); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := store.PersistEntry("custom_message", map[string]json.RawMessage{
+				"customType": mustJSON("inbox_notice"), "details": mustJSON(map[string]string{"class": "arrival"}),
+				"content": mustJSON(tc.text), "inputIds": mustJSON([]string{"legacy"}),
+			}, NowISO()); err != nil {
+				t.Fatal(err)
+			}
+			mailbox.Close()
+			reopened, _, _, err := openInputMailbox(store, nil, dir)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer reopened.Close()
+			if got := len(reopened.Pending()); tc.direct && got != 0 || !tc.direct && got != 2 {
+				t.Errorf("after reopen: %d pending inputs", got)
+			}
+		})
+	}
+}
+
 func TestInboxReadSettlesOnlyReadingToolCall(t *testing.T) {
 	dir := t.TempDir()
 	t.Setenv(AgentDirEnv, dir)

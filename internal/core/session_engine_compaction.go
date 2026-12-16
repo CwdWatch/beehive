@@ -274,7 +274,9 @@ func FindValidCutPoints(entries []FileEntry, startIndex, endIndex int) []int {
 				points = append(points, i)
 			}
 		case "branch_summary", "custom_message":
-			points = append(points, i)
+			if messageFromEntry(entry) != nil {
+				points = append(points, i)
+			}
 		}
 	}
 	return points
@@ -302,18 +304,22 @@ func FindCutPoint(entries []FileEntry, startIndex, endIndex int, keepRecentToken
 	accumulated := uint64(0)
 	cut := points[0]
 	for i := endIndex - 1; i >= startIndex; i-- {
-		if entries[i].Type != "message" {
-			continue
-		}
 		message := messageFromEntry(entries[i])
 		if message == nil {
 			continue
 		}
-		accumulated = saturatingAdd(accumulated, estimateReleaseProjectedTokens(message.Loop, releaseEffect(mask, i)))
+		size := estimateReleaseProjectedTokens(message.Loop, releaseEffect(mask, i))
+		accumulated = saturatingAdd(accumulated, size)
 		if accumulated >= keepRecentTokens {
+			// A single oversized notice belongs in the summary, not in every
+			// subsequent request. Keep the newest message if no later cut exists.
+			boundary := i
+			if entries[i].Type == "custom_message" && size > keepRecentTokens {
+				boundary++
+			}
 			cut = points[len(points)-1]
 			for _, point := range points {
-				if point >= i {
+				if point >= boundary {
 					cut = point
 					break
 				}
@@ -323,7 +329,7 @@ func FindCutPoint(entries []FileEntry, startIndex, endIndex int, keepRecentToken
 	}
 	for cut > startIndex {
 		previous := entries[cut-1]
-		if previous.Type == "compaction" || previous.Type == "message" {
+		if previous.Type == "compaction" || messageFromEntry(previous) != nil {
 			break
 		}
 		cut--

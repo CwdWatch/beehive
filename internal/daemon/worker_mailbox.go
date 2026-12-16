@@ -147,11 +147,12 @@ func openInputMailbox(store *SessionFile, loadLegacy func() ([]QueuedItem, []Que
 				Role string `json:"role"`
 			}
 			_ = json.Unmarshal(row.Fields["message"], &message)
+			delivered := message.Role == "toolResult" || row.Type == "custom_message" && directInboxDelivery(row.Fields)
 			for _, id := range ids {
 				if !mailbox.Has(id) {
 					continue
 				}
-				if message.Role == "toolResult" {
+				if delivered {
 					read = append(read, id)
 				} else {
 					consumed = append(consumed, id)

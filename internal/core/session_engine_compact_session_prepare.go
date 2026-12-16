@@ -80,12 +80,8 @@ func messageFromEntry(entry FileEntry) *compactSessionMessage {
 		if kind == "harness_digest" || kind == IPYTHON_STATE_CUSTOM_TYPE {
 			return nil
 		}
-		var custom types.CustomMessage
-		if json.Unmarshal(entryFieldsJSON(entry), &custom) != nil {
-			return nil
-		}
-		row, ok := SessionMessageToLoop(SessionAgentMessage{Custom: custom})
-		if !ok {
+		var row AgentMessage
+		if json.Unmarshal(customMessageAgentMessage(entry).Raw, &row) != nil {
 			return nil
 		}
 		return &compactSessionMessage{Role: "custom", Loop: row}
