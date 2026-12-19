@@ -52,6 +52,9 @@ func BuiltHandlesOf(built *core.SessionEngine) *BuiltHandles {
 	}}
 	if built.GoalDriver != nil {
 		handles.PendingGoalContinuation = built.GoalDriver.PendingContinuationHandle()
+		// The restored goal is the baseline, so the first change after a reopen is announced and saved.
+		restored := built.GoalDriver.PublishedState()
+		handles.PublishedGoal = &restored
 	}
 	if built.Session != nil {
 		handles.TurnAgent = built.Session.Agent

@@ -41,6 +41,36 @@ func TestWorkerGoalPromptEndToEnd(t *testing.T) {
 	}
 }
 
+func TestClearRestoredGoalAnnouncesIdle(t *testing.T) {
+	dir := t.TempDir()
+	t.Setenv("BEEHIVE_CODING_AGENT_DIR", dir)
+	manager := core.Persisted(dir, dir)
+	driver := core.NewGoalDriver()
+	if _, err := driver.Start(manager, "restored objective", nil); err != nil {
+		t.Fatal(err)
+	}
+	// A reopened session starts with its saved goal but has announced nothing yet.
+	built := &core.SessionEngine{Session: core.NewAgentSession(agent.NewAgent(agent.AgentOptions{}), manager, nil), GoalDriver: driver}
+	engine := &AgentSessionEngine{lifecycle: NewEngineLifecycle(dir), autonomousContinuation: &AutonomousContinuationGate{}}
+	engine.AdoptHandles(built)
+	if err := driver.Clear(manager); err != nil {
+		t.Fatal(err)
+	}
+	var announced []types.GoalState
+	engine.GoalUpdateIfChanged(func(event EngineEvent) bool {
+		var payload struct {
+			Goal types.GoalState `json:"goal"`
+		}
+		if event.Type == "goal_update" && json.Unmarshal(event.Payload, &payload) == nil {
+			announced = append(announced, payload.Goal)
+		}
+		return true
+	}, true)
+	if len(announced) != 1 || announced[0].Status != types.GoalStatusIdle {
+		t.Fatalf("clearing a restored goal announced %+v; the daemon only saves announced goal states", announced)
+	}
+}
+
 func TestAssembledWorkerGoal(t *testing.T) {
 	dir := t.TempDir()
 	t.Setenv("HOME", dir)
