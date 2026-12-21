@@ -422,6 +422,7 @@ func (r *TurnRunner) Run(ctx context.Context) error {
 				}
 				core.Busy = true
 				core.InboxReadSincePickup = false
+				core.ReminderWake = batch[0].QueueKey != nil && *batch[0].QueueKey == InboxReminderQueueKey
 				core.ToolUsesAtPickup = core.ToolUseCount
 				core.StartCompactionClock()
 				core.AbortRequested = false

@@ -41,8 +41,10 @@ type SessionCore struct {
 	RetryAbortRequested, QueuedInputSuspended                                           bool
 	IgnoredBackgroundWakes                                                              uint32
 	// FollowUpPassedOver counts turns that started from steering while follow-ups waited.
-	FollowUpPassedOver    uint32
-	InboxReadSincePickup  bool
+	FollowUpPassedOver   uint32
+	InboxReadSincePickup bool
+	// ReminderWake marks a turn started by a repeat inbox reminder: only reading the inbox answers it.
+	ReminderWake          bool
 	ToolUsesAtPickup      uint64
 	PendingNextTurn       []parkedTurnRow
 	ActiveAction          json.RawMessage
@@ -129,7 +131,7 @@ func (c *SessionCore) HoldsBackgroundWakes() bool {
 	return true
 }
 func (c *SessionCore) SettleBackgroundWake(unread int) bool {
-	if unread == 0 || c.InboxReadSincePickup || c.AbortRequested || c.ToolUseCount > c.ToolUsesAtPickup {
+	if unread == 0 || c.InboxReadSincePickup || c.AbortRequested || !c.ReminderWake && c.ToolUseCount > c.ToolUsesAtPickup {
 		return false
 	}
 	c.IgnoredBackgroundWakes++

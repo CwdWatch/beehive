@@ -170,6 +170,42 @@ func TestTurnRunnerDoesNotCountForegroundTurnAsIgnoredWake(t *testing.T) {
 	}
 }
 
+func TestTurnRunnerCountsReminderIgnoredDespiteToolUse(t *testing.T) {
+	for key, want := range map[string]uint32{InboxReminderQueueKey: 1, InboxArrivalQueueKey: 0} {
+		coreState := NewSessionCore("s")
+		done := make(chan TurnSettle, 1)
+		coreState.setQueue(LaneSteering, []QueuedItem{{Message: "notice", Priority: PriorityBackground, QueueKey: inboxStringPtr(key), Policy: TurnInjected, Done: done}})
+		inbox := core.NewMemorySessionInbox()
+		inbox.Push(core.InboxNotice{Text: "unread"}, 1)
+		engine, err := NewAgentSessionEngine(AgentEngineConfig{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		engine.SetInbox(inbox)
+		work := make(chan struct{}, 1)
+		work <- struct{}{}
+		ctx, cancel := context.WithCancel(context.Background())
+		loop := newSessionLoop(ctx, coreState)
+		runner := TurnRunner{loop: loop, Work: work, Worker: &Worker{Core: coreState, Engine: engine},
+			Execute: func(context.Context, Lane, []QueuedItem) TurnSettle {
+				_ = loop.Do(ctx, func(state *SessionCore) error { state.ToolUseCount++; return nil })
+				return TurnSettle{Kind: TurnCompleted}
+			}}
+		finished := make(chan struct{})
+		go func() { runner.Run(ctx); close(finished) }()
+		select {
+		case <-done:
+		case <-time.After(time.Second):
+			t.Fatal("turn did not settle")
+		}
+		cancel()
+		<-finished
+		if coreState.IgnoredBackgroundWakes != want {
+			t.Errorf("%s wake that ran a tool: ignored wakes = %d, want %d", key, coreState.IgnoredBackgroundWakes, want)
+		}
+	}
+}
+
 func TestSettleIdlePublishesFinalRosterState(t *testing.T) {
 	core := NewSessionCore("s")
 	core.Busy = true
