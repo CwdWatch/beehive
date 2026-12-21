@@ -121,7 +121,7 @@ func humanizePythonTimeout(ms uint64) string {
 }
 
 func pythonTimeoutMessage(ms uint64, restarted bool) string {
-	message := fmt.Sprintf("This cell was interrupted after %s: long blocking work stops the session. Make it non-blocking: start the work as a task (`task = asyncio.create_task(...)`; wrap blocking libraries with `asyncio.to_thread`) and check `task.done()` / `task.result()` in later cells. Run shell commands with `bash()`. A cell that legitimately needs longer can pass a larger `timeout` (max 180 s), but long work belongs in tasks.", humanizePythonTimeout(ms))
+	message := fmt.Sprintf("This cell was interrupted after %s: long blocking work stops the session. Make it non-blocking: start the work as a task (`task = asyncio.create_task(...)`; wrap blocking libraries with `asyncio.to_thread`) and end your turn; a `[task-done]` notification wakes you, then read `task.result()`. Run shell commands with `bash()`. A cell that legitimately needs longer can pass a larger `timeout` (max 180 s), but long work belongs in tasks.", humanizePythonTimeout(ms))
 	if restarted {
 		message += " The cell did not stop on the interrupt, so the kernel was restarted."
 	}

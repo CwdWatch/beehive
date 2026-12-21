@@ -19,6 +19,7 @@ const (
 	InboxCountRequestType     = "rlm.inbox.count"
 	InboxJournalFile          = "inbox.jsonl"
 	InboxClassBashDone        = "bash-done"
+	InboxClassTaskDone        = "task-done"
 	InboxClassFactoryProgress = "factory-progress"
 	InboxClassAgentMessage    = "agent-message"
 	InboxClassChildExited     = "child-exited"
@@ -80,6 +81,9 @@ func InboxNoticeFields(notice KernelNotice) (InboxNotice, bool) {
 		_ = decoder.Decode(&meta)
 	}
 	fields, _ := meta.(map[string]any)
+	if class == InboxClassBashDone && fields["task"] == true {
+		class = InboxClassTaskDone
+	}
 	if class == InboxClassBashDone {
 		if number, ok := fields["exitCode"].(json.Number); ok {
 			if code, err := number.Int64(); err == nil {

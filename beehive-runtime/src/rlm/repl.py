@@ -33,7 +33,7 @@ from collections.abc import Awaitable, Callable
 from typing import Any
 
 from .factory import schedule_activity
-from .bash import _kill_live_handles, _rehydrate_persistent_shells
+from .bash import _kill_live_handles, _rehydrate_persistent_shells, completion_notices_wired
 
 PROTOCOL_VERSION = 3
 
@@ -82,6 +82,7 @@ class _CellExecution:
         self.owner: asyncio.Task[Any] | None = None
         self.release_tool_outputs: str | list[str] | dict[str, int] | None = None
         self.context_note: str | None = None
+        self.tasks: list[asyncio.Task[Any]] = []
 
 
 # Asyncio tasks copy cell context at creation, so detached tasks retain their
@@ -679,6 +680,85 @@ async def _run_guarded(task: asyncio.Task[Any], rid: str) -> tuple[str, Any, dic
             _active["rid"] = None
 
 
+_ASYNCIO_DIR = os.path.dirname(asyncio.__file__) + os.sep
+_GATHER_CALLBACKS = {"gather.<locals>._done_callback", "shield.<locals>._inner_done_callback"}
+_task_notices: "set[asyncio.Task[None]]" = set()
+
+
+def _track_task(loop: asyncio.AbstractEventLoop, coro: Any, **kwargs: Any) -> asyncio.Task[Any]:
+    """Task factory: remember the tasks the foreground cell's own code starts."""
+    task = asyncio.Task(coro, loop=loop, **kwargs)
+    execution = _current_cell_execution.get()
+    if execution is not None and execution.owner is not None and asyncio.current_task(loop) is execution.owner:
+        frame: types.FrameType | None = sys._getframe(1)
+        while frame is not None and frame.f_code.co_filename.startswith(_ASYNCIO_DIR):
+            frame = frame.f_back
+        # A library's internal tasks are not the model's to hear about.
+        if frame is not None and frame.f_code.co_filename.startswith("<cell-"):
+            execution.tasks.append(task)
+    return task
+
+
+def _outermost_future(future: "asyncio.Future[Any]") -> "asyncio.Future[Any]":
+    """Follow a task into the gather()/shield() future that collects it."""
+    for callback, _context in getattr(future, "_callbacks", None) or ():
+        if getattr(callback, "__qualname__", None) in _GATHER_CALLBACKS:
+            cells = zip(callback.__code__.co_freevars, callback.__closure__ or ())
+            outer = next((cell.cell_contents for name, cell in cells if name == "outer"), None)
+            if outer is not None:
+                return _outermost_future(outer)
+    return future
+
+
+def _watch_left_running(tasks: list[asyncio.Task[Any]], ns: dict[str, Any]) -> None:
+    """Wake the model when a task its cell left running finishes, as bash() does."""
+    if not completion_notices_wired():
+        return
+    watched: set[asyncio.Future[Any]] = set()
+    for task in tasks:
+        if task.done():
+            continue
+        future = _outermost_future(task)
+        if future in watched:
+            continue
+        watched.add(future)
+        kind = "gather" if future is not task else getattr(task.get_coro(), "__qualname__", "task")
+        names = [name for name, value in list(ns.items()) if value is future and not name.startswith("_")]
+        label = f"{names[0]} ({kind})" if names else kind
+        activity = {"id": uuid.uuid4().hex, "pid": os.getpid(), "active": True}
+        emit({"application/vnd.beehive.bash-activity+json": activity})
+        future.add_done_callback(functools.partial(_task_finished, label, activity))
+
+
+def _task_finished(label: str, activity: dict[str, Any], future: "asyncio.Future[Any]") -> None:
+    error = None if future.cancelled() else future.exception()
+    cell = active_cell_task()
+    # A later cell that is awaiting it gets the result itself.
+    silent = future.cancelled() or (cell is not None and getattr(cell, "_fut_waiter", None) is future)
+    notice = asyncio.get_running_loop().create_task(_notify_task_finished(None if silent else label, error, activity))
+    _task_notices.add(notice)
+    notice.add_done_callback(_task_notices.discard)
+
+
+async def _notify_task_finished(label: str | None, error: BaseException | None, activity: dict[str, Any]) -> None:
+    try:
+        if label is not None:
+            await host_request(
+                {
+                    "type": "bash.completed",
+                    "pid": activity["pid"],
+                    "command": label,
+                    "exitCode": 0 if error is None else 1,
+                    "task": True,
+                }
+            )
+    except (OSError, RuntimeError):
+        return
+    finally:
+        # Deliver the notice before releasing the kernel's residency.
+        emit({"application/vnd.beehive.bash-activity+json": {**activity, "active": False}})
+
+
 async def _handle_execute(req: dict[str, Any], ns: dict[str, Any]) -> None:
     global _cell_counter
     cell_id = req["id"]
@@ -713,6 +793,7 @@ async def _handle_execute(req: dict[str, Any], ns: dict[str, Any]) -> None:
             # Close the interrupt window before the protocol sends so a
             # handler-raised KeyboardInterrupt can never tear a frame mid-_send.
             _finish_request(cell_id)
+        _watch_left_running(execution.tasks, ns)
         if result_text is not None:
             _send({"event": "result", "id": cell_id, "text": result_text})
         if error is not None:
@@ -1782,6 +1863,7 @@ def main() -> None:
 
     _loop = asyncio.new_event_loop()
     asyncio.set_event_loop(_loop)
+    _loop.set_task_factory(_track_task)
     queue: asyncio.Queue[dict[str, Any]] = asyncio.Queue()
     signal.signal(signal.SIGINT, _sigint_handler)
     threading.Thread(target=_read_requests, args=(stdin_fd, queue), daemon=True).start()

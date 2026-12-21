@@ -167,7 +167,7 @@ class RLMChildResult:
 class RLMInboxMessage:
     """One machine-generated notice waiting in the session inbox.
 
-    `inbox_class` is `bash-done`, `factory-progress`, `agent-message`,
+    `inbox_class` is `bash-done`, `task-done`, `factory-progress`, `agent-message`,
     `child-exited`, `child-failed`, or `heartbeat`; `arrived_at_ms` is
     the epoch-ms arrival time; `sender` is the command for a bash
     completion, the run id for a factory milestone, the agent name for
@@ -672,7 +672,7 @@ async def inbox_read(
     Every argument narrows the read (ANDed); no argument drains
     everything. ``sender`` matches exactly (a command, a run id, an
     agent name, a child's session name, or a heartbeat job id);
-    ``inbox_class`` matches the message class (``bash-done``,
+    ``inbox_class`` matches the message class (``bash-done``, ``task-done``,
     ``factory-progress``, ``agent-message``, ``child-exited``,
     ``child-failed``, ``heartbeat``); ``since_ms`` is the inclusive
     arrival lower bound and ``before_ms`` the exclusive upper bound

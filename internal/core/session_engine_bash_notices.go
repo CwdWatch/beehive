@@ -134,7 +134,18 @@ func validateBashCompletion(data json.RawMessage) (KernelNotice, error) {
 	if len(raw["exitCode"]) == 0 || string(raw["exitCode"]) == "null" || json.Unmarshal(raw["exitCode"], &exitCode) != nil {
 		return KernelNotice{}, fmt.Errorf("bash.completed exitCode must be an integer")
 	}
-	return BashCompletionNotice(consumed.PID, consumed.Command, exitCode), nil
+	notice := BashCompletionNotice(consumed.PID, consumed.Command, exitCode)
+	// The kernel reports finished Python tasks on the same request; the command is the task's name.
+	if string(raw["task"]) == "true" {
+		status := "finished"
+		if exitCode != 0 {
+			status = "failed"
+		}
+		notice.Row.Content.Text = fmt.Sprintf("[task-done %s]\n\nPython task: %s", status, consumed.Command)
+		notice.Row.Details, _ = json.Marshal(map[string]any{"pid": consumed.PID, "command": consumed.Command, "task": true})
+		notice.PreviewLabel = "Python task"
+	}
+	return notice, nil
 }
 func validateFactoryProgress(data json.RawMessage) (KernelNotice, error) {
 	var raw map[string]json.RawMessage

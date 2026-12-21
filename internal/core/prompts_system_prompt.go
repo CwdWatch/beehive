@@ -169,7 +169,7 @@ func SystemPromptBreakdownFor(o BuildSystemPromptOptions) SystemPromptBreakdown 
 		}
 	}
 	if haspy {
-		role += "\n`await bash(cmd)` waits at most 1 second. If the command is still running, it returns a snapshot: `r.running` is True, `r.exit_code` is None, `r.output` is the output so far, and `r.handle` is the live handle. A completed result has `r.running` False and an integer `r.exit_code`. The command keeps running after a snapshot; end the turn and collect the final result on the `[bash-done]` notification.\nDo not run long blocking work in a cell; start long Python work as an asyncio task and check on it in later cells."
+		role += "\n`await bash(cmd)` waits at most 1 second. If the command is still running, it returns a snapshot: `r.running` is True, `r.exit_code` is None, `r.output` is the output so far, and `r.handle` is the live handle. A completed result has `r.running` False and an integer `r.exit_code`. The command keeps running after a snapshot; end the turn and collect the final result on the `[bash-done]` notification.\nDo not run long blocking work in a cell; start long Python work as an asyncio task. A task still running when its cell ends wakes you with a `[task-done]` notification when it finishes. To wait for background work, end your turn; never wait by sleeping or polling."
 	} else {
 		role += "\nThis session has no Python REPL (`python_repl` tool): the programmatic tools described above are unavailable here."
 	}

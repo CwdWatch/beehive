@@ -75,6 +75,10 @@ def _set_completion_notices_wired(wired: bool) -> None:
     _completion_notices_wired = wired
 
 
+def completion_notices_wired() -> bool:
+    return _completion_notices_wired
+
+
 # One stderr hint per degrade, budgeted per kernel (nano-rlm's
 # MAX_LONG_RUN_NOTES shape): the first few degrades teach the contract, later
 # ones stay quiet.

@@ -180,7 +180,7 @@ func (w *Worker) AdmitInboxReminder(inbox *core.SessionInbox, engine *AgentSessi
 		var reminderIDs []string
 		for _, m := range waiting {
 			switch m.Class {
-			case core.InboxClassBashDone, core.InboxClassChildExited, core.InboxClassChildFailed, core.InboxClassFactoryProgress:
+			case core.InboxClassBashDone, core.InboxClassTaskDone, core.InboxClassChildExited, core.InboxClassChildFailed, core.InboxClassFactoryProgress:
 				if m.MailboxID != "" {
 					reminderIDs = append(reminderIDs, m.MailboxID)
 				}

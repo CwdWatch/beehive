@@ -121,7 +121,8 @@ func runE2EWorkers(t *testing.T, group string) {
 	autonomousWakeRelease := make(chan struct{})
 	var releaseAutonomousWake sync.Once
 	defer releaseAutonomousWake.Do(func() { close(autonomousWakeRelease) })
-	var directKernelFIFO, autonomousFIFO atomic.Value
+	var directKernelFIFO, autonomousFIFO, pythonTaskFIFO atomic.Value
+	var pythonTaskOnce atomic.Bool
 	shutdownBlocked := make(chan struct{}, 1)
 	goalMailboxBlocked := make(chan struct{}, 1)
 	goalMailboxRelease := make(chan struct{})
@@ -252,6 +253,13 @@ func runE2EWorkers(t *testing.T, group string) {
 				map[string]any{"index": 0, "id": "read_first", "type": "function", "function": map[string]any{"name": "python_repl", "arguments": string(first)}},
 				map[string]any{"index": 1, "id": "read_second", "type": "function", "function": map[string]any{"name": "python_repl", "arguments": string(second)}},
 			}}, "finish_reason": "tool_calls"}}})
+			fmt.Fprintf(w, "data: %s\n\ndata: [DONE]\n\n", event)
+			return
+		}
+		if strings.Contains(string(body), "PYTHON_TASK_SETUP") && pythonTaskOnce.CompareAndSwap(false, true) {
+			code := fmt.Sprintf("import asyncio\nwaiting = asyncio.create_task(asyncio.to_thread(lambda: open(%q).read()))", pythonTaskFIFO.Load().(string))
+			args, _ := json.Marshal(map[string]any{"code": code})
+			event, _ := json.Marshal(map[string]any{"id": "fixture", "choices": []any{map[string]any{"index": 0, "delta": map[string]any{"tool_calls": []any{map[string]any{"index": 0, "id": "call_python_task", "type": "function", "function": map[string]any{"name": "python_repl", "arguments": string(args)}}}}, "finish_reason": "tool_calls"}}})
 			fmt.Fprintf(w, "data: %s\n\ndata: [DONE]\n\n", event)
 			return
 		}
@@ -1265,6 +1273,27 @@ print("PYGOAL" + "SUCCESS")
 		}
 		if count != 1 {
 			t.Fatalf("autonomous input appeared %d times", count)
+		}
+	})
+	f.t = t
+	run("mailbox-inputs", "finished python task wakes an idle session", func(t *testing.T) {
+		f.t = t
+		fifo := filepath.Join(dir, "PYTHON_TASK_FIFO")
+		if err := syscall.Mkfifo(fifo, 0600); err != nil {
+			t.Fatal(err)
+		}
+		pythonTaskFIFO.Store(fifo)
+		active := id(create("python-task", nil))
+		f.command(map[string]any{"type": "prompt_and_wait", "activeSessionId": active, "message": "PYTHON_TASK_SETUP"})
+		for len(requests) > 0 {
+			<-requests
+		}
+		if err := os.WriteFile(fifo, []byte("done\n"), 0600); err != nil {
+			t.Fatal(err)
+		}
+		// The system prompt names [task-done], so match the wake itself.
+		if nextRequestWith(t, requests, "1 new message (task-done)") == "" {
+			t.Fatal("finished python task did not wake the session")
 		}
 	})
 	f.t = t
