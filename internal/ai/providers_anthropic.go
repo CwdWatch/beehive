@@ -185,10 +185,10 @@ func getCacheControl(model *Model, retention *CacheRetention) (CacheRetention, *
 }
 
 func isAlwaysOnAdaptiveThinkingModel(modelID string) bool {
-	return strings.Contains(modelID, "fable-5") || strings.Contains(modelID, "mythos-5") || strings.Contains(modelID, "mythos-preview") || strings.Contains(modelID, "opus-5-5") || strings.Contains(modelID, "opus-5.5")
+	return strings.Contains(modelID, "fable-5") || strings.Contains(modelID, "mythos-5") || strings.Contains(modelID, "mythos-preview") || strings.Contains(modelID, "opus-5-5") || strings.Contains(modelID, "opus-5.5") || strings.Contains(modelID, "opus-5-6") || strings.Contains(modelID, "opus-5.6")
 }
 func thinkingOffIsBetweenTools(modelID string) bool {
-	return strings.Contains(modelID, "sonnet-5-5") || strings.Contains(modelID, "sonnet-5.5")
+	return strings.Contains(modelID, "sonnet-5-5") || strings.Contains(modelID, "sonnet-5.5") || strings.Contains(modelID, "sonnet-5-6") || strings.Contains(modelID, "sonnet-5.6")
 }
 func supportsAdaptiveThinking(modelID string) bool {
 	for _, needle := range []string{"opus-4-6", "opus-4.6", "opus-5", "opus-4-7", "opus-4.7", "opus-4-8", "opus-4.8", "sonnet-4-6", "sonnet-4.6", "sonnet-5", "haiku-5", "fable-5", "mythos-5", "mythos-preview"} {
