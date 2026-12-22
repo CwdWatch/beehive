@@ -9,8 +9,9 @@ import (
 const ignoredWakeLimit uint32 = 3
 
 type parkedTurnRow struct {
-	InputID string
-	Row     json.RawMessage
+	InputID  string
+	InputIDs []string
+	Row      json.RawMessage
 }
 
 // SessionCore is the worker's mutable session state, protected by the worker lock.

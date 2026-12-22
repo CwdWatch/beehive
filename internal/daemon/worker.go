@@ -338,7 +338,7 @@ func (w *Worker) executeTurn(ctx context.Context, lane Lane, batch []QueuedItem,
 		queued := sink.batch
 		sink.batch = make([]QueuedItem, 0, len(parked)+len(queued))
 		for _, row := range parked {
-			sink.batch = append(sink.batch, QueuedItem{InputID: row.InputID, CustomMessage: row.Row})
+			sink.batch = append(sink.batch, QueuedItem{InputID: row.InputID, InputIDs: row.InputIDs, CustomMessage: row.Row})
 		}
 		sink.batch = append(sink.batch, queued...)
 	}

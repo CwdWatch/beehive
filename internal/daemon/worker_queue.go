@@ -130,14 +130,14 @@ func EnqueuePriority(queue []QueuedItem, item QueuedItem) []QueuedItem {
 }
 
 const (
-	AutonomousQueueKey        = "autonomous"
-	InboxArrivalQueueKey      = "inbox:arrival"
-	InboxReminderQueueKey     = "inbox:reminder"
-	InboxLowPiggybackQueueKey = "inbox:low-piggyback"
+	AutonomousQueueKey    = "autonomous"
+	InboxArrivalQueueKey  = "inbox:arrival"
+	InboxReminderQueueKey = "inbox:reminder"
 )
 
-// TakeHeldLowNotice attaches a low-only inbox count to unrelated work without consuming mail.
-func TakeHeldLowNotice(inbox *core.SessionInbox, policy TurnPolicy, mailbox *core.Mailbox) *QueuedItem {
+// TakeHeldLowNotice builds the row that shows held low-priority mail ahead of unrelated work, without
+// consuming the mail. It is a row beside the turn's input, so it can never take that input's place.
+func TakeHeldLowNotice(inbox *core.SessionInbox, mailbox *core.Mailbox) *parkedTurnRow {
 	if inbox == nil {
 		return nil
 	}
@@ -145,10 +145,10 @@ func TakeHeldLowNotice(inbox *core.SessionInbox, policy TurnPolicy, mailbox *cor
 	if len(messages) == 0 || core.EffectiveInboxPriority(messages) != core.InboxPriorityLow {
 		return nil
 	}
-	preview, text := core.ArrivalNotice(messages, len(messages))
+	_, text := core.ArrivalNotice(messages, len(messages))
 	text = core.AppendInboxPriorityDetails(text, messages)
 	row, _ := json.Marshal(inboxArrivalRow(text, messages))
-	return &QueuedItem{InputIDs: inboxMailboxIDs(mailbox, messages), Message: text, Priority: PriorityBackground, Preview: &preview, CustomMessage: row, QueueKey: inboxStringPtr(InboxLowPiggybackQueueKey), Policy: policy}
+	return &parkedTurnRow{InputIDs: inboxMailboxIDs(mailbox, messages), Row: row}
 }
 
 // QueuedBashCompletionNotices counts pending completion rows across both lanes.

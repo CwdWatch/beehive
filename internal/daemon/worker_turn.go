@@ -71,29 +71,17 @@ func (r *TurnRunner) withCore(fn func(*SessionCore)) error {
 	return r.loop.Do(context.Background(), func(core *SessionCore) error { fn(core); return nil })
 }
 
-func (r *TurnRunner) attachHeldLowNotice(batch []QueuedItem) []QueuedItem {
-	if r.Worker == nil || len(batch) == 0 {
-		return batch
+func (r *TurnRunner) heldLowNotice() *parkedTurnRow {
+	if r.Worker == nil {
+		return nil
 	}
 	engine, ok := r.Worker.Engine.(*AgentSessionEngine)
 	if !ok {
-		return batch
+		return nil
 	}
 	r.Worker.recoveryMu.Lock()
-	item := TakeHeldLowNotice(engine.Inbox(), batch[0].Policy, r.Worker.mailbox)
-	r.Worker.recoveryMu.Unlock()
-	if item == nil {
-		return batch
-	}
-	items := append([]QueuedItem(nil), batch...)
-	item.SkipPromptTemplates = batch[0].SkipPromptTemplates
-	items = append(items, *item)
-	if items[0].CustomMessage == nil {
-		last := items[len(items)-1]
-		copy(items[1:], items[:len(items)-1])
-		items[0] = last
-	}
-	return items
+	defer r.Worker.recoveryMu.Unlock()
+	return TakeHeldLowNotice(engine.Inbox(), r.Worker.mailbox)
 }
 
 type turnPassivationSnapshot struct {
@@ -272,13 +260,7 @@ func (r *TurnRunner) settleIdle(lane Lane, items []QueuedItem, settle TurnSettle
 			if accepted > len(items) {
 				accepted = len(items)
 			}
-			restored := make([]QueuedItem, 0, len(items)-accepted)
-			for _, item := range items[accepted:] {
-				if item.QueueKey == nil || *item.QueueKey != InboxLowPiggybackQueueKey {
-					restored = append(restored, item)
-				}
-			}
-			core.setQueue(lane, append(restored, laneItems...))
+			core.setQueue(lane, append(append([]QueuedItem(nil), items[accepted:]...), laneItems...))
 		}
 		moreQueued = len(core.steeringItems()) > 0 || len(core.followUpItems()) > 0
 		if !moreQueued && r.Worker != nil {
@@ -443,12 +425,14 @@ func (r *TurnRunner) Run(ctx context.Context) error {
 			if !runnable {
 				break
 			}
-			batch = r.attachHeldLowNotice(batch)
+			var command *SessionSlashCommand
 			if len(batch) == 1 && len(batch[0].CustomMessage) == 0 {
-				command := parsePromptSessionCommand(batch[0].Message)
-				if command != nil && (command.Name == "refine" || command.Name == "autonomous" || command.Name == "compact") {
-					parked = nil
-				}
+				command = parsePromptSessionCommand(batch[0].Message)
+			}
+			if command != nil && (command.Name == "refine" || command.Name == "autonomous" || command.Name == "compact") {
+				parked = nil
+			} else if notice := r.heldLowNotice(); notice != nil {
+				parked = append(parked, *notice)
 			}
 			batch[0].parkedRows = parked
 			var autoRefineEngine *AgentSessionEngine
@@ -459,13 +443,6 @@ func (r *TurnRunner) Run(ctx context.Context) error {
 			}
 			if r.BeforeExecute != nil {
 				if err := r.BeforeExecute(lane, batch); err != nil {
-					var restored []QueuedItem
-					for _, item := range batch {
-						if item.QueueKey != nil && *item.QueueKey == InboxLowPiggybackQueueKey {
-							continue
-						}
-						restored = append(restored, item)
-					}
 					if restoreErr := r.withCore(func(core *SessionCore) {
 						var remaining []QueuedItem
 						if lane == LaneFollowUp {
@@ -473,7 +450,7 @@ func (r *TurnRunner) Run(ctx context.Context) error {
 						} else {
 							remaining = core.steeringItems()
 						}
-						core.setQueue(lane, append(restored, remaining...))
+						core.setQueue(lane, append(append([]QueuedItem(nil), batch...), remaining...))
 						core.Busy = false
 						core.ActiveAction = nil
 						clear(core.RunningAdmissionIDs)

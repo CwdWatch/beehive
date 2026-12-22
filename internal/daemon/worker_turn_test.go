@@ -206,6 +206,42 @@ func TestTurnRunnerCountsReminderIgnoredDespiteToolUse(t *testing.T) {
 	}
 }
 
+func TestTurnRunnerHeldLowNoticeDoesNotReplaceTheQueuedInput(t *testing.T) {
+	for message, wantRows := range map[string]int{"human": 1, "/compact": 0} {
+		coreState := NewSessionCore("s")
+		done := make(chan TurnSettle, 1)
+		coreState.setQueue(LaneSteering, []QueuedItem{{Message: message, Priority: PriorityHuman, Done: done, Policy: TurnQueued}})
+		inbox := core.NewMemorySessionInbox()
+		inbox.Push(core.InboxNotice{Class: core.InboxClassAgentMessage, Text: "later", Meta: map[string]any{"priority": "low"}}, 1)
+		engine, err := NewAgentSessionEngine(AgentEngineConfig{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		engine.SetInbox(inbox)
+		work := make(chan struct{}, 1)
+		work <- struct{}{}
+		ctx, cancel := context.WithCancel(context.Background())
+		var got []QueuedItem
+		runner := TurnRunner{loop: newSessionLoop(ctx, coreState), Work: work, Worker: &Worker{Core: coreState, Engine: engine},
+			Execute: func(_ context.Context, _ Lane, batch []QueuedItem) TurnSettle {
+				got = batch
+				return TurnSettle{Kind: TurnCompleted}
+			}}
+		finished := make(chan struct{})
+		go func() { runner.Run(ctx); close(finished) }()
+		select {
+		case <-done:
+		case <-time.After(time.Second):
+			t.Fatal("turn did not settle")
+		}
+		cancel()
+		<-finished
+		if len(got) != 1 || got[0].Message != message || len(got[0].parkedRows) != wantRows {
+			t.Errorf("%q with a held low notice ran as %d items, first %q with %d rows ahead", message, len(got), got[0].Message, len(got[0].parkedRows))
+		}
+	}
+}
+
 func TestSettleIdlePublishesFinalRosterState(t *testing.T) {
 	core := NewSessionCore("s")
 	core.Busy = true
@@ -234,11 +270,9 @@ func TestSettleIdleRequeuesUnacceptedShutdownTail(t *testing.T) {
 	core.Busy = true
 	core.ShutdownRequested = true
 	core.setQueue(LaneSteering, []QueuedItem{{Message: "already queued"}})
-	queueKey := InboxLowPiggybackQueueKey
 	batch := []QueuedItem{
 		{Message: "accepted"},
 		{Message: "restore"},
-		{Message: "held notice", QueueKey: &queueKey},
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()

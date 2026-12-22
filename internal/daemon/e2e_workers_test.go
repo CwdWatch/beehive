@@ -1618,8 +1618,12 @@ print("PYGOAL" + "SUCCESS")
 		}
 		send(id(sender), active)
 		f.command(map[string]any{"type": "prompt_and_wait", "activeSessionId": active, "message": "LOW_AGENT_READY"})
-		if nextRequestWith(t, requests, "LOW_AGENT_MARKER") == "" {
+		body := nextRequestWith(t, requests, "LOW_AGENT_MARKER")
+		if body == "" {
 			t.Fatal("low agent message not delivered with next turn")
+		}
+		if !strings.Contains(body, "LOW_AGENT_READY") {
+			t.Fatal("held low notice replaced the user's prompt")
 		}
 		f.command(map[string]any{"type": "send_message", "fromActiveSessionId": id(sender), "targetActiveSessionId": active, "message": "LOW_AGENT_NEXT"})
 		if nextRequestWith(t, requests, "LOW_AGENT_NEXT") == "" {
@@ -1641,18 +1645,25 @@ print("PYGOAL" + "SUCCESS")
 		if err != nil {
 			t.Fatal(err)
 		}
-		count := 0
+		count, prompts := 0, 0
 		for _, line := range strings.Split(string(raw), "\n") {
 			var row struct {
 				Type    string          `json:"type"`
 				Content json.RawMessage `json:"content"`
+				Message json.RawMessage `json:"message"`
 			}
-			if json.Unmarshal([]byte(line), &row) == nil && row.Type == "custom_message" && strings.Contains(string(row.Content), "LOW_AGENT_MARKER") {
+			if json.Unmarshal([]byte(line), &row) != nil {
+				continue
+			}
+			if row.Type == "custom_message" && strings.Contains(string(row.Content), "LOW_AGENT_MARKER") {
 				count++
 			}
+			if row.Type == "message" && strings.Contains(string(row.Message), "LOW_AGENT_READY") {
+				prompts++
+			}
 		}
-		if count != 1 {
-			t.Fatalf("low message delivered %d times", count)
+		if count != 1 || prompts != 1 {
+			t.Fatalf("low message delivered %d times, user prompt saved %d times", count, prompts)
 		}
 	})
 	f.t = t
