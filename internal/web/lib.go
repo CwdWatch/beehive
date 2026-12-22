@@ -66,6 +66,7 @@ func Router(options WebOptions, host WebHost) http.Handler {
 	register("/api/groups", getPut, http.HandlerFunc(s.groups))
 	register("/api/files", get, http.HandlerFunc(s.files))
 	register("/api/upload", post, http.HandlerFunc(s.upload))
+	register("/api/transcribe", []string{http.MethodGet, http.MethodPost}, http.HandlerFunc(s.transcribe))
 	register("/api/download/", get, http.HandlerFunc(s.download))
 	register("/api/changelog", get, http.HandlerFunc(s.changelog))
 	register("/api/logs", get, http.HandlerFunc(s.logs))

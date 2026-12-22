@@ -3,6 +3,7 @@ import { rest } from "../panels/api";
 import { BUILTIN_COMMANDS, filterCommands, parseBang, pathTokenAt, skillSourceTag, spellPathToken, type SlashCommand } from "./model";
 import { abort, abortBash, runBash, sendPrompt, toast, useChat, type SendMode } from "./store";
 import { useAttachments } from "./useAttachments";
+import { useVoice } from "./useVoice";
 import { runSlash } from "./slash";
 import { loadKeybindings, matches } from "../app/keybindings";
 
@@ -38,6 +39,7 @@ export function Composer() {
   const insert = useChat((s) => s.composerInsert);
   const [text, setText] = useState("");
   const files = useAttachments();
+  const voice = useVoice((spoken) => setText((draft) => (draft.trim() ? `${draft.trimEnd()} ${spoken}` : spoken)));
   const [caret, setCaret] = useState(0);
   const [suggestions, setSuggestions] = useState<Suggestion[]>([]);
   const [selected, setSelected] = useState(0);
@@ -239,6 +241,7 @@ export function Composer() {
           <div className="flex items-end gap-1 p-1">
             {bash ? <span className="mb-1.5 ml-1 font-mono text-success" title={bash.excludeFromContext ? "Output excluded from context" : "Output joins the context"}>{bash.excludeFromContext ? "!!" : "!"}</span> : null}
             {files.picker}
+            {voice.button}
             <textarea
               ref={area}
               value={text}

@@ -42,5 +42,7 @@ export const rest = {
   deleteHarness: (entry: HarnessEntry, sessionFile?: string) => send<{ ok: boolean }>("/harness", json("DELETE", { sessionFile, entry })),
   share: (file: string) => send<{ previewUrl: string; gistUrl: string }>("/share", json("POST", { file })),
   upload: (file: File) => send<{ path: string }>("/upload", { method: "POST", body: file }),
+  voice: () => send<{ available: boolean }>("/transcribe"),
+  transcribe: (audio: Blob) => send<{ text: string }>("/transcribe", { method: "POST", body: audio }),
   downloadUrl: (name: string) => `/api/download/${encodeURIComponent(name)}`,
 };
