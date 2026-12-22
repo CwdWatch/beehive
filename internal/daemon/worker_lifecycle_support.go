@@ -214,8 +214,8 @@ func (w *Worker) RebindWorkerCWD(cwd string) error {
 	return nil
 }
 
-// OutstandingBackgroundJobs counts live kernel bash handles and completion
-// notices that are queued but not yet delivered.
+// OutstandingBackgroundJobs counts live kernel bash handles, running persistent
+// shells, and completion notices that are queued but not yet delivered.
 func (w *Worker) OutstandingBackgroundJobs() uint64 {
 	var live int
 	if engine, ok := w.Engine.(interface{ LiveHandles() *BuiltHandles }); ok {
@@ -223,7 +223,9 @@ func (w *Worker) OutstandingBackgroundJobs() uint64 {
 			live = handles.BackgroundBashProbe()
 		}
 	}
-	return uint64(live) + w.coreSnapshot().queuedBashCompletions
+	snapshot := w.coreSnapshot()
+	// Persistent shells outlive the kernel, so they are not among its handles.
+	return uint64(live+runningPersistentShells(w.Config.AgentDir, snapshot.SessionID)) + snapshot.queuedBashCompletions
 }
 
 // HandleAbortCompaction cancels either manual or automatic compaction.

@@ -121,8 +121,8 @@ func runE2EWorkers(t *testing.T, group string) {
 	autonomousWakeRelease := make(chan struct{})
 	var releaseAutonomousWake sync.Once
 	defer releaseAutonomousWake.Do(func() { close(autonomousWakeRelease) })
-	var directKernelFIFO, autonomousFIFO, pythonTaskFIFO atomic.Value
-	var pythonTaskOnce atomic.Bool
+	var directKernelFIFO, autonomousFIFO, pythonTaskFIFO, noticeFIFO atomic.Value
+	var pythonTaskOnce, noticeSpawnOnce, noticeShellOnce atomic.Bool
 	shutdownBlocked := make(chan struct{}, 1)
 	goalMailboxBlocked := make(chan struct{}, 1)
 	goalMailboxRelease := make(chan struct{})
@@ -260,6 +260,20 @@ func runE2EWorkers(t *testing.T, group string) {
 			code := fmt.Sprintf("import asyncio\nwaiting = asyncio.create_task(asyncio.to_thread(lambda: open(%q).read()))", pythonTaskFIFO.Load().(string))
 			args, _ := json.Marshal(map[string]any{"code": code})
 			event, _ := json.Marshal(map[string]any{"id": "fixture", "choices": []any{map[string]any{"index": 0, "delta": map[string]any{"tool_calls": []any{map[string]any{"index": 0, "id": "call_python_task", "type": "function", "function": map[string]any{"name": "python_repl", "arguments": string(args)}}}}, "finish_reason": "tool_calls"}}})
+			fmt.Fprintf(w, "data: %s\n\ndata: [DONE]\n\n", event)
+			return
+		}
+		if strings.Contains(string(body), "NOTICE_CHILD_SHELL") && !strings.Contains(string(body), "NOTICE_PARENT_SPAWN") && noticeShellOnce.CompareAndSwap(false, true) {
+			code := fmt.Sprintf("h = bash(%q, persistent=True)\nawait rlm.end_turn()", "cat "+noticeFIFO.Load().(string))
+			args, _ := json.Marshal(map[string]any{"code": code})
+			event, _ := json.Marshal(map[string]any{"id": "fixture", "choices": []any{map[string]any{"index": 0, "delta": map[string]any{"tool_calls": []any{map[string]any{"index": 0, "id": "call_notice_shell", "type": "function", "function": map[string]any{"name": "python_repl", "arguments": string(args)}}}}, "finish_reason": "tool_calls"}}})
+			fmt.Fprintf(w, "data: %s\n\ndata: [DONE]\n\n", event)
+			return
+		}
+		if strings.Contains(string(body), "NOTICE_PARENT_SPAWN") && noticeSpawnOnce.CompareAndSwap(false, true) {
+			code := `child = await rlm.spawn("NOTICE_CHILD_READY", name="notice-child", model="openai/text")`
+			args, _ := json.Marshal(map[string]any{"code": code})
+			event, _ := json.Marshal(map[string]any{"id": "fixture", "choices": []any{map[string]any{"index": 0, "delta": map[string]any{"tool_calls": []any{map[string]any{"index": 0, "id": "call_notice_spawn", "type": "function", "function": map[string]any{"name": "python_repl", "arguments": string(args)}}}}, "finish_reason": "tool_calls"}}})
 			fmt.Fprintf(w, "data: %s\n\ndata: [DONE]\n\n", event)
 			return
 		}
@@ -1294,6 +1308,45 @@ print("PYGOAL" + "SUCCESS")
 		// The system prompt names [task-done], so match the wake itself.
 		if nextRequestWith(t, requests, "1 new message (task-done)") == "" {
 			t.Fatal("finished python task did not wake the session")
+		}
+	})
+	f.t = t
+	run("mailbox-inputs", "child waiting on a persistent shell sends no turn-end notice", func(t *testing.T) {
+		f.t = t
+		fifo := filepath.Join(dir, "NOTICE_CHILD_FIFO")
+		if err := syscall.Mkfifo(fifo, 0600); err != nil {
+			t.Fatal(err)
+		}
+		noticeFIFO.Store(fifo)
+		parent := id(create("notice-parent", nil))
+		for len(requests) > 0 {
+			<-requests
+		}
+		f.command(map[string]any{"type": "prompt_and_wait", "activeSessionId": parent, "message": "NOTICE_PARENT_SPAWN"})
+		roster := f.command(map[string]any{"type": "get_rlm_children", "activeSessionId": parent})["data"].(map[string]any)
+		child := roster["children"].([]any)[0].(map[string]any)["active_session_id"]
+		// The spawn task's own turn never sends the notice; a later turn does.
+		f.command(map[string]any{"type": "wait_for_idle", "activeSessionId": child})
+		f.command(map[string]any{"type": "prompt_and_wait", "activeSessionId": child, "message": "NOTICE_CHILD_SHELL"})
+		// Opening the pipe succeeds once the child's shell is reading it.
+		deadline := time.Now().Add(20 * time.Second)
+		writer, err := os.OpenFile(fifo, os.O_WRONLY|syscall.O_NONBLOCK, 0)
+		for errors.Is(err, syscall.ENXIO) && time.Now().Before(deadline) {
+			time.Sleep(10 * time.Millisecond)
+			writer, err = os.OpenFile(fifo, os.O_WRONLY|syscall.O_NONBLOCK, 0)
+		}
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer writer.Close()
+		if nextRequestWith(t, requests, "Automatic child turn-end notice") != "" {
+			t.Fatal("parent was told the child finished while its shell was still running")
+		}
+		if err := writer.Close(); err != nil {
+			t.Fatal(err)
+		}
+		if nextRequestWith(t, requests, "Automatic child turn-end notice") == "" {
+			t.Fatal("parent was not told after the child's shell finished")
 		}
 	})
 	f.t = t

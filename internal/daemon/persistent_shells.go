@@ -120,6 +120,19 @@ func persistentShellActivityRow(shell persistentShell, status string) map[string
 	return map[string]any{"id": shell.ID, "command": string(command), "pid": shell.PID, "startedAt": shell.StartedAt, "status": status, "persistent": true}
 }
 
+func runningPersistentShells(agentDir, sessionID string) int {
+	if sessionID == "" {
+		return 0
+	}
+	count := 0
+	for _, shell := range registeredPersistentShells(agentDir) {
+		if shell.SessionID == sessionID && persistentShellRunsAsRegistered(shell) {
+			count++
+		}
+	}
+	return count
+}
+
 // LivePersistentShellRowsBySession lists verified live persistent shells for each assigned session.
 func LivePersistentShellRowsBySession(agentDir string) map[string][]any {
 	rows := make(map[string][]any)
