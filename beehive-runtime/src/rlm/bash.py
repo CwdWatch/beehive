@@ -79,27 +79,6 @@ def completion_notices_wired() -> bool:
     return _completion_notices_wired
 
 
-# One stderr hint per degrade, budgeted per kernel (nano-rlm's
-# MAX_LONG_RUN_NOTES shape): the first few degrades teach the contract, later
-# ones stay quiet.
-_MAX_DEGRADE_HINTS = 3
-_degrade_hints_written = 0
-
-
-def _note_degrade(handle: "BashHandle", bound: float) -> None:
-    """Write the degrade hint to the awaiting cell's stderr, within budget."""
-    global _degrade_hints_written
-    if _degrade_hints_written >= _MAX_DEGRADE_HINTS:
-        return
-    _degrade_hints_written += 1
-    sys.stderr.write(
-        f"bash: still running after {bound:g}s (pid {handle._pid}); "
-        "returned a live snapshot: r.running turns False when it finishes, "
-        "r.output is the output so far, r.handle is the live handle. Prefer "
-        "ending the turn — a [bash-done] notification arrives when it finishes.\n"
-    )
-
-
 async def _bounded_wait(
     wait: Awaitable[BashResult], bound: float | None
 ) -> BashResult | None:
@@ -271,6 +250,16 @@ def _creating_cell_waits_for(
     if isinstance(waiter, asyncio.Future):
         targets += (waiter,)
     return _completion_reaches(awaiter, targets)
+
+
+def _track_cell_command(handle: "BashHandle") -> None:
+    try:
+        from . import repl
+
+        if repl.is_active():
+            repl.track_cell_command(handle)
+    except (ImportError, RuntimeError):
+        pass
 
 
 def _live_cell_owner() -> asyncio.Task[Any] | None:
@@ -978,11 +967,27 @@ class BashHandle:
         if delivered:
             _record_journal(self._pid, active=False)
 
+    def _cell_note(self, printed: bool) -> str | None:
+        """What the model must be told about this command when its cell ends.
+
+        `await bash()` returns after a second whether or not the command finished,
+        so a silent cell or partial output says nothing about which it was.
+        """
+        result = self._result
+        if result is None:
+            return f"bash: pid {self._pid} is still running; a [bash-done] notification will wake you when it finishes."
+        if printed:
+            return None
+        collected = self._awaited_by_creating_cell or self._result_consumed
+        follow = "no notification will follow" if collected else "a [bash-done] notification follows"
+        return f"bash: pid {self._pid} already finished with exit code {result.exit_code}; {follow}."
+
     def __await__(self) -> Generator[Any, None, BashResult | BashSnapshot]:
         # A handle awaited before any other API use is a one-shot command tied
         # to the await (kill-on-cancel); touching the handle API first marks it
         # as a deliberate background handle whose awaits only wait. Both paths
         # wait at most the yield window, then degrade to this live handle.
+        _track_cell_command(self)
         try:
             current_task = asyncio.current_task()
         except RuntimeError:
@@ -1015,7 +1020,6 @@ class BashHandle:
             if completed:
                 self._note_result_consumed(current_task)
         if degraded:
-            _note_degrade(self, cast("float", bound))
             return self._degrade_snapshot()
         return cast("BashResult", result)
 
@@ -1312,6 +1316,7 @@ def bash(command: str, persistent: bool = False) -> BashHandle:
     else:
         _install_shutdown_hook()
         handle = BashHandle(command)
+    _track_cell_command(handle)
     from . import repl
 
     repl.emit(

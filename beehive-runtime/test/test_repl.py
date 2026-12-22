@@ -1357,6 +1357,27 @@ class ReplTest(unittest.TestCase):
                     again = self.repl.execute("withdraw-again", "handle.output()\nhandle.tail(1)")
                     self.assertEqual([e for e in again if e.get("event") in ("error", "host_request")], [])
 
+    def test_cell_states_what_became_of_its_bash_commands(self):
+        self.repl.execute(
+            "wire",
+            "from rlm import bash\nimport rlm.bash, sys\nsys.modules['rlm.bash']._set_completion_notices_wired(True)",
+        )
+
+        def note(rid: str, code: str) -> str:
+            return stream_text(self.repl.execute(rid, code), "stderr")
+
+        # A command that failed without output must not look like one still running.
+        for attempt in range(2):
+            self.assertIn("already finished with exit code 7", note(f"failed-{attempt}", "r = await bash('exit 7')"))
+        # Every running command is reported, however often and whatever else the cell printed.
+        for attempt in range(4):
+            self.assertIn("is still running", note(f"running-{attempt}", "r = await bash('sleep 5'); print('part')"))
+        self.assertEqual(note("read", "r = await bash('echo hi'); print(r.output)"), "")
+        many = note("many", "for i in range(9):\n    r = await bash('true')\nr = await bash('false')")
+        self.assertIn("9 commands already finished with exit code 0", many)
+        self.assertIn("exit code 1", many)
+        self.assertEqual(len(many.splitlines()), 2)
+
     def test_result_read_before_notice_acceptance_withdraws_at_acceptance(self):
         started = self.repl.execute("early", "from rlm import bash\nhandle = bash('printf early')\nhandle.pid")
         notice = wait_for_host_request(self.repl, started)

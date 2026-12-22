@@ -83,6 +83,9 @@ class _CellExecution:
         self.release_tool_outputs: str | list[str] | dict[str, int] | None = None
         self.context_note: str | None = None
         self.tasks: list[asyncio.Task[Any]] = []
+        # bash handles this cell started or awaited, and whether it printed anything.
+        self.commands: dict[Any, None] = {}
+        self.printed = False
 
 
 # Asyncio tasks copy cell context at creation, so detached tasks retain their
@@ -192,6 +195,27 @@ def request_context_note(text: str) -> None:
     if len(text) > 2000:
         raise ValueError("rlm.context_note() is limited to 2,000 characters")
     execution.context_note = text
+
+
+def track_cell_command(handle: Any) -> None:
+    execution = _current_cell_execution.get()
+    if execution is not None and execution.owner is not None:
+        execution.commands[handle] = None
+
+
+def _report_commands(cell_id: str, execution: _CellExecution, has_result: bool) -> None:
+    """Say which of the cell's bash commands are still running, or how they ended if it printed nothing."""
+    if not completion_notices_wired():
+        return
+    printed = execution.printed or has_result
+    notes = [(handle, note) for handle in execution.commands if (note := handle._cell_note(printed)) is not None]
+    succeeded = [note for handle, note in notes if handle._result is not None and handle._result.exit_code == 0]
+    lines = [note for _handle, note in notes]
+    if len(succeeded) > 3:
+        lines = [note for note in lines if note not in succeeded]
+        lines.append(f"bash: {len(succeeded)} commands already finished with exit code 0.")
+    for line in lines:
+        _send({"event": "stderr", "id": cell_id, "text": line + "\n"})
 
 
 def current_cell_completion_context() -> tuple[asyncio.Event, asyncio.Task[Any] | None] | None:
@@ -394,6 +418,9 @@ class _TaggedWriter(io.TextIOBase):
             raise TypeError(f"write() argument must be str, not {type(text).__name__}")
         if text:
             cell_id = _current_cell.get()
+            execution = _current_cell_execution.get()
+            if execution is not None and not text.isspace():
+                execution.printed = True
             with self._frame_lock:
                 for start in range(0, len(text), _STREAM_FRAME_TEXT_CAP):
                     _send(
@@ -794,6 +821,7 @@ async def _handle_execute(req: dict[str, Any], ns: dict[str, Any]) -> None:
             # handler-raised KeyboardInterrupt can never tear a frame mid-_send.
             _finish_request(cell_id)
         _watch_left_running(execution.tasks, ns)
+        _report_commands(cell_id, execution, result_text is not None or error is not None)
         if result_text is not None:
             _send({"event": "result", "id": cell_id, "text": result_text})
         if error is not None:

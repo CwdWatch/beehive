@@ -660,8 +660,6 @@ class BoundedAwaitTest(unittest.IsolatedAsyncioTestCase):
     def _wire_notices(self) -> None:
         bash_module._set_completion_notices_wired(True)
         self.addCleanup(bash_module._set_completion_notices_wired, False)
-        bash_module._degrade_hints_written = 0
-        self.addCleanup(setattr, bash_module, "_degrade_hints_written", 0)
 
     @mock.patch.object(bash_module, "_YIELD_AFTER_SECONDS", 0.3)
     async def test_bounded_await_degrades_to_a_snapshot(self):
@@ -727,20 +725,6 @@ class BoundedAwaitTest(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(handle.running)
         result = await asyncio.wait_for(handle._wait(), 10)
         self.assertEqual(result.exit_code, 0)
-
-    @mock.patch.object(bash_module, "_YIELD_AFTER_SECONDS", 0.2)
-    async def test_degrade_hints_are_budgeted_to_the_first_three(self):
-        self._wire_notices()
-        handles = []
-        hints = io.StringIO()
-        with mock.patch.object(sys, "stderr", hints):
-            for _ in range(5):
-                handle = bash("sleep 3")
-                handles.append(handle)
-                self.assertIsInstance(await handle, bash_module.BashSnapshot)
-        for handle in handles:
-            handle.kill(grace=0.1)
-        self.assertEqual(hints.getvalue().count("still running after"), 3)
 
 
 async def _poll_group_dead(pgid: int, timeout: float = 5.0) -> None:
